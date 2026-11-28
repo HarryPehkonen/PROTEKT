@@ -17,7 +17,21 @@ float unit_box_height_metres(sim::UnitKind kind) noexcept {
     if (kind == sim::UnitKind::PowerLung) {
         return kPickLungHeightMetres; // the crystal is 4 m tall, and it is what is pointed at
     }
-    return kind == sim::UnitKind::Factory ? 4.5F : 1.8F;
+    if (kind == sim::UnitKind::Factory) {
+        return 4.5F;
+    }
+    // G19: a unit is hit from the ground up to ITS OWN height (the sim's, `body_height_metres`),
+    // so the walker's whole 2.71 m body is clickable and not only the 1.8 m under its hips. The
+    // old box stays as a floor: no shorter unit's box shrinks.
+    //
+    // NOT the wheeled recycler: it is a scaled model (`is_scaled_model`), boxed at 1.8 m times
+    // the building scale (7.2 m), and its table height (2.5 m) times that scale would be 10.0 m --
+    // its drawn top (10.03 m, G17), but a move of its bars, labels and aim point that G19 did not
+    // ask for. Reported, not changed.
+    if (kind == sim::UnitKind::Recycler) {
+        return kPickBoxFloorMetres;
+    }
+    return std::max(kPickBoxFloorMetres, body_height_metres(kind));
 }
 
 float unit_box_height_metres(const sim::Unit& unit) noexcept {

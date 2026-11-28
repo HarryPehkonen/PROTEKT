@@ -22,7 +22,10 @@ bool is_alive(const sim::Sim& sim, sim::UnitId id) {
     return false;
 }
 
-EyePlacement eye_placement(game::CameraPosition position) noexcept {
+namespace {
+
+/// The TANK's placement at each position: the numbers the eye has always had.
+EyePlacement tank_placement(game::CameraPosition position) noexcept {
     switch (position) {
     case game::CameraPosition::Barrel:
         return EyePlacement{0.0F, kEyeAboveHullMetres};
@@ -33,6 +36,17 @@ EyePlacement eye_placement(game::CameraPosition position) noexcept {
                             game::kTankBarrelAxisMetres + kHighChaseLiftMetres};
     }
     return EyePlacement{0.0F, kEyeAboveHullMetres}; // unreachable: every position is above
+}
+
+} // namespace
+
+EyePlacement eye_placement(game::CameraPosition position, sim::UnitKind kind) noexcept {
+    // G19: each position keeps its clearance over the roof (`kEyeAboveRoofMetres` at the first
+    // two), measured from THIS unit's roof instead of a tank's. A tank adds exactly zero.
+    EyePlacement placement = tank_placement(position);
+    placement.above_hull_metres
+        += game::body_height_metres(kind) - game::body_height_metres(sim::UnitKind::Tank);
+    return placement;
 }
 
 game::Camera camera_on_hull(const math::Vec3& pivot, const math::Vec3& hull_up,
@@ -70,8 +84,8 @@ game::Camera camera_for(const sim::Sim& sim, const game::Session& session, std::
             seed, unit.x, unit.y,
             hull_z.value_or(game::ground_metres(seed, unit.x, unit.y) + game::kRideHeightMetres));
         return camera_on_hull(pivot, game::ground_normal(seed, unit.x, unit.y),
-                              eye_placement(session.camera_position()), session.view_yaw(),
-                              session.view_pitch(), seed);
+                              eye_placement(session.camera_position(), unit.kind),
+                              session.view_yaw(), session.view_pitch(), seed);
     }
     game::Camera camera;
     camera.yaw = session.view_yaw();

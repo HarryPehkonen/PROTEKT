@@ -24,6 +24,22 @@ inline constexpr float kPickUnitRadiusTiles = 0.75F;
 inline constexpr float kPickLungHeightMetres = 4.0F;
 inline constexpr float kPickLungHalfMetres = 1.25F;
 
+/// HOW TALL A UNIT IS, in metres: the sim's own per-kind height (`sim::body_height_of`, the drawn
+/// model's top, guarded against the mesh to half a millimetre by test_vehicle_height.cpp), at 32
+/// height units to the metre. Not a second table: a conversion of the one the sim holds, so the
+/// cursor, the eye and the volumes a vehicle fits under cannot disagree about a unit's height.
+[[nodiscard]] constexpr float body_height_metres(sim::UnitKind kind) noexcept {
+    constexpr float kUnitsPerMetre
+        = static_cast<float>(sim::kHeightUnitsPerTile) / static_cast<float>(sim::kTileMetres);
+    return static_cast<float>(sim::body_height_of(kind).raw) / static_cast<float>(sim::Fixed::kOne)
+           / kUnitsPerMetre;
+}
+
+/// The LEAST a unit's pick box stands, in metres: the 1.8 m every vehicle's box was before G19.
+/// A floor, not a height: a short hull (a 0.96 m bike, a 1.3 m tank) keeps the click margin above
+/// its roof it has always had, so nothing that was clickable stops being clickable.
+inline constexpr float kPickBoxFloorMetres = 1.8F;
+
 /// How tall a unit's pick box is, in metres: a factory stands taller than a vehicle. The picker's
 /// box and `attack_point`'s middle both read this, so they are the same unit's same body.
 [[nodiscard]] float unit_box_height_metres(sim::UnitKind kind) noexcept;

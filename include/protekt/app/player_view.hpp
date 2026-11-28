@@ -7,6 +7,7 @@
 #include "protekt/app/audio_pipeline.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/nav_marks.hpp"
+#include "protekt/game/pick.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/game/session.hpp"
 #include "protekt/math/math.hpp"
@@ -56,6 +57,18 @@ inline constexpr float kChaseBehindMetres = 2.0F * game::kTankBarrelTip;
 inline constexpr float kHighChaseBehindMetres = 2.0F * kChaseBehindMetres;
 inline constexpr float kHighChaseLiftMetres = 3.0F;
 
+/// THE EYE RISES WITH THE ROOF (G19). Every height above is the TANK's: the barrel eye is 2.04 m
+/// over its hull, 0.74 m over its 1.3 m turret roof. A Walker is 2.71 m tall, so that eye sat 0.67
+/// m INSIDE the walker's body and he saw its interior. The rule: at every position the eye stands
+/// THIS far over the driven unit's own roof (`game::body_height_metres`, the sim's per-kind drawn
+/// height, no second table) -- the tank's own clearance, derived from the tank's numbers and not
+/// typed, so the tank's eye is exactly where it was (the lift `kEyeAboveBarrelMetres` is still the
+/// one knob). 0.74 m is 7.4 times the near plane (`math::kNearPlane`, 0.1 m), so nothing of the
+/// roof under the eye is ever clipped open. A taller unit's eye is higher by what its roof is, a
+/// shorter one's lower by the same: a bike's barrel eye is 1.70 m, a walker's 3.45 m.
+inline constexpr float kEyeAboveRoofMetres
+    = kEyeAboveHullMetres - game::body_height_metres(sim::UnitKind::Tank);
+
 /// Where the eye is for one camera position: how far BEHIND the hull's centre along the view's
 /// yaw (the eye looks where the turret points, never back at the hull), and how high above the
 /// hull's base.
@@ -64,8 +77,11 @@ struct EyePlacement {
     float above_hull_metres{};
 };
 
-/// The placement for each position, from the constants above and nothing typed here.
-[[nodiscard]] EyePlacement eye_placement(game::CameraPosition position) noexcept;
+/// The placement for each position, from the constants above and nothing typed here, for a
+/// driven unit of `kind`: the tank's placement raised by how much taller `kind`'s roof is than a
+/// tank's (`kEyeAboveRoofMetres`). The setback does not change with the kind.
+[[nodiscard]] EyePlacement eye_placement(game::CameraPosition position,
+                                         sim::UnitKind kind = sim::UnitKind::Tank) noexcept;
 
 /// The clearance the eye keeps over the ground beneath IT, so a chase eye behind a rise looks over
 /// it instead of through it. 0.5 m: well clear of the terrain mesh's bilinear surface at the
