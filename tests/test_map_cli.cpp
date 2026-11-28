@@ -153,4 +153,65 @@ TEST(MapCli, DrawTurnsAMapFileIntoAnImageAndRefusesWhatItCannotRead) {
     fs::remove(png, ignored);
 }
 
+/// G20: `save` writes back what it loaded. The Proving Ground, unedited, is the very same bytes; a
+/// file with a comment a save would drop is refused with its line, and nothing is written.
+TEST(MapCli, SaveWritesBackTheBytesItLoadedAndRefusesToDropAComment) {
+    const std::string shipped = std::string{PROTEKT_SOURCE_DIR} + "/assets/maps/proving_ground.map";
+    const fs::path out
+        = fs::path(::testing::TempDir()) / ("save-" + std::to_string(::getpid()) + ".map");
+    std::error_code ignored;
+    fs::remove(out, ignored);
+    const MapRun saved = run_map({"save", shipped, "--out", out.string()});
+    EXPECT_EQ(saved.code, 0) << saved.err;
+    EXPECT_EQ(saved.out, "protekt-map: saved " + out.string() + " (unchanged)\n");
+    EXPECT_EQ(slurp(out), slurp(shipped)) << "byte for byte";
+
+    const fs::path commented
+        = fs::path(::testing::TempDir()) / ("commented-" + std::to_string(::getpid()) + ".map");
+    {
+        std::ofstream file(commented, std::ios::binary);
+        file << slurp(shipped) << "\n# a note\n[[pool]]\nx = 10\ny = 10\n";
+    }
+    fs::remove(out, ignored);
+    const MapRun refused = run_map({"save", commented.string(), "--out", out.string()});
+    EXPECT_EQ(refused.code, 2);
+    EXPECT_NE(refused.err.find(": line 294: a comment after [map] would be lost by a save"),
+              std::string::npos)
+        << refused.err;
+    EXPECT_TRUE(refused.out.empty()) << refused.out;
+    EXPECT_FALSE(fs::exists(out)) << "a refused save writes nothing";
+
+    // And `check` counts the pools a map names.
+    {
+        std::ofstream file(commented, std::ios::binary | std::ios::trunc);
+        file << slurp(shipped) << "\n[[pool]]\nx = 10\ny = 10\n";
+    }
+    const MapRun checked = run_map({"check", commented.string()});
+    EXPECT_EQ(checked.code, 0) << checked.err;
+    EXPECT_NE(checked.out.find(", 1 volumes, 1 pools\n"), std::string::npos) << checked.out;
+    fs::remove(commented, ignored);
+    fs::remove(out, ignored);
+}
+
+/// A save that changed the spelling but not the meaning says so, and where.
+TEST(MapCli, SaveOfAFileNotInCanonicalFormNamesTheFirstLineItRewrote) {
+    const fs::path in
+        = fs::path(::testing::TempDir()) / ("loose-" + std::to_string(::getpid()) + ".map");
+    {
+        std::ofstream file(in, std::ios::binary);
+        file << "# a tiny map\n\n[map]\nname = \"tiny\"\nseed = 5\nwidth = 3\nheight = 2\n"
+                "[terrain]\nrows = \"\"\"\nfff\nfrf\n\"\"\"\n";
+        file << "\n[height]\nrows = \"\"\"\n   0    1    2\n   3    4    5\n\"\"\"\n";
+    }
+    const MapRun saved = run_map({"save", in.string()});
+    EXPECT_EQ(saved.code, 0) << saved.err;
+    EXPECT_EQ(saved.out,
+              "protekt-map: saved " + in.string() + " (rewritten in canonical form from line 8)\n");
+    const MapRun again = run_map({"save", in.string()});
+    EXPECT_EQ(again.out, "protekt-map: saved " + in.string() + " (unchanged)\n")
+        << "the canonical form is a fixed point";
+    std::error_code ignored;
+    fs::remove(in, ignored);
+}
+
 } // namespace

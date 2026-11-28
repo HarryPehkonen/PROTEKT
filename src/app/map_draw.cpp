@@ -176,6 +176,20 @@ bool draw_map(const MapDoc& map, const std::filesystem::path& path) {
             }
         }
     }
+    // POOLS (G20): a white ring round the tile and nothing inside it -- the in-game map's and the
+    // radar's own mark for a pool, so the three pictures of a map agree on what a pool looks like.
+    for (const sim::Pool& pool : map.pools) {
+        const int cx = pool.tile_x * kS + kS / 2;
+        const int cy = pool.tile_y * kS + kS / 2;
+        for (int dy = -kS / 2; dy <= kS / 2; ++dy) {
+            for (int dx = -kS / 2; dx <= kS / 2; ++dx) {
+                const int d2 = dx * dx + dy * dy;
+                if (d2 <= (kS / 2) * (kS / 2) && d2 >= (kS / 2 - 1) * (kS / 2 - 1)) {
+                    put(cx + dx, cy + dy, Rgb{255, 255, 255});
+                }
+            }
+        }
+    }
     return game::write_png_rgba(path, px, static_cast<std::uint32_t>(w),
                                 static_cast<std::uint32_t>(h));
 }

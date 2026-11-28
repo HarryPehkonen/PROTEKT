@@ -233,11 +233,16 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         seed_field(scenario.scrap, seed, enemy_scrap, enemy_x, enemy_y);
     }
 
-    // The biometal pools: 3 to 10 from the terrain seed (a designed map names its own count), on
-    // open ground and clear of both bases; and the store both sides open with.
+    // The biometal pools: a map's own when it names any (G20), placed where the person put them;
+    // otherwise 3 to 10 from the terrain seed (a designed map names its own count), on open ground
+    // and clear of both bases. The seed's lay draws only its own streams, so a map's pools move
+    // nothing else. And the store both sides open with.
     const std::array<Pool, 2> bases{Pool{player_x, player_y}, Pool{enemy_x, enemy_y}};
     scenario.pools
-        = lay_pools(seed, data.pool_count > 0 ? data.pool_count : pool_count_for(seed), bases);
+        = !data.pools.empty()
+              ? data.pools
+              : lay_pools(seed, data.pool_count > 0 ? data.pool_count : pool_count_for(seed),
+                          bases);
     scenario.store_capacity = data.store_capacity;
     return scenario;
 }

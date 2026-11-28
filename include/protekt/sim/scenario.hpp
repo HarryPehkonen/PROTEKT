@@ -99,6 +99,11 @@ struct ScenarioData {
     std::optional<BaseTile> enemy_base{};
     /// The map's world-anchored volumes, handed through to `Scenario::volumes` untouched.
     std::vector<PlacedVolume> volumes{};
+    /// THE MAP'S OWN POOLS (G20: a map file's `[[pool]]`s), handed through to `Scenario::pools`
+    /// untouched. Empty (the default) is the seed's lay -- `pool_count`, the bases' clearance and
+    /// the side balance, exactly as before -- and a map that names any has those and no others:
+    /// the seed's pool draw is its own stream, so skipping it moves nothing else the seed decides.
+    std::vector<Pool> pools{};
 };
 
 inline constexpr int kMaxGroupCount = 64; ///< units in one group, at least 1

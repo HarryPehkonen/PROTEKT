@@ -20,6 +20,12 @@ using world::Terrain;
 constexpr std::string_view kRowsOpen = "\"\"\"";
 constexpr int kMaxMaskSide = 8; ///< a `sim::SolidMask` is at most 8 x 8 (64 bits)
 
+/// The header comment a generated map opens with: its `preamble`, written back as it was read.
+constexpr std::string_view kGeneratedPreamble
+    = "# PROTEKT map. Edit the rasters by hand; `protekt-map draw` shows what you made.\n"
+      "# terrain: f flat, r rough, R ridge, c crater.  heights: integers, -512..512.\n"
+      "# solid: # impassable, . open.  Row 0 is the north edge; column 0 the west.\n";
+
 [[nodiscard]] char terrain_letter(Terrain terrain) noexcept {
     switch (terrain) {
     case Terrain::Flat:
@@ -105,17 +111,33 @@ struct Failure {
     return text;
 }
 
+/// What the reader keeps that is not a table: the comment lines before the first table header
+/// (`MapDoc::preamble`), and the first comment line after it, which no document holds.
+struct Remarks {
+    std::string preamble{};
+    int lost_comment_line{0};
+};
+
 /// Splits the text into sections of `key = value` entries, a `"""` value reading rows verbatim up
 /// to the closing `"""`. No meaning is given to anything here.
 [[nodiscard]] bool read_sections(std::string_view text, std::vector<Section>& sections,
-                                 Failure& failure) {
+                                 Remarks& remarks, Failure& failure) {
     std::istringstream in{std::string{text}};
     std::string raw;
     int line = 0;
+    std::vector<std::string> opening; // every line before the first header, verbatim
     while (std::getline(in, raw)) {
         ++line;
         const std::string_view row = trim(raw);
         if (row.empty() || row.front() == '#') {
+            if (sections.empty()) {
+                if (!raw.empty() && raw.back() == '\r') {
+                    raw.pop_back();
+                }
+                opening.push_back(raw);
+            } else if (!row.empty() && remarks.lost_comment_line == 0) {
+                remarks.lost_comment_line = line;
+            }
             continue;
         }
         if (row.front() == '[') {
@@ -173,6 +195,14 @@ struct Failure {
             return false;
         }
         list.push_back(std::move(entry));
+    }
+    // The preamble is the opening lines up to the last comment: the blank lines between it and the
+    // first table are the writer's one separating blank line, not the preamble's.
+    while (!opening.empty() && trim(opening.back()).empty()) {
+        opening.pop_back();
+    }
+    for (const std::string& kept : opening) {
+        remarks.preamble += kept + '\n';
     }
     return true;
 }
@@ -485,6 +515,7 @@ MapDoc generate_map(std::uint64_t seed, int size) {
     map.terrain.resize(cells);
     map.heights.resize(cells);
     map.solid.assign(cells, 0);
+    map.preamble = std::string{kGeneratedPreamble};
     const world::Chunk chunk = world::generate(seed, 0, 0);
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
@@ -511,11 +542,11 @@ MapDoc generate_map(std::uint64_t seed, int size) {
 }
 
 std::string write_map(const MapDoc& map) {
-    std::string out;
-    out += "# PROTEKT map. Edit the rasters by hand; `protekt-map draw` shows what you made.\n";
-    out += "# terrain: f flat, r rough, R ridge, c crater.  heights: integers, -512..512.\n";
-    out += "# solid: # impassable, . open.  Row 0 is the north edge; column 0 the west.\n";
-    out += "\n[map]\nname = " + quote(map.name) + "\nseed = " + std::to_string(map.seed)
+    // The preamble verbatim, and one blank line between it and [map] (none when there is no
+    // preamble, so a file that opens on `[map]` is canonical too).
+    std::string out = map.preamble;
+    out += map.preamble.empty() ? "" : "\n";
+    out += "[map]\nname = " + quote(map.name) + "\nseed = " + std::to_string(map.seed)
            + "\nwidth = " + std::to_string(map.width) + "\nheight = " + std::to_string(map.height)
            + "\nclimate = \"" + std::string{game::climate_name(map.climate)} + "\"\n";
     std::vector<std::string> rows;
@@ -587,17 +618,25 @@ std::string write_map(const MapDoc& map) {
         }
         out += "\"\"\"\n";
     }
+    // POOLS LAST (G20), so a pool a person appends to the end of a file is already canonical.
+    for (const sim::Pool& pool : map.pools) {
+        out += "\n[[pool]]\nx = " + std::to_string(pool.tile_x)
+               + "\ny = " + std::to_string(pool.tile_y) + "\n";
+    }
     return out;
 }
 
 MapParse parse_map(std::string_view text) {
     std::vector<Section> sections;
     Failure failure;
-    if (!read_sections(text, sections, failure)) {
+    Remarks remarks;
+    if (!read_sections(text, sections, remarks, failure)) {
         return fail(failure);
     }
     MapParse result;
     MapDoc& map = result.map;
+    map.preamble = std::move(remarks.preamble);
+    result.lost_comment_line = remarks.lost_comment_line;
     const Section* header = nullptr;
     const Section* terrain = nullptr;
     const Section* heights = nullptr;
@@ -608,7 +647,8 @@ MapParse parse_map(std::string_view text) {
                                : section.name == "height"  ? &heights
                                : section.name == "solid"   ? &solid
                                                            : nullptr;
-        if (section.name == "spawn" || section.name == "place" || section.name == "volume") {
+        if (section.name == "spawn" || section.name == "place" || section.name == "volume"
+            || section.name == "pool") {
             if (!section.array) {
                 return fail({section.line, "[[" + section.name + "]] is a repeated table"});
             }
@@ -691,6 +731,24 @@ MapParse parse_map(std::string_view text) {
                 return fail(failure);
             }
             map.volumes.push_back(volume);
+        } else if (section.name == "pool") {
+            sim::Pool pool;
+            if (!f.integer("x", pool.tile_x, 0, map.width - 1)
+                || !f.integer("y", pool.tile_y, 0, map.height - 1) || !f.nothing_left()) {
+                return fail(failure);
+            }
+            const std::string tile
+                = "(" + std::to_string(pool.tile_x) + ", " + std::to_string(pool.tile_y) + ")";
+            // ONE TILE, ONE POOL: the sim finds a pool by its tile (`pool_at`), so a second one
+            // there would be a pool no scavenger could ever be told apart from the first.
+            if (std::find(map.pools.begin(), map.pools.end(), pool) != map.pools.end()) {
+                return fail({section.line, "a pool is already on tile " + tile});
+            }
+            if (map.solid[map.index(pool.tile_x, pool.tile_y)] != 0) {
+                return fail(
+                    {section.line, "a pool on a [solid] tile " + tile + " can never be reached"});
+            }
+            map.pools.push_back(pool);
         }
     }
     result.ok = true;
@@ -706,6 +764,30 @@ MapParse load_map_file(const std::filesystem::path& path) {
     }
     const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     return parse_map(text);
+}
+
+MapSave save_map_text(const MapParse& parsed) {
+    MapSave saved;
+    if (!parsed.ok) {
+        saved.error = parsed.error;
+        return saved;
+    }
+    if (parsed.lost_comment_line > 0) {
+        saved.error = "line " + std::to_string(parsed.lost_comment_line)
+                      + ": a comment after [map] would be lost by a save (move it into the "
+                        "comment at the top of the file)";
+        return saved;
+    }
+    std::string text = write_map(parsed.map);
+    const MapParse back = parse_map(text);
+    if (!back.ok || back.map != parsed.map) {
+        saved.error = "the written map does not read back as the map that was loaded"
+                      + (back.ok ? std::string{} : " (" + back.error + ")");
+        return saved;
+    }
+    saved.text = std::move(text);
+    saved.ok = true;
+    return saved;
 }
 
 world::MapGround map_ground(const MapDoc& map) {
@@ -730,6 +812,9 @@ sim::ScenarioData map_scenario_data(const MapDoc& map, sim::ScenarioData base) {
         }
     }
     base.volumes = placed_volumes(map);
+    if (!map.pools.empty()) {
+        base.pools = map.pools; // the map's own; a map with none keeps the seed's lay
+    }
     return base;
 }
 

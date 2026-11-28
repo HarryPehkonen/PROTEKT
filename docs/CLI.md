@@ -120,7 +120,7 @@ the `wants` line (the refusal for a bad value). All refusals are exit 2 unless n
 |---|---|---|---|
 | `--seed` | `N` (unsigned 64-bit) | the world seed (default 42) | `protekt-game: --seed wants a number, got 'abc'` |
 | `--scenario` | `FILE` | play the composition in a TOML file instead of the built-in one; there is no search path | `protekt-game: --scenario FILE: <reason>` (exit 2, before any window opens) |
-| `--mapfile` | `FILE` | play ON a map written by `protekt-map` (`--map FRAME` is a different flag: a scripted key press). The map's heights and terrain are the ground, its `[solid]` mask stops units, its first player and first enemy `[[spawn]]` are the two bases, its `[[volume]]`s stand. Every solid tile and every volume's footprint is drawn in `protekt-map draw`'s red hatch, on the ground and (flat red) on the R map, so nothing that stops a unit is invisible. Outside the file the world is impassable. The seed is the map's own recorded one unless `--seed` is given; the seed owns what the file does not say (pools, litter, the sim's streams). `[[place]]` names and any further spawns are read and unused. | `protekt-game: --mapfile FILE: line N: <reason>` for a malformed file, `protekt-game: --mapfile FILE: cannot read FILE` for a missing one (exit 2, before any window opens) |
+| `--mapfile` | `FILE` | play ON a map written by `protekt-map` (`--map FRAME` is a different flag: a scripted key press). The map's heights and terrain are the ground, its `[solid]` mask stops units, its first player and first enemy `[[spawn]]` are the two bases, its `[[volume]]`s stand, and its `[[pool]]`s are the battle's pools (none named: the seed lays them). Every solid tile and every volume's footprint is drawn in `protekt-map draw`'s red hatch, on the ground and (flat red) on the R map, so nothing that stops a unit is invisible. Outside the file the world is impassable. The seed is the map's own recorded one unless `--seed` is given; the seed owns what the file does not say (pools when it names none, litter, the sim's streams). `[[place]]` names and any further spawns are read and unused. | `protekt-game: --mapfile FILE: line N: <reason>` for a malformed file, `protekt-game: --mapfile FILE: cannot read FILE` for a missing one (exit 2, before any window opens) |
 | `--ticks-per-frame` | `N` (positive) | sim ticks per frame in a scripted run (default 1); with no `--frames` it has no effect, play runs on the wall clock at 30 Hz | `protekt-game: --ticks-per-frame wants a positive number` |
 
 ### Sides
@@ -253,6 +253,7 @@ protekt-map [--seed N] [--size N] [--chunk CX CY]
 protekt-map gen --seed N [--size N] [--out PATH]
 protekt-map draw MAP.map [--out PATH.png]
 protekt-map check MAP.map
+protekt-map save MAP.map [--out PATH]
 ```
 
 Prints `seed 0x..  chunk (cx,cy)  SxS`, then the top-left `S` by `S` tiles of the chunk as ASCII
@@ -267,7 +268,7 @@ runs for a very long time, while a coordinate of `-1` or below makes the region 
 | `--seed` | `N` | the world seed (default 1, not 42) | `protekt-map: --seed wants an unsigned integer, got 'abc'` |
 | `--size` | `N` | how many tiles to print per side; clamped to 2..64 | `protekt-map: --size wants an integer, got 'abc'`; a number that parses is clamped, not refused (`--size 1` prints 2, `--size 9999` prints 64), but one that does not fit an `int` is refused |
 | `--chunk` | `CX CY` | which chunk | `protekt-map: --chunk wants two integers, got 'a' 'b'` |
-| `--out` | `PATH` | (`gen`, `draw`) where to write: `gen` writes the map document there (stdout when absent), `draw` the PNG (default: the map's name with `.png`) | `protekt-map: --out needs a value`; `protekt-map: cannot write PATH` |
+| `--out` | `PATH` | (`gen`, `draw`, `save`) where to write: `gen` writes the map document there (stdout when absent), `draw` the PNG (default: the map's name with `.png`), `save` the map document (default: back over the file it loaded) | `protekt-map: --out needs a value`; `protekt-map: cannot write PATH` |
 
 ### Maps as text (M6)
 
@@ -276,8 +277,21 @@ in a text editor (`include/protekt/app/map_file.hpp` is the format). `gen` write
 `--seed` (chunk (0,0), cropped to `--size`, default 64) with the seed recorded in `[map]`; two runs of
 one seed write byte-identical files. `draw` loads a map and writes a PNG, 8 pixels a tile: ground shaded
 by height, cliffs (a rise too steep to climb) as black lines, impassable ground hatched red, craters
-blue-black, named places boxed yellow, spawns as a green (player) or red (enemy) disc. `check` loads a map
-and prints what it holds. A file that does not load is refused with `protekt-map: FILE: line N: ...` and
+blue-black, named places boxed yellow, spawns as a green (player) or red (enemy) disc, pools as a white
+ring (the in-game map's and the radar's mark for one). `check` loads a map and prints what it holds.
+
+`save` (G20) loads a map and writes it back: THE ROUND TRIP the editor is built on. A file in canonical
+form -- what `gen` and `save` write, and what the Proving Ground is -- comes back byte for byte and
+`save` says `(unchanged)`. A file that is not (keys out of order, no spaces round `=`, CRLF, a missing
+`climate`, a `#` in a digit mask) comes back with the same meaning in canonical form, and `save` says
+`(rewritten in canonical form from line N)`. The comment lines that open a file are kept verbatim; a
+comment anywhere after `[map]` is something the document cannot hold, so `save` REFUSES the file
+(`protekt-map: FILE: line N: a comment after [map] would be lost by a save ...`, exit 2, nothing
+written) rather than drop it. The file is replaced whole: written beside itself, then renamed.
+
+A `[[pool]]` (`x`, `y`) is a biometal pool on that tile (G20). A map that names any pool has exactly
+those; a map that names none keeps the pools its seed lays, as before. Two pools on one tile, or one on a
+`[solid]` tile, are refused with the line. A file that does not load is refused with `protekt-map: FILE: line N: ...` and
 exit code 2. `assets/maps/proving_ground.map` is the authored example, with its picture beside it.
 
 An unknown option, a bad number, or an option missing its value is refused with exit code 2 and

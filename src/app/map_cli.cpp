@@ -2,18 +2,25 @@
 // protekt-map gen --seed <u64> [--size <N>] [--out PATH]      write a seed's map as a TEXT document
 // protekt-map draw MAP.map [--out PATH.png]                   render a map document to an image
 // protekt-map check MAP.map                                   load it, say what it holds
+// protekt-map save MAP.map [--out PATH]                       load it, write it back (G20)
+//   An unedited file in canonical form is written back byte for byte. A file that is not is
+//   written in canonical form with the same meaning, and the line it was first rewritten from is
+//   named. A file with a comment after [map] (which no document holds) is refused, nothing written.
 // A bad command line is refused the way its siblings refuse one: a line on stderr, exit code 2.
 // Prints the world as ASCII plus the region hash. Its purpose is the one thing unit tests
 // cannot check: that the SAME seed gives the SAME bytes in a DIFFERENT process.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 #include "protekt/app/args.hpp"
 #include "protekt/app/map_file.hpp"
@@ -21,7 +28,57 @@
 
 namespace {
 
-/// The document subcommands: gen, draw, check. Same refusal shape as the rest: a line on stderr, 2.
+/// The 1-based line of the first byte where `a` and `b` differ, or 0 when they are the same.
+int first_difference(std::string_view a, std::string_view b) {
+    const auto [ia, ib] = std::mismatch(a.begin(), a.end(), b.begin(), b.end());
+    if (ia == a.end() && ib == b.end()) {
+        return 0;
+    }
+    return 1 + static_cast<int>(std::count(a.begin(), ia, '\n'));
+}
+
+/// Reads a whole file as bytes; empty when it cannot be read.
+std::string read_bytes(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+/// `save`: write `parsed` back to `out`, replacing it whole (a temporary beside it, then a rename,
+/// so a save that fails part-way never leaves half a map where the map was).
+int save_document(const std::string& input, const protekt::app::MapParse& parsed,
+                  const std::string& out) {
+    const protekt::app::MapSave saved = protekt::app::save_map_text(parsed);
+    if (!saved.ok) {
+        std::cerr << "protekt-map: " << input << ": " << saved.error << "\n";
+        return 2;
+    }
+    const int differs = first_difference(saved.text, read_bytes(input));
+    const std::string temp = out + ".saving";
+    {
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        file << saved.text;
+        if (!file.flush()) {
+            std::cerr << "protekt-map: cannot write " << out << "\n";
+            return 2;
+        }
+    }
+    std::error_code error;
+    std::filesystem::rename(temp, out, error);
+    if (error) {
+        std::filesystem::remove(temp, error);
+        std::cerr << "protekt-map: cannot write " << out << "\n";
+        return 2;
+    }
+    std::cout << "protekt-map: saved " << out
+              << (differs == 0
+                      ? std::string{" (unchanged)"}
+                      : " (rewritten in canonical form from line " + std::to_string(differs) + ")")
+              << "\n";
+    return 0;
+}
+
+/// The document subcommands: gen, draw, check, save. Same refusal shape as the rest: a line on
+/// stderr, 2.
 int run_document(std::string_view verb, std::span<char*> args) {
     std::uint64_t seed = 1;
     int size = protekt::world::kChunkSize;
@@ -79,10 +136,14 @@ int run_document(std::string_view verb, std::span<char*> args) {
     }
     const protekt::app::MapDoc& map = parsed.map;
     if (verb == "check") {
-        std::cout << std::format("{}: \"{}\" seed {} {}x{}, {} spawns, {} places, {} volumes\n",
-                                 input, map.name, map.seed, map.width, map.height,
-                                 map.spawns.size(), map.places.size(), map.volumes.size());
+        std::cout << std::format(
+            "{}: \"{}\" seed {} {}x{}, {} spawns, {} places, {} volumes, {} pools\n", input,
+            map.name, map.seed, map.width, map.height, map.spawns.size(), map.places.size(),
+            map.volumes.size(), map.pools.size());
         return 0;
+    }
+    if (verb == "save") {
+        return save_document(input, parsed, out.empty() ? input : out);
     }
     if (out.empty()) {
         out = std::filesystem::path(input).replace_extension(".png").string();
@@ -102,7 +163,7 @@ int main(int argc, char** argv) {
     const std::span<char*> all{argv, static_cast<std::size_t>(argc)};
     if (all.size() >= 2) {
         const std::string_view verb = all[1];
-        if (verb == "gen" || verb == "draw" || verb == "check") {
+        if (verb == "gen" || verb == "draw" || verb == "check" || verb == "save") {
             return run_document(verb, all);
         }
     }

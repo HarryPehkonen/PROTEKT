@@ -14,6 +14,7 @@ namespace protekt::sim {
 struct Pool {
     int tile_x{};
     int tile_y{};
+    bool operator==(const Pool&) const = default;
 };
 
 /// A map lays this many pools, from its terrain seed: `kMinPools` to `kMaxPools` inclusive. A

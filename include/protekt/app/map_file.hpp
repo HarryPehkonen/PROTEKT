@@ -27,6 +27,28 @@ namespace protekt::app {
 ///   [[volume]]  x, y, turned, base, top, mask = """ rows of #, . and 0-9 """  (one solid thing:
 ///               an extent in its OWN frame set down on the world at (x, y), and the heights it
 ///               occupies; the very `sim::PlacedVolume`, and a building's mask is the same letters)
+///   [[pool]]    x, y        (a BIOMETAL POOL, G20: the very `sim::Pool`, one tile. A map
+///               that names any pool has exactly those and no others; a map that names none keeps
+///               the pools the seed lays, as every map did before. Two pools on one tile, or a
+///               pool on a `[solid]` tile, is refused.)
+///
+/// THE ROUND TRIP (G20). `write_map(parse_map(text).map) == text` for every file in CANONICAL
+/// FORM, which is what `write_map` itself writes, and the shipped Proving Ground is in it. The
+/// canonical form is a fixed choice of every freedom the reader allows:
+///   - the comment lines before `[map]` are the document's `preamble`, kept verbatim; one
+///     blank line then separates every table from the one before it;
+///   - tables in a fixed order -- [map] [terrain] [height] [solid], then every [[spawn]],
+///     [[place]], [[volume]] and [[pool]] in the order the file gave them (pools LAST, so a
+///     pool appended by hand to the end of a file is already canonical); keys in the order this
+///     comment lists them, written `key = value`; `climate` always written;
+///   - integers in plain decimal; a height right-aligned in a 4-wide column, one space between;
+///   - strings in double quotes, `"` and `\` escaped with a backslash and nothing else;
+///   - a mask of `#` and `.` alone is written in those; a mask with a digit is written in digits,
+///     `#` as `9` and an open tile as `.` (the all-open digit mask writes its first tile `0`).
+/// A file NOT in canonical form reads to the same document and is written back in canonical form:
+/// its MEANING survives, its spelling does not. The one thing the document cannot hold is a comment
+/// after `[map]`; the reader keeps the first such line (`MapParse::lost_comment_line`), so a saver
+/// can refuse rather than drop it.
 ///
 /// THE MASK'S LETTERS (G15). `#` is a tile solid from `base` to `top`; `.` is open. A DIGIT `d` is
 /// a tile solid from `base` to base + d * (top - base) / 9 (`digit_top`): `9` is the whole `top`,
@@ -109,6 +131,12 @@ struct MapDoc {
     std::vector<MapSpawn> spawns{};
     std::vector<MapPlace> places{};
     std::vector<MapVolume> volumes{};
+    /// THE MAP'S OWN BIOMETAL POOLS (G20), in file order. Empty is "the seed lays them", exactly as
+    /// before pools could be written down.
+    std::vector<sim::Pool> pools{};
+    /// The comment lines the file opens with, before `[map]`, each with its newline, verbatim --
+    /// what makes a hand-written header survive a save. Empty writes no header comment at all.
+    std::string preamble{};
     bool operator==(const MapDoc&) const = default;
 
     [[nodiscard]] std::size_t index(int x, int y) const {
@@ -132,11 +160,26 @@ struct MapParse {
     MapDoc map{};
     std::string error{}; ///< "line N: ..." when not ok
     bool ok{false};
+    /// The first comment line after `[map]`, which the document cannot hold and a write would drop;
+    /// 0 when there is none. A save refuses a file with one (`save_map_text`).
+    int lost_comment_line{0};
 };
 
 /// Reads a map from text. Strict: anything it does not understand is refused with its line.
 [[nodiscard]] MapParse parse_map(std::string_view text);
 [[nodiscard]] MapParse load_map_file(const std::filesystem::path& path);
+
+/// THE SAVE (G20): the text `parsed` is written back as, or a refusal. Refused, with the line, when
+/// the file had a comment after `[map]` (`lost_comment_line`) -- a save never quietly loses what a
+/// person wrote -- and refused when the text would not read back as the very same document (which
+/// is a bug in the writer, and is checked rather than trusted). Otherwise `ok` and `text` is
+/// `write_map(parsed.map)`: the loaded bytes when they were in canonical form.
+struct MapSave {
+    std::string text{};
+    std::string error{};
+    bool ok{false};
+};
+[[nodiscard]] MapSave save_map_text(const MapParse& parsed);
 
 /// The map's volumes as the sim's own world-anchored volumes (`Scenario::volumes`).
 [[nodiscard]] std::vector<sim::PlacedVolume> placed_volumes(const MapDoc& map);
@@ -147,8 +190,9 @@ struct MapParse {
 [[nodiscard]] world::MapGround map_ground(const MapDoc& map);
 
 /// `base` with the map's own wiring set on it: the first "player" and the first "enemy" `[[spawn]]`
-/// become the two bases (a side with none keeps the seed's draw), and the volumes are handed to the
-/// sim. Later spawns and the named places are read by the parser and used by nothing here.
+/// become the two bases (a side with none keeps the seed's draw), and the volumes and the pools are
+/// handed to the sim (a map with no `[[pool]]` leaves `base.pools` as it was, so the seed lays
+/// them). Later spawns and the named places are read by the parser and used by nothing here.
 [[nodiscard]] sim::ScenarioData map_scenario_data(const MapDoc& map, sim::ScenarioData base);
 
 /// Pixels per tile in a `draw_map` image.
@@ -158,7 +202,8 @@ inline constexpr int kMapDrawScale = 8;
 /// by height, impassable ground (`[solid]`, a volume that refuses a unit on the ground) hatched
 /// dark red, a volume a grounded unit passes (a slab overhead, a low lip) shaded with a thin red
 /// line, craters blue-black, cliff edges (a rise too steep to climb) outlined, named places boxed,
-/// spawns as a green (player) or red (enemy) disc. The bytes are a pure function of the map.
+/// spawns as a green (player) or red (enemy) disc, and a pool as a white ring -- the in-game map's
+/// and the radar's own mark for one. The bytes are a pure function of the map.
 [[nodiscard]] bool draw_map(const MapDoc& map, const std::filesystem::path& path);
 
 } // namespace protekt::app
