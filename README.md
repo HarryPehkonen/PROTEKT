@@ -97,6 +97,9 @@ turns the turret — so the crosshair is both where you look and where your clic
 
 ## The edit mode (G21)
 
+**The step-by-step guide to making and editing a map -- the file by hand, and this mode -- is
+[`docs/MAPS.md`](docs/MAPS.md).**
+
 Harri, 2026-11-22: *"a Minecraft-like editor where I can go up and down in elevation at will ... left-click
 elevates and right-click lowers the ground ... Of course no enemies would be present in edit mode. I could even
 designate spawn points for both sides, biometal pools, whatever."*
@@ -800,6 +803,7 @@ tools/ci.sh       the gate
 docs/FRAMECOST.md where a frame's time goes (recorded N6 measurement)
 docs/PLAN.md      the plan, the measured results, and the known gaps
 docs/BASE.md      the base: producers, what each builds, buildings, power, upgrades
+docs/MAPS.md      making and editing a map: the file by hand, and the edit mode
 ```
 
 The architecture in one line: **the simulation is the game, and every front end is a client of it.**
