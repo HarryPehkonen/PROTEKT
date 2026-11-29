@@ -63,9 +63,9 @@ They are not a uniform 0/1/2. Each was produced by the command shown.
 | code | meaning | produced by |
 |---|---|---|
 | 0 | success | `protekt-sim --seed 42 --ticks 300` |
-| 1 | failed at the end, after starting | `protekt-game --headless --frames 1 --capture /nonexistent/x.ppm` ("could not write"); `protekt-game` on a scenario with no player tank; `protekt-sim --ticks 10 --replay-out /nonexistent/x.replay`; `protekt-render --out /nonexistent/x.ppm` |
+| 1 | failed at the end, after starting | `protekt-game --headless --frames 1 --capture /nonexistent/x.ppm` ("could not write"); `protekt-game` on a scenario with no player tank; `protekt-sim --ticks 10 --replay-out /nonexistent/x.replay`; `protekt-sim --dump FILE` whose replay does not match the dump's hash; `protekt-render --out /nonexistent/x.ppm` |
 | 2 | usage: the command line was refused before any work | `protekt-game -x`, `protekt-sim --seed abc`, `protekt-map --seed abc`, `protekt-render --width 0`, `protekt-measure abc`, `protekt-atlas-gen -x`; and `protekt-game --scenario FILE` or `--mapfile FILE` when the file is unreadable or invalid |
-| 3 | an input or output file was refused | `protekt-sim --replay /nonexistent.replay` and `--replay` of a file that is not a replay; `protekt-atlas-gen --out /nonexistent/a.png` |
+| 3 | an input or output file was refused | `protekt-sim --replay /nonexistent.replay` and `--replay` of a file that is not a replay; `protekt-sim --dump` of a file that cannot be read, is not a dump, or cannot be replayed; `protekt-atlas-gen --out /nonexistent/a.png` |
 | 4 | no usable Vulkan device or window | `protekt-game` with no display and no `--headless`; `protekt-game --headless --frames 1 --gpu nosuch`; `protekt-render --gpu nosuch`; `protekt-render --list-gpus` with no Vulkan driver |
 
 Printed output of the 4s:
@@ -177,7 +177,8 @@ order: `--autodrive`'s W, then `--nav`, `--go`, `--map`, `--targets`, then `--di
 | `--map` | `FRAME` (repeatable) | presses R on that frame: opens the map, closes it on a second use | `protekt-game: --map wants a frame number (1-based)` |
 | `--targets` | `FRAME` (repeatable) | presses the menu's `3` (ATTACK) on that frame: arms the attack list; needs a selection, since with none `3` is the top menu's and does nothing | `protekt-game: --targets wants a frame number (1-based)` |
 | `--digit` | `FRAME N` (repeatable; `N` 0 to 9) | presses the number key `N` on that frame | `protekt-game: --digit wants a frame number (1-based) and a key 0-9` |
-| `--key` | `FRAME NAME` (repeatable) | presses a named key on that frame; `NAME` is `space`, `tab`, `tilde`, `t` (the assist-targetting), `v` (rotate the camera), `escape`, `f1` to `f10`, `f12` (the edit mode's door) or `minus` and `equals` (the edit mode's brush radius), lower case only. A selection is made this way: the digits cannot select a vehicle | `protekt-game: --key wants a frame number (1-based) and one of space, tab, tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, equals` |
+| `--key` | `FRAME NAME` (repeatable) | presses a named key on that frame; `NAME` is `space`, `tab`, `tilde`, `t` (the assist-targetting), `v` (rotate the camera), `escape`, `f1` to `f10`, `f12` (the edit mode's door), `minus` and `equals` (the edit mode's brush radius) or `p` (the dump, G23), lower case only. A selection is made this way: the digits cannot select a vehicle | `protekt-game: --key wants a frame number (1-based) and one of space, tab, tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, equals, p` |
+| `--dump-dir` | `DIR` | where `P` writes its dump (G23): `DIR/protekt-dump-seed<S>-tick<T>.txt`, with `-2`, `-3`... rather than overwrite one already there. Default: the current directory | none at parse time; a dump that cannot be written prints `protekt-game: P, but the dump could not be written to PATH` and the game plays on |
 | `--click` | `FRAME left\|right` (repeatable) | a mouse button pressed and released on that frame (1-based), at the crosshair: in the edit mode, a brush stroke or a placement with nobody at the mouse | `protekt-game: --click wants a frame number (1-based) and left or right` |
 | `--look` | `FRAME DX DY` (repeatable) | that much mouse motion, in pixels (right and down positive), on that frame (1-based): turns the edit mode's free camera, or the view in a battle, to another patch of ground | `protekt-game: --look wants a frame number (1-based) and two numbers: the mouse's motion right and down, in pixels` |
 
@@ -205,6 +206,7 @@ Unknown flag (exit 2): `protekt-game: unknown option '-x'`.
 ```
 protekt-sim [--seed N] [--ticks N] [--commander none|scripted|utility]
             [--status-period N] [--replay FILE] [--replay-out FILE]
+protekt-sim --dump FILE
 ```
 
 The built-in skirmish with no picture, printed as a text log on stdout. Every flag takes a value.
@@ -219,6 +221,7 @@ prints `protekt-sim: <reason>` to stderr and exits 2 (a bad or missing replay fi
 | `--status-period` | `N` (0 to 4294967295) | a `status unit` line for every unit every `N` ticks; `0` prints events only | `protekt-sim: bad --status-period value '99999999999'` |
 | `--replay` | `FILE` | run the battle a replay file describes (its commands stand in for the commanders) | `protekt-sim: cannot read replay 'FILE'` / `protekt-sim: bad replay 'FILE': <reason>` (both exit 3) |
 | `--replay-out` | `FILE` | after a live run, write the seed and every order of both sides to `FILE` | `protekt-sim: cannot write replay 'FILE'` (exit 1, after the log was printed) |
+| `--dump` | `FILE` | replay a dump `protekt-game` wrote when `P` was pressed (G23): the battle rebuilt from the file's own map and composition, its command log fed in from tick zero, stepped to the dumped tick, and the state hash compared with the file's. Prints `protekt-sim: tick T hash H matches the dump: the same battle` and exits 0; every other flag is ignored | `protekt-sim: tick T hash H does NOT match the dump's H2` and the first state line that differs (exit 1); `protekt-sim: cannot read dump 'FILE'`, `protekt-sim: bad dump 'FILE': <reason>`, `protekt-sim: dump 'FILE' cannot be replayed: <reason>` (exit 3) |
 
 Missing value: `protekt-sim: missing value for --seed`. Unknown argument, including a stray
 positional: `protekt-sim: unknown argument 'extra'`.

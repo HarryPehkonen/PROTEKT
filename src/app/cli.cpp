@@ -11,6 +11,7 @@
 #include "protekt/ai/scripted.hpp"
 #include "protekt/ai/utility.hpp"
 #include "protekt/app/args.hpp"
+#include "protekt/app/dump.hpp"
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/replay.hpp"
@@ -30,6 +31,8 @@ struct Options {
     bool utility = false;
     std::optional<std::string> replay_in{};
     std::optional<std::string> replay_out{};
+    /// `--dump FILE` (G23): replay a dump the game wrote when P was pressed, and check it.
+    std::optional<std::string> dump_in{};
 };
 
 /// Parses the arguments; on failure returns the reason.
@@ -38,7 +41,7 @@ std::optional<std::string> parse_args(std::span<const std::string_view> args, Op
         const std::string_view flag = args[i];
         const bool known = flag == "--seed" || flag == "--ticks" || flag == "--commander"
                            || flag == "--replay" || flag == "--replay-out"
-                           || flag == "--status-period";
+                           || flag == "--status-period" || flag == "--dump";
         if (!known) {
             return "unknown argument '" + std::string(flag) + "'";
         }
@@ -72,6 +75,8 @@ std::optional<std::string> parse_args(std::span<const std::string_view> args, Op
             opt.utility = value == "utility";
         } else if (flag == "--replay") {
             opt.replay_in = std::string(value);
+        } else if (flag == "--dump") {
+            opt.dump_in = std::string(value);
         } else {
             opt.replay_out = std::string(value);
         }
@@ -99,6 +104,46 @@ private:
     std::vector<sim::Command>* sink_;
 };
 
+/// THE DUMP REPLAYED (G23): the battle a dump describes, rebuilt from its own map and composition,
+/// its command log fed in, stepped to its tick -- and the state hash there compared with the one
+/// the game wrote. 0 when they match; 1, with the first line of the state that differs, when they
+/// do not; 3 when the file cannot be read or is not a dump.
+int replay_dump_file(const std::string& path, std::ostream& out, std::ostream& err) {
+    std::string text;
+    if (!read_file(path, text)) {
+        err << "protekt-sim: cannot read dump '" << path << "'\n";
+        return 3;
+    }
+    std::string reason;
+    const std::optional<Dump> dump = parse_dump(text, &reason);
+    if (!dump.has_value()) {
+        err << "protekt-sim: bad dump '" << path << "': " << reason << '\n';
+        return 3;
+    }
+    const DumpReplay replay = replay_dump(*dump);
+    if (!replay.ok) {
+        err << "protekt-sim: dump '" << path << "' cannot be replayed: " << replay.error << '\n';
+        return 3;
+    }
+    out << "protekt-sim: dump " << path << '\n';
+    out << "protekt-sim:   map "
+        << (dump->map.path.empty() ? "none (the seed's world)" : dump->map.path) << ", seed "
+        << dump->seed << ", " << dump->commands.commands.size()
+        << " commands from tick 0, driving unit " << dump->driven.value << '\n';
+    if (replay.hash != dump->hash) {
+        err << "protekt-sim: tick " << replay.tick << " hash " << replay.hash
+            << " does NOT match the dump's " << dump->hash << '\n';
+        const std::string where = first_difference(dump->state, replay.state);
+        if (!where.empty()) {
+            err << "protekt-sim:   first difference, " << where << '\n';
+        }
+        return 1;
+    }
+    out << "protekt-sim: tick " << replay.tick << " hash " << replay.hash
+        << " matches the dump: the same battle\n";
+    return 0;
+}
+
 /// The log without its status lines (what --status-period 0 asks for).
 std::string without_status(const std::string& text) {
     std::string out;
@@ -122,6 +167,9 @@ int run_cli(std::span<const std::string_view> args, std::ostream& out, std::ostr
     if (const auto problem = parse_args(args, opt)) {
         err << "protekt-sim: " << *problem << '\n';
         return 2;
+    }
+    if (opt.dump_in) {
+        return replay_dump_file(*opt.dump_in, out, err);
     }
 
     sim::Replay replay{};

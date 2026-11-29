@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -310,6 +311,34 @@ TEST(Replay, MalformedInputIsRejectedWithAReason) {
     parse_error("# protekt replay v1\nseed 99999999999999999999999\n");
     parse_error("# protekt replay v1\nseed 42\n100 stop 1\n0 stop 1\n");
     parse_error("# protekt replay v1\nseed 42\n0 stop 1\n0 stop\n");
+}
+
+TEST(Replay, AShotAtNothingRoundTripsItsAimIsIntentAndNoneIsAValidIntent) {
+    // G23: a shot's `aimed_at` is INTENT (orders.hpp): invalid is a shot at nothing, the commonest
+    // shot the player takes -- the trigger pulled with only ground under the crosshair. The writer
+    // spelled it `0`, and the reader refused its own `0` as "bad target id", so any game whose
+    // log held such a shot could not be read back -- and a dump of it could not be replayed.
+    Replay r;
+    r.seed = 42;
+    r.commands = {
+        Command{1, Order{UnitId{3}, orders::FireTowards{Fixed::from_int(1), Fixed::zero(), UnitId{},
+                                                        Fixed::zero()}}},
+        Command{2, Order{UnitId{3}, orders::FireLob{Fixed::from_int(1), Fixed::zero(), UnitId{},
+                                                    Fixed::from_int(1), Round::Bounce}}},
+        Command{3, Order{UnitId{3}, orders::FireFan{Fixed::from_int(1), Fixed::zero(), UnitId{},
+                                                    Fixed::zero()}}},
+        Command{4, Order{UnitId{3}, orders::FireRocket{Fixed::from_int(1), Fixed::zero(), UnitId{},
+                                                       Fixed::zero()}}},
+    };
+    const std::string text = to_text(r);
+    std::string error;
+    const std::optional<Replay> back = parse(text, &error);
+    EXPECT_TRUE(error.empty()) << error << "\n" << text;
+    EXPECT_EQ(to_text(back.value_or(Replay{})), text);
+    // An order that NAMES a unit still needs one: an attack on nobody is not an order.
+    parse_error("# protekt replay v1\nseed 42\n0 attack 1 0\n");
+    parse_error("# protekt replay v1\nseed 42\n0 follow 1 0\n");
+    parse_error("# protekt replay v1\nseed 42\n0 focusfire 1 0\n");
 }
 
 TEST(Replay, RejectsNegativeTicksAndIds) {

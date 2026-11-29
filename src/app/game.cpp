@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -19,6 +21,7 @@
 #include "protekt/app/args.hpp"
 #include "protekt/app/audio.hpp"
 #include "protekt/app/audio_pipeline.hpp"
+#include "protekt/app/dump.hpp"
 #include "protekt/app/game_presenter.hpp"
 #include "protekt/app/map_editor.hpp"
 #include "protekt/app/map_file.hpp"
@@ -184,6 +187,8 @@ struct Options {
     /// before the first frame. A verification flag: it changes nothing in the simulation, only
     /// what the run prints.
     bool log_spawns{false};
+    /// `--dump-dir DIR` (G23): where P writes its dump. The current directory by default.
+    std::string dump_dir{"."};
 };
 
 /// The scancode `--key` names: `space`, `tab`, `tilde`, `t`, `v`, `f1` to `f10`, in lower case and
@@ -211,6 +216,10 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
     }
     if (name == "t") {
         scancode = input::kKeyT;
+        return true;
+    }
+    if (name == "p") {
+        scancode = input::kKeyP; // the dump (G23)
         return true;
     }
     if (name == "f12") {
@@ -333,7 +342,7 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 || !parse_key_name(name, press.scancode)) {
                 err << "protekt-game: --key wants a frame number (1-based) and one of space, tab, "
                        "tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, "
-                       "equals\n";
+                       "equals, p\n";
                 return 2;
             }
             options.key_presses.push_back(press);
@@ -413,6 +422,11 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.log_tiles.emplace_back(tile_x, tile_y);
+        } else if (arg == "--dump-dir") {
+            if (!next(value)) {
+                return 2;
+            }
+            options.dump_dir = std::string(value);
         } else if (arg == "--log-spawns") {
             options.log_spawns = true;
         } else if (arg == "--edit") {
@@ -490,6 +504,94 @@ public:
     [[nodiscard]] std::uint64_t state_hash() const { return sim_.state_hash(); }
     void toggle_calibration() { calibration_ = !calibration_; }
     void toggle_world_map() { world_map_ = !world_map_; }
+
+    /// The files this battle was built from, exactly as read (G23): what a dump carries, so the
+    /// file it writes stands alone.
+    void set_sources(DumpSource map, DumpSource scenario) {
+        map_source_ = std::move(map);
+        scenario_source_ = std::move(scenario);
+    }
+
+    /// THE HANDS, recorded (G23): what the driver held this frame, stamped with the tick it was
+    /// in force from. A compare a frame and, when something changed, one push (`InputTrack`). A
+    /// paused frame is not recorded: nothing it holds reaches the sim.
+    void record_hands(const input::InputFrame& hands, std::uint32_t frame) {
+        if (paused_) {
+            return;
+        }
+        const input::HeldKeys& keys = session_.keys();
+        const auto mrad = [](float radians) {
+            return static_cast<std::int32_t>(std::lround(radians * 1000.0F));
+        };
+        input_track_.record(InputSample{
+            .tick = sim_.tick(),
+            .frame = frame,
+            .driven = session_.driven(),
+            .forward = keys.forward,
+            .back = keys.back,
+            .left = keys.left,
+            .right = keys.right,
+            .boost = keys.boost,
+            .fire = std::any_of(hands.clicks.begin(), hands.clicks.end(),
+                                [](const input::Click& click) {
+                                    return click.pressed
+                                           && click.button == input::MouseButton::Left;
+                                }),
+            .weapon = static_cast<std::uint8_t>(session_.weapon()),
+            .heading_mrad = mrad(session_.heading()),
+            .view_yaw_mrad = mrad(session_.view_yaw()),
+            .view_pitch_mrad = mrad(session_.view_pitch()),
+        });
+    }
+
+    /// THE DUMP (G23): the battle as it stands at the start of `frame` (1-based), written to the
+    /// next free name in `--dump-dir`, and the path and a three-line summary said on `out`. Reads
+    /// the sim and changes nothing in it, so a battle that is dumped plays on exactly as one that
+    /// is not.
+    void dump(std::uint32_t frame, std::ostream& out, std::ostream& err) const {
+        DumpContext context;
+        context.frame = frame;
+        context.driven = session_.driven();
+        context.alien = options_.alien;
+        context.map = map_source_;
+        context.scenario = scenario_source_;
+        context.input = &input_track_;
+        const std::string text = write_dump(sim_, context);
+        std::error_code ignored;
+        const std::filesystem::path dir
+            = std::filesystem::absolute(options_.dump_dir, ignored).lexically_normal();
+        const std::filesystem::path path = next_dump_path(dir, sim_.seed(), sim_.tick());
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << text;
+        file.close();
+        if (!file) {
+            err << "protekt-game: P, but the dump could not be written to " << path.string()
+                << '\n';
+            return;
+        }
+        std::size_t living = 0;
+        for (const sim::Unit& unit : sim_.units()) {
+            living += unit.alive ? 1U : 0U;
+        }
+        out << "protekt-game: P, so the situation is dumped to " << path.string() << '\n';
+        out << "protekt-game:   tick " << sim_.tick() << " seed " << sim_.seed() << " hash "
+            << sim_.state_hash() << ", frame " << frame << ", map "
+            << (map_source_.path.empty() ? std::string("none (the seed's world)")
+                                         : map_source_.path)
+            << '\n';
+        std::string where = "gone";
+        if (const sim::Unit* unit = sim_.find(session_.driven()); unit != nullptr) {
+            where = std::string(sim::to_string(unit->kind)) + " at ";
+            sim::append_tiles(where, unit->x.raw);
+            where += ' ';
+            sim::append_tiles(where, unit->y.raw);
+            where += unit->alive ? "" : ", destroyed";
+        }
+        out << "protekt-game:   driving unit " << session_.driven().value << " (" << where << "), "
+            << living << " units alive, " << sim_.projectiles().size() << " shots in the air, "
+            << sim_.command_log().size() << " commands from tick 0\n";
+        out << "protekt-game:   replay it: protekt-sim --dump " << path.string() << '\n';
+    }
 
     /// ESCAPE (AF). A paused game steps nothing, hears nothing and takes no orders; Escape toggles
     /// it. Escape has always cancelled an armed prompt (G's mark number, the attack and repair
@@ -780,6 +882,10 @@ private:
     /// The command row (ROW-SLOTS): which key holds which units. Refreshed once per frame, right
     /// after the sim steps, so the input of the next frame and the picture of this one agree.
     game::RowState row_;
+    /// G23: the driver's hands over the battle, and the files the battle was built from.
+    InputTrack input_track_;
+    DumpSource map_source_;
+    DumpSource scenario_source_;
 
     void refresh_row() {
         row_.update(sim_, sim::Side::Player, nav_marks_.marks().size(), session_.driven(),
@@ -878,6 +984,18 @@ enum class PhaseEnd : std::uint8_t {
     Play,   ///< F12 in the edit mode, and the save was kept: into a battle on the saved file
 };
 
+/// P pressed this frame (G23), and TAKEN OUT of it: the dump is a look at the battle, so the key
+/// must not reach the session, where "any other key" closes an armed prompt.
+bool take_dump_key(input::InputFrame& hands) {
+    const auto is_dump = [](const input::KeyEvent& key) { return key.scancode == input::kKeyP; };
+    const bool pressed
+        = std::any_of(hands.keys.begin(), hands.keys.end(),
+                      [&](const input::KeyEvent& key) { return key.pressed && is_dump(key); });
+    hands.keys.erase(std::remove_if(hands.keys.begin(), hands.keys.end(), is_dump),
+                     hands.keys.end());
+    return pressed;
+}
+
 /// F12 pressed this frame.
 bool edit_door(const input::InputFrame& hands) {
     return std::any_of(hands.keys.begin(), hands.keys.end(), [](const input::KeyEvent& key) {
@@ -907,6 +1025,9 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
             out << "protekt-game: F12 edits a map file, and this battle is on none (start it with "
                    "--mapfile FILE)\n";
         }
+        if (take_dump_key(hands)) {
+            game.dump(frame + 1, out, err); // the instant he saw: before this frame steps anything
+        }
         game.take_pause_key(hands);
         const game::Extent extent = presenter.follow(hands);
         if (input::calibration_toggled(hands)) {
@@ -921,6 +1042,7 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
             return PhaseEnd::Done;
         }
         game::SceneOptions scene_options = game.command(hands, extent, out);
+        game.record_hands(hands, frame + 1);
         game.advance(scene_options);
         game.announce(out);
         if (!presenter.present(game.scene(scene_options), options.seed, game.tick())) {
@@ -987,8 +1109,13 @@ PhaseEnd edit(MapEditor& editor, GamePresenter& presenter, const Options& option
 
 /// Reads the `--mapfile` map, refusing it the way the command line always has: the file and the
 /// line. Empty `error` when it read.
-MapParse read_map(const Options& options, std::string& error) {
-    MapParse parsed = load_map_file(options.mapfile);
+/// G23: `text` is the file's bytes exactly as read, which the battle is built from and a dump
+/// carries -- read ONCE, so a file changed in between cannot be one thing in the battle and
+/// another in the dump.
+MapParse read_map(const Options& options, std::string& error, std::string& text) {
+    text.clear();
+    MapParse parsed
+        = read_file(options.mapfile, text) ? parse_map(text) : load_map_file(options.mapfile);
     if (!parsed.ok) {
         error = "protekt-game: --mapfile " + options.mapfile + ": " + parsed.error + "\n";
     }
@@ -1006,8 +1133,15 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     // A named scenario that cannot be read or parsed refuses to start, before any window opens: a
     // bad data file must never quietly play a different game.
     sim::ScenarioData base_data = sim::default_data();
+    DumpSource scenario_source;
     if (!options.scenario.empty()) {
-        ScenarioParse parsed = load_scenario_file(options.scenario);
+        // Read once, as the map is (`read_map`): the bytes played are the bytes a dump carries.
+        std::string text;
+        ScenarioParse parsed = read_file(options.scenario, text)
+                                   ? load_scenario_data(text)
+                                   : load_scenario_file(options.scenario);
+        scenario_source = DumpSource{
+            std::filesystem::absolute(options.scenario).lexically_normal().string(), text};
         if (!parsed.ok) {
             err << "protekt-game: --scenario " << options.scenario << ": " << parsed.error << "\n";
             return 2;
@@ -1027,9 +1161,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     // when that phase ends (`world::ScopedGround`, `MapEditor`), so a map never leaks into the next
     // game.
     std::optional<MapParse> map;
+    std::string map_text; // the bytes the current battle's map was read from (G23)
     if (!options.mapfile.empty()) {
         std::string error;
-        MapParse parsed = read_map(options, error);
+        MapParse parsed = read_map(options, error, map_text);
         if (!error.empty()) {
             err << error;
             return 2;
@@ -1156,6 +1291,12 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
 
         Game game{options, std::move(sim), game::Session{player_id},
                   AudioPipeline{audio_sink ? &*audio_sink : nullptr}};
+        game.set_sources(
+            map.has_value()
+                ? DumpSource{std::filesystem::absolute(options.mapfile).lexically_normal().string(),
+                             map_text}
+                : DumpSource{},
+            scenario_source);
         end = play(game, *presenter, options, frame, out, err);
         capture_note = ", tick " + std::to_string(game.tick()) + ", hash "
                        + std::to_string(game.state_hash());
@@ -1183,7 +1324,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             // exactly what is on disk -- the save the editor just made, or the map the battle
             // was on.
             std::string error;
-            MapParse parsed = read_map(options, error);
+            MapParse parsed = read_map(options, error, map_text);
             if (!error.empty()) {
                 err << error;
                 return 2;

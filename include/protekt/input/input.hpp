@@ -24,6 +24,10 @@ inline constexpr std::int32_t kKey0 = 39; ///< "0"; it follows "9" in the HID ta
 inline constexpr std::int32_t kKeyG = 10;
 inline constexpr std::int32_t kKeyM = 16;
 inline constexpr std::int32_t kKeyN = 17;
+/// P: THE DUMP (G23) -- the whole situation written to a file that replays, at any moment of a
+/// battle. Chosen because nothing else has it: not a movement key, not a letter the menus answer,
+/// not `O` (kept for objectives), and away from W A S D E so it is not pressed by accident.
+inline constexpr std::int32_t kKeyP = 19;
 inline constexpr std::int32_t kKeyQ = 20;
 /// R: BZ2's key for the radar's map view. (O is BZ2's OBJECTIVES key, so it is deliberately
 /// unbound until objectives exist -- it must not quietly keep opening the map.)

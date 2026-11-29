@@ -291,9 +291,15 @@ bool parse_command_line(const std::array<std::string_view, kMaxTokens>& tok, std
         }
     }
     if (shape.has_target) {
+        // A SHOT's target is intent, not an address: `aimed_at` none is a shot at nothing, the
+        // commonest shot there is, and the writer spells it 0 (G23: the reader used to refuse its
+        // own output). Every other verb's target names the unit the order is about, and needs one.
+        const bool intent = verb->kind == OrderKind::FireTowards || verb->kind == OrderKind::FireLob
+                            || verb->kind == OrderKind::FireFan
+                            || verb->kind == OrderKind::FireRocket;
         std::uint64_t target = 0;
         if (!parse_unsigned(tok.at(3 + shape.position_count), 0xFFFFFFFFULL, target)
-            || target == 0) {
+            || (target == 0 && !intent)) {
             reason = "bad target id";
             return false;
         }

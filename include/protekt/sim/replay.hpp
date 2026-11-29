@@ -43,6 +43,8 @@ struct Replay {
 ///       boost <unit> <held>            (`<held>` a whole-tile position: 65536 held, 0 let go)
 ///     (`<round>` is a raw number: 0 a contact round, 1 the bouncer's. The positions are
 ///     the order's fields in `fields_of`, written in that order, then the target.)
+///   - a target is a unit id, never 0 -- except a shot's `<aimed_at>` (firetowards, firelob,
+///     firefan, firerocket), which is intent, and 0 there is a shot at nothing (G23);
 ///   - numbers are decimal. Ticks, units and targets are plain integers. POSITIONS have two
 ///     accepted spellings: a plain integer is a raw Q16.16 value, and a literal containing '.'
 ///     is a tile value with up to 3 fractional digits, parsed with integer arithmetic only
