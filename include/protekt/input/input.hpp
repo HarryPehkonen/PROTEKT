@@ -43,6 +43,19 @@ inline constexpr std::int32_t kKeyEnter = 40;
 /// F1 in the HID table (59-67), and F11 (68) stays the full-screen key.
 inline constexpr std::int32_t kKeyF1 = 58;
 inline constexpr std::int32_t kKeyF11 = 68;
+/// F12: the EDIT MODE's door (G21) -- from a battle on a map file into the editor, and from the
+/// editor (saving first) back into a fresh battle on what was saved.
+inline constexpr std::int32_t kKeyF12 = 69;
+/// `[` and `]`: the edit mode's brush radius, down and up.
+inline constexpr std::int32_t kKeyLeftBracket = 47;
+inline constexpr std::int32_t kKeyRightBracket = 48;
+/// `-` and `=` (the `+` key): the brush radius too, since the HUD font can draw `-` and `+` and not
+/// a bracket.
+inline constexpr std::int32_t kKeyMinus = 45;
+inline constexpr std::int32_t kKeyEquals = 46;
+/// The two control keys, as key events of their own: the edit mode's wheel reads Ctrl as held.
+inline constexpr std::int32_t kKeyLCtrl = 224;
+inline constexpr std::int32_t kKeyRCtrl = 228;
 
 struct Click {
     int x{}; ///< pixels from the left of the framebuffer
@@ -50,6 +63,7 @@ struct Click {
     MouseButton button{MouseButton::Left};
     bool pressed{};
     bool shift{}; ///< Shift was held: a click that adds to a selection rather than replacing it
+    bool ctrl{};  ///< Ctrl was held: the edit mode's FINE step (G21); the battle ignores it
 };
 
 /// A physical key, by SDL scancode. Opaque here on purpose: this header must not include SDL, or

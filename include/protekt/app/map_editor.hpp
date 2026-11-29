@@ -1,0 +1,181 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "protekt/app/map_edit.hpp"
+#include "protekt/app/map_file.hpp"
+#include "protekt/game/scene.hpp"
+#include "protekt/game/terrain_cache.hpp"
+#include "protekt/input/input.hpp"
+#include "protekt/sim/sim.hpp"
+
+namespace protekt::app {
+
+/// THE EDIT MODE (G21). Harri, 2026-11-22: "a Minecraft-like editor where I can go up and down in
+/// elevation at will ... left-click elevates and right-click lowers the ground ... Of course no
+/// enemies would be present in edit mode. I could even designate spawn points for both sides,
+/// biometal pools, whatever."
+///
+/// A STILL WORLD. The map's ground is installed as the world (`world::install_ground`) and drawn by
+/// the game's own renderer, with a `sim::Sim` built from the map that has NO UNITS AT ALL -- no
+/// enemies, no tank, no litter -- and is NEVER STEPPED: its tick stays 0. It exists only so the
+/// scene builder and the picker have the world they read, and so the pools the game would play are
+/// the pools the mode shows. Nothing of a battle exists here, so nothing of a battle can be saved.
+///
+/// A FREE CAMERA, starting high over the map's south edge looking north and down, so a hill never
+/// hides what is behind it: the mouse looks, W/A/S/D fly level along the view, E rises and Q sinks,
+/// Shift held flies three times as fast. The eye never goes below `kEditEyeClearanceMetres` over
+/// the ground under it.
+///
+/// THE TOOLS, on the number keys; the crosshair is the brush, as it is the gun in a battle:
+///   1 GROUND   left click RAISES, right click LOWERS the corners under the brush, with a falloff
+///              (`raise_ground`): 8 height units (a quarter metre) at the centre per click, Shift
+///              32 (a metre), Ctrl 1.
+///   2 FLATTEN  left click SETS every corner under the brush to the chosen height
+///              (`flatten_ground`); right click PICKS UP the height of the corner under the
+///              crosshair as the chosen height. The wheel nudges the chosen height by 8 a notch
+///              (Shift 32, Ctrl 1) in any tool.
+///   3 PLAYER SPAWN, 4 ENEMY SPAWN  left click moves that side's spawn to the tile (`place_spawn`).
+///   5 POOL     left click puts a pool on the tile, right click takes one off (`add_pool`,
+///              `remove_pool`).
+///   [ and ], or - and =   the brush radius, 0..8 corners (`kBrushRadiusMin`..`kBrushRadiusMax`),
+///              2 to start.
+///
+/// SAVING is the round trip's own (`save_map_file`) -- one writer, its refusals inherited: a file
+/// with a comment after `[map]` is refused, and nothing is written. Ctrl+S saves. F12 saves and,
+/// only if the save was kept, LEAVES into a fresh battle on the file as it now is on disk. Escape
+/// or Ctrl+Q leaves the game; with edits unsaved the first press only warns, a second leaves
+/// without them.
+///
+/// THE POOLS THE SEED LAYS. A map with no `[[pool]]` plays the seed's pools (G20), and the mode
+/// shows those. The first pool he places or takes off on such a map writes the seed's pools down
+/// first, so the ones he can see do not vanish when one more is added; and taking the LAST pool off
+/// a map leaves it naming none, which the battle reads as "the seed lays them" -- the mode says so.
+enum class EditTool : std::uint8_t { Ground, Flatten, PlayerSpawn, EnemySpawn, Pool };
+
+/// What a frame of the edit mode asks of the loop that runs it.
+enum class EditRequest : std::uint8_t {
+    Stay, ///< keep editing
+    Quit, ///< Ctrl+Q: leave the game
+    Play, ///< F12, and the save was kept: leave into a battle on the saved file
+};
+
+/// How far the edit mode draws, in tiles about the camera: the whole of a 64-tile map from any edge
+/// of it. The fog is total at the meshed rim (`game::fog_far_metres`), so this is also what keeps
+/// the far side of the map out of the haze -- a battle's 40 hides half of it from up high. The cost
+/// is (2 * 64 + 1)^2 tiles of mesh against a battle's (2 * 40 + 1)^2: the mode has no units, no
+/// sim and no frame rate to hold.
+inline constexpr int kEditViewRadiusTiles = 64;
+
+/// The free camera's pace, level, in metres a second; Shift multiplies it.
+inline constexpr float kEditFlyMetresPerSecond = 16.0F;
+inline constexpr float kEditFlyFastFactor = 3.0F;
+/// The least height of the eye over the ground under it.
+inline constexpr float kEditEyeClearanceMetres = 2.0F;
+/// Where the camera starts: this high over the map's highest corner, at its south edge, looking
+/// north this far down.
+inline constexpr float kEditStartAboveMetres = 30.0F;
+inline constexpr float kEditStartPitch = -0.75F;
+
+/// The beacon colours: `protekt-map draw`'s spawn discs, green for the player and red the enemy.
+inline constexpr math::Vec3 kEditPlayerSpawnColour{0.15F, 0.85F, 0.25F};
+inline constexpr math::Vec3 kEditEnemySpawnColour{0.9F, 0.15F, 0.12F};
+
+/// Where the crosshair meets the ground: the TILE it is over (what a placement names) and the
+/// lattice CORNER nearest the point it hits (what a brush is centred on).
+struct EditAim {
+    int tile_x{};
+    int tile_y{};
+    Corner corner{};
+};
+
+class MapEditor {
+public:
+    /// Opens `parsed` -- read from `path`, which is where a save writes -- with the world seed
+    /// `seed` (the map's own unless the command line named another). Installs the map's ground as
+    /// the world for as long as the editor lives.
+    MapEditor(MapParse parsed, std::filesystem::path path, std::uint64_t seed);
+    ~MapEditor();
+    MapEditor(const MapEditor&) = delete;
+    MapEditor& operator=(const MapEditor&) = delete;
+    MapEditor(MapEditor&&) = delete;
+    MapEditor& operator=(MapEditor&&) = delete;
+
+    /// One frame of hands: the keys, the look, the flight (`seconds` of it) and the clicks, in that
+    /// order, so a click goes where the crosshair is after this frame's look.
+    EditRequest frame(const input::InputFrame& hands, game::Extent extent, float seconds);
+
+    /// The picture of the mode as it now stands, at the extent the last frame was given.
+    [[nodiscard]] game::Scene scene();
+
+    /// Saves through `save_map_file`. On success the edits are no longer unsaved.
+    MapSave save();
+
+    /// Where the crosshair meets the ground now, if it does.
+    [[nodiscard]] std::optional<EditAim> aim() const;
+
+    [[nodiscard]] const MapDoc& doc() const noexcept { return parsed_.map; }
+    [[nodiscard]] const sim::Sim& world() const noexcept { return *world_; }
+    [[nodiscard]] const game::Camera& camera() const noexcept { return camera_; }
+    [[nodiscard]] EditTool tool() const noexcept { return tool_; }
+    [[nodiscard]] int radius() const noexcept { return radius_; }
+    [[nodiscard]] int flatten_height() const noexcept { return flatten_height_; }
+    [[nodiscard]] bool unsaved() const noexcept { return unsaved_; }
+    /// What the last action said ("saved ...", a refusal); empty when it said nothing.
+    [[nodiscard]] std::string_view message() const noexcept { return message_; }
+
+    /// Puts the camera somewhere, for a test or a capture that must look at a given patch.
+    void place_camera(const game::Camera& camera) noexcept { camera_ = camera; }
+
+private:
+    MapParse parsed_;
+    std::filesystem::path path_;
+    std::uint64_t seed_;
+    std::unique_ptr<sim::Sim> world_;
+    std::unique_ptr<game::TerrainCache> terrain_;
+    game::Camera camera_{};
+    game::Extent extent_{1280, 720};
+    std::optional<game::Aim> crosshair_{};
+    EditTool tool_{EditTool::Ground};
+    int radius_{kBrushRadiusDefault};
+    int flatten_height_{0};
+    bool unsaved_{false};
+    bool quit_warned_{false};
+    struct Held {
+        bool forward{};
+        bool back{};
+        bool left{};
+        bool right{};
+        bool up{};
+        bool down{};
+        bool shift{};
+        bool ctrl{};
+    } held_{};
+    std::string message_{};
+    std::vector<game::TileBeacon> beacons_{};
+
+    [[nodiscard]] game::SceneOptions options() const;
+    void key(const input::KeyEvent& key, EditRequest& request);
+    void fly(const input::InputFrame& hands, float seconds);
+    void click(const input::Click& click);
+    /// The ground changed: install it again, and forget the memo of the old one.
+    void ground_changed();
+    /// The pools or spawns changed: build the still world and the beacons again.
+    void world_changed();
+    /// A map naming no pool plays the seed's; before the first pool edit, write those down.
+    void adopt_seed_pools();
+    [[nodiscard]] int step(bool shift, bool ctrl) const noexcept;
+};
+
+/// The rows the edit mode's left menu draws: the five tools (the one in hand marked `>`), the
+/// brush, and the three ways out. A pure function of the editor's state.
+[[nodiscard]] std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius,
+                                                        int flatten_height);
+
+} // namespace protekt::app

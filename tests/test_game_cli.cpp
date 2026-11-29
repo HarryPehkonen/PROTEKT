@@ -1159,3 +1159,132 @@ TEST(WorldViewRadius, TheDrawnRadiusIsTheRadarReachSoAHostileAt39IsDrawnAndAt41I
 }
 
 } // namespace
+
+// ---- G21: THE EDIT MODE, through the game's own entry point ------------------------------------
+
+namespace {
+
+std::string proving_ground_text() {
+    std::ifstream in(std::string{PROTEKT_SOURCE_DIR} + "/assets/maps/proving_ground.map",
+                     std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+/// How many `--log-spawns` lines (one per unit of a battle that was built) `out` holds.
+std::size_t spawn_lines(const std::string& out) {
+    std::size_t count = 0;
+    for (std::size_t at = out.find("tick 0 status unit"); at != std::string::npos;
+         at = out.find("tick 0 status unit", at + 1)) {
+        ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+TEST_F(GameCliTest, TheEditModeNeedsAMapFileToEditAndSaveTo) {
+    std::string err;
+    std::string out;
+    EXPECT_EQ(run({"--headless", "--frames", "1", "--edit"}, err, &out), 2);
+    EXPECT_NE(err.find("--edit needs --mapfile FILE"), std::string::npos) << err;
+    EXPECT_TRUE(out.empty()) << out;
+}
+
+TEST_F(GameCliTest, TheScriptedClickAndLookRefuseWhatTheyCannotRead) {
+    for (const std::vector<std::string_view>& bad :
+         {std::vector<std::string_view>{"--click", "0", "left"},
+          std::vector<std::string_view>{"--click", "3", "middle"},
+          std::vector<std::string_view>{"--click", "3"},
+          std::vector<std::string_view>{"--look", "2", "x", "0"},
+          std::vector<std::string_view>{"--look", "0", "10", "0"}}) {
+        std::string err;
+        std::vector<std::string_view> args{"--headless", "--frames", "1"};
+        args.insert(args.end(), bad.begin(), bad.end());
+        EXPECT_EQ(run(args, err), 2) << bad.front();
+        EXPECT_NE(err.find(std::string{bad.front()} + " wants"), std::string::npos) << err;
+    }
+}
+
+TEST_F(GameCliTest, TheEditModeBuildsNoBattleAndWritesNothingUnasked) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    const std::string text = proving_ground_text();
+    const std::string path = temp_path("still.map");
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << text;
+    }
+    const std::string capture = temp_path("still.ppm");
+    std::string err;
+    std::string out;
+    // Raise twice under the crosshair, and leave without saving: the frames run out.
+    ASSERT_EQ(run({"--headless", "--no-sound", "--edit",  "--mapfile", path,   "--frames",
+                   "4",          "--width",    "64",      "--height",  "48",   "--click",
+                   "2",          "left",       "--click", "3",         "left", "--log-spawns",
+                   "--capture",  capture},
+                  err, &out),
+              0)
+        << err;
+    EXPECT_NE(out.find("edit mode on " + path), std::string::npos) << out;
+    EXPECT_EQ(spawn_lines(out), 0U) << "a battle was built: " << out;
+    EXPECT_NE(out.find("edit mode)"), std::string::npos) << out; // the capture's own line
+    EXPECT_EQ(slurp(path), text); // an edit he did not save is not written
+}
+
+TEST_F(GameCliTest, F12InABattleOnNoMapFileSaysSoAndTheBattleGoesOn) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    std::string err;
+    std::string out;
+    ASSERT_EQ(run({"--headless", "--no-sound", "--frames", "3", "--width", "32", "--height", "24",
+                   "--key", "2", "f12"},
+                  err, &out),
+              0)
+        << err;
+    EXPECT_NE(out.find("F12 edits a map file"), std::string::npos) << out;
+    EXPECT_EQ(out.find("edit mode on"), std::string::npos) << out;
+}
+
+TEST_F(GameCliTest, F12IsTheDoorFromTheBattleIntoTheEditModeAndBackOntoTheSavedFile) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    const std::string text = proving_ground_text();
+    const std::string path = temp_path("door.map");
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << text;
+    }
+    std::string err;
+    std::string out;
+    // Frame 2: F12 out of the battle. Frames 4-5: two raises in the edit mode. Frame 7: F12 again,
+    // which saves and plays. Frame 9: the frames run out in the second battle.
+    ASSERT_EQ(run({"--headless", "--no-sound", "--mapfile", path,   "--frames",    "9",
+                   "--width",    "64",         "--height",  "48",   "--key",       "2",
+                   "f12",        "--click",    "4",         "left", "--click",     "5",
+                   "left",       "--key",      "7",         "f12",  "--log-spawns"},
+                  err, &out),
+              0)
+        << err;
+    const std::size_t left_battle = out.find("leaving the battle for the edit mode");
+    const std::size_t editing = out.find("edit mode on " + path);
+    const std::size_t playing = out.find("F12, so playing " + path + " as saved");
+    ASSERT_NE(left_battle, std::string::npos) << out;
+    ASSERT_NE(editing, std::string::npos) << out;
+    ASSERT_NE(playing, std::string::npos) << out;
+    EXPECT_LT(left_battle, editing);
+    EXPECT_LT(editing, playing);
+    // Two battles were built -- before the door and after it -- and the same units both times:
+    // the edit changed the ground, not who plays on it.
+    EXPECT_EQ(spawn_lines(out) % 2, 0U) << out;
+    EXPECT_GT(spawn_lines(out), 0U) << out;
+    // The file is the edit, saved through the round trip's writer.
+    const protekt::app::MapParse saved = protekt::app::load_map_file(path);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    EXPECT_NE(slurp(path), text);
+    EXPECT_EQ(slurp(path), protekt::app::write_map(saved.map));
+}

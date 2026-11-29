@@ -20,6 +20,7 @@
 #include "protekt/app/audio.hpp"
 #include "protekt/app/audio_pipeline.hpp"
 #include "protekt/app/game_presenter.hpp"
+#include "protekt/app/map_editor.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/app/scenario_toml.hpp"
@@ -160,6 +161,25 @@ struct Options {
     /// `--log-tile X Y` (repeatable): print what the running game reads at that tile, once, before
     /// the first frame -- a verification flag, like `--log-spawns`.
     std::vector<std::pair<int, int>> log_tiles{};
+    /// `--edit` (G21): start in the EDIT MODE on the `--mapfile` map -- a still world with no
+    /// battle in it, a free camera, and the mouse as a brush (`MapEditor`). F12 leaves it, saving,
+    /// into a battle on the saved file; F12 in a battle on a map file goes back into it.
+    bool edit{false};
+    /// `--click FRAME left|right` (repeatable): that mouse button clicked on that frame (1-based),
+    /// so a capture can show the edit mode's brush with nobody at the mouse.
+    struct ClickPress {
+        std::uint32_t frame{};
+        input::MouseButton button{input::MouseButton::Left};
+    };
+    std::vector<ClickPress> click_presses{};
+    /// `--look FRAME DX DY` (repeatable): that much mouse motion, in pixels, on that frame
+    /// (1-based), so a scripted edit can turn the free camera to another patch of ground.
+    struct LookPress {
+        std::uint32_t frame{};
+        int dx{};
+        int dy{};
+    };
+    std::vector<LookPress> look_presses{};
     /// `--log-spawns`: print every unit the scenario spawned, once, after the world is built and
     /// before the first frame. A verification flag: it changes nothing in the simulation, only
     /// what the run prints.
@@ -191,6 +211,14 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
     }
     if (name == "t") {
         scancode = input::kKeyT;
+        return true;
+    }
+    if (name == "f12") {
+        scancode = input::kKeyF12; // the edit mode's door (G21)
+        return true;
+    }
+    if (name == "minus" || name == "equals") {
+        scancode = name == "minus" ? input::kKeyMinus : input::kKeyEquals; // the brush's radius
         return true;
     }
     int number = 0;
@@ -304,7 +332,8 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             if (!next(value) || !next(name) || !parse_number(value, press.frame) || press.frame == 0
                 || !parse_key_name(name, press.scancode)) {
                 err << "protekt-game: --key wants a frame number (1-based) and one of space, tab, "
-                       "tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape\n";
+                       "tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, "
+                       "equals\n";
                 return 2;
             }
             options.key_presses.push_back(press);
@@ -386,6 +415,30 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             options.log_tiles.emplace_back(tile_x, tile_y);
         } else if (arg == "--log-spawns") {
             options.log_spawns = true;
+        } else if (arg == "--edit") {
+            options.edit = true;
+        } else if (arg == "--click") {
+            std::string_view button;
+            Options::ClickPress press;
+            if (!next(value) || !next(button) || !parse_number(value, press.frame)
+                || press.frame == 0 || (button != "left" && button != "right")) {
+                err << "protekt-game: --click wants a frame number (1-based) and left or right\n";
+                return 2;
+            }
+            press.button = button == "left" ? input::MouseButton::Left : input::MouseButton::Right;
+            options.click_presses.push_back(press);
+        } else if (arg == "--look") {
+            std::string_view dx_text;
+            std::string_view dy_text;
+            Options::LookPress press;
+            if (!next(value) || !next(dx_text) || !next(dy_text)
+                || !parse_number(value, press.frame) || press.frame == 0
+                || !parse_number(dx_text, press.dx) || !parse_number(dy_text, press.dy)) {
+                err << "protekt-game: --look wants a frame number (1-based) and two numbers: the "
+                       "mouse's motion right and down, in pixels\n";
+                return 2;
+            }
+            options.look_presses.push_back(press);
         } else if (arg == "--capture") {
             if (!next(value)) {
                 return 2;
@@ -789,6 +842,17 @@ void script_hands(const Options& options, std::uint32_t frame, input::InputFrame
     if (options.fire_frame > 0 && frame + 1 == options.fire_frame) {
         hands.clicks.push_back(input::Click{0, 0, input::MouseButton::Left, true, false});
     }
+    for (const Options::LookPress& press : options.look_presses) {
+        if (press.frame == frame + 1) {
+            hands.add_motion(static_cast<float>(press.dx), static_cast<float>(press.dy));
+        }
+    }
+    for (const Options::ClickPress& press : options.click_presses) {
+        if (press.frame == frame + 1) {
+            hands.clicks.push_back(input::Click{0, 0, press.button, true, false});
+            hands.clicks.push_back(input::Click{0, 0, press.button, false, false});
+        }
+    }
     if (options.cursor_placed) {
         hands.cursor_x = options.cursor_x;
         hands.cursor_y = options.cursor_y;
@@ -805,18 +869,44 @@ sim::UnitId player_tank(const sim::Sim& sim) {
     return {};
 }
 
-/// Plays frames until the count runs out, the window closes or the player quits. Returns 0, or 1
-/// if a frame could not be rendered.
-int play(Game& game, GamePresenter& presenter, const Options& options, std::ostream& out,
-         std::ostream& err) {
-    for (std::uint32_t frame = 0; options.frames == 0 || frame < options.frames; ++frame) {
+/// How one phase of a run ended: a run is a battle, or the edit mode, or one and then the other --
+/// F12 is the door between them (G21).
+enum class PhaseEnd : std::uint8_t {
+    Done,   ///< the frames ran out, the window closed or the player quit
+    Failed, ///< a frame could not be rendered
+    Edit,   ///< F12 in a battle on a map file: into the edit mode
+    Play,   ///< F12 in the edit mode, and the save was kept: into a battle on the saved file
+};
+
+/// F12 pressed this frame.
+bool edit_door(const input::InputFrame& hands) {
+    return std::any_of(hands.keys.begin(), hands.keys.end(), [](const input::KeyEvent& key) {
+        return key.pressed && key.scancode == input::kKeyF12;
+    });
+}
+
+/// Plays frames from `frame` (the run's own count, shared by every phase) until the count runs out,
+/// the window closes, the player quits, or F12 asks for the edit mode.
+PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std::uint32_t& frame,
+              std::ostream& out, std::ostream& err) {
+    for (; options.frames == 0 || frame < options.frames; ++frame) {
         input::InputFrame hands{};
         if (!presenter.poll(hands, options.autodrive)) {
             out << "protekt-game: window closed after " << frame << " frames, tick " << game.tick()
                 << '\n';
-            break;
+            return PhaseEnd::Done;
         }
         script_hands(options, frame, hands);
+        if (edit_door(hands)) {
+            if (!options.mapfile.empty()) {
+                out << "protekt-game: F12, so leaving the battle for the edit mode at frame "
+                    << frame << ", tick " << game.tick() << '\n';
+                ++frame;
+                return PhaseEnd::Edit;
+            }
+            out << "protekt-game: F12 edits a map file, and this battle is on none (start it with "
+                   "--mapfile FILE)\n";
+        }
         game.take_pause_key(hands);
         const game::Extent extent = presenter.follow(hands);
         if (input::calibration_toggled(hands)) {
@@ -828,17 +918,81 @@ int play(Game& game, GamePresenter& presenter, const Options& options, std::ostr
         if (input::quit_requested(hands)) {
             out << "protekt-game: Ctrl+Q, so quitting at frame " << frame << ", tick "
                 << game.tick() << '\n';
-            break;
+            return PhaseEnd::Done;
         }
         game::SceneOptions scene_options = game.command(hands, extent, out);
         game.advance(scene_options);
         game.announce(out);
         if (!presenter.present(game.scene(scene_options), options.seed, game.tick())) {
             err << "protekt-game: frame " << frame << " could not be rendered\n";
-            return 1;
+            return PhaseEnd::Failed;
         }
     }
-    return 0;
+    return PhaseEnd::Done;
+}
+
+/// A scripted edit-mode frame's length: the sim's tick, so a capture flies the same way every run.
+constexpr float kScriptedEditSeconds = 1.0F / static_cast<float>(sim::kTicksPerSecond);
+/// The longest wall-clock frame the free camera flies by, so a stall does not throw it off the map.
+constexpr float kLongestEditSeconds = 0.1F;
+
+/// THE EDIT MODE's loop (G21): frames from `frame` until the count runs out, the window closes, the
+/// editor asks to quit, or F12 saved and asks for a battle. Nothing here steps a sim.
+PhaseEnd edit(MapEditor& editor, GamePresenter& presenter, const Options& options,
+              std::uint32_t& frame, std::ostream& out, std::ostream& err) {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point last = Clock::now();
+    std::string said;
+    out << "protekt-game: edit mode on " << options.mapfile << " -- no battle, nothing simulated\n";
+    for (; options.frames == 0 || frame < options.frames; ++frame) {
+        input::InputFrame hands{};
+        if (!presenter.poll(hands, options.autodrive)) {
+            out << "protekt-game: window closed after " << frame << " frames, in the edit mode"
+                << (editor.unsaved() ? ", edits unsaved" : "") << '\n';
+            return PhaseEnd::Done;
+        }
+        script_hands(options, frame, hands);
+        const game::Extent extent = presenter.follow(hands);
+        float seconds = kScriptedEditSeconds;
+        if (options.frames == 0) {
+            const Clock::time_point now = Clock::now();
+            seconds
+                = std::min(std::chrono::duration<float>(now - last).count(), kLongestEditSeconds);
+            last = now;
+        }
+        const EditRequest request = editor.frame(hands, extent, seconds);
+        if (editor.message() != said) {
+            said = std::string(editor.message());
+            if (!said.empty()) {
+                out << "protekt-game: edit: " << said << '\n';
+            }
+        }
+        if (request == EditRequest::Quit) {
+            out << "protekt-game: Ctrl+Q, so quitting the edit mode at frame " << frame << '\n';
+            return PhaseEnd::Done;
+        }
+        if (request == EditRequest::Play) {
+            out << "protekt-game: F12, so playing " << options.mapfile << " as saved, from frame "
+                << frame << '\n';
+            ++frame;
+            return PhaseEnd::Play;
+        }
+        if (!presenter.present(editor.scene(), options.seed, 0)) {
+            err << "protekt-game: frame " << frame << " could not be rendered\n";
+            return PhaseEnd::Failed;
+        }
+    }
+    return PhaseEnd::Done;
+}
+
+/// Reads the `--mapfile` map, refusing it the way the command line always has: the file and the
+/// line. Empty `error` when it read.
+MapParse read_map(const Options& options, std::string& error) {
+    MapParse parsed = load_map_file(options.mapfile);
+    if (!parsed.ok) {
+        error = "protekt-game: --mapfile " + options.mapfile + ": " + parsed.error + "\n";
+    }
+    return parsed;
 }
 
 } // namespace
@@ -851,35 +1005,40 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
 
     // A named scenario that cannot be read or parsed refuses to start, before any window opens: a
     // bad data file must never quietly play a different game.
-    sim::ScenarioData scenario_data = sim::default_data();
+    sim::ScenarioData base_data = sim::default_data();
     if (!options.scenario.empty()) {
         ScenarioParse parsed = load_scenario_file(options.scenario);
         if (!parsed.ok) {
             err << "protekt-game: --scenario " << options.scenario << ": " << parsed.error << "\n";
             return 2;
         }
-        scenario_data = std::move(parsed.data);
+        base_data = std::move(parsed.data);
+    }
+    // The edit mode edits a FILE and saves to it, so it needs one; there is no new-map verb here
+    // (`protekt-map gen` makes one).
+    if (options.edit && options.mapfile.empty()) {
+        err << "protekt-game: --edit needs --mapfile FILE: the map it edits, and where it saves\n";
+        return 2;
     }
 
     // A named map is read the same way, and refused the same way: the file and the line, before any
     // window opens. A file that is not there says "cannot read" and no line, because it has none.
-    // The map becomes the world HERE, before anything samples it, and stops being it when this
-    // function returns (`world::ScopedGround`), so a map never leaks into the next game.
-    std::optional<MapDoc> map;
-    std::optional<world::ScopedGround> map_ground_guard;
+    // The map becomes the world when a battle (or the edit mode) is built on it, and stops being it
+    // when that phase ends (`world::ScopedGround`, `MapEditor`), so a map never leaks into the next
+    // game.
+    std::optional<MapParse> map;
     if (!options.mapfile.empty()) {
-        MapParse parsed = load_map_file(options.mapfile);
-        if (!parsed.ok) {
-            err << "protekt-game: --mapfile " << options.mapfile << ": " << parsed.error << "\n";
+        std::string error;
+        MapParse parsed = read_map(options, error);
+        if (!error.empty()) {
+            err << error;
             return 2;
         }
-        map = std::move(parsed.map);
-        options.climate = map->climate;
-        map_ground_guard.emplace(map_ground(*map));
-        scenario_data = map_scenario_data(*map, std::move(scenario_data));
+        options.climate = parsed.map.climate;
         if (!options.seed_given) {
-            options.seed = map->seed;
+            options.seed = parsed.map.seed;
         }
+        map = std::move(parsed);
     }
 
     PresenterOptions presenter_options;
@@ -912,72 +1071,131 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         audio_sink.emplace(*audio_out);
     }
 
-    sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
-    const sim::UnitId player_id = player_tank(sim);
-    if (!player_id.valid()) {
-        err << "protekt-game: the scenario has no player tank to drive\n";
-        return 1;
-    }
-
-    // `--log-spawns`: one line per spawned unit, after the world is built and before the first
-    // frame, in the same frozen grammar the battle log prints on tick 0, so a scenario file's
-    // composition can be read back without asserting on how the battle turns out. Positions print
-    // through sim::append_tiles -- the ONE place that formatting rule lives. Nothing here touches
-    // the simulation; it only prints what the scenario produced.
-    if (options.log_spawns) {
-        for (const sim::Unit& unit : sim.units()) {
-            std::string line = "tick 0 status unit ";
-            line += std::to_string(unit.id.value);
-            line += ' ';
-            line += sim::to_string(unit.kind);
-            line += " side ";
-            line += sim::to_string(unit.side);
-            line += " pos ";
-            sim::append_tiles(line, unit.x.raw);
-            line += ' ';
-            sim::append_tiles(line, unit.y.raw);
-            line += " hp ";
-            line += std::to_string(unit.hp);
-            line += " stance ";
-            line += sim::to_string(unit.stance);
-            line += '\n';
-            out << line;
-        }
-    }
-
-    for (const auto& [tile_x, tile_y] : options.log_tiles) {
-        const world::Tile tile = world::sample(sim.seed(), tile_x, tile_y);
-        static constexpr std::array<std::string_view, world::kTerrainCount> kTerrainNames{
-            "flat", "rough", "ridge", "crater"};
-        out << "tick 0 tile " << tile_x << ' ' << tile_y << " height " << tile.height << " terrain "
-            << kTerrainNames.at(static_cast<std::size_t>(tile.terrain)) << " passable "
-            << (sim::tile_passable(sim.seed(), tile_x, tile_y) ? 1 : 0) << '\n';
-    }
-
-    // Checked here rather than at parse time so that a SPECIFIC request error -- a device name that
-    // does not exist -- is still the error a caller sees first.
+    // Checked once, before the first frame, rather than at parse time so that a SPECIFIC request
+    // error -- a device name that does not exist -- is still the error a caller sees first.
     // Order-independent: `--headless` and `--fullscreen` contradict each other whichever comes
     // first, so the refusal cannot live in the parse branch where only one order reaches it.
-    if (options.headless && options.fullscreen) {
-        err << "protekt-game: --fullscreen needs a window; --headless has none\n";
-        return 2;
-    }
-    if (options.frames == 0) {
-#ifdef PROTEKT_HAVE_WINDOW
-        if (options.headless) {
-            err << "protekt-game: --headless needs --frames N (there is no window to close)\n";
+    bool shape_checked = false;
+    const auto shape_refusal = [&]() -> int {
+        if (shape_checked) {
+            return 0;
+        }
+        shape_checked = true;
+        if (options.headless && options.fullscreen) {
+            err << "protekt-game: --fullscreen needs a window; --headless has none\n";
             return 2;
         }
+        if (options.frames == 0) {
+#ifdef PROTEKT_HAVE_WINDOW
+            if (options.headless) {
+                err << "protekt-game: --headless needs --frames N (there is no window to close)\n";
+                return 2;
+            }
 #else
-        err << "protekt-game: --frames N is required: this build has no window\n";
-        return 2;
+            err << "protekt-game: --frames N is required: this build has no window\n";
+            return 2;
 #endif
-    }
+        }
+        return 0;
+    };
 
-    Game game{options, std::move(sim), game::Session{player_id},
-              AudioPipeline{audio_sink ? &*audio_sink : nullptr}};
-    if (const int code = play(game, *presenter, options, out, err); code != 0) {
-        return code;
+    // ONE BATTLE: the map's ground installed for exactly as long as it is played, and the battle
+    // built on it from scratch -- so a battle after the edit mode is the file as it was saved.
+    std::string capture_note; // what the capture line says about the frame it wrote
+    const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
+        std::optional<world::ScopedGround> map_ground_guard;
+        sim::ScenarioData scenario_data = base_data;
+        if (map.has_value()) {
+            map_ground_guard.emplace(map_ground(map->map));
+            scenario_data = map_scenario_data(map->map, std::move(scenario_data));
+        }
+        sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
+        const sim::UnitId player_id = player_tank(sim);
+        if (!player_id.valid()) {
+            err << "protekt-game: the scenario has no player tank to drive\n";
+            return 1;
+        }
+
+        // `--log-spawns`: one line per spawned unit, after the world is built and before the first
+        // frame, in the same frozen grammar the battle log prints on tick 0, so a scenario file's
+        // composition can be read back without asserting on how the battle turns out. Positions
+        // print through sim::append_tiles -- the ONE place that formatting rule lives. Nothing here
+        // touches the simulation; it only prints what the scenario produced.
+        if (options.log_spawns) {
+            for (const sim::Unit& unit : sim.units()) {
+                std::string line = "tick 0 status unit ";
+                line += std::to_string(unit.id.value);
+                line += ' ';
+                line += sim::to_string(unit.kind);
+                line += " side ";
+                line += sim::to_string(unit.side);
+                line += " pos ";
+                sim::append_tiles(line, unit.x.raw);
+                line += ' ';
+                sim::append_tiles(line, unit.y.raw);
+                line += " hp ";
+                line += std::to_string(unit.hp);
+                line += " stance ";
+                line += sim::to_string(unit.stance);
+                line += '\n';
+                out << line;
+            }
+        }
+
+        for (const auto& [tile_x, tile_y] : options.log_tiles) {
+            const world::Tile tile = world::sample(sim.seed(), tile_x, tile_y);
+            static constexpr std::array<std::string_view, world::kTerrainCount> kTerrainNames{
+                "flat", "rough", "ridge", "crater"};
+            out << "tick 0 tile " << tile_x << ' ' << tile_y << " height " << tile.height
+                << " terrain " << kTerrainNames.at(static_cast<std::size_t>(tile.terrain))
+                << " passable " << (sim::tile_passable(sim.seed(), tile_x, tile_y) ? 1 : 0) << '\n';
+        }
+        if (const int code = shape_refusal(); code != 0) {
+            return code;
+        }
+
+        Game game{options, std::move(sim), game::Session{player_id},
+                  AudioPipeline{audio_sink ? &*audio_sink : nullptr}};
+        end = play(game, *presenter, options, frame, out, err);
+        capture_note = ", tick " + std::to_string(game.tick()) + ", hash "
+                       + std::to_string(game.state_hash());
+        return end == PhaseEnd::Failed ? 1 : 0;
+    };
+
+    // THE EDIT MODE (G21): the map as a still world, until it is left. Its ground goes when it
+    // does.
+    const auto editing = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
+        if (const int code = shape_refusal(); code != 0) {
+            return code;
+        }
+        MapEditor editor{*map, options.mapfile, options.seed};
+        end = edit(editor, *presenter, options, frame, out, err);
+        capture_note = ", edit mode";
+        return end == PhaseEnd::Failed ? 1 : 0;
+    };
+
+    std::uint32_t frame = 0;
+    PhaseEnd end = options.edit ? PhaseEnd::Edit : PhaseEnd::Play;
+    while (end == PhaseEnd::Edit || end == PhaseEnd::Play) {
+        const bool to_edit = end == PhaseEnd::Edit;
+        if (frame > 0 && map.has_value()) {
+            // Through the door: the file is read again, so what is edited or played next is
+            // exactly what is on disk -- the save the editor just made, or the map the battle
+            // was on.
+            std::string error;
+            MapParse parsed = read_map(options, error);
+            if (!error.empty()) {
+                err << error;
+                return 2;
+            }
+            map = std::move(parsed);
+        }
+        if (const int code = to_edit ? editing(frame, end) : battle(frame, end); code != 0) {
+            return code;
+        }
+        if (options.frames != 0 && frame >= options.frames) {
+            break; // a scripted run's frames are spent, whichever phase spent them
+        }
     }
 
     if (!options.capture.empty()) {
@@ -992,7 +1210,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return code;
         }
         out << "protekt-game: wrote " << options.capture << " (" << extent.width << 'x'
-            << extent.height << ", tick " << game.tick() << ", hash " << game.state_hash() << ")\n";
+            << extent.height << capture_note << ")\n";
     }
     return 0;
 }

@@ -695,7 +695,8 @@ bool VulkanWindow::pump_events() {
                 static_cast<int>(std::floor(event.button.x * scale_x)),
                 static_cast<int>(std::floor(event.button.y * scale_y)),
                 button_of(event.button.button), event.type == SDL_EVENT_MOUSE_BUTTON_DOWN,
-                (SDL_GetModState() & SDL_KMOD_SHIFT) != 0});
+                (SDL_GetModState() & SDL_KMOD_SHIFT) != 0,
+                (SDL_GetModState() & SDL_KMOD_CTRL) != 0});
             set_cursor(event.button.x, event.button.y, scale_x, scale_y);
             break;
         case SDL_EVENT_MOUSE_MOTION:

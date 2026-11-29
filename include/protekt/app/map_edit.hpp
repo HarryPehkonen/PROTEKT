@@ -1,0 +1,80 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "protekt/app/map_file.hpp"
+
+namespace protekt::app {
+
+/// THE EDIT OPERATIONS (G21): what the edit mode does to a map, as functions of the DOCUMENT -- the
+/// very `MapDoc` the reader makes and the writer writes -- so every edit is testable on the data,
+/// with no picture, and a saved edit is a document the round trip already holds (`save_map_text`).
+///
+/// THE CORNER CONVENTION (G7). `MapDoc::heights` is a raster of tile heights, and the drawn ground
+/// and the sim both put tile (x, y)'s height at the lattice CORNER (x, y) (`sim::face_triangles`,
+/// `game::ground_metres`). So a height edit names CORNERS: corner (x, y) is `heights[index(x, y)]`,
+/// and the four corners of tile (x, y) are (x, y), (x+1, y), (x, y+1), (x+1, y+1).
+///
+/// HEIGHT UNITS: 64 to a 2 m tile, 32 to a metre (`world::kHeightUnitsPerTile`). Every height an
+/// edit writes is clamped to the file's own range, `world::kMinHeight`..`world::kMaxHeight`.
+
+/// ONE CLICK of RAISE or LOWER moves the brush's centre corner by 8 height units, a quarter of a
+/// metre; with Shift held it is the COARSE step, 32 (one metre); with Ctrl it is the FINE step, 1.
+/// The steepest climbable grade is 3 in 5 (`sim::kSteepestGradeRise`), 38 units across a tile, so
+/// one plain click never makes a cliff of a slope that was not one.
+inline constexpr int kEditStep = 8;
+inline constexpr int kEditStepCoarse = 32;
+inline constexpr int kEditStepFine = 1;
+
+/// THE BRUSH'S RADIUS, in corners (= tiles, 2 m each): 0 is the one corner under the crosshair, 8
+/// a disc 17 corners (34 m) across. 2 to start, a 5-corner (10 m) pad. `[` and `]` step it by one.
+inline constexpr int kBrushRadiusMin = 0;
+inline constexpr int kBrushRadiusMax = 8;
+inline constexpr int kBrushRadiusDefault = 2;
+
+struct Corner {
+    int x{};
+    int y{};
+    bool operator==(const Corner&) const = default;
+};
+
+/// The corners a brush of `radius` centred on corner (`cx`, `cy`) covers: every corner on the map
+/// whose squared distance from the centre is at most radius * (radius + 1) -- a disc that is the
+/// one corner at 0, a 3 x 3 square at 1, and rounds off from 2 up. Row-major order. A centre off
+/// the map still covers the corners of the disc that are on it.
+[[nodiscard]] std::vector<Corner> brush_corners(const MapDoc& map, int cx, int cy, int radius);
+
+/// RAISE (a positive `step`) or LOWER (a negative one) the ground under a brush, WITH A FALLOFF so
+/// that repeated clicks build a hill and not a cylinder: a corner at squared distance d2 from the
+/// centre moves by step * ((r+1)^2 - d2) / (r+1)^2, rounded AWAY from zero -- the centre by the
+/// whole step, every corner the brush covers by at least one unit. Returns how many corners changed
+/// (fewer than the brush covers only where the file's height range stopped one). Nothing outside
+/// the brush, and nothing but `heights`, is touched.
+int raise_ground(MapDoc& map, int cx, int cy, int radius, int step);
+
+/// THE FLATTEN BRUSH, the answer to level ground: every corner under the brush is SET to `height`
+/// (clamped to the file's range), no falloff -- a pad, a road or a plateau in one click, with a
+/// crisp edge. Returns how many corners changed. Nothing outside the brush is touched.
+int flatten_ground(MapDoc& map, int cx, int cy, int radius, int height);
+
+/// The height at corner (x, y); 0 off the map (the world's edge, `world::MapGround`).
+[[nodiscard]] int corner_height(const MapDoc& map, int x, int y);
+
+/// THE PLACEMENTS, written the way the file already says them. Each returns the empty string when
+/// it changed the document, or the reason it refused -- and a refused placement changes nothing.
+///
+/// A SPAWN is a side's base (the FIRST `[[spawn]]` of each side is the one the battle uses,
+/// `map_scenario_data`), so placing one MOVES the side's first spawn to the tile, or adds it when
+/// the side has none. `side` is "player" or "enemy". Refused off the map or on a `[solid]` tile.
+[[nodiscard]] std::string place_spawn(MapDoc& map, std::string_view side, int x, int y);
+
+/// A POOL on tile (x, y), appended last as the file keeps them. Refused off the map, on a `[solid]`
+/// tile, and on a tile that already has one (the reader refuses both of those too).
+[[nodiscard]] std::string add_pool(MapDoc& map, int x, int y);
+
+/// Takes the pool off tile (x, y). Refused when there is none there.
+[[nodiscard]] std::string remove_pool(MapDoc& map, int x, int y);
+
+} // namespace protekt::app

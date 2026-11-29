@@ -1,0 +1,406 @@
+#include "protekt/app/map_editor.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <utility>
+
+#include "protekt/game/aim.hpp"
+#include "protekt/game/menu.hpp"
+#include "protekt/game/pick.hpp"
+#include "protekt/game/player.hpp"
+#include "protekt/input/bindings.hpp"
+#include "protekt/sim/scenario.hpp"
+#include "protekt/world/ground.hpp"
+#include "protekt/world/world.hpp"
+
+namespace protekt::app {
+
+namespace {
+
+/// The still world: the map as the battle would be built on it, with the battle taken out -- no
+/// group of any kind, so no unit of either side; no litter. Only the ground, the volumes, the bases
+/// and the pools are left, which is everything the scene and the picker read.
+[[nodiscard]] sim::Sim still_world(const MapDoc& map, std::uint64_t seed) {
+    sim::ScenarioData data = map_scenario_data(map, sim::default_data());
+    data.groups.clear();
+    data.scrap_per_side = 0;
+    data.player = sim::SideStart{};
+    data.enemy = sim::SideStart{};
+    return sim::Sim::create(sim::skirmish(seed, data));
+}
+
+[[nodiscard]] std::string tool_name(EditTool tool) {
+    switch (tool) {
+    case EditTool::Ground:
+        return "GROUND";
+    case EditTool::Flatten:
+        return "FLATTEN";
+    case EditTool::PlayerSpawn:
+        return "PLAYER SPAWN";
+    case EditTool::EnemySpawn:
+        return "ENEMY SPAWN";
+    case EditTool::Pool:
+        return "POOL";
+    }
+    return {};
+}
+
+[[nodiscard]] int highest_corner(const MapDoc& map) {
+    return map.heights.empty() ? 0 : *std::max_element(map.heights.begin(), map.heights.end());
+}
+
+} // namespace
+
+std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten_height) {
+    // Every label in the HUD font's own letters: it has no `Q`, `/`, `[`, `]` or `^`, and a missing
+    // glyph draws as a gap. The tool in hand is the lit row; the others are dim.
+    const auto tool_row = [&](std::string_view key, EditTool which, std::string verb) {
+        game::MenuRow out;
+        out.key = key;
+        out.verb = std::move(verb);
+        out.enabled = which == tool;
+        out.reason = out.enabled ? game::MenuDim::None : game::MenuDim::DoesNotApply;
+        return out;
+    };
+    const auto row = [](std::string_view key, std::string verb) {
+        game::MenuRow out;
+        out.key = key;
+        out.verb = std::move(verb);
+        return out;
+    };
+    return {tool_row("1", EditTool::Ground, "RAISE OR LOWER"),
+            tool_row("2", EditTool::Flatten, "FLATTEN TO " + std::to_string(flatten_height)),
+            tool_row("3", EditTool::PlayerSpawn, "PLAYER SPAWN"),
+            tool_row("4", EditTool::EnemySpawn, "ENEMY SPAWN"),
+            tool_row("5", EditTool::Pool, "POOL"),
+            row("- +", "BRUSH " + std::to_string(radius)),
+            row("CTRL S", "SAVE"),
+            row("F12", "SAVE AND PLAY"),
+            row("ESC", "LEAVE")};
+}
+
+MapEditor::MapEditor(MapParse parsed, std::filesystem::path path, std::uint64_t seed)
+    : parsed_(std::move(parsed)), path_(std::move(path)), seed_(seed) {
+    const MapDoc& map = parsed_.map;
+    camera_.x = static_cast<float>(map.width) * 0.5F * game::kMetresPerTile;
+    camera_.z = static_cast<float>(map.height) * game::kMetresPerTile;
+    camera_.y = (static_cast<float>(highest_corner(map)) * game::kMetresPerHeightUnit)
+                + kEditStartAboveMetres;
+    camera_.yaw = 3.14159265F; // north: toward row 0
+    camera_.pitch = kEditStartPitch;
+    ground_changed();
+    world_changed();
+}
+
+MapEditor::~MapEditor() { world::clear_ground(); }
+
+void MapEditor::ground_changed() {
+    world::install_ground(map_ground(parsed_.map));
+    terrain_ = std::make_unique<game::TerrainCache>(seed_);
+}
+
+void MapEditor::world_changed() {
+    world_ = std::make_unique<sim::Sim>(still_world(parsed_.map, seed_));
+    beacons_.clear();
+    bool player = false;
+    bool enemy = false;
+    // The FIRST spawn of each side is its base, and the only one drawn: the rest are unused.
+    for (const MapSpawn& spawn : parsed_.map.spawns) {
+        bool& seen = spawn.side == "player" ? player : enemy;
+        if (!seen) {
+            seen = true;
+            beacons_.push_back(game::TileBeacon{spawn.x, spawn.y,
+                                                spawn.side == "player" ? kEditPlayerSpawnColour
+                                                                       : kEditEnemySpawnColour});
+        }
+    }
+}
+
+void MapEditor::adopt_seed_pools() {
+    if (parsed_.map.pools.empty()) {
+        parsed_.map.pools = world_->pools();
+    }
+}
+
+int MapEditor::step(bool shift, bool ctrl) const noexcept {
+    return ctrl ? kEditStepFine : shift ? kEditStepCoarse : kEditStep;
+}
+
+game::SceneOptions MapEditor::options() const {
+    game::SceneOptions options;
+    options.seed = seed_;
+    options.climate = parsed_.map.climate;
+    options.camera = camera_;
+    options.extent = extent_;
+    options.radius_tiles = kEditViewRadiusTiles;
+    options.aim = crosshair_;
+    options.terrain = terrain_.get();
+    options.beacons = beacons_;
+    // No unit, so no radar, no instrument, no store, no verdict: the HUD of a battle has nothing
+    // to say about a still world.
+    options.show_ship_gauge = false;
+    options.show_ledger = false;
+    options.show_outcome = false;
+    options.show_radar_mesh = false;
+    return options;
+}
+
+std::optional<EditAim> MapEditor::aim() const {
+    if (!crosshair_.has_value()) {
+        return std::nullopt;
+    }
+    const game::SceneOptions scene_options = options();
+    const game::Pick hit = game::pick(*world_, scene_options, crosshair_->x, crosshair_->y);
+    if (!hit.has_tile() || hit.tile_x >= parsed_.map.width || hit.tile_y >= parsed_.map.height) {
+        return std::nullopt;
+    }
+    const game::RayPoint point = game::ray_point(camera_, extent_, crosshair_->x, crosshair_->y,
+                                                 hit.distance_tiles * game::kMetresPerTile);
+    const int corner_x = static_cast<int>(std::lround(point.x / game::kMetresPerTile));
+    const int corner_y = static_cast<int>(std::lround(point.z / game::kMetresPerTile));
+    return EditAim{hit.tile_x, hit.tile_y,
+                   Corner{std::clamp(corner_x, 0, parsed_.map.width - 1),
+                          std::clamp(corner_y, 0, parsed_.map.height - 1)}};
+}
+
+void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
+    switch (key.scancode) {
+    case input::kKeyW:
+        held_.forward = key.pressed;
+        return;
+    case input::kKeyS:
+        if (!key.ctrl) {
+            held_.back = key.pressed;
+            return;
+        }
+        break;
+    case input::kKeyA:
+        held_.left = key.pressed;
+        return;
+    case input::kKeyD:
+        held_.right = key.pressed;
+        return;
+    case input::kKeyE:
+        held_.up = key.pressed;
+        return;
+    case input::kKeyQ:
+        if (!key.ctrl) {
+            held_.down = key.pressed;
+            return;
+        }
+        break;
+    case input::kKeyLShift:
+    case input::kKeyRShift:
+        held_.shift = key.pressed;
+        return;
+    case input::kKeyLCtrl:
+    case input::kKeyRCtrl:
+        held_.ctrl = key.pressed;
+        return;
+    default:
+        break;
+    }
+    if (!key.pressed) {
+        return;
+    }
+    if (key.ctrl && key.scancode == input::kKeyS) {
+        (void)save();
+        return;
+    }
+    if ((key.ctrl && key.scancode == input::kKeyQ) || key.scancode == input::kKeyEscape) {
+        if (unsaved_ && !quit_warned_) {
+            quit_warned_ = true;
+            message_ = "unsaved edits: CTRL S saves them, ESC again leaves without them";
+            return;
+        }
+        request = EditRequest::Quit;
+        return;
+    }
+    if (key.scancode == input::kKeyF12) {
+        if (save().ok) {
+            request = EditRequest::Play;
+        }
+        return;
+    }
+    const bool wider = key.scancode == input::kKeyRightBracket || key.scancode == input::kKeyEquals;
+    const bool narrower
+        = key.scancode == input::kKeyLeftBracket || key.scancode == input::kKeyMinus;
+    if (wider || narrower) {
+        radius_ = std::clamp(radius_ + (wider ? 1 : -1), kBrushRadiusMin, kBrushRadiusMax);
+        return;
+    }
+    if (key.scancode >= input::kKey1 && key.scancode < input::kKey1 + 5 && !key.ctrl) {
+        tool_ = static_cast<EditTool>(key.scancode - input::kKey1);
+    }
+}
+
+void MapEditor::fly(const input::InputFrame& hands, float seconds) {
+    camera_.yaw
+        = game::Camera::wrap_angle(camera_.yaw + (hands.mouse_dx * game::kLookRadiansPerPixel));
+    camera_.pitch = std::clamp(camera_.pitch - (hands.mouse_dy * game::kLookRadiansPerPixel),
+                               -game::kLookPitchLimit, game::kLookPitchLimit);
+    const float pace
+        = kEditFlyMetresPerSecond * (held_.shift ? kEditFlyFastFactor : 1.0F) * seconds;
+    const float ahead = (held_.forward ? 1.0F : 0.0F) - (held_.back ? 1.0F : 0.0F);
+    const float aside = (held_.right ? 1.0F : 0.0F) - (held_.left ? 1.0F : 0.0F);
+    const float rise = (held_.up ? 1.0F : 0.0F) - (held_.down ? 1.0F : 0.0F);
+    // Level along the view, and level across it: forward (sin yaw, cos yaw), right (cos, -sin).
+    const float sine = std::sin(camera_.yaw);
+    const float cosine = std::cos(camera_.yaw);
+    camera_.x += pace * ((ahead * sine) + (aside * cosine));
+    camera_.z += pace * ((ahead * cosine) - (aside * sine));
+    camera_.y += pace * rise;
+    // Never far off the map, and never into the ground.
+    const float margin = static_cast<float>(kEditViewRadiusTiles) * game::kMetresPerTile * 0.5F;
+    camera_.x = std::clamp(camera_.x, -margin,
+                           (static_cast<float>(parsed_.map.width) * game::kMetresPerTile) + margin);
+    camera_.z
+        = std::clamp(camera_.z, -margin,
+                     (static_cast<float>(parsed_.map.height) * game::kMetresPerTile) + margin);
+    const float floor = game::ground_metres(seed_, camera_.x / game::kMetresPerTile,
+                                            camera_.z / game::kMetresPerTile)
+                        + kEditEyeClearanceMetres;
+    camera_.y = std::max(camera_.y, floor);
+}
+
+void MapEditor::click(const input::Click& click) {
+    if (!click.pressed || click.button == input::MouseButton::Middle) {
+        return;
+    }
+    const std::optional<EditAim> at = aim();
+    if (!at.has_value()) {
+        message_ = "the crosshair is not on the map";
+        return;
+    }
+    const bool left = click.button == input::MouseButton::Left;
+    const Corner corner = at->corner;
+    std::string said;
+    bool changed = false;
+    switch (tool_) {
+    case EditTool::Ground:
+        changed = raise_ground(parsed_.map, corner.x, corner.y, radius_,
+                               (left ? 1 : -1) * step(click.shift, click.ctrl))
+                  > 0;
+        break;
+    case EditTool::Flatten:
+        if (!left) {
+            flatten_height_ = corner_height(parsed_.map, corner.x, corner.y);
+            message_ = "flatten height " + std::to_string(flatten_height_);
+            return;
+        }
+        changed = flatten_ground(parsed_.map, corner.x, corner.y, radius_, flatten_height_) > 0;
+        break;
+    case EditTool::PlayerSpawn:
+    case EditTool::EnemySpawn:
+        if (!left) {
+            return;
+        }
+        said = place_spawn(parsed_.map, tool_ == EditTool::PlayerSpawn ? "player" : "enemy",
+                           at->tile_x, at->tile_y);
+        changed = said.empty();
+        break;
+    case EditTool::Pool: {
+        const MapDoc before = parsed_.map;
+        adopt_seed_pools();
+        said = left ? add_pool(parsed_.map, at->tile_x, at->tile_y)
+                    : remove_pool(parsed_.map, at->tile_x, at->tile_y);
+        changed = said.empty();
+        if (!changed) {
+            parsed_.map = before; // a refusal changes nothing, not even the adoption
+        } else if (parsed_.map.pools.empty()) {
+            said = "no pool is named now, so the battle lays the seed's own again";
+        }
+        break;
+    }
+    }
+    message_ = said;
+    if (!changed) {
+        return;
+    }
+    if (tool_ == EditTool::Ground || tool_ == EditTool::Flatten) {
+        ground_changed();
+    }
+    // Built again from the document: a spawn's beacon, a pool, and the pools the seed lays on
+    // ground that has just changed shape.
+    world_changed();
+    unsaved_ = true;
+    quit_warned_ = false;
+}
+
+EditRequest MapEditor::frame(const input::InputFrame& hands, game::Extent extent, float seconds) {
+    extent_ = extent;
+    EditRequest request = EditRequest::Stay;
+    for (const input::KeyEvent& key : hands.keys) {
+        this->key(key, request);
+        if (request != EditRequest::Stay) {
+            return request;
+        }
+    }
+    if (hands.wheel != 0) {
+        flatten_height_
+            = std::clamp(flatten_height_ + (hands.wheel * step(held_.shift, held_.ctrl)),
+                         world::kMinHeight, world::kMaxHeight);
+    }
+    fly(hands, seconds);
+    crosshair_ = game::aim_from(hands, extent);
+    for (const input::Click& click : hands.clicks) {
+        this->click(click);
+    }
+    return request;
+}
+
+MapSave MapEditor::save() {
+    MapSave saved = save_map_file(parsed_, path_);
+    if (saved.ok) {
+        unsaved_ = false;
+        quit_warned_ = false;
+        message_ = "saved " + path_.string();
+    } else {
+        message_ = "not saved: " + saved.error;
+    }
+    return saved;
+}
+
+game::Scene MapEditor::scene() {
+    game::SceneOptions scene_options = options();
+    const std::optional<EditAim> at = aim();
+    // The brush where the crosshair meets the ground: the square of corners it can reach, as the
+    // deploy grid draws a footprint -- the corners on its lines are the corners a click moves.
+    // A placement tool shows the one tile it would place on, red where it would be refused.
+    if (at.has_value()) {
+        const bool brush = tool_ == EditTool::Ground || tool_ == EditTool::Flatten;
+        if (brush) {
+            scene_options.deploy_preview
+                = game::DeployPreview{sim::Footprint{at->corner.x - radius_, at->corner.y - radius_,
+                                                     2 * radius_, 2 * radius_},
+                                      true};
+        } else {
+            const bool solid = parsed_.map.solid[parsed_.map.index(at->tile_x, at->tile_y)] != 0;
+            scene_options.deploy_preview
+                = game::DeployPreview{sim::Footprint{at->tile_x, at->tile_y, 1, 1}, !solid};
+        }
+    }
+    // Words and digits the HUD font has (no comma, no slash).
+    std::string status = "EDIT  " + tool_name(tool_) + "  BRUSH " + std::to_string(radius_)
+                         + "  STEP " + std::to_string(step(held_.shift, held_.ctrl));
+    if (at.has_value()) {
+        status += "  CORNER " + std::to_string(at->corner.x) + " " + std::to_string(at->corner.y)
+                  + "  HEIGHT "
+                  + std::to_string(corner_height(parsed_.map, at->corner.x, at->corner.y));
+    }
+    if (unsaved_) {
+        status += "  UNSAVED";
+    }
+    if (!message_.empty()) {
+        status += "  -- " + message_;
+    }
+    scene_options.notice = status;
+    const std::vector<game::MenuRow> menu = edit_menu_rows(tool_, radius_, flatten_height_);
+    scene_options.show_menu = true;
+    scene_options.menu = &menu;
+    return game::build_scene(*world_, scene_options);
+}
+
+} // namespace protekt::app

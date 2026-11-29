@@ -4030,39 +4030,47 @@ constexpr float kNavBeaconWidthPerMetre = 0.012F;
 constexpr float kNavBeaconMinHalfWidth = 0.12F;
 constexpr float kNavBeaconMaxHalfWidth = 0.6F;
 
-void append_nav_beacons(std::vector<SceneVertex>& out, const SceneOptions& options) {
-    if (options.nav_marks == nullptr) {
-        return;
-    }
+/// One beacon in `rgb` on tile (`tile_x`, `tile_y`), unless the tile is outside the drawn radius.
+void append_beacon(std::vector<SceneVertex>& out, const SceneOptions& options, int tile_x,
+                   int tile_y, const math::Vec3& rgb) {
     const int camera_tile_x = static_cast<int>(std::floor(options.camera.x / kMetresPerTile));
     const int camera_tile_y = static_cast<int>(std::floor(options.camera.z / kMetresPerTile));
-    for (const NavMarks::Mark& mark : options.nav_marks->marks()) {
-        const math::Vec3& rgb = nav_colour(mark.highlighted);
-        if (std::abs(mark.tile_x - camera_tile_x) > options.radius_tiles
-            || std::abs(mark.tile_y - camera_tile_y) > options.radius_tiles) {
-            continue;
+    if (std::abs(tile_x - camera_tile_x) > options.radius_tiles
+        || std::abs(tile_y - camera_tile_y) > options.radius_tiles) {
+        return;
+    }
+    const float middle_x = static_cast<float>(tile_x) + 0.5F;
+    const float middle_y = static_cast<float>(tile_y) + 0.5F;
+    const float cx = middle_x * kMetresPerTile;
+    const float cz = middle_y * kMetresPerTile;
+    const float ground = ground_metres(options.seed, middle_x, middle_y);
+    float to_x = options.camera.x - cx;
+    float to_z = options.camera.z - cz;
+    const float length = std::sqrt((to_x * to_x) + (to_z * to_z));
+    if (length < 1e-4F) {
+        return;
+    }
+    to_x /= length;
+    to_z /= length;
+    const float half = std::clamp(length * kNavBeaconWidthPerMetre, kNavBeaconMinHalfWidth,
+                                  kNavBeaconMaxHalfWidth);
+    const float right_x = to_z * half;
+    const float right_z = -to_x * half;
+    emit_quad(out, Vec3{cx - right_x, ground, cz - right_z},
+              Vec3{cx + right_x, ground, cz + right_z},
+              Vec3{cx + right_x, ground + kNavBeaconHeight, cz + right_z},
+              Vec3{cx - right_x, ground + kNavBeaconHeight, cz - right_z}, rgb);
+}
+
+void append_nav_beacons(std::vector<SceneVertex>& out, const SceneOptions& options) {
+    if (options.nav_marks != nullptr) {
+        for (const NavMarks::Mark& mark : options.nav_marks->marks()) {
+            append_beacon(out, options, mark.tile_x, mark.tile_y, nav_colour(mark.highlighted));
         }
-        const float tile_x = static_cast<float>(mark.tile_x) + 0.5F;
-        const float tile_y = static_cast<float>(mark.tile_y) + 0.5F;
-        const float cx = tile_x * kMetresPerTile;
-        const float cz = tile_y * kMetresPerTile;
-        const float ground = ground_metres(options.seed, tile_x, tile_y);
-        float to_x = options.camera.x - cx;
-        float to_z = options.camera.z - cz;
-        const float length = std::sqrt((to_x * to_x) + (to_z * to_z));
-        if (length < 1e-4F) {
-            continue;
-        }
-        to_x /= length;
-        to_z /= length;
-        const float half = std::clamp(length * kNavBeaconWidthPerMetre, kNavBeaconMinHalfWidth,
-                                      kNavBeaconMaxHalfWidth);
-        const float right_x = to_z * half;
-        const float right_z = -to_x * half;
-        emit_quad(out, Vec3{cx - right_x, ground, cz - right_z},
-                  Vec3{cx + right_x, ground, cz + right_z},
-                  Vec3{cx + right_x, ground + kNavBeaconHeight, cz + right_z},
-                  Vec3{cx - right_x, ground + kNavBeaconHeight, cz - right_z}, rgb);
+    }
+    // G21: the edit mode's own beacons (a spawn point), after the marks, in their own colours.
+    for (const TileBeacon& beacon : options.beacons) {
+        append_beacon(out, options, beacon.tile_x, beacon.tile_y, beacon.colour);
     }
 }
 

@@ -95,6 +95,53 @@ put the mark on the next enemy and press `Space` again without re-selecting anyt
 The crosshair is the only thing drawn close to your eye. There is no pointer on screen — the mouse
 turns the turret — so the crosshair is both where you look and where your click lands.
 
+## The edit mode (G21)
+
+Harri, 2026-11-22: *"a Minecraft-like editor where I can go up and down in elevation at will ... left-click
+elevates and right-click lowers the ground ... Of course no enemies would be present in edit mode. I could even
+designate spawn points for both sides, biometal pools, whatever."*
+
+**In and out.** Start in it with `./build/protekt-game --mapfile MY.map --edit`, or press **`F12`** in any battle
+played on a map file: the battle is left (it is not saved) and the map opens for editing. **`F12` in the edit mode
+saves and starts a fresh battle on the file as it now is on disk** -- that is the reload, and it is the same file a
+later `--mapfile MY.map` plays. **`Escape`** (or `Ctrl+Q`) leaves the game; with edits unsaved the first press only
+warns, a second leaves without them. A new map comes from `protekt-map gen --seed N --out MY.map`.
+
+**A still world.** No unit of either side, no litter, and nothing simulated: the map's ground, its volumes, its
+pools and its two spawn points (a green beacon for yours, red for the enemy's), and a free camera that starts high
+over the map's south edge looking north, so a hill never hides what is behind it. The mouse looks; `W` `A` `S` `D`
+fly level along the view, `E` rises, `Q` sinks, `Shift` held flies three times as fast (16 m/s, 48 with Shift).
+The view reaches 64 tiles, the whole of a 64-tile map.
+
+**The crosshair is the brush.** A green grid lies on the ground under it: the square of corners the brush can
+reach. The line along the top says the tool, the brush, the step, and the corner under the crosshair and its height.
+
+| key | tool | left click | right click |
+|---|---|---|---|
+| `1` | **RAISE OR LOWER** | raises the corners under the brush | lowers them |
+| `2` | **FLATTEN** | sets every corner under the brush to the chosen height: a pad, a road or a plateau in one click | picks up the height of the corner under the crosshair as the chosen height |
+| `3` | **PLAYER SPAWN** | moves your base to the tile | -- |
+| `4` | **ENEMY SPAWN** | moves the enemy's base to the tile | -- |
+| `5` | **POOL** | puts a biometal pool on the tile | takes the pool off the tile |
+
+- **The step.** One click of RAISE or LOWER moves the corner at the brush's centre **8 height units** (a quarter
+  of a metre; 64 to a 2 m tile); **`Shift`+click is the coarse step, 32** (a metre), **`Ctrl`+click the fine
+  step, 1**. The corners round it move less, falling off toward the rim (and every corner under the brush by at
+  least 1), so clicking again and again builds a HILL, not a cylinder.
+- **The brush.** `[` and `]` (or `-` and `=`) set its radius, **0 to 8 corners**, 2 to start: 0 is the one corner
+  under the crosshair, 1 a 3 x 3 square, 8 a disc 17 corners (34 m) across.
+- **The flatten height.** Right click with FLATTEN picks it up off the ground; the **mouse wheel** nudges it by 8 a
+  notch (Shift 32, Ctrl 1), in any tool. FLATTEN has no falloff: the pad's edge is crisp.
+- **Pools.** A map that names no pool plays the pools its seed lays, and the edit mode shows those. The first pool
+  you place or take off on such a map writes the seed's pools down first, so the ones you can see do not vanish.
+  Taking the LAST pool off leaves a map that names none, and the battle then lays the seed's again (it says so).
+- **Spawns.** Each side's FIRST `[[spawn]]` is its base; placing one moves it. Neither a spawn nor a pool goes on a
+  `[solid]` tile (the grid turns red there).
+
+**Saving** is `protekt-map save`'s own writer -- `Ctrl+S`, or `F12` -- and it inherits that writer's refusals: a
+map file with a comment after `[map]` is refused (the comment would be lost), nothing is written, and the line
+along the top says why. Move such a comment into the comment block at the top of the file.
+
 ## The radar
 
 Bottom-left corner, and it is a **radar, not a map** -- drawn as BZ2's **wide shallow oval**: a circular
@@ -653,6 +700,10 @@ Then any of:
 
 # full screen from the start (F11 and Alt+Enter toggle it while playing; Ctrl+Q quits)
 ./build/protekt-game --seed 42 --fullscreen
+
+# the edit mode on a map (G21): no battle, a free camera, the mouse as a brush; F12 saves and plays.
+# A save writes over the file it edits, so edit a copy of a shipped map, not the map itself.
+cp assets/maps/proving_ground.map /tmp/mine.map && ./build/protekt-game --mapfile /tmp/mine.map --edit
 
 # a run nobody is sitting at: press one key on the first frame, so a keypress is reproducible
 ./build/protekt-game --headless --seed 42 --frames 90 --autodrive --press ctrl+q

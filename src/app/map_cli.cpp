@@ -20,7 +20,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 
 #include "protekt/app/args.hpp"
 #include "protekt/app/map_file.hpp"
@@ -43,32 +42,22 @@ std::string read_bytes(const std::string& path) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-/// `save`: write `parsed` back to `out`, replacing it whole (a temporary beside it, then a rename,
-/// so a save that fails part-way never leaves half a map where the map was).
+/// `save`: write `parsed` back to `out` through `save_map_file` -- the one writer, which the edit
+/// mode saves through too (G21) -- replacing it whole or not at all.
 int save_document(const std::string& input, const protekt::app::MapParse& parsed,
                   const std::string& out) {
-    const protekt::app::MapSave saved = protekt::app::save_map_text(parsed);
+    // Read before the write, since `out` may be `input`: the line named is where the file
+    // as it was first differs from the file as it is written.
+    const std::string before = read_bytes(input);
+    const protekt::app::MapSave saved = protekt::app::save_map_file(parsed, out);
     if (!saved.ok) {
-        std::cerr << "protekt-map: " << input << ": " << saved.error << "\n";
+        // The refusal names the input; a failed write already names the file it could not write.
+        const bool write_failed = saved.error.starts_with("cannot write");
+        std::cerr << "protekt-map: " << (write_failed ? std::string{} : input + ": ") << saved.error
+                  << "\n";
         return 2;
     }
-    const int differs = first_difference(saved.text, read_bytes(input));
-    const std::string temp = out + ".saving";
-    {
-        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-        file << saved.text;
-        if (!file.flush()) {
-            std::cerr << "protekt-map: cannot write " << out << "\n";
-            return 2;
-        }
-    }
-    std::error_code error;
-    std::filesystem::rename(temp, out, error);
-    if (error) {
-        std::filesystem::remove(temp, error);
-        std::cerr << "protekt-map: cannot write " << out << "\n";
-        return 2;
-    }
+    const int differs = first_difference(saved.text, before);
     std::cout << "protekt-map: saved " << out
               << (differs == 0
                       ? std::string{" (unchanged)"}

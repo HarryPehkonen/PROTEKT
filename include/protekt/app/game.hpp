@@ -25,7 +25,10 @@ inline constexpr int kWorldViewRadiusTiles = game::kRadarRadiusTiles;
 
 ///   protekt-game [--seed N] [--frames N] [--capture FILE.ppm] [--headless]
 ///                [--width N] [--height N] [--gpu NAME] [--ticks-per-frame N]
-///                [--scenario FILE.toml] [--log-spawns]
+///                [--scenario FILE.toml] [--log-spawns] [--mapfile FILE.map [--edit]]
+///
+/// `--edit` starts in the EDIT MODE on the map (G21, `MapEditor`) instead of a battle; F12 is the
+/// door between the two, and every flag is in docs/CLI.md.
 ///
 /// The game loop. With `--headless` it renders each frame offscreen through `render::Renderer`
 /// and needs no display; without it, through a real window and swapchain. The loop itself does

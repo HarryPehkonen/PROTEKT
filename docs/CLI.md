@@ -121,6 +121,7 @@ the `wants` line (the refusal for a bad value). All refusals are exit 2 unless n
 | `--seed` | `N` (unsigned 64-bit) | the world seed (default 42) | `protekt-game: --seed wants a number, got 'abc'` |
 | `--scenario` | `FILE` | play the composition in a TOML file instead of the built-in one; there is no search path | `protekt-game: --scenario FILE: <reason>` (exit 2, before any window opens) |
 | `--mapfile` | `FILE` | play ON a map written by `protekt-map` (`--map FRAME` is a different flag: a scripted key press). The map's heights and terrain are the ground, its `[solid]` mask stops units, its first player and first enemy `[[spawn]]` are the two bases, its `[[volume]]`s stand, and its `[[pool]]`s are the battle's pools (none named: the seed lays them). Every solid tile and every volume's footprint is drawn in `protekt-map draw`'s red hatch, on the ground and (flat red) on the R map, so nothing that stops a unit is invisible. Outside the file the world is impassable. The seed is the map's own recorded one unless `--seed` is given; the seed owns what the file does not say (pools when it names none, litter, the sim's streams). `[[place]]` names and any further spawns are read and unused. | `protekt-game: --mapfile FILE: line N: <reason>` for a malformed file, `protekt-game: --mapfile FILE: cannot read FILE` for a missing one (exit 2, before any window opens) |
+| `--edit` | -- | start in the **EDIT MODE** (G21) on the `--mapfile` map instead of a battle: no unit, nothing simulated, a free camera, the mouse as a brush (README.md, "The edit mode"). `F12` in it saves through `protekt-map save`'s writer and, if the save was kept, starts a battle on the saved file; `F12` in a battle on a map file goes back into it. The run's `--frames` count is shared by every phase. Prints `protekt-game: edit mode on FILE -- no battle, nothing simulated`, then `protekt-game: edit: <what it said>` as it says something; a capture's line ends `(WxH, edit mode)` | `protekt-game: --edit needs --mapfile FILE: the map it edits, and where it saves` (exit 2) |
 | `--ticks-per-frame` | `N` (positive) | sim ticks per frame in a scripted run (default 1); with no `--frames` it has no effect, play runs on the wall clock at 30 Hz | `protekt-game: --ticks-per-frame wants a positive number` |
 
 ### Sides
@@ -176,7 +177,9 @@ order: `--autodrive`'s W, then `--nav`, `--go`, `--map`, `--targets`, then `--di
 | `--map` | `FRAME` (repeatable) | presses R on that frame: opens the map, closes it on a second use | `protekt-game: --map wants a frame number (1-based)` |
 | `--targets` | `FRAME` (repeatable) | presses the menu's `3` (ATTACK) on that frame: arms the attack list; needs a selection, since with none `3` is the top menu's and does nothing | `protekt-game: --targets wants a frame number (1-based)` |
 | `--digit` | `FRAME N` (repeatable; `N` 0 to 9) | presses the number key `N` on that frame | `protekt-game: --digit wants a frame number (1-based) and a key 0-9` |
-| `--key` | `FRAME NAME` (repeatable) | presses a named key on that frame; `NAME` is `space`, `tab`, `tilde`, `t` (the assist-targetting), `v` (rotate the camera) or `f1` to `f10`, lower case only. A selection is made this way: the digits cannot select a vehicle | `protekt-game: --key wants a frame number (1-based) and one of space, tab, tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v` |
+| `--key` | `FRAME NAME` (repeatable) | presses a named key on that frame; `NAME` is `space`, `tab`, `tilde`, `t` (the assist-targetting), `v` (rotate the camera), `escape`, `f1` to `f10`, `f12` (the edit mode's door) or `minus` and `equals` (the edit mode's brush radius), lower case only. A selection is made this way: the digits cannot select a vehicle | `protekt-game: --key wants a frame number (1-based) and one of space, tab, tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, equals` |
+| `--click` | `FRAME left\|right` (repeatable) | a mouse button pressed and released on that frame (1-based), at the crosshair: in the edit mode, a brush stroke or a placement with nobody at the mouse | `protekt-game: --click wants a frame number (1-based) and left or right` |
+| `--look` | `FRAME DX DY` (repeatable) | that much mouse motion, in pixels (right and down positive), on that frame (1-based): turns the edit mode's free camera, or the view in a battle, to another patch of ground | `protekt-game: --look wants a frame number (1-based) and two numbers: the mouse's motion right and down, in pixels` |
 
 ### Sound and window
 
@@ -255,6 +258,9 @@ protekt-map draw MAP.map [--out PATH.png]
 protekt-map check MAP.map
 protekt-map save MAP.map [--out PATH]
 ```
+
+`save` writes through `app::save_map_file`, which is also what the game's edit mode (`protekt-game --edit`, G21)
+saves through: ONE writer, one set of refusals, whichever of the two wrote the file.
 
 Prints `seed 0x..  chunk (cx,cy)  SxS`, then the top-left `S` by `S` tiles of the chunk as ASCII
 (`~` deep water, `-` shallow, `.` flat, `+` rising, `^` high), then `hash 0x...`, which is the world's

@@ -181,6 +181,13 @@ struct MapSave {
 };
 [[nodiscard]] MapSave save_map_text(const MapParse& parsed);
 
+/// THE SAVE TO A FILE (G21), the one place a map is written to disk: `save_map_text(parsed)` and,
+/// only when that is ok, its text written over `path` WHOLE -- a temporary beside it, then a
+/// rename, so a save that fails part-way never leaves half a map where the map was. `protekt-map
+/// save` and the edit mode both write through this, so there is one writer and one set of
+/// refusals. On a refusal or a failed write nothing at `path` changes and `error` says why.
+[[nodiscard]] MapSave save_map_file(const MapParse& parsed, const std::filesystem::path& path);
+
 /// The map's volumes as the sim's own world-anchored volumes (`Scenario::volumes`).
 [[nodiscard]] std::vector<sim::PlacedVolume> placed_volumes(const MapDoc& map);
 

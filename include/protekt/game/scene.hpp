@@ -1442,6 +1442,15 @@ struct FrameTimings {
     std::size_t vertex_capacity{};
 };
 
+/// A BEACON ON A TILE (G21): the nav mark's slim upright bar (`append_nav_beacons`), in a colour
+/// of its own. The edit mode marks a spawn point with one -- green for the player's, red for the
+/// enemy's, as `protekt-map draw` draws them.
+struct TileBeacon {
+    int tile_x{};
+    int tile_y{};
+    math::Vec3 colour{};
+};
+
 struct SceneOptions {
     std::uint64_t seed{};
     /// The map's climate (`climate.hpp`): its ground paint, its sky and its fog. A LOOK; the sim
@@ -1546,6 +1555,9 @@ struct SceneOptions {
     /// The player's navigational marks (N1), drawn as a slim beacon at each tile. Null draws none.
     /// Not owned.
     const NavMarks* nav_marks{nullptr};
+    /// Beacons that are not nav marks (G21: the edit mode's spawn points), drawn after them the
+    /// same way. Empty draws none, so a frame that never heard of it is byte-identical. Not owned.
+    std::span<const TileBeacon> beacons{};
     /// Who moved or fired lately, for the radar's and the map's detection model (the tail). Null
     /// knows only physical motion. Not owned.
     const RadarActivity* radar_activity{nullptr};

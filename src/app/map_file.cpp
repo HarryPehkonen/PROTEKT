@@ -7,6 +7,7 @@
 #include <iterator>
 #include <optional>
 #include <sstream>
+#include <system_error>
 #include <utility>
 
 #include "protekt/app/args.hpp"
@@ -787,6 +788,34 @@ MapSave save_map_text(const MapParse& parsed) {
     }
     saved.text = std::move(text);
     saved.ok = true;
+    return saved;
+}
+
+MapSave save_map_file(const MapParse& parsed, const std::filesystem::path& path) {
+    MapSave saved = save_map_text(parsed);
+    if (!saved.ok) {
+        return saved;
+    }
+    const std::filesystem::path temp = path.string() + ".saving";
+    const auto refuse = [&] {
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        saved.ok = false;
+        saved.error = "cannot write " + path.string();
+        return saved;
+    };
+    {
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        file << saved.text;
+        if (!file.flush()) {
+            return refuse();
+        }
+    }
+    std::error_code error;
+    std::filesystem::rename(temp, path, error);
+    if (error) {
+        return refuse();
+    }
     return saved;
 }
 
