@@ -174,16 +174,25 @@ TEST(Dump, ItIsNotTheSameHashByAccidentTheBattleMovedAndTheStateSaysSo) {
     std::size_t fires = 0;
     std::size_t moves = 0;
     std::size_t enemy = 0;
+    sim::Tick last_move = 0;
     for (const sim::Command& command : dump.commands.commands) {
         fires += std::holds_alternative<sim::orders::FireTowards>(command.order.payload) ? 1U : 0U;
-        moves += command.order.unit == dump.driven
-                         && std::holds_alternative<sim::orders::MoveTo>(command.order.payload)
-                     ? 1U
-                     : 0U;
+        const bool move = command.order.unit == dump.driven
+                          && std::holds_alternative<sim::orders::MoveTo>(command.order.payload);
+        moves += move ? 1U : 0U;
+        last_move = move ? command.tick : last_move;
         enemy += command.order.unit != dump.driven ? 1U : 0U;
     }
     EXPECT_GE(fires, 10U);
-    EXPECT_GE(moves, 600U) << "the throttle is one MoveTo a frame";
+    // The throttle is one MoveTo a frame FOR AS LONG AS THE TANK LIVES. Until G24 it lived the
+    // whole rig (600 MoveTos at 93efa19); with G24's routes the battle on the proving ground goes
+    // differently and the tank is killed at tick 569 of the 600 (570 MoveTos, the last at 569).
+    const bool died
+        = dump.state.find("unit " + std::to_string(dump.driven.value) + " tank player alive 0")
+          != std::string::npos;
+    EXPECT_GE(moves, static_cast<std::size_t>(last_move) + 1U) << "a frame it lived sent no MoveTo";
+    EXPECT_TRUE(moves >= 600U || died) << "the throttle is one MoveTo a frame";
+    EXPECT_GE(moves, 500U) << "the driven tank must drive for most of the rig to prove anything";
     EXPECT_GT(enemy, 0U);
     EXPECT_NE(dump.state.find("unit " + std::to_string(dump.driven.value) + " tank player"),
               std::string::npos)

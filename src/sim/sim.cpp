@@ -836,12 +836,6 @@ struct AroundFriends {
 /// How far (Chebyshev, tiles) round the mover a STANDING friend is planned around, besides the one
 /// in the way: a crowd at a choke point is planned round as a crowd, not one body at a time.
 inline constexpr int kFriendPlanTiles = 3;
-/// How many tiles a plan round a friend may close before it gives up (`plan_route`'s
-/// `max_expanded`): a way round is a local thing, and a plan that fails only means "wait". Without
-/// it a unit hemmed in by a crowd searched the whole map every `kReplanMinTicks`
-/// (Shove.ADenseBlockSentToShuffledGoalsLeavesNobodyStuck went from 0.5 s to 30 s).
-inline constexpr int kFriendPlanBudget = 2048;
-
 /// Whether a unit is STANDING: no velocity of its own this tick (a unit later in the id order has
 /// last tick's). The friends a route is planned round are the standing ones; a moving one will be
 /// gone by the time the route gets there.
@@ -915,8 +909,10 @@ inline constexpr int kFriendPlanBudget = 2048;
     return true;
 }
 
-/// A route for `unit` to `goal` round `friends` (`friend_tiles`) as well as terrain and buildings,
-/// each search no longer than `kFriendPlanBudget`. True, with `route` laid, when there is one.
+/// One rung of `plan_round_friends`: the plan from the unit's tile, then -- when that fails -- the
+/// way out, each search closing no more than `budget` tiles. `None` with `route` laid when there
+/// is a way; else `Budget` when ANY of the searches ran out of budget (a bigger one may find it),
+/// and `NoRoute` only when every one of them ran out of ground.
 ///
 /// THE WAY OUT: a unit whose own tile the bodies of friends crowd round -- pressed into the mouth
 /// of a gap between two of them, where every tile beside its own is a friend's or is reached only
@@ -925,13 +921,17 @@ inline constexpr int kFriendPlanBudget = 2048;
 /// tile beside it in turn (the planner's own ring order) that is open and that the unit reaches in
 /// a straight line clear of every friend (`clear_of_friends`), and that tile is the route's first
 /// waypoint.
-[[nodiscard]] bool plan_round_friends(const WorldGround& ground, const Unit& unit,
-                                      std::span<const TileXY> friends, TileXY goal, Route& route) {
+[[nodiscard]] RouteFailure plan_round_friends_within(const WorldGround& ground, const Unit& unit,
+                                                     std::span<const TileXY> friends, TileXY goal,
+                                                     Route& route, int budget) {
     const AroundFriends around{ground, friends};
     const TileXY start = tile_of(unit.x, unit.y);
-    if (plan_route(around, start, goal, route, kFriendPlanBudget)) {
-        return true;
+    Route first = route;
+    if (plan_route(around, start, goal, first, budget)) {
+        route = first;
+        return RouteFailure::None;
     }
+    RouteFailure verdict = first.failure;
     constexpr std::array<std::array<int, 2>, 8> kRing{{
         {0, -1},
         {-1, 0},
@@ -951,7 +951,10 @@ inline constexpr int kFriendPlanBudget = 2048;
         }
         const TileXY out{static_cast<std::uint8_t>(nx), static_cast<std::uint8_t>(ny)};
         Route from = route;
-        if (!plan_route(around, out, goal, from, kFriendPlanBudget)) {
+        if (!plan_route(around, out, goal, from, budget)) {
+            if (from.failure == RouteFailure::Budget) {
+                verdict = RouteFailure::Budget;
+            }
             continue;
         }
         // The way out first, then the route from it (its last corner dropped, and the route marked
@@ -967,7 +970,29 @@ inline constexpr int kFriendPlanBudget = 2048;
         from.next = 0;
         from.from = start;
         route = from;
+        return RouteFailure::None;
+    }
+    return verdict;
+}
+
+/// A route for `unit` to `goal` round `friends` (`friend_tiles`) as well as terrain and buildings
+/// (`plan_round_friends_within`), searched with the DETOUR BUDGET (G24, `climb_detour_tiers`):
+/// the building's budget first, the mountain range's only when that one ran out of tiles, and no
+/// further. True, with `route` laid, when there is one; `tally` is told how it went.
+[[nodiscard]] bool plan_round_friends(const WorldGround& ground, const Unit& unit,
+                                      std::span<const TileXY> friends, TileXY goal, Route& route,
+                                      DetourTally& tally) {
+    const DetourClimb climb = climb_detour_tiers([&](int budget) {
+        return plan_round_friends_within(ground, unit, friends, goal, route, budget);
+    });
+    if (climb.found()) {
+        ++tally.found_at.at(static_cast<std::size_t>(climb.tiers - 1));
         return true;
+    }
+    if (climb.verdict == RouteFailure::Budget) {
+        ++tally.over_budget;
+    } else {
+        ++tally.no_way;
     }
     return false;
 }
@@ -975,13 +1000,15 @@ inline constexpr int kFriendPlanBudget = 2048;
 /// THE PLAN A UNIT DRIVES ON (`update_route`): to `goal` round terrain, buildings AND STANDING
 /// FRIENDS (`friend_tiles`, G13) -- so a route is not laid through the gap between two parked
 /// tanks that no body fits through, which the step aside would only wedge the unit into. When the
-/// friends leave no way (a unit inside a parked cluster, or a way longer than `kFriendPlanBudget`
-/// searches), the plan is the plain one over terrain and buildings, as it always was: friends
-/// stand aside in time, and a unit is never refused an order because friends are round it.
-void plan_drive(const WorldGround& ground, const Unit& unit, TileXY goal, Route& route) {
+/// friends leave no way (a unit inside a parked cluster, or a way longer than the top tier of
+/// `kDetourTiers` searches), the plan is the plain one over terrain and buildings, as it always
+/// was: friends stand aside in time, and a unit is never refused an order because friends are
+/// round it. The plain plan is unbounded, so a route that exists is always found and driven.
+void plan_drive(const WorldGround& ground, const Unit& unit, TileXY goal, Route& route,
+                DetourTally& tally) {
     route.no_way_round = false; // a new plan: whether a friend can be gone round is asked afresh
     const std::vector<TileXY> friends = friend_tiles(ground.units, unit, nullptr);
-    if (!friends.empty() && plan_round_friends(ground, unit, friends, goal, route)) {
+    if (!friends.empty() && plan_round_friends(ground, unit, friends, goal, route, tally)) {
         return;
     }
     (void)plan_route(ground, tile_of(unit.x, unit.y), goal, route);
@@ -999,7 +1026,7 @@ void plan_drive(const WorldGround& ground, const Unit& unit, TileXY goal, Route&
 /// world may have changed since), and the age is set to "settled" so a changed goal replans at
 /// once while the same goal keeps its route.
 void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& ground,
-                  std::uint32_t& plans) noexcept {
+                  PlanMeter& meter) noexcept {
     Route& route = unit.route;
     bool replan = false;
     if (route.age == kRouteAgeFresh) {
@@ -1046,8 +1073,8 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
     if (!replan) {
         return;
     }
-    ++plans;
-    plan_drive(ground, unit, goal, route);
+    ++meter.plans;
+    plan_drive(ground, unit, goal, route, meter.detours);
 }
 
 /// A unit whose route has failed (or that has made no headway) stops asking: its order ends. It is
@@ -2126,7 +2153,7 @@ void scale_heading(std::int64_t vx, std::int64_t vy, std::int32_t& out_x,
 }
 
 void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const WorldGround& ground,
-           std::uint32_t& plans, bool helm) noexcept {
+           PlanMeter& meter, bool helm) noexcept {
     unit.vx = Fixed::zero();
     unit.vy = Fixed::zero();
     Fixed goal_x = unit.guard_x;
@@ -2256,7 +2283,7 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
     }
     const bool hopping = airborne(unit) || direct;
     if (!hopping) {
-        update_route(unit, goal_x, goal_y, ground, plans);
+        update_route(unit, goal_x, goal_y, ground, meter);
         // A DEPLOY on ground the slope will not let it hold is refused by name: the turret would
         // stand on the rim and be thrown off before the gun came up.
         if (unit.stance == Stance::Deploy && unit.route.hold_goal) {
@@ -2448,10 +2475,10 @@ void shove_step(std::vector<Unit>& units, const WorldGround& ground, Unit& unit,
 /// enough for it) -- the friend may have stopped there since, or stood beyond `kFriendPlanTiles`
 /// when the route was laid. The unit plans to its route's goal over `AroundFriends`
 /// (`friend_tiles`: that friend, and every other standing friend within `kFriendPlanTiles`),
-/// searching no more than `kFriendPlanBudget` tiles (`plan_round_friends`, the way out included),
-/// and follows the route it finds. No sooner than `kReplanMinTicks` after its last plan, so a unit
-/// pressed against a friend does not plan every tick. The plan keeps the route's stall count, so a
-/// unit that keeps re-planning in one place is still seen to be making no headway.
+/// searching tier by tier up to the top of `kDetourTiers` (`plan_round_friends`, the way out
+/// included), and follows the route it finds. No sooner than `kReplanMinTicks` after its last plan,
+/// so a unit pressed against a friend does not plan every tick. The plan keeps the route's stall
+/// count, so a unit that keeps re-planning in one place is still seen to be making no headway.
 ///
 /// THE VERDICT (`Route::no_way_round`, G13's fallback): a plan that finds a way round clears it; a
 /// plan that finds NO way round and no way out sets it, keeps the route, and from then on the unit
@@ -2460,7 +2487,7 @@ void shove_step(std::vector<Unit>& units, const WorldGround& ground, Unit& unit,
 /// never while one exists. A unit with no route (the helm, a unit in the air) plans nothing: its
 /// way round is the step aside alone (`move`).
 void plan_around_friends(const WorldGround& ground, Unit& unit, const Unit& in_the_way,
-                         std::uint32_t& plans) noexcept {
+                         PlanMeter& meter) noexcept {
     Route& route = unit.route;
     if (!route.has_goal || airborne(unit) || route.age < kReplanMinTicks || !standing(in_the_way)) {
         return;
@@ -2472,9 +2499,9 @@ void plan_around_friends(const WorldGround& ground, Unit& unit, const Unit& in_t
         route.no_way_round = true;
         return;
     }
-    ++plans;
+    ++meter.plans;
     Route around = route;
-    if (!plan_round_friends(ground, unit, friends, route.goal, around)) {
+    if (!plan_round_friends(ground, unit, friends, route.goal, around, meter.detours)) {
         route.no_way_round = true; // no way round, and no way out: keep the route, and push
         return;
     }
@@ -2526,7 +2553,7 @@ void plan_around_friends(const WorldGround& ground, Unit& unit, const Unit& in_t
 // two units each waiting for the other, because the one that cannot route round pushes, and a push
 // always makes headway. A FOE in the way is shoved, as it always was.
 void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile& prof, Unit& unit,
-          std::uint32_t& plans) noexcept {
+          PlanMeter& meter) noexcept {
     if (unit.vx.raw == 0 && unit.vy.raw == 0) {
         return;
     }
@@ -2557,7 +2584,7 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
     if (const Unit* ahead
         = vehicle_in_the_way(units, unit, plan.step.dx, plan.step.dy, Whose::Friend);
         ahead != nullptr) {
-        plan_around_friends(ground, unit, *ahead, plans);
+        plan_around_friends(ground, unit, *ahead, meter);
         const bool routed = unit.route.has_goal && !airborne(unit);
         if (routed && unit.route.no_way_round) {
             shoved = Whose::Any; // 3: the planner found no way round -- push, the guarantee
@@ -3272,7 +3299,7 @@ void Sim::step(StepTimings* timings) {
             continue;
         }
         const Clock::time_point steer_from = timed ? Clock::now() : Clock::time_point{};
-        steer(units_, unit, prof, ground, route_plans_, unit.id == driven_);
+        steer(units_, unit, prof, ground, meter_, unit.id == driven_);
         if (timed) {
             timings->steer_ns
                 += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - steer_from)
@@ -3285,7 +3312,7 @@ void Sim::step(StepTimings* timings) {
         const Fixed from_x = Fixed::from_raw(static_cast<std::int32_t>(unit.x.raw - strafe.dx));
         const Fixed from_y = Fixed::from_raw(static_cast<std::int32_t>(unit.y.raw - strafe.dy));
         if (!(unit.kind == UnitKind::Turret && !turret_may_move(unit))) {
-            move(units_, flight, prof, unit, route_plans_);
+            move(units_, flight, prof, unit, meter_);
         }
         if (aloft) {
             settle(plain, unit, own_height); // a jump, steered in the air as M5 made it
@@ -3571,7 +3598,9 @@ void Sim::step(StepTimings* timings) {
 
 std::uint32_t Sim::tick() const noexcept { return tick_; }
 
-std::uint32_t Sim::route_plans() const noexcept { return route_plans_; }
+std::uint32_t Sim::route_plans() const noexcept { return meter_.plans; }
+
+const DetourTally& Sim::detour_tally() const noexcept { return meter_.detours; }
 
 namespace {
 

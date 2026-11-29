@@ -55,9 +55,58 @@ inline constexpr std::uint8_t kReplanBudget = 8;
 /// is not driving: `steer` ends its order (it is Idle) rather than push at the goal for ever.
 enum class RouteFailure : std::uint8_t {
     None = 0,
-    NoRoute = 1,    ///< the planner searched the whole grid: nothing reaches the goal
+    NoRoute = 1,    ///< the planner searched every tile it could reach: nothing reaches the goal
     NoProgress = 2, ///< it had a route and was driving, but held to one spot for `kStallTicks`
+    /// THE SEARCH RAN OUT, NOT THE GROUND (G24): a bounded plan (`plan_route`'s `max_expanded`)
+    /// closed its budget of tiles with ground still open to search. A way may exist -- it was only
+    /// not found within the budget -- so this verdict asks for a bigger budget
+    /// (`climb_detour_tiers`), where `NoRoute` says stop. Never left on a unit: only a bounded plan
+    /// says it, and a unit drives on the unbounded plan when a bounded one fails (`plan_drive`).
+    Budget = 3,
 };
+
+/// THE DETOUR BUDGET (G24): how many tiles a BOUNDED plan may close, tier by tier, cheapest first.
+/// A plan made in passing (G13's way round a friend) is bounded because it is made often -- every
+/// `kReplanMinTicks` a crowd hems a unit in -- and a search of the whole map each time is what
+/// took `Shove.ADenseBlockSentToShuffledGoalsLeavesNobodyStuck` from 0.5 s to 30 s. One budget was
+/// the old rule, sized for going round A BUILDING; a way round A MOUNTAIN RANGE is a hundred times
+/// longer (his map: every cross-map plan the enemy made round its own crowd ran out at 2048,
+/// needing 2111 to 2235), so the search escalates -- and only when the verdict is `Budget`:
+///   - kDetourBudgetBuilding, 2048 tiles: a building, a parked crowd, a crater field. The common
+///     case, and the old rule's whole budget. About a 45-tile square of search.
+///   - kDetourBudgetRange, 16384 tiles: a mountain range between two bases -- a quarter of the
+///     256-tile map, eight times the building's cost. THE TOP TIER: bounded, so a goal that cannot
+///     be reached costs at most 2048 + 16384 closed tiles a plan, not a search of the whole map.
+/// What each costs, measured: `DetourBudget.TheTierLadderInNumbers` prints it.
+inline constexpr int kDetourBudgetBuilding = 2048;
+inline constexpr int kDetourBudgetRange = 16384;
+inline constexpr std::array<int, 2> kDetourTiers{kDetourBudgetBuilding, kDetourBudgetRange};
+
+/// What a climb of the tiers (`climb_detour_tiers`) came to: the verdict of its last plan (`None`
+/// when one was found), and how many tiers it tried.
+struct DetourClimb {
+    RouteFailure verdict{RouteFailure::None};
+    int tiers{};
+    [[nodiscard]] constexpr bool found() const noexcept { return verdict == RouteFailure::None; }
+};
+
+/// THE LADDER (G24), the one place it is decided: plans at each budget in `kDetourTiers`, cheapest
+/// first, by `attempt(budget)` -- which plans, and returns its verdict (`None` when it found a
+/// way). It climbs ONLY on `Budget`: a search that ran out of tiles is tried again bigger, IN THE
+/// SAME PLANNING STEP (no waiting, no watching the unit); a search that ran out of GROUND
+/// (`NoRoute`) is the truth at any budget, and the climb stops there and says so. The top tier is
+/// bounded, so a climb that is still `Budget` at the top stops too, and says that instead.
+template <class Attempt> [[nodiscard]] DetourClimb climb_detour_tiers(const Attempt& attempt) {
+    DetourClimb climb{};
+    for (const int budget : kDetourTiers) {
+        ++climb.tiers;
+        climb.verdict = attempt(budget);
+        if (climb.verdict != RouteFailure::Budget) {
+            break; // found, or no way at all: no bigger budget changes either
+        }
+    }
+    return climb;
+}
 
 /// The unit's planned route: tile-center waypoints and the goal tile they serve. State, not a
 /// decision -- it lives on the unit and in `state_hash()`, because it decides every step.
@@ -134,6 +183,28 @@ template <class Ground>
     }
 }
 
+/// May a unit drive into tile (`x`, `y`) heading ANYWHERE NEAR (`hx`, `hy`)? The planner's form of
+/// `drivable` (G24): the edge's own heading, and that heading turned atan(1/2), 26.6 degrees,
+/// either way -- (2h - h', 2h' + h) and (2h + h', 2h' - h), h' the heading's left normal.
+///
+/// WHY A CONE (his map, his recording): the planner judges an edge along the grid -- due north,
+/// due north-east -- but a unit does not drive along the grid. It steers from WHERE IT IS in its
+/// tile at the centre of the next waypoint, and follows its route to within half a tile; half a
+/// tile off the line one tile from the point it steers at is atan(1/2) off the edge's heading. On
+/// a face drivable only in a narrow cone -- his tile (10, 34): a climb due north, a wall nine
+/// degrees west of it; his (60, 35): a wall due north, a climb due north-east -- the route was a
+/// knife edge. The planner laid it, the mover refused the heading the unit actually had, the unit
+/// was off its leg, planned again, and again, until `kReplanBudget` ended its order (`NoProgress`):
+/// "a lot of vehicles get stuck". A route over such a face is no route; the cone makes it none, and
+/// the planner goes round the mountain instead of over its knife edge.
+///
+/// The mover is not changed: the wall is still `drivable`'s, asked at the heading the unit has.
+template <class Height>
+[[nodiscard]] bool drivable_cone(const Height& height, int x, int y, int hx, int hy) {
+    return drivable(height, x, y, hx, hy) && drivable(height, x, y, (2 * hx) - hy, (2 * hy) + hx)
+           && drivable(height, x, y, (2 * hx) + hy, (2 * hy) - hx);
+}
+
 /// True when the edge (x, y) -> (nx, ny) is NOT open: the face it drives into is a wall that way
 /// (`drivable` -- THE rule, the very question the mover asks, so the planner never opens an edge
 /// the mover will not drive), or the face it leaves beats a unit heading that way so it never gets
@@ -145,11 +216,14 @@ template <class Ground>
 template <class Height, class Way>
 [[nodiscard]] bool edge_blocked(const Height& height, const Way& way, int x, int y, int nx, int ny,
                                 bool free_exit = false) {
-    if (!drivable(height, nx, ny, nx - x, ny - y)) {
-        return true; // a wall: the face beyond beats any engine heading that way
+    const auto open
+        = [&](int tx, int ty, int hx, int hy) { return drivable_cone(height, tx, ty, hx, hy); };
+    if (!open(nx, ny, nx - x, ny - y)) {
+        return true; // a wall: the face beyond beats an engine heading near that way
     }
-    if (!drivable(height, x, y, nx - x, ny - y)) {
-        return true; // uphill too steep: the face it stands on beats any engine heading that way
+    if (!open(x, y, nx - x, ny - y)) {
+        return true; // uphill too steep: the face it stands on beats an engine heading near that
+                     // way
     }
     // NO CORNER CUTTING past a wall (G6): a diagonal passes through the corner it cuts, and a unit
     // following it to within half a tile crosses the two faces beside that corner -- so they must
@@ -157,8 +231,7 @@ template <class Height, class Way>
     // enterable (`plan_route`). Without this the turret of GoAround's reported case was led
     // across the corner of the ramp's flank, (17, 27): a face rising 50 a tile south, 42 along
     // its diagonal, that held it there until its order gave up.
-    if (nx != x && ny != y
-        && (!drivable(height, nx, y, nx - x, ny - y) || !drivable(height, x, ny, nx - x, ny - y))) {
+    if (nx != x && ny != y && (!open(nx, y, nx - x, ny - y) || !open(x, ny, nx - x, ny - y))) {
         return true;
     }
     if (free_exit) {
@@ -228,15 +301,17 @@ template <class Ground, class Cliff, class Avoid>
 /// reach, is `NoRoute`.
 ///
 /// On success `route` holds the corners of the line-of-sight-smoothed path (the start excluded, the
-/// goal last) and true is returned. On failure `route` is left with no waypoints, `failure` is
-/// `NoRoute`, and false is returned. The plan takes no speed: which edge is a wall (`drivable`)
-/// and which tile the press holds a unit on (`slide_way_of`) are the same for every unit.
+/// goal last) and true is returned. On failure `route` is left with no waypoints, `failure` says
+/// why (`NoRoute`, or `Budget` for a bounded search that ran out), and false is returned. The plan
+/// takes no speed: which edge is a wall (`drivable`) and which tile the press holds a unit on
+/// (`slide_way_of`) are the same for every unit.
 ///
 /// `max_expanded` bounds the search: a plan that has closed that many tiles without reaching the
-/// goal set gives up as `NoRoute`. Unbounded by default -- every plan a unit makes for an order
-/// searches the whole grid, as it always has; the bound is for a plan made in passing (G13's way
-/// round a friend, `kFriendPlanBudget`), whose failure only means "wait", and which must not cost
-/// a search of the whole map each time a crowd hems a unit in.
+/// goal set, with tiles still open, gives up as `Budget` (G24) -- a way may exist beyond the bound
+/// -- and one that ran out of tiles to open first is `NoRoute`, whatever the bound. Unbounded by
+/// default -- every plan a unit makes for an order searches the whole grid, as it always has; the
+/// bound is for a plan made in passing (G13's way round a friend, `kDetourTiers`), which must not
+/// cost a search of the whole map each time a crowd hems a unit in.
 template <class Ground>
 [[nodiscard]] bool plan_route(const Ground& ground, TileXY start, TileXY goal, Route& route,
                               int max_expanded = 0x7FFFFFFF) {
@@ -471,7 +546,9 @@ template <class Ground>
         }
     }
     if (!found) {
-        route.failure = RouteFailure::NoRoute;
+        // Out of GROUND (the open set is empty: every tile it can reach is searched) or out of
+        // BUDGET (tiles still open, none of them searched): the two say different things.
+        route.failure = open.empty() ? RouteFailure::NoRoute : RouteFailure::Budget;
         return false;
     }
 

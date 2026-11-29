@@ -321,6 +321,27 @@ bool mover_enters(const HeightGround& ground, bool diagonal, std::int64_t speed)
     return x.floor_int() == 3 && y.floor_int() == (diagonal ? 3 : 2);
 }
 
+/// THE MOVER'S VERDICT at any heading (`hx`, `hy`) from the same spot: the step of full length
+/// `speed` along it, taken unchanged and landing in (3, 2) or, `diagonal`, (3, 3). For the cone
+/// the planner judges an edge over (G24, `route_detail::drivable_cone`).
+bool mover_drives(const HeightGround& ground, bool diagonal, std::int64_t speed, int hx, int hy) {
+    const std::int32_t near = Fixed::kOne - Fixed::kOne / 100;
+    StepRequest request;
+    request.x = Fixed::from_raw(2 * Fixed::kOne + near);
+    request.y = Fixed::from_raw(2 * Fixed::kOne + (diagonal ? near : Fixed::kOne / 2));
+    const double length = std::hypot(static_cast<double>(hx), static_cast<double>(hy));
+    request.want_dx = std::lround(static_cast<double>(speed * hx) / length);
+    request.want_dy = std::lround(static_cast<double>(speed * hy) / length);
+    request.speed = speed;
+    const StepPlan plan = plan_step(request, ground);
+    if (!plan.moved || plan.step.dx != request.want_dx || plan.step.dy != request.want_dy) {
+        return false;
+    }
+    const Fixed x = Fixed::from_raw(static_cast<std::int32_t>(request.x.raw + plan.step.dx));
+    const Fixed y = Fixed::from_raw(static_cast<std::int32_t>(request.y.raw + plan.step.dy));
+    return x.floor_int() == 3 && y.floor_int() == (diagonal ? 3 : 2);
+}
+
 /// THE PLANNER'S VERDICT on the very same edge (no tile held by a slide, so only the edge itself is
 /// judged). It takes no speed: one rule for every unit.
 bool planner_opens(const HeightGround& ground, bool diagonal) {
@@ -374,27 +395,37 @@ TEST(WallAtEveryAngle, AFaceIsNoWallAcrossItOrDownIt) {
 
 TEST(WallAtEveryAngle, ForEveryFaceTheMoverAndThePlannerAgree) {
     // ONE rule, in one place: for every face, axis and diagonal, a tank and a turret (a quarter of
-    // a tank's step), the planner opens exactly the edges the mover will drive. Before G5 a tank's
-    // 39 and 40 were driven but not planned, and a diagonal of 41..55 was driven by both though it
-    // is a cliff; in G5 both judged a HEIGHT, and the press on a diagonal face of 39..54 disagreed
-    // with them both. Now all three ask `press_beats`. The one place the planner is stricter is
-    // its corner rule: a diagonal is opened only if the two faces beside the corner it cuts are no
-    // wall along it either (a unit following the line crosses them), so where one of those is a
-    // wall the planner refuses an edge the mover's single step -- through the corner point itself
-    // -- would take. Asked with the same `press_beats`, and asserted here as exactly that.
+    // a tank's step), the planner opens exactly the edges the mover will drive -- along the edge
+    // AND turned atan(1/2) either way off it (G24, `route_detail::drivable_cone`): a unit follows
+    // its route to within half a tile, so it drives an edge at headings near the grid's, and an
+    // edge the mover takes only dead on the grid heading is a knife edge no unit stays on (his
+    // map, his recording: the enemy's tanks thrown off one until their orders ended). Before G24
+    // this asserted the planner opened every edge the mover took at the grid heading alone.
+    // Before G5 a tank's 39 and 40 were driven but not planned, and a diagonal of 41..55 was
+    // driven by both though it is a cliff; in G5 both judged a HEIGHT, and the press on a diagonal
+    // face of 39..54 disagreed with them both. Now all ask `press_beats`. The planner is stricter
+    // in two places, both asserted here exactly: the cone, and its corner rule -- a diagonal is
+    // opened only if the two faces beside the corner it cuts are no wall near its heading either
+    // (a unit following the line crosses them), so where one is, the planner refuses an edge the
+    // mover's single step through the corner point itself would take.
     const auto height_of
         = [](const HeightGround& g) { return [&g](int x, int y) { return g.height(x, y); }; };
     for (const std::int64_t speed : {kStep, kStep / 4}) {
         for (int rx = -80; rx <= 80; rx += 1) {
             for (const int ry : {0, rx, -rx, rx / 2}) {
                 const HeightGround ground = kinked(rx, ry);
-                EXPECT_EQ(mover_enters(ground, false, speed), planner_opens(ground, false))
+                const bool axis_cone = mover_enters(ground, false, speed)
+                                       && mover_drives(ground, false, speed, 2, 1)
+                                       && mover_drives(ground, false, speed, 2, -1);
+                EXPECT_EQ(axis_cone, planner_opens(ground, false))
                     << "face (" << rx << ", " << ry << ") axis, speed " << speed;
                 const auto height = height_of(ground);
-                const bool sides_clear
-                    = drivable(height, 3, 2, 1, 1) && drivable(height, 2, 3, 1, 1);
-                EXPECT_EQ(mover_enters(ground, true, speed) && sides_clear,
-                          planner_opens(ground, true))
+                const bool sides_clear = route_detail::drivable_cone(height, 3, 2, 1, 1)
+                                         && route_detail::drivable_cone(height, 2, 3, 1, 1);
+                const bool diagonal_cone = mover_enters(ground, true, speed)
+                                           && mover_drives(ground, true, speed, 1, 3)
+                                           && mover_drives(ground, true, speed, 3, 1);
+                EXPECT_EQ(diagonal_cone && sides_clear, planner_opens(ground, true))
                     << "face (" << rx << ", " << ry << ") diagonal, speed " << speed;
             }
         }

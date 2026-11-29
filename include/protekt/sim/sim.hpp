@@ -270,6 +270,23 @@ struct ScootSpot {
 ///      whole cost on the tick it starts, counts its build time down, and on the last tick its
 ///      unit appears beside the producer, never inside a building's footprint;
 ///   8. the tick counter advances.
+/// THE DETOUR METER (G24): what every bounded plan round a friend (`climb_detour_tiers` over
+/// `kDetourTiers`) came to. `found_at[i]` counts the ways round found at tier i -- a nonzero
+/// `found_at[1]` is a way the old single budget gave up on -- `no_way` the climbs that found NO way
+/// (`NoRoute`: no bigger budget would help, so none was tried), and `over_budget` the climbs still
+/// out of budget at the top tier (the bound held: the unit drives on its unbounded plan instead).
+struct DetourTally {
+    std::array<std::uint32_t, kDetourTiers.size()> found_at{};
+    std::uint32_t no_way{};
+    std::uint32_t over_budget{};
+};
+
+/// The planner's cost meters, carried through a step: output, never state.
+struct PlanMeter {
+    std::uint32_t plans{}; ///< A* plans run (`Sim::route_plans`)
+    DetourTally detours{};
+};
+
 class Sim final : public OrderSink {
 public:
     [[nodiscard]] static Sim create(const Scenario& scenario);
@@ -345,6 +362,10 @@ public:
     /// How many A* route plans this battle has run. Output, not state: a cost meter, not hashed.
     [[nodiscard]] std::uint32_t route_plans() const noexcept;
 
+    /// What the bounded plans round a friend came to, tier by tier (G24, `DetourTally`). Output,
+    /// not state: a meter, not hashed.
+    [[nodiscard]] const DetourTally& detour_tally() const noexcept;
+
     /// HAS THIS SIDE LOST EVERY UNIT OF THIS KIND? True when the side was given at least one `kind`
     /// and none of them is alive now. The one predicate the war's conditions are written in:
     /// `war_outcome` asks the same question about each side's recycler -- counting the vehicle and
@@ -400,7 +421,7 @@ private:
     std::uint32_t lone_batches_{};
     std::uint32_t tick_{};
     std::uint32_t next_id_{1};
-    std::uint32_t route_plans_{};
+    PlanMeter meter_{};
     /// `collected`'s tally, per `Side`. Not hashed.
     std::array<std::uint32_t, 2> collected_{};
 };

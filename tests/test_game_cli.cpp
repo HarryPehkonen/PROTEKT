@@ -472,7 +472,13 @@ TEST_F(GameCliTest, WithNoMapFileTheDefaultBattleIsExactlyWhatItWas) {
     // it: the triangles alone give 9795914068661408494 (the enemy's columns climb the drawn
     // triangles out of their base); the roll takes it to the value below. Two runs print the same
     // hash.
-    EXPECT_NE(out.find("tick 40, hash 16412951590588563509"), std::string::npos) << out;
+    // RE-RECORDED, G24 (THE KNIFE EDGE, `route_detail::drivable_cone`): old value
+    // 16412951590588563509 is the code at 93efa19, restored exactly with both of G24's parts
+    // compiled out (temporary toggles, removed). The cone alone moves it: in these 40 ticks the
+    // enemy's columns plan their way out of a base in hill country, and routes are hashed; the
+    // detour budget's tiers alone leave it at the old value. Three runs, in three processes, print
+    // the same hash.
+    EXPECT_NE(out.find("tick 40, hash 8611176487991887859"), std::string::npos) << out;
     EXPECT_EQ(
         run({"--headless", "--frames", "1", "--width", "32", "--height", "24", "--log-spawns"}, err,
             &out),
@@ -657,7 +663,13 @@ TEST_F(GameCliTest, TheSameMapPlayedTwiceIsTheSameBattleAndIsNotTheDefaultOne) {
     // it: the triangles alone give 9795914068661408494 (the enemy's columns climb the drawn
     // triangles out of their base); the roll takes it to the value below. Two runs print the same
     // hash.
-    EXPECT_NE(out.find("tick 40, hash 16412951590588563509"), std::string::npos) << out;
+    // RE-RECORDED, G24 (THE KNIFE EDGE, `route_detail::drivable_cone`): old value
+    // 16412951590588563509 is the code at 93efa19, restored exactly with both of G24's parts
+    // compiled out (temporary toggles, removed). The cone alone moves it: in these 40 ticks the
+    // enemy's columns plan their way out of a base in hill country, and routes are hashed; the
+    // detour budget's tiers alone leave it at the old value. Three runs, in three processes, print
+    // the same hash.
+    EXPECT_NE(out.find("tick 40, hash 8611176487991887859"), std::string::npos) << out;
 }
 
 // --- --log-spawns: the composition, read back ------------------------------------------------

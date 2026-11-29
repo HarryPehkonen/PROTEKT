@@ -1,0 +1,953 @@
+# protekt dump v1
+# Written by protekt-game when P was pressed. The command log below replays from tick
+# zero to this moment; check it with: protekt-sim --dump <this file>
+tick 543
+seed 42
+hash 10408791295697276027
+frame 447
+version 0.1.0
+driven 1
+alien 0
+map /home/harri/Dropbox/code/PROTEKT/my.map
+map-fnv1a64 5af4d2d6b4408b27
+scenario none
+begin map-text 29411
+# PROTEKT map. Edit the rasters by hand; `protekt-map draw` shows what you made.
+# terrain: f flat, r rough, R ridge, c crater.  heights: integers, -512..512.
+# solid: # impassable, . open.  Row 0 is the north edge; column 0 the west.
+
+[map]
+name = "seed 42"
+seed = 42
+width = 64
+height = 64
+climate = "temperate"
+
+[terrain]
+rows = """
+RRRRRRfffffffffffffffffffffffffffffffffffrrrrfRRRRRRrrffffffffff
+RRRRRRfffffffffffrrrrrffffffffffffffffffrrrrrrRRRRRRrrrfffffffff
+RRRRRRffffffffRfrrrrrrrfffffffffffffffffrrrrrRRRRRRRrrrfffffffff
+RRRRRRffffffRRRRRRrrrrrrfffffffffrffffffrrrrrRRRRRRRrrrfffffffff
+RRRRRRfffffRRRRRRRRrrrrrfffffffffffffffffrrrrRRRRRRRrrrfffffffff
+RRRRRfffffRRRRRRRRRRrrrrfffffffffffffffffrrrrRRRRRRRRrffffffffff
+fffffffRRRRRRRRRRRRRrrrrfffffffffffffffffrrrrRRRRRRRRfffffffffff
+fffffffRRRRRRRRRRRRRRrrrfffffffffffffffffrrrrRRRRRRRRfffffffffff
+fffffffRRRRRRRRRRRRRRrrrfffffffffffffffffrrrrRRRRRRRRfffffffffff
+fffffffRRRRRRRRRRRRRRrrrrfffffffffffffffffrrrRRRRRRRffffffffffff
+fffffffRRRRRRRRRRRRRRRrrrffffffffffffffffrrfrfRRRRRRffffffffffff
+ffffffRRRRRRRRRRRRRRRRrrrffffffffffffffffrffffRRRRRRffffffffffff
+ffffffRRRRRRRRRRRRRRRRrrrrffffffffffffffffffffRRRRRffffffffffffR
+ffffffRRRRRRRRRRRRRRRRRrrrfffffffffffffffffffffRRRfffffffffffRRR
+fffffffRRRRRRRRRRRRRRRRfrfffffffffffffffffffffffffffffffffffRRRR
+ffffffffRRRRRRRRRRRRRRRRffffffffffffffffffffffffffffffffffRRRRRR
+fffffffffRRRRRRRRRRRRRRRfffffffffffffffffffffffffffffffffRRRRRRR
+ffffffrrrrrfRRRRRRRRRRRrrffffffffffffffffffffffffffffffffRRRRRRR
+ffffffrrrrrrfRRRRRRRRRrrrrfffffffffffffffffffffffffffffffffRRRRR
+fffffffrrrrrrffRRRRRRfrrrffffffffffffffrfffffffffffffffffffffffR
+fffffffrrrrrrrfRRRRRfrrrrffffffffffffffrrfffffffffffffffffffffff
+fffffffrrrrrrrrfRRRfrrrrffffffffffffrrrrffffffffffffffffffffffff
+ffffffffrrrrrrrffffrrrrffffffffffffrrrrrRRRRRfffffffffffffffffff
+fffffffffrrrrrrrffrrrrfffffffffffffrrrrRRRRRRRffffffffffffffffff
+fffffffffrrrrrrrrrrrrffffffffffffffrrfRRRRRRRRffffffffffffffffff
+ffffffffffrrrrrrrrrrrfffffffrffffffffRRRRRRRRRRRRfffffffffffffff
+fffffffffffrrrrrrrrrfffffffrrrffffffRRRRRRRRRRRRRRRfffffffffffff
+ffffffffffffrrrrrrrrffffffrrrrffRRRRRRRRRRRRRRRRRRRRffffffffffff
+fffffffffffffrrrrrrrrffffrrrrrRRRRRRRRRRRRRRRRRRRRRRrfffffffffff
+ffffffffffffffrrrrrrrfffffrrrRRRRRRRRRRRRRRRRRRRRRRRRrrrffffffff
+fffffffffffffffrrrrrrrffffffRRRRRRRRRRRRRRRRRRRRRRRRRrrrffffffff
+fffffffffffffffffrrrrrrfffffRRRRRRRRRRRRRRRRRRRRRRRRRrrfffffffff
+fffffffffffffffffrrrrrrfffffRRRRRRRRRRRRRRRRRRRRRRRRRrrfffffffff
+ffffffffffffffffrrrrrrrrrrrrRRRRRRRRRRRRRRRRRRRRRRRRRrrrffffffff
+ffffffffffrrrfffrrrrrrrrrrrrrRRRRRRRRffffRRRRRRRRRRRRrrrffffffff
+ffffffffffrrrrfrrrrrffrrrrrrrrrrrrrrrrffrrRRRRRRRRRRrrrrffffffff
+ffffffffffrrrrfrrrrffffrrrrrrrrrrrrrrrrrrrrrRRRRRRRRrrrrffffffff
+ffffffffffrrrffrrrffffffrrrrrrrrrrrrrrrrrrrrrRRRRRRrrrrrffffffff
+fffffffffffffffrrfffffffffrrrrrrrrrrrrrrrrrrrrRRRRrrrrrrffffffff
+fffffffffffffffffffffffffffffrrrrrrrrrrrrrrrrrrrfrrrrrrrffffffff
+fffffffffffffffffffffffffffffffffrrrrrrrrrrrrrrrrrrrrrrfffffffff
+ffffffffffffffffffffffffffffffffrrrrrrfffrrrrrrrrrrrrrffffffffff
+ffffffffffffffffffffffffffffffrfrrrrrffffffrrrrrrrrrrfffffffffff
+ffffffffffffffffffffffffffffrrrfrrrrrrffffffrrrrrrrfffffffffffff
+ffffffffffffffffffffrffffffrrrrfrrrrrrffffffffrrrrrfffffffffffff
+ffffffffffffffffffffrfffffrrrrfffrrrrrfffffffffrrrrfffffffffffff
+ffffffffffffffffffffrrrffrrrrrfffrrrrrrfffffffffrrrrffffffffffff
+fffffffffffffffffffrrrrrrrrrrffcccrrrrrffffffffffrrrffffffffffff
+ffffffffffffffffffrrrrrrfrrrffcccccrrrrfffffffffffffffffffffffff
+fffffffRffffffffffrrrrrffffffccccccrrfffffffffffffffffffffffffff
+ffffffffffffffffffrrrrrffffrrrcccccrrrffffffffffffffffffffffffff
+ffffffffrrffffffffrrrfrrrrrrrrrrrrrrrrffffffffffffffffffffffffff
+ffffffffrrffffffffffffrrrrrrrrrrrrrrrfffffffffffffffffffffffffff
+fffffffffffffffffffffffrrfffrrrrrrrrrfffffffffffffffffffffffffff
+fffffffffffffffffffffffffffffffrfrffffffffffffffffffffffffffffff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+fffffffffffffffffffffffffffffffffffffffffffffffffrrrrrffffffffff
+fffffffffffffffffffffffffffffffffffffffffffffffffrrrrrrrffffffrf
+fffffffffffffffffffffffffffffffffffffffffffffffffrrrrrrrffffffrr
+ffffffffffffffffffffffffffffffffffffffffffffffffffrrrrrrrffffffr
+fffffffffffffffffffffffffffffffffffffffffffffffffffrrrrrrrfffffr
+ffffffffffffffffffffffffffffffffffffffffffffffffffffrrrrrrffffrf
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffrrrrrfrfff
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffrrrrffff
+"""
+
+[height]
+rows = """
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -43  -52  -59  -60  -58  -53  -45  -34  -21    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -48  -54  -55  -53  -49  -42  -31  -18    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -41  -42  -41  -37  -31  -22  -12    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  -22  -22  -22  -19  -16  -10   -9    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   -1    0    0    0    1   -5   -6    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   20   21   20   19   11    2   -9  -28    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   39   40   39   36   22   10   -7  -29  -37    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   49   52   53   52   48   31   17   -3  -22  -33  -30    0    0    0    0    0    0    0  167    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   51   54   56   58   56   51   35   21   -1  -13  -25  -24   -7    0    0    0    0    0  191  193    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   50   52   54   56   57   55   51   38   24    7   -6   -9   -8   17   68  129  182  223  240  233  215    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   54   54   54   55   56   55   51   46   32   22   10    6   20   64  131  199  245  276  279  260  227    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   58   56   54   54   55   53   51   47   44   36   33   30   55  118  198  264  312  331  326  295  247  199    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   59   55   53   54   53   51   49   48   48   51   57   97  184  272  335  372  383  365  326  269  200    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   61   56   53   52   52   51   51   52   54   58   65  125  231  316  375  409  417  396  347  281    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   64   57   53   52   52   52   60   66   72   76   87  147  258  344  409  443  444  414  360    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   66   59   53   52   52   62   72   80   85  105  129  193  288  379  429  460  456  417  352    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   69   68   66   66   72   79   87   99  132  155  183  246  325  395  444  452  440  401  326    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   79   85   89   89   88  101  114  124  149  178  206  262  315  366  408  426  428  401  359  293    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   88   94  102  106  122  152  190  207  207  219  240  270  318  360  396  414  420  390  355  316  252    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  145  132  118  111  103  116  136  144  175  218  246  284  295  283  306  306  322  355  383  409  408  402  360  306  269    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  142  129  116  112  115  140  165  190  237  277  316  342  354  359  351  358  361  366  380  388  401  393  374  323  259    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  141  127  113  113  124  167  202  229  272  322  359  395  407  413  404  390  391  381  378  375  377  375  363  336  284  228    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  159  154  163  170  162  160  160  167  208  257  277  301  342  380  423  444  446  441  417  399  381  367  361  349  342  349  330  299    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0  140  159  168  180  192  194  212  229  243  274  300  335  354  357  388  419  449  467  450  434  409  379  348  322  313  307  303    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  127  127    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0   67  107  142  167  189  212  245  275  295  308  328  327  356  377  400  408  409  418  429  443  444  420  404  371  340  302  278    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  131  129  123  123  124  117  110   98
+   0    0    0    0    0    0    0    0    0   24   56  100  140  176  198  210  266  322  342  371  389  410  408  420  425  429  436  432  418  406  394  383  355  341  319  297    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  152  152  148  146  148  143  143  137  120  100
+   0    0    0    0    0    0    0    0   19   37   80  121  165  196  213  237  298  356  382  403  432  449  456  455  444  416  425  417  388  367  335  304    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  179  175  173  167  167  187  192  174  165  145  108
+   0    0    0    0    0    0    0   52   77   88  118  135  171  197  213  235  293  353  384  402  438  452  465  437  402  371  364  356  340    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  206  213  220  214  212  243  241  234  224  197  165  138
+   0    0    0    0    8   37   74  118  139  136  152  153  165  175  187  204  252  309  344  362  401  412  410  380  337  296  297  275    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  262  272  271  267  299  292  298  276  252  230  201  154
+  -8   -9  -10   12   53   94  132  170  183  178  172  161  156  146  144  153  182  234  271  291  325  334  328  299  243  222  213  189    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  320  319  315  334  339  346  319  301  281  252  208  183
+ -20  -20   -3   33   84  130  170  202  215  200  183  151  118   94   80   80  101  135  171  204  217  222  211  172    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  370  373  350  360  370  378  364  349  322  288  259  218  186
+ -28  -21   16   72  134  183  211  212  220  205  164  124   70   28    0  -12   13   47   73   96  109  105   84    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  409  416  406  374  370  385  385  367  352  320  285  254  213  184
+ -31   29   93  154  211  242  235  236  209  184  139   78   22  -30  -64  -65  -59  -42   -2   20    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  432  434  435  410  390  379  379  372  354  337  311  266  241  199  180
+  24   91  152  208  256  283  276  232  205  153   92   31  -31  -75  -91  -94    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  447  432  414  434  435  421  411  376  362  353  340  317  301  267  237  201  182  162
+  70  137  194  237  272  293  290  247  184  120   54   -3  -49  -71  -79    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  510  512  510  465  444  430  401  415  417  401  377  356  324  309  300  268  256  225  181  169  152  114
+ 103  166  215  251  276  279  267  224  144   78   16  -23  -44  -55    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  491  497  451  483  510  496  503  463  410  393  384  383  365  362  332  300  276  254  220  211  177  152  129  118   90   70
+ 120  174  223  251  266  262  232  172   82   23   -4  -15  -26    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  374  406  398  323  320  359  384  428  426  389  425  454  433  446  402  358  356  340  324  319  286  276  249  217  184  159  118  110   82   67   57   44   15
+ 123  174  214  241  249  233  197  137   56   27   11    1   -7    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  253  348  428  428  406  323  247  277  294  303  296  306  307  325  341  343  317  298  295  280  269  245  236  211  187  162  127   90   75   46   29   23   15    1    2
+ 108  152  194  214  217  200  165  107   49   34    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  223  245  263  304  383  423  414  359  282  192  191  192  188  188  172  176  185  214  235  229  234  219  210  207  199  179  158  135  102   72   49   24   10    3    0    0    0    0
+  94  122  154  175  178  160  121   63   53    0    0    0    0    0    0    0    0    0    0    0    0    0    0  187  243  270  270  287  299  304  336  386  388  303  204  136  143  136  120   93   90   98  115  130  150  162  161  163  168  167  155  133  116   93   67   47   28   14    4    0    0    0    0    0
+  66   95  113  118  116   99   69   68    0    0    0    0    0    0    0    0    0    0    0    0    0    0  218  179  232  282  279  295  291  257  263  335  317  244  135   83   86   72   48   32   45   59   71   87   99  110  126  136  141  137  123  108    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0  154  101  177  218  249  253  198  180  207  228  197  165   96   16   12   11   -1    5   13   24   37   52   68   83   97  107  112  110    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   79   38   23   83  163  213  216  174  121  153  150  135  107   57  -25  -22  -29  -17    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   16   20   -7   21   90  161  195  198  180  139  107  111   61   31  -30  -58  -55  -41    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   31   25    2  -11   44  117  163  195  196  181  141   88   27  -49  -68  -94  -82  -66    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   61   40   15   -5   50  105  161  187  181  171  127   66   -7 -100 -107  -99  -90  -76    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   63   40   14   -8   36   92  144  167  159  140  103   37  -30 -103 -111 -101  -90    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   63   39   12  -14    5   76  108  130  128   98   61   15  -64 -100 -106 -101  -90    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   36    7  -15  -12   18   63   80   70   52   18  -35  -75 -103 -105  -96  -90    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   31    3  -18  -25  -15    6    6   -4  -14  -35  -60  -88 -112 -105  -97  -89    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   27    0  -19  -29  -30  -31  -31  -42  -51  -64  -74  -98 -102  -95  -91    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   23    0  -18  -28  -39  -43  -54  -69  -75  -82  -91  -89  -92  -87  -85    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   20    0  -17  -27  -36  -45  -57  -69  -78  -80  -82  -83  -82  -80  -76    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   32   18    0  -16  -28  -35  -45  -52  -60  -69  -77  -75  -76  -70  -66  -66    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   28   16    2  -12  -27  -38  -44  -51  -56  -61  -66  -71  -64  -60  -60  -57    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   33   24   15    4   -7  -20  -34  -46  -53  -56  -56  -55  -50  -47  -44  -43  -44    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0   38   31   24   16    6   -3  -14  -28  -38  -44  -45  -43  -40  -36  -33  -31  -32  -33    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0    0   47   51   54   55   56   55   51   45   38   30   23   15    6   -2  -12  -24  -34  -38  -39  -36  -33  -29  -25  -24  -25  -26    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0   43   48   52   55   56   56   55   50   43   36   28   20   12    4   -3  -13  -23  -32  -36  -37  -35  -32  -29  -26  -25  -25  -26    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0   45   51   55   57   58   57   53   48   41   33   24   16    9    1   -6  -15  -24  -32  -37  -38  -38  -36  -34  -32  -31  -32  -31    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0   48   55   59   61   59   57   52   46   38   29   20   12    4   -3  -11  -19  -27  -34  -39  -42  -44  -44  -43  -42  -42  -42  -40    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0   52   59   63   64   62   57   51   43   35   25   16    8    0   -7  -15  -22  -30  -37  -42  -47  -50  -52  -54  -55  -55  -54  -50    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0    0   55   63   67   66   63   58   50   41   32   22   13    4   -3  -11  -19  -26  -33  -40  -46  -52  -56  -61  -64  -66  -66  -64  -60    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+   0    0    0    0    0    0    0   48   58   66   69   68   64   57   49   40   30   20   11    1   -6  -15  -22  -29  -36  -43  -49  -56  -61  -67  -71  -74  -75  -73  -67  -59    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0    0
+"""
+
+[solid]
+rows = """
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+................................................................
+"""
+
+[[spawn]]
+side = "player"
+x = 14
+y = 8
+
+[[spawn]]
+side = "enemy"
+x = 58
+y = 57
+
+[[pool]]
+x = 44
+y = 61
+
+[[pool]]
+x = 59
+y = 40
+
+[[pool]]
+x = 25
+y = 13
+
+[[pool]]
+x = 9
+y = 13
+
+[[pool]]
+x = 40
+y = 45
+
+[[pool]]
+x = 33
+y = 5
+
+end map-text
+begin state 17454
+sim tick 543 seed 42 hash 10408791295697276027 units 22 ore_player 1 ore_enemy 8 capacity_player 40 capacity_enemy 40 helm 1
+unit 1 tank player alive 1 x 1441792 y 655360 vx 0 vy 0 hp 100 cooldown 0 stance move target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 1441792 guard_y 655360 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 2 tank player alive 1 x 1441792 y 1048576 vx 0 vy 0 hp 100 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 3 tank player alive 1 x 1048576 y 1048576 vx 0 vy 0 hp 100 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 4 hovertank player alive 1 x 1245184 y 851968 vx 0 vy 0 hp 100 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 5 factory player alive 1 x 983040 y 589824 vx 0 vy 0 hp 400 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 6 turret player alive 1 x 1245184 y 327680 vx 0 vy 0 hp 150 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 90 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 7 turret player alive 1 x 720896 y 851968 vx 0 vy 0 hp 150 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 90 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 8 mortarbike player alive 1 x 655360 y 458752 vx 0 vy 0 hp 40 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 9 rockettank player alive 1 x 851968 y 262144 vx 0 vy 0 hp 100 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 10 scavenger player alive 1 x 917504 y 262144 vx 0 vy 0 hp 100 cooldown 0 stance fetch target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 819200 guard_y 294912 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 16 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 1 partial 0 goal_x 12 goal_y 4 from_x 14 from_y 4 age 492 count 0 next 0 failure 0 hold_goal 0 ring_goal 1 stall_ticks 0 strays 0 anchor_x 917504 anchor_y 262144 no_way_round 0 points
+unit 11 recycler player alive 1 x 655360 y 262144 vx 0 vy 0 hp 100 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 12 tank enemy alive 1 x 706709 y 2293760 vx -2427 vy -12880 hp 100 cooldown 0 stance attack target 3 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 1 partial 0 goal_x 16 goal_y 16 from_x 10 from_y 35 age 32 count 10 next 1 failure 0 hold_goal 0 ring_goal 0 stall_ticks 3 strays 0 anchor_x 706544 anchor_y 2293760 no_way_round 0 points 10,35 10,33 10,32 9,33 8,34 8,33 8,32 9,22 10,21 16,16
+unit 13 tank enemy alive 1 x 814009 y 2219372 vx 2779 vy -12809 hp 100 cooldown 0 stance attack target 3 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 1 partial 0 goal_x 16 goal_y 16 from_x 12 from_y 34 age 2 count 13 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 3 strays 1 anchor_x 798535 anchor_y 2260955 no_way_round 0 points 12,33 11,34 11,33 10,34 10,33 10,32 9,33 8,34 8,33 8,32 9,22 10,21 16,16
+unit 14 tank enemy alive 1 x 3940448 y 2389340 vx -13053 vy 1178 hp 100 cooldown 0 stance attack target 2 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 1 partial 0 goal_x 22 goal_y 16 from_x 60 from_y 36 age 32 count 22 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 3 strays 0 anchor_x 3939394 anchor_y 2386152 no_way_round 0 points 59,36 60,35 61,34 60,34 61,32 61,31 60,30 60,24 60,23 60,22 60,21 51,9 50,5 49,4 46,4 45,5 41,6 40,7 39,8 26,14 25,15 22,16
+unit 15 hovertank enemy alive 1 x 660909 y 2318785 vx 0 vy 0 hp 100 cooldown 0 stance attack target 3 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 1 partial 0 goal_x 16 goal_y 16 from_x 10 from_y 35 age 32 count 10 next 1 failure 0 hold_goal 0 ring_goal 0 stall_ticks 3 strays 0 anchor_x 660909 anchor_y 2318785 no_way_round 0 points 10,35 10,33 10,32 9,33 8,34 8,33 8,32 9,22 10,21 16,16
+unit 16 factory enemy alive 1 x 3932160 y 3866624 vx 0 vy 0 hp 400 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 17 turret enemy alive 1 x 3473408 y 3932160 vx 0 vy 0 hp 150 cooldown 0 stance guard target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 3473408 guard_y 3932160 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 90 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 18 turret enemy alive 1 x 3997696 y 3407872 vx 0 vy 0 hp 150 cooldown 0 stance guard target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 3997696 guard_y 3407872 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 90 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+unit 19 mortarbike enemy alive 1 x 3881665 y 2410842 vx -15469 vy -5394 hp 40 cooldown 0 stance attack target 2 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 3801088 guard_y 3538944 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 1 partial 0 goal_x 22 goal_y 16 from_x 59 from_y 36 age 2 count 21 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 3 strays 1 anchor_x 3907436 anchor_y 2411399 no_way_round 0 points 58,36 59,35 60,34 61,32 61,31 60,30 60,24 60,23 60,22 60,21 51,9 50,5 49,4 46,4 45,5 41,6 40,7 39,8 26,14 25,15 22,16
+unit 20 rockettank enemy alive 1 x 760485 y 2226913 vx -8886 vy 4203 hp 100 cooldown 0 stance attack target 3 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 1 partial 0 goal_x 16 goal_y 16 from_x 11 from_y 33 age 2 count 10 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 3 strays 1 anchor_x 759567 anchor_y 2226913 no_way_round 0 points 10,34 10,33 10,32 9,33 8,34 8,33 8,32 9,22 10,21 16,16
+unit 21 scavenger enemy alive 1 x 3903938 y 3564660 vx 0 vy 0 hp 100 cooldown 0 stance fetch target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 3964928 guard_y 3571712 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 1 partial 0 goal_x 60 goal_y 54 from_x 60 from_y 54 age 12 count 1 next 1 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 3845354 anchor_y 3557887 no_way_round 0 points 60,54
+unit 22 recycler enemy alive 1 x 3801088 y 4128768 vx 0 vy 0 hp 100 cooldown 0 stance idle target 0 focus 0 fire_target 0 detour_dx 0 detour_dy 0 detour_left 0 guard_x 0 guard_y 0 patrol_x 0 patrol_y 0 aim_x 0 aim_y 0 aim_target 0 still_ticks 0 unmount_ticks 0 deploy_ticks 0 shove_ticks 0 fetch_beats 0 shunned_count 0 shunned 0,0 0,0 0,0 0,0 batch 0 repair_frac 0 face_x 0 face_y 0 heading_x 0 heading_y 0 queue_count 0 queue_left 0 queue turned 0 host 0 restore_left 0 build_left 0 lift 0 lift_v 0 falling 0 roll_vx 0 roll_vy 0 grip_released 0 route_has_goal 0 partial 0 goal_x 0 goal_y 0 from_x 0 from_y 0 age 65535 count 0 next 0 failure 0 hold_goal 0 ring_goal 0 stall_ticks 0 strays 0 anchor_x 0 anchor_y 0 no_way_round 0 points
+scrap x 819200 y 294912
+scrap x 1015808 y 884736
+scrap x 1277952 y 688128
+scrap x 1277952 y 491520
+scrap x 688128 y 819200
+scrap x 688128 y 557056
+scrap x 688128 y 294912
+scrap x 688128 y 622592
+scrap x 884736 y 884736
+scrap x 1277952 y 557056
+scrap x 1277952 y 360448
+scrap x 4030464 y 3506176
+scrap x 3899392 y 4161536
+scrap x 3964928 y 3571712
+scrap x 4030464 y 3571712
+pool x 44 y 61
+pool x 59 y 40
+pool x 25 y 13
+pool x 9 y 13
+pool x 40 y 45
+pool x 33 y 5
+
+end state
+begin input 4653
+input tick 0 frame 1 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 0 view_pitch_mrad -120
+input tick 98 frame 107 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 135 view_pitch_mrad -165
+input tick 99 frame 108 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 175 view_pitch_mrad -180
+input tick 100 frame 109 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 202 view_pitch_mrad -190
+input tick 101 frame 110 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 230 view_pitch_mrad -205
+input tick 102 frame 111 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 245 view_pitch_mrad -220
+input tick 103 frame 112 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 252 view_pitch_mrad -223
+input tick 103 frame 113 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 250 view_pitch_mrad -225
+input tick 109 frame 119 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 252 view_pitch_mrad -225
+input tick 109 frame 120 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 277 view_pitch_mrad -230
+input tick 110 frame 121 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 283 view_pitch_mrad -230
+input tick 148 frame 153 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 342 view_pitch_mrad -215
+input tick 149 frame 154 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 390 view_pitch_mrad -202
+input tick 151 frame 155 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 467 view_pitch_mrad -177
+input tick 152 frame 156 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 517 view_pitch_mrad -162
+input tick 154 frame 157 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 563 view_pitch_mrad -147
+input tick 155 frame 158 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 688 view_pitch_mrad -112
+input tick 156 frame 159 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 775 view_pitch_mrad -90
+input tick 158 frame 160 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 817 view_pitch_mrad -85
+input tick 159 frame 161 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 823 view_pitch_mrad -85
+input tick 160 frame 162 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 868 view_pitch_mrad -70
+input tick 162 frame 163 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 945 view_pitch_mrad -47
+input tick 163 frame 164 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 1007 view_pitch_mrad -30
+input tick 164 frame 165 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 1020 view_pitch_mrad -30
+input tick 184 frame 180 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 1007 view_pitch_mrad -20
+input tick 187 frame 182 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 1007 view_pitch_mrad -10
+input tick 188 frame 183 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 1007 view_pitch_mrad -2
+input tick 189 frame 184 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 1007 view_pitch_mrad 10
+input tick 191 frame 185 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 1005 view_pitch_mrad 20
+input tick 192 frame 186 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 982 view_pitch_mrad 45
+input tick 193 frame 187 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 968 view_pitch_mrad 63
+input tick 195 frame 188 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 78
+input tick 196 frame 189 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 88
+input tick 197 frame 190 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 100
+input tick 199 frame 191 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 108
+input tick 200 frame 192 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 115
+input tick 201 frame 193 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 125
+input tick 203 frame 194 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 128
+input tick 204 frame 195 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 130
+input tick 205 frame 196 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 140
+input tick 207 frame 197 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 153
+input tick 208 frame 198 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 155
+input tick 226 frame 212 driven 1 keys none - weapon 0 heading_mrad 0 view_yaw_mrad 957 view_pitch_mrad 153
+
+end input
+begin commands 14245
+# protekt replay v1
+seed 42
+0 move 1 1441792 655360
+0 takecontrol 1
+0 attack 12 2
+0 attack 13 2
+0 attack 14 2
+0 attack 15 2
+0 guard 17 3473408 3932160
+0 guard 18 3997696 3407872
+0 attack 19 2
+0 attack 20 2
+0 move 1 1441792 655360
+0 attack 12 2
+0 attack 13 2
+0 attack 14 2
+0 attack 15 2
+0 guard 17 3473408 3932160
+0 guard 18 3997696 3407872
+0 attack 19 2
+0 attack 20 2
+3 move 1 1441792 655360
+11 move 1 1441792 655360
+12 move 1 1441792 655360
+13 move 1 1441792 655360
+13 move 1 1441792 655360
+14 move 1 1441792 655360
+15 move 1 1441792 655360
+16 move 1 1441792 655360
+17 move 1 1441792 655360
+18 move 1 1441792 655360
+19 move 1 1441792 655360
+19 move 1 1441792 655360
+20 move 1 1441792 655360
+21 move 1 1441792 655360
+22 move 1 1441792 655360
+23 move 1 1441792 655360
+24 move 1 1441792 655360
+24 move 1 1441792 655360
+25 move 1 1441792 655360
+26 move 1 1441792 655360
+27 move 1 1441792 655360
+28 move 1 1441792 655360
+29 move 1 1441792 655360
+29 move 1 1441792 655360
+30 move 1 1441792 655360
+30 attack 12 2
+30 attack 13 2
+30 attack 14 2
+30 attack 15 2
+30 guard 17 3473408 3932160
+30 guard 18 3997696 3407872
+30 attack 19 2
+30 attack 20 2
+31 move 1 1441792 655360
+32 move 1 1441792 655360
+33 move 1 1441792 655360
+34 move 1 1441792 655360
+34 move 1 1441792 655360
+35 move 1 1441792 655360
+36 move 1 1441792 655360
+37 move 1 1441792 655360
+38 move 1 1441792 655360
+39 move 1 1441792 655360
+39 move 1 1441792 655360
+40 move 1 1441792 655360
+41 move 1 1441792 655360
+42 move 1 1441792 655360
+43 move 1 1441792 655360
+43 move 1 1441792 655360
+44 move 1 1441792 655360
+45 move 1 1441792 655360
+46 move 1 1441792 655360
+47 move 1 1441792 655360
+48 move 1 1441792 655360
+49 move 1 1441792 655360
+50 move 1 1441792 655360
+50 move 1 1441792 655360
+51 move 1 1441792 655360
+52 move 1 1441792 655360
+53 move 1 1441792 655360
+54 move 1 1441792 655360
+54 move 1 1441792 655360
+55 move 1 1441792 655360
+56 move 1 1441792 655360
+57 move 1 1441792 655360
+58 move 1 1441792 655360
+59 move 1 1441792 655360
+59 move 1 1441792 655360
+60 move 1 1441792 655360
+60 attack 12 2
+60 attack 13 2
+60 attack 14 2
+60 attack 15 2
+60 guard 17 3473408 3932160
+60 guard 18 3997696 3407872
+60 attack 19 2
+60 attack 20 2
+61 move 1 1441792 655360
+62 move 1 1441792 655360
+63 move 1 1441792 655360
+64 move 1 1441792 655360
+65 move 1 1441792 655360
+66 move 1 1441792 655360
+67 move 1 1441792 655360
+67 move 1 1441792 655360
+68 move 1 1441792 655360
+69 move 1 1441792 655360
+70 move 1 1441792 655360
+71 move 1 1441792 655360
+72 move 1 1441792 655360
+73 move 1 1441792 655360
+73 move 1 1441792 655360
+74 move 1 1441792 655360
+75 move 1 1441792 655360
+76 move 1 1441792 655360
+77 move 1 1441792 655360
+78 move 1 1441792 655360
+78 move 1 1441792 655360
+79 move 1 1441792 655360
+80 move 1 1441792 655360
+81 move 1 1441792 655360
+82 move 1 1441792 655360
+83 move 1 1441792 655360
+83 move 1 1441792 655360
+84 move 1 1441792 655360
+85 move 1 1441792 655360
+86 move 1 1441792 655360
+87 move 1 1441792 655360
+87 move 1 1441792 655360
+88 move 1 1441792 655360
+89 move 1 1441792 655360
+90 move 1 1441792 655360
+90 attack 12 2
+90 attack 13 2
+90 attack 14 2
+90 attack 15 2
+90 guard 17 3473408 3932160
+90 guard 18 3997696 3407872
+90 attack 19 2
+90 attack 20 2
+91 move 1 1441792 655360
+92 move 1 1441792 655360
+93 move 1 1441792 655360
+94 move 1 1441792 655360
+95 move 1 1441792 655360
+95 move 1 1441792 655360
+96 move 1 1441792 655360
+97 move 1 1441792 655360
+98 move 1 1441792 655360
+99 move 1 1441792 655360
+100 move 1 1441792 655360
+101 move 1 1441792 655360
+102 move 1 1441792 655360
+103 move 1 1441792 655360
+103 move 1 1441792 655360
+104 move 1 1441792 655360
+105 move 1 1441792 655360
+106 move 1 1441792 655360
+107 move 1 1441792 655360
+108 move 1 1441792 655360
+109 move 1 1441792 655360
+109 move 1 1441792 655360
+110 move 1 1441792 655360
+111 move 1 1441792 655360
+112 move 1 1441792 655360
+113 move 1 1441792 655360
+114 move 1 1441792 655360
+115 move 1 1441792 655360
+115 move 1 1441792 655360
+116 move 1 1441792 655360
+117 move 1 1441792 655360
+118 move 1 1441792 655360
+119 move 1 1441792 655360
+120 move 1 1441792 655360
+120 attack 12 2
+120 attack 13 2
+120 attack 14 2
+120 attack 15 2
+120 guard 17 3473408 3932160
+120 guard 18 3997696 3407872
+120 attack 19 2
+120 attack 20 2
+120 move 1 1441792 655360
+120 attack 12 2
+120 attack 13 2
+120 attack 14 2
+120 attack 15 2
+120 guard 17 3473408 3932160
+120 guard 18 3997696 3407872
+120 attack 19 2
+120 attack 20 2
+121 move 1 1441792 655360
+122 move 1 1441792 655360
+123 move 1 1441792 655360
+124 move 1 1441792 655360
+125 move 1 1441792 655360
+126 move 1 1441792 655360
+127 move 1 1441792 655360
+130 move 1 1441792 655360
+134 move 1 1441792 655360
+135 move 1 1441792 655360
+136 move 1 1441792 655360
+138 move 1 1441792 655360
+139 move 1 1441792 655360
+141 move 1 1441792 655360
+142 move 1 1441792 655360
+143 move 1 1441792 655360
+144 move 1 1441792 655360
+146 move 1 1441792 655360
+147 move 1 1441792 655360
+148 move 1 1441792 655360
+149 move 1 1441792 655360
+151 move 1 1441792 655360
+152 move 1 1441792 655360
+154 move 1 1441792 655360
+155 move 1 1441792 655360
+156 move 1 1441792 655360
+158 move 1 1441792 655360
+159 move 1 1441792 655360
+160 move 1 1441792 655360
+162 move 1 1441792 655360
+163 move 1 1441792 655360
+164 move 1 1441792 655360
+165 move 1 1441792 655360
+167 move 1 1441792 655360
+168 move 1 1441792 655360
+169 move 1 1441792 655360
+171 move 1 1441792 655360
+172 move 1 1441792 655360
+173 move 1 1441792 655360
+175 move 1 1441792 655360
+176 move 1 1441792 655360
+177 move 1 1441792 655360
+178 move 1 1441792 655360
+180 move 1 1441792 655360
+180 attack 12 2
+180 attack 13 2
+180 attack 14 2
+180 attack 15 2
+180 guard 17 3473408 3932160
+180 guard 18 3997696 3407872
+180 attack 19 2
+180 attack 20 2
+181 move 1 1441792 655360
+183 move 1 1441792 655360
+184 move 1 1441792 655360
+186 move 1 1441792 655360
+187 move 1 1441792 655360
+188 move 1 1441792 655360
+189 move 1 1441792 655360
+191 move 1 1441792 655360
+192 move 1 1441792 655360
+193 move 1 1441792 655360
+195 move 1 1441792 655360
+196 move 1 1441792 655360
+197 move 1 1441792 655360
+199 move 1 1441792 655360
+200 move 1 1441792 655360
+201 move 1 1441792 655360
+203 move 1 1441792 655360
+204 move 1 1441792 655360
+205 move 1 1441792 655360
+207 move 1 1441792 655360
+208 move 1 1441792 655360
+209 move 1 1441792 655360
+210 move 1 1441792 655360
+210 attack 12 2
+210 attack 13 2
+210 attack 14 2
+210 attack 15 2
+210 guard 17 3473408 3932160
+210 guard 18 3997696 3407872
+210 attack 19 2
+210 attack 20 2
+212 move 1 1441792 655360
+213 move 1 1441792 655360
+214 move 1 1441792 655360
+216 move 1 1441792 655360
+217 move 1 1441792 655360
+219 move 1 1441792 655360
+220 move 1 1441792 655360
+221 move 1 1441792 655360
+223 move 1 1441792 655360
+224 move 1 1441792 655360
+225 move 1 1441792 655360
+226 move 1 1441792 655360
+228 move 1 1441792 655360
+229 move 1 1441792 655360
+231 move 1 1441792 655360
+232 move 1 1441792 655360
+233 move 1 1441792 655360
+234 move 1 1441792 655360
+236 move 1 1441792 655360
+237 move 1 1441792 655360
+238 move 1 1441792 655360
+240 move 1 1441792 655360
+240 attack 12 3
+240 attack 13 2
+240 attack 14 2
+240 attack 15 2
+240 guard 17 3473408 3932160
+240 guard 18 3997696 3407872
+240 attack 19 2
+240 attack 20 2
+241 move 1 1441792 655360
+242 move 1 1441792 655360
+244 move 1 1441792 655360
+245 move 1 1441792 655360
+246 move 1 1441792 655360
+247 move 1 1441792 655360
+249 move 1 1441792 655360
+250 move 1 1441792 655360
+251 move 1 1441792 655360
+253 move 1 1441792 655360
+254 move 1 1441792 655360
+255 move 1 1441792 655360
+257 move 1 1441792 655360
+258 move 1 1441792 655360
+259 move 1 1441792 655360
+261 move 1 1441792 655360
+262 move 1 1441792 655360
+263 move 1 1441792 655360
+265 move 1 1441792 655360
+266 move 1 1441792 655360
+267 move 1 1441792 655360
+268 move 1 1441792 655360
+270 move 1 1441792 655360
+270 attack 12 3
+270 attack 13 3
+270 attack 14 2
+270 attack 15 3
+270 guard 17 3473408 3932160
+270 guard 18 3997696 3407872
+270 attack 19 2
+270 attack 20 2
+271 move 1 1441792 655360
+273 move 1 1441792 655360
+274 move 1 1441792 655360
+276 move 1 1441792 655360
+277 move 1 1441792 655360
+278 move 1 1441792 655360
+279 move 1 1441792 655360
+281 move 1 1441792 655360
+282 move 1 1441792 655360
+284 move 1 1441792 655360
+285 move 1 1441792 655360
+286 move 1 1441792 655360
+287 move 1 1441792 655360
+289 move 1 1441792 655360
+290 move 1 1441792 655360
+291 move 1 1441792 655360
+293 move 1 1441792 655360
+294 move 1 1441792 655360
+295 move 1 1441792 655360
+297 move 1 1441792 655360
+298 move 1 1441792 655360
+299 move 1 1441792 655360
+300 move 1 1441792 655360
+300 attack 12 3
+300 attack 13 3
+300 attack 14 2
+300 attack 15 3
+300 guard 17 3473408 3932160
+300 guard 18 3997696 3407872
+300 attack 19 2
+300 attack 20 2
+302 move 1 1441792 655360
+303 move 1 1441792 655360
+305 move 1 1441792 655360
+306 move 1 1441792 655360
+308 move 1 1441792 655360
+309 move 1 1441792 655360
+310 move 1 1441792 655360
+311 move 1 1441792 655360
+313 move 1 1441792 655360
+314 move 1 1441792 655360
+315 move 1 1441792 655360
+317 move 1 1441792 655360
+318 move 1 1441792 655360
+319 move 1 1441792 655360
+321 move 1 1441792 655360
+322 move 1 1441792 655360
+323 move 1 1441792 655360
+325 move 1 1441792 655360
+326 move 1 1441792 655360
+327 move 1 1441792 655360
+329 move 1 1441792 655360
+330 move 1 1441792 655360
+330 attack 12 3
+330 attack 13 3
+330 attack 14 2
+330 attack 15 3
+330 guard 17 3473408 3932160
+330 guard 18 3997696 3407872
+330 attack 19 2
+330 attack 20 2
+331 move 1 1441792 655360
+333 move 1 1441792 655360
+334 move 1 1441792 655360
+336 move 1 1441792 655360
+337 move 1 1441792 655360
+338 move 1 1441792 655360
+340 move 1 1441792 655360
+341 move 1 1441792 655360
+342 move 1 1441792 655360
+344 move 1 1441792 655360
+345 move 1 1441792 655360
+346 move 1 1441792 655360
+348 move 1 1441792 655360
+349 move 1 1441792 655360
+350 move 1 1441792 655360
+351 move 1 1441792 655360
+353 move 1 1441792 655360
+354 move 1 1441792 655360
+355 move 1 1441792 655360
+357 move 1 1441792 655360
+358 move 1 1441792 655360
+359 move 1 1441792 655360
+361 move 1 1441792 655360
+362 move 1 1441792 655360
+364 move 1 1441792 655360
+365 move 1 1441792 655360
+366 move 1 1441792 655360
+368 move 1 1441792 655360
+369 move 1 1441792 655360
+370 move 1 1441792 655360
+372 move 1 1441792 655360
+373 move 1 1441792 655360
+374 move 1 1441792 655360
+375 move 1 1441792 655360
+377 move 1 1441792 655360
+378 move 1 1441792 655360
+380 move 1 1441792 655360
+381 move 1 1441792 655360
+382 move 1 1441792 655360
+383 move 1 1441792 655360
+385 move 1 1441792 655360
+386 move 1 1441792 655360
+387 move 1 1441792 655360
+389 move 1 1441792 655360
+390 move 1 1441792 655360
+390 attack 12 3
+390 attack 13 3
+390 attack 14 2
+390 attack 15 3
+390 guard 17 3473408 3932160
+390 guard 18 3997696 3407872
+390 attack 19 2
+390 attack 20 3
+391 move 1 1441792 655360
+393 move 1 1441792 655360
+394 move 1 1441792 655360
+396 move 1 1441792 655360
+397 move 1 1441792 655360
+398 move 1 1441792 655360
+400 move 1 1441792 655360
+401 move 1 1441792 655360
+402 move 1 1441792 655360
+404 move 1 1441792 655360
+405 move 1 1441792 655360
+407 move 1 1441792 655360
+408 move 1 1441792 655360
+409 move 1 1441792 655360
+410 move 1 1441792 655360
+412 move 1 1441792 655360
+413 move 1 1441792 655360
+414 move 1 1441792 655360
+416 move 1 1441792 655360
+417 move 1 1441792 655360
+418 move 1 1441792 655360
+420 move 1 1441792 655360
+420 attack 12 3
+420 attack 13 3
+420 attack 14 2
+420 attack 15 3
+420 guard 17 3473408 3932160
+420 guard 18 3997696 3407872
+420 attack 19 2
+420 attack 20 3
+421 move 1 1441792 655360
+423 move 1 1441792 655360
+424 move 1 1441792 655360
+426 move 1 1441792 655360
+427 move 1 1441792 655360
+428 move 1 1441792 655360
+430 move 1 1441792 655360
+431 move 1 1441792 655360
+432 move 1 1441792 655360
+434 move 1 1441792 655360
+435 move 1 1441792 655360
+437 move 1 1441792 655360
+438 move 1 1441792 655360
+439 move 1 1441792 655360
+440 move 1 1441792 655360
+442 move 1 1441792 655360
+443 move 1 1441792 655360
+444 move 1 1441792 655360
+446 move 1 1441792 655360
+447 move 1 1441792 655360
+448 move 1 1441792 655360
+450 move 1 1441792 655360
+450 attack 12 3
+450 attack 13 3
+450 attack 14 2
+450 attack 15 3
+450 guard 17 3473408 3932160
+450 guard 18 3997696 3407872
+450 attack 19 2
+450 attack 20 3
+451 move 1 1441792 655360
+453 move 1 1441792 655360
+454 move 1 1441792 655360
+455 move 1 1441792 655360
+457 move 1 1441792 655360
+458 move 1 1441792 655360
+459 move 1 1441792 655360
+461 move 1 1441792 655360
+462 move 1 1441792 655360
+463 move 1 1441792 655360
+464 move 1 1441792 655360
+466 move 1 1441792 655360
+467 move 1 1441792 655360
+468 move 1 1441792 655360
+470 move 1 1441792 655360
+471 move 1 1441792 655360
+472 move 1 1441792 655360
+474 move 1 1441792 655360
+475 move 1 1441792 655360
+476 move 1 1441792 655360
+477 move 1 1441792 655360
+479 move 1 1441792 655360
+480 move 1 1441792 655360
+480 attack 12 3
+480 attack 13 3
+480 attack 14 2
+480 attack 15 3
+480 guard 17 3473408 3932160
+480 guard 18 3997696 3407872
+480 attack 19 2
+480 attack 20 3
+482 move 1 1441792 655360
+483 move 1 1441792 655360
+485 move 1 1441792 655360
+486 move 1 1441792 655360
+487 move 1 1441792 655360
+489 move 1 1441792 655360
+490 move 1 1441792 655360
+491 move 1 1441792 655360
+493 move 1 1441792 655360
+494 move 1 1441792 655360
+495 move 1 1441792 655360
+497 move 1 1441792 655360
+498 move 1 1441792 655360
+500 move 1 1441792 655360
+501 move 1 1441792 655360
+502 move 1 1441792 655360
+504 move 1 1441792 655360
+505 move 1 1441792 655360
+507 move 1 1441792 655360
+508 move 1 1441792 655360
+509 move 1 1441792 655360
+511 move 1 1441792 655360
+512 move 1 1441792 655360
+514 move 1 1441792 655360
+515 move 1 1441792 655360
+517 move 1 1441792 655360
+518 move 1 1441792 655360
+519 move 1 1441792 655360
+521 move 1 1441792 655360
+522 move 1 1441792 655360
+524 move 1 1441792 655360
+525 move 1 1441792 655360
+526 move 1 1441792 655360
+528 move 1 1441792 655360
+529 move 1 1441792 655360
+530 move 1 1441792 655360
+532 move 1 1441792 655360
+533 move 1 1441792 655360
+535 move 1 1441792 655360
+536 move 1 1441792 655360
+538 move 1 1441792 655360
+539 move 1 1441792 655360
+540 move 1 1441792 655360
+540 attack 12 3
+540 attack 13 3
+540 attack 14 2
+540 attack 15 3
+540 guard 17 3473408 3932160
+540 guard 18 3997696 3407872
+540 attack 19 2
+540 attack 20 3
+542 move 1 1441792 655360
+
+end commands
