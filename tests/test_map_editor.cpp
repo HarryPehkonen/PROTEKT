@@ -82,6 +82,23 @@ input::InputFrame click(input::MouseButton button, bool shift = false, bool ctrl
     return frame;
 }
 
+input::InputFrame press(input::MouseButton button, bool down = true) {
+    input::InputFrame frame;
+    frame.clicks.push_back(input::Click{0, 0, button, down, false, false});
+    return frame;
+}
+
+/// Every height on the map, summed: a raise anywhere inside the map moves it by the brush's whole
+/// falloff, whichever corner the crosshair is on, so this counts applications even if the rising
+/// ground moves the aim.
+long long height_sum(const app::MapDoc& map) {
+    long long sum = 0;
+    for (const int h : map.heights) {
+        sum += h;
+    }
+    return sum;
+}
+
 /// The camera over the middle of the Proving Ground, looking steeply down a little north of it.
 game::Camera over_the_middle() {
     game::Camera camera;
@@ -291,6 +308,127 @@ TEST(MapEditor, F12SavesAndAsksForABattleOnTheSavedFile) {
     const app::MapParse back = scratch.load();
     ASSERT_TRUE(back.ok) << back.error;
     EXPECT_EQ(back.map, editor.doc());
+}
+
+// ---- G25: THE BRUSH KEEPS GOING, AND MOVES WHILE IT DOES ---------------------------------------
+//
+// Harri: "after a very short delay, keeping the mouse button down would keep raising or lowering
+// ... I could also MOVE the brush as it's doing its thing." A held button repeats the same brush
+// after `kEditRepeatDelaySeconds` (0.30 s), every `kEditRepeatSeconds` (0.10 s) after that; while
+// it repeats, it paints wherever the crosshair now is, filling the corners a fast drag skips.
+
+constexpr float kTick = 0.05F; // frames that fall well clear of the 0.30 and 0.10 boundaries
+
+TEST(MapEditor, AHeldButtonRepeatsTheSameBrushAfterTheDelay) {
+    EXPECT_FLOAT_EQ(app::kEditRepeatDelaySeconds, 0.30F);
+    EXPECT_FLOAT_EQ(app::kEditRepeatSeconds, 0.10F);
+    const ScratchMap scratch{"protekt_g25_hold.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(input::InputFrame{}, kExtent, kTick);
+    const app::Corner centre = editor.aim().value_or(app::EditAim{}).corner;
+    const app::MapDoc before = editor.doc();
+    app::MapDoc once = before;
+    (void)app::raise_ground(once, centre.x, centre.y, app::kBrushRadiusDefault, app::kEditStep);
+    const long long kernel = height_sum(once) - height_sum(before);
+    ASSERT_GT(kernel, 0);
+    const auto applications = [&]() {
+        const long long moved = height_sum(editor.doc()) - height_sum(before);
+        EXPECT_EQ(moved % kernel, 0) << "a whole number of brushes";
+        return moved / kernel;
+    };
+    const auto hold = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            (void)editor.frame(input::InputFrame{}, kExtent, kTick);
+        }
+    };
+
+    // A tap is still one raise, however long after it the frames run.
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kTick);
+    hold(20);
+    EXPECT_EQ(applications(), 1);
+
+    (void)editor.frame(press(input::MouseButton::Left), kExtent, kTick);
+    EXPECT_EQ(applications(), 2) << "the press itself raises at once";
+    hold(5); // 0.25 s held
+    EXPECT_EQ(applications(), 2) << "inside the delay nothing repeats";
+    hold(2); // 0.35 s: the first repeat, at 0.30
+    EXPECT_EQ(applications(), 3);
+    hold(20); // 1.35 s: repeats at 0.30, 0.40, ... 1.30 -- eleven
+    EXPECT_EQ(applications(), 13);
+    (void)editor.frame(press(input::MouseButton::Left, false), kExtent, kTick);
+    hold(20);
+    EXPECT_EQ(applications(), 13) << "the release stops it";
+
+    // The right button LOWERS the same way.
+    (void)editor.frame(press(input::MouseButton::Right), kExtent, kTick);
+    hold(7); // 0.35 s
+    (void)editor.frame(press(input::MouseButton::Right, false), kExtent, kTick);
+    EXPECT_EQ(applications(), 11) << "the press and one repeat, down";
+}
+
+TEST(MapEditor, DraggingWhileItRepeatsPaintsAnUnbrokenRidge) {
+    const ScratchMap scratch{"protekt_g25_drag.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKeyMinus), kExtent, kTick);
+    (void)editor.frame(keys(input::kKeyMinus), kExtent, kTick);
+    ASSERT_EQ(editor.radius(), 0) << "one corner a brush, so every painted corner shows";
+    const app::MapDoc before = editor.doc();
+
+    (void)editor.frame(press(input::MouseButton::Left), kExtent, kTick);
+    // Looking about inside the delay does not paint: a tap that jiggles is still a tap.
+    input::InputFrame look;
+    look.mouse_dy = -20.0F;
+    (void)editor.frame(look, kExtent, kTick);
+    (void)editor.frame(look, kExtent, kTick);
+    EXPECT_EQ(height_sum(editor.doc()) - height_sum(before), app::kEditStep);
+    for (int i = 0; i < 5; ++i) {
+        (void)editor.frame(input::InputFrame{}, kExtent, kTick); // past the delay, standing still
+    }
+    const app::Corner start = editor.aim().value_or(app::EditAim{}).corner;
+    // Now a steady drag north, a frame at a time, faster than the repeat could keep up with
+    // alone: about a corner and more a frame at 30 frames a second.
+    for (int i = 0; i < 8; ++i) {
+        (void)editor.frame(look, kExtent, kFrameSeconds);
+    }
+    const app::Corner end = editor.aim().value_or(app::EditAim{}).corner;
+    (void)editor.frame(press(input::MouseButton::Left, false), kExtent, kFrameSeconds);
+    ASSERT_EQ(end.x, start.x) << "looking up along the yaw keeps the column";
+    ASSERT_LT(end.y, start.y - 6) << "not vacuous: the brush travelled";
+    for (int y = end.y; y <= start.y; ++y) {
+        EXPECT_GT(app::corner_height(editor.doc(), start.x, y),
+                  app::corner_height(before, start.x, y))
+            << "corner (" << start.x << "," << y << ") on the stroke was not painted";
+    }
+    for (int y = end.y; y <= start.y; ++y) {
+        EXPECT_EQ(app::corner_height(editor.doc(), start.x + 2, y),
+                  app::corner_height(before, start.x + 2, y))
+            << "off the stroke";
+    }
+}
+
+TEST(MapEditor, OnlyTheGroundBrushesRepeatAndTheFlattenPickUpDoesNot) {
+    const ScratchMap scratch{"protekt_g25_tools.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKey1 + 1), kExtent, kTick); // `2`: FLATTEN
+    const app::MapDoc before = editor.doc();
+    (void)editor.frame(press(input::MouseButton::Right), kExtent, kTick); // pick up a height
+    for (int i = 0; i < 20; ++i) {
+        (void)editor.frame(input::InputFrame{}, kExtent, kTick);
+    }
+    (void)editor.frame(press(input::MouseButton::Right, false), kExtent, kTick);
+    EXPECT_EQ(editor.doc(), before) << "a held pick-up changes nothing";
+
+    (void)editor.frame(keys(input::kKey1 + 4), kExtent, kTick); // `5`: POOL
+    (void)editor.frame(press(input::MouseButton::Left), kExtent, kTick);
+    const app::MapDoc one_pool = editor.doc();
+    for (int i = 0; i < 20; ++i) {
+        (void)editor.frame(input::InputFrame{}, kExtent, kTick);
+    }
+    (void)editor.frame(press(input::MouseButton::Left, false), kExtent, kTick);
+    EXPECT_EQ(editor.doc(), one_pool) << "a held placement places once";
 }
 
 } // namespace

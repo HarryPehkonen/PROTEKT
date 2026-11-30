@@ -508,7 +508,7 @@ pixels at a 720-high frame, and a glyph is 5 cells tall.
 | Ship instrument | bottom right | a C-shaped ring of 12 + 12 segments: the upper arc is hull in green (the driven unit's hp over its spec's maximum), the lower arc is ammo in blue. The two readings sit in the opening. Beside it, the four carried weapons, the active one lit green | [SHIPPED 341fbb3] |
 | Reticle | screen centre | section 5.2: four ticks round an open centre and a dot, colour by what is under it, spread on a hit, shaded while reloading; the weapon's name beside it | [SHIPPED ad39a68] |
 | Floating unit bars | over each living field unit in view | a 20 by 4 px bar, green yours and red hostile; not on the factory or a turret, and none on the viewer's own tank | [SHIPPED 7dfc67d] |
-| `DEPLOYING` plate | over an own turret that is not yet mounted | a yellow plate; a mounted or hostile turret shows nothing | [SHIPPED 3398f08] |
+| `DEPLOYING` plate | over an own turret that is not yet mounted | REMOVED in G25 (he asked; it said "deploying" while the turret travelled). The reticle is drawn spent while the driven turret is unmounted (`trigger_spent`), and a refused trigger still prints `the turret is deploying.` (to the terminal; it is not drawn) | [REMOVED G25] |
 | Hit flash | whole frame | red, fading over 0.4 s when the driven unit is hit | [SHIPPED 3c7070c] |
 | Verdict banner | above the crosshair | `YOU HAVE LOST` in red or `ENEMY DEFEATED` in green; nothing while the war is undecided (section 10) | [SHIPPED e23dec8, retargeted onto the recycler by c5eb877] |
 | Colour calibration view | whole frame, `C` | three bars, red, green, blue | [SHIPPED 3c7070c] |

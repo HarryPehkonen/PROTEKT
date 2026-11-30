@@ -1945,7 +1945,7 @@ TEST(PlateContent, TheKeyLabelIsCentredOnThePlateOnEveryKeyIncludingF10) {
         const char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(text.at(i))));
         const std::vector<float> coverage = glyph_coverage(upper, 5, 5);
         if (coverage.empty()) {
-            continue; // the font has no such glyph and draws it blank (it has no `X`)
+            continue; // the font has no such glyph and draws it blank (no `Q`, no `Z`)
         }
         for (int row = 0; row < 5; ++row) {
             for (int col = 0; col < 5; ++col) {
@@ -2003,7 +2003,7 @@ TEST(PlateContent, NeitherTheKindNameNorTheCountIsDrawnOnAnyPlate) {
                                     kind_top + (static_cast<float>(row) * kCell)))
             << "kind text cell (" << col << "," << row << ")";
     }
-    // (The font has no `x`, so the old count drew as the bare digit, `2`, right-aligned as "x2".)
+    // (The old count read "x2"; the font had no `x` until G25, so its cells are now checked too.)
     const float count_left = slot_left(4) + kSlotPx - 3.0F - (11.0F * kCell);
     const float count_top = kMarginPx + 3.0F + 5.0F - 5.0F;
     for (const auto& [col, row] : text_cells("x2")) {

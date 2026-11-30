@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <string>
 #include <utility>
 
@@ -265,8 +266,33 @@ void MapEditor::fly(const input::InputFrame& hands, float seconds) {
     camera_.y = std::max(camera_.y, floor);
 }
 
+bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
+    if (tool_ == EditTool::Ground) {
+        return raise_ground(parsed_.map, corner.x, corner.y, radius_, (left ? 1 : -1) * step) > 0;
+    }
+    return left && tool_ == EditTool::Flatten
+           && flatten_ground(parsed_.map, corner.x, corner.y, radius_, flatten_height_) > 0;
+}
+
+void MapEditor::edited(bool ground) {
+    if (ground) {
+        ground_changed();
+    }
+    // Built again from the document: a spawn's beacon, a pool, and the pools the seed lays on
+    // ground that has just changed shape.
+    world_changed();
+    unsaved_ = true;
+    quit_warned_ = false;
+}
+
 void MapEditor::click(const input::Click& click) {
-    if (!click.pressed || click.button == input::MouseButton::Middle) {
+    if (!click.pressed) {
+        if (stroke_.has_value() && stroke_->button == click.button) {
+            stroke_.reset();
+        }
+        return;
+    }
+    if (click.button == input::MouseButton::Middle) {
         return;
     }
     const std::optional<EditAim> at = aim();
@@ -280,17 +306,15 @@ void MapEditor::click(const input::Click& click) {
     bool changed = false;
     switch (tool_) {
     case EditTool::Ground:
-        changed = raise_ground(parsed_.map, corner.x, corner.y, radius_,
-                               (left ? 1 : -1) * step(click.shift, click.ctrl))
-                  > 0;
-        break;
     case EditTool::Flatten:
-        if (!left) {
+        if (tool_ == EditTool::Flatten && !left) {
             flatten_height_ = corner_height(parsed_.map, corner.x, corner.y);
             message_ = "flatten height " + std::to_string(flatten_height_);
             return;
         }
-        changed = flatten_ground(parsed_.map, corner.x, corner.y, radius_, flatten_height_) > 0;
+        changed = brush_at(corner, left, step(click.shift, click.ctrl));
+        // The press applies at once; holding it on is a stroke (`stroke`).
+        stroke_ = Stroke{click.button, click.shift, click.ctrl};
         break;
     case EditTool::PlayerSpawn:
     case EditTool::EnemySpawn:
@@ -316,17 +340,68 @@ void MapEditor::click(const input::Click& click) {
     }
     }
     message_ = said;
-    if (!changed) {
+    if (changed) {
+        edited(tool_ == EditTool::Ground || tool_ == EditTool::Flatten);
+    }
+}
+
+void MapEditor::stroke() {
+    if (!stroke_.has_value()) {
         return;
     }
-    if (tool_ == EditTool::Ground || tool_ == EditTool::Flatten) {
-        ground_changed();
+    Stroke& held = *stroke_;
+    const bool left = held.button == input::MouseButton::Left;
+    if (tool_ != EditTool::Ground && !(tool_ == EditTool::Flatten && left)) {
+        stroke_.reset(); // the tool changed under the button: the stroke is over
+        return;
     }
-    // Built again from the document: a spawn's beacon, a pool, and the pools the seed lays on
-    // ground that has just changed shape.
-    world_changed();
-    unsaved_ = true;
-    quit_warned_ = false;
+    if (held.held < held.next) {
+        return;
+    }
+    const std::optional<EditAim> at = aim();
+    const int brush_step = step(held.shift, held.ctrl);
+    bool changed = false;
+    if (!held.repeating) {
+        // The stroke starts where the brush is when the repeat does: the look inside the delay
+        // painted nothing, and paints nothing now.
+        held.repeating = true;
+        if (at.has_value()) {
+            held.last = at->corner;
+        }
+    } else if (at.has_value()) {
+        // THE DRAG: a dab every `spacing` corners along the way from where it last applied, so a
+        // brush moved faster than the repeat still lays an unbroken stroke.
+        const int spacing = std::max(1, radius_);
+        const int dx = at->corner.x - held.last.x;
+        const int dy = at->corner.y - held.last.y;
+        const int span = std::max(std::abs(dx), std::abs(dy));
+        if (span >= spacing) {
+            const Corner from = held.last;
+            for (int along = spacing; along <= span; along += spacing) {
+                const float t = static_cast<float>(along) / static_cast<float>(span);
+                held.last
+                    = Corner{from.x + static_cast<int>(std::lround(static_cast<float>(dx) * t)),
+                             from.y + static_cast<int>(std::lround(static_cast<float>(dy) * t))};
+                changed = brush_at(held.last, left, brush_step) || changed;
+            }
+            held.next = held.held + kEditRepeatSeconds; // a dab just landed: the clock restarts
+        }
+    }
+    // THE REPEAT, standing still or not: the brush again where it now is.
+    for (int repeats = 0; held.held >= held.next; ++repeats) {
+        if (repeats == kEditRepeatsPerFrameMax) {
+            held.next = held.held + kEditRepeatSeconds;
+            break;
+        }
+        held.next += kEditRepeatSeconds;
+        if (at.has_value()) {
+            held.last = at->corner;
+            changed = brush_at(at->corner, left, brush_step) || changed;
+        }
+    }
+    if (changed) {
+        edited(true);
+    }
 }
 
 EditRequest MapEditor::frame(const input::InputFrame& hands, game::Extent extent, float seconds) {
@@ -345,9 +420,13 @@ EditRequest MapEditor::frame(const input::InputFrame& hands, game::Extent extent
     }
     fly(hands, seconds);
     crosshair_ = game::aim_from(hands, extent);
+    if (stroke_.has_value()) {
+        stroke_->held += seconds; // the button was down for the whole of the frame just gone
+    }
     for (const input::Click& click : hands.clicks) {
         this->click(click);
     }
+    stroke();
     return request;
 }
 

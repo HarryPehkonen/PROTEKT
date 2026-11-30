@@ -4714,19 +4714,7 @@ void append_unit_bars(std::vector<SceneVertex>& out, const SceneOptions& options
     }
 }
 
-/// The DEPLOYING plate over a turret of yours that is not yet mounted (moving, or still settling):
-/// the word in black 5x5-cell capitals, cell 3 px at 450 px of frame height (so each letter is
-/// 15 px tall), on a yellow plate inside a 1.5 px black outline -- about 170x26 px at 800x450, the
-/// same size at any range. Anchored like the E5 bars: centred over the turret's projected top,
-/// a few pixels above it. A mounted turret, a hostile one and a tank get nothing.
-constexpr std::string_view kMountWord = "DEPLOYING";
-constexpr std::array<float, 3> kMountPlate{1.0F, 0.85F, 0.10F};
-constexpr float kMountCellFraction = 3.0F / 450.0F;
-constexpr float kMountPadFraction = 3.0F / 450.0F;
-constexpr float kMountOutlineFraction = 1.5F / 450.0F;
-constexpr float kMountGapFraction = 4.0F / 450.0F; ///< from the turret's top to the outline
-
-/// The HUD's 5x5 capitals and digits: the DEPLOYING plate's letters, the weapon names.
+/// The HUD's 5x5 capitals and digits: the readout's names, the weapon names, the menu's letters.
 /// Rows top to bottom, bit 4 left; anything else is blank.
 std::array<std::uint8_t, 5> mount_glyph(char glyph) {
     switch (glyph) {
@@ -4774,6 +4762,8 @@ std::array<std::uint8_t, 5> mount_glyph(char glyph) {
         return {0b10001, 0b10001, 0b10001, 0b01010, 0b00100};
     case 'W':
         return {0b10001, 0b10001, 0b10101, 0b10101, 0b01010};
+    case 'X': // G25: EXTRACTOR (a missing glyph draws as a gap: "E TRACTOR")
+        return {0b10001, 0b01010, 0b00100, 0b01010, 0b10001};
     case 'Y':
         return {0b10001, 0b01010, 0b00100, 0b00100, 0b00100};
     case '?':
@@ -4896,75 +4886,6 @@ MenuGlyphGrid menu_glyph_grid(char glyph, int cap) noexcept {
 
 namespace {
 
-void append_mount_plates(std::vector<SceneVertex>& out, const SceneOptions& options,
-                         const sim::Sim& sim) {
-    if (!options.viewer_unit.valid()) {
-        return;
-    }
-    const float frame_w = static_cast<float>(options.extent.width);
-    const float frame_h = static_cast<float>(options.extent.height);
-    const float cell = frame_h * kMountCellFraction;
-    const float pad = frame_h * kMountPadFraction;
-    const float outline = frame_h * kMountOutlineFraction;
-    const float gap = frame_h * kMountGapFraction;
-    const float letters = static_cast<float>(kMountWord.size());
-    const float text_w = ((letters * 6.0F) - 1.0F) * cell;
-    const float text_h = 5.0F * cell;
-
-    const float marks_at = math::kNearPlane * kHudClearance * corner_ray_length(options.extent);
-    const auto rect = [&](float distance, float ax, float ay, float bx, float by,
-                          const std::array<float, 3>& rgb) {
-        const auto at = [&](float px, float py) {
-            const RayPoint point = ray_point(options.camera, options.extent, px, py, distance);
-            return Vec3{point.x, point.y, point.z};
-        };
-        emit_quad(out, at(ax, ay), at(bx, ay), at(bx, by), at(ax, by), rgb);
-    };
-    constexpr std::array<float, 3> kInk{0.0F, 0.0F, 0.0F};
-
-    for (const sim::Unit& unit : sim.units()) {
-        if (!unit.alive || unit.kind != sim::UnitKind::Turret || unit.side != options.viewer_side
-            || sim::is_mounted(unit)) {
-            continue;
-        }
-        if (outside_drawn_radius(options, unit)) {
-            continue;
-        }
-        const Projected top = project(
-            options.camera, options.extent,
-            static_cast<float>(unit.x.raw) / static_cast<float>(sim::Fixed::kOne) * kMetresPerTile,
-            ground_metres(options.seed, unit.x, unit.y) + kTankTopMetres,
-            static_cast<float>(unit.y.raw) / static_cast<float>(sim::Fixed::kOne) * kMetresPerTile);
-        if (top.depth <= math::kNearPlane || top.x < 0.0F || top.x > frame_w || top.y < 0.0F
-            || top.y > frame_h) {
-            continue;
-        }
-        const float left = top.x - (text_w * 0.5F);
-        const float plate_bottom = top.y - gap - outline;
-        const float plate_top = plate_bottom - text_h - (2.0F * pad);
-        const float plate_left = left - pad;
-        const float plate_right = left + text_w + pad;
-        rect(marks_at * kHudBorderRatio, plate_left - outline, plate_top - outline,
-             plate_right + outline, plate_bottom + outline, kInk);
-        rect(marks_at * kHudFaceRatio, plate_left, plate_top, plate_right, plate_bottom,
-             kMountPlate);
-        for (std::size_t index = 0; index < kMountWord.size(); ++index) {
-            const std::array<std::uint8_t, 5> rows = mount_glyph(kMountWord.at(index));
-            const float glyph_left = left + (static_cast<float>(index) * 6.0F * cell);
-            for (std::size_t row = 0; row < rows.size(); ++row) {
-                for (int col = 0; col < 5; ++col) {
-                    if (((rows.at(row) >> (4 - col)) & 1U) == 0U) {
-                        continue;
-                    }
-                    const float x = glyph_left + (static_cast<float>(col) * cell);
-                    const float y = plate_top + pad + (static_cast<float>(row) * cell);
-                    rect(marks_at, x, y, x + cell, y + cell, kInk);
-                }
-            }
-        }
-    }
-}
-
 constexpr float kHudPerFrameHeight = 1.0F / 720.0F;
 
 /// THE SHIP INSTRUMENT (SHIPGAUGE-1), bottom right: BZ2's own gauge -- a segmented C-shaped ring
@@ -5002,11 +4923,11 @@ constexpr std::array<float, 3> kShipGaugeAmmoLit{0.30F, 0.55F, 1.00F};
 constexpr std::array<float, 3> kShipGaugeAmmoDim{0.12F, 0.20F, 0.35F};
 
 /// THE TWO READINGS in the ring's opening, in the same 5x5 cell capitals the reticle's label and
-/// the mount plates use: 3 px a cell at 720 px of frame height, so a digit is 15 px tall. Both
-/// stand on ONE opaque near-black plate, because a number in this corner looks out at terrain and
-/// the plate is its contrast -- the vertex format has no alpha worth leaning on for a reading that
-/// has to survive grass, rock and sky alike. The arcs are NOT plated; the ring's own segments are
-/// the shape.
+/// the old DEPLOYING plate used: 3 px a cell at 720 px of frame height, so a digit is 15 px tall.
+/// Both stand on ONE opaque near-black plate, because a number in this corner looks out at terrain
+/// and the plate is its contrast -- the vertex format has no alpha worth leaning on for a reading
+/// that has to survive grass, rock and sky alike. The arcs are NOT plated; the ring's own segments
+/// are the shape.
 constexpr float kShipGaugeCellFraction = 3.0F / 720.0F;
 constexpr std::array<float, 3> kShipGaugePlateColour{0.03F, 0.04F, 0.03F};
 constexpr float kShipGaugeHullNumberAbove = 0.020F; ///< the hull number, above the centre
@@ -8118,7 +8039,6 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     if (options.show_ship_gauge) {
         append_ship_gauge(scene.vertices, options, sim);
     }
-    append_mount_plates(scene.vertices, options, sim);
     // "Pointing approximately at it": the unit the crosshair is on, else the nearest within the
     // assist's own cone (any side, unlike the assist's). One answer for the whole frame.
     const sim::UnitId pointed = pointed_asset(sim, options, aimed);

@@ -776,7 +776,8 @@ public:
         scene_options.weapon = session_.weapon();
         scene_options.assist_target = session_.assist_target();
         scene_options.readout_lock = session_.readout_lock();
-        scene_options.reloading = game::weapon_reloading(sim_, driven);
+        // Spent while a trigger would launch nothing: reloading, or a turret not yet mounted.
+        scene_options.reloading = game::trigger_spent(sim_, driven);
         scene_options.shell_bursts = &shell_bursts_;
         scene_options.nav_marks = &nav_marks_;
         scene_options.radar_activity = &radar_activity_;

@@ -5862,10 +5862,14 @@ TEST(HoverShape, AHoverTankInViewGetsItsBarOverIt) {
     EXPECT_GT(bars.front().outline.bottom, top.y - 8.0F);
 }
 
-// ---------------------------------------------------------------- the DEPLOYING plate
+// ---------------------------------------------------------------- the DEPLOYING plate, gone
 //
-// An own turret that is not yet mounted wears a yellow plate reading DEPLOYING over its projected
-// top, the E5 bars' anchor; a mounted turret, a hostile one and a tank wear nothing.
+// It was a yellow plate reading DEPLOYING over an own turret that was not yet mounted. G25, Harri:
+// "When a turret moves, there's a big label that says 'DEPLOYING' above it. Can that be taken
+// out?" It is out: no turret, in any state, wears a plate. Its condition was "not mounted" while
+// its word said "deploying", so it lied the whole time a turret travelled. The state is still
+// legible where he looks when he pulls the trigger and nothing happens: the weapon readout
+// (`trigger_refusal`, "the turret is deploying."). The firing rule (`is_mounted`) is untouched.
 
 constexpr std::array<float, 3> kMountPlateRgb{1.0F, 0.85F, 0.10F};
 
@@ -5917,14 +5921,75 @@ TEST(MountPlate, AMountedTurretWearsNothing) {
     EXPECT_TRUE(mount_plates_of(b.options, build_scene(b.sim, b.options)).empty());
 }
 
-TEST(MountPlate, AnUnmountedOwnTurretWearsOne) {
+TEST(MountPlate, AMovingOwnTurretWearsNoPlateAndTheReadoutStillSaysItCannotFire) {
     BarBattle b = turret_battle();
     unmount(b, 1, 56);
     ASSERT_FALSE(protekt::sim::is_mounted(b.sim.units().at(1)));
-    const std::vector<PixelRect> plates = mount_plates_of(b.options, build_scene(b.sim, b.options));
-    ASSERT_EQ(plates.size(), 1U);
-    EXPECT_GE(plates.front().height(), 20.0F) << "not tiny";
-    EXPECT_GE(plates.front().width(), 150.0F);
+    EXPECT_TRUE(mount_plates_of(b.options, build_scene(b.sim, b.options)).empty())
+        << "a travelling turret wears no plate";
+    // The state did not go with the plate: the readout names it, for every weapon.
+    for (const protekt::game::Weapon weapon :
+         {protekt::game::Weapon::Gun, protekt::game::Weapon::Rocket,
+          protekt::game::Weapon::Mortar}) {
+        EXPECT_EQ(protekt::game::trigger_refusal(weapon, b.sim.units().at(1)),
+                  "the turret is deploying.");
+    }
+}
+
+TEST(MountPlate, TheReticleIsSpentWhileTheDrivenTurretIsNotMounted) {
+    // With the plate gone, the reticle -- where he looks when he pulls the trigger -- carries it:
+    // "spent" (dimmed) whenever a trigger would launch nothing, which for a turret on the move is
+    // the whole time it is unmounted, not only while a cooldown runs.
+    // A quiet field: nothing hostile in reach, so no cooldown ever runs and only the mount speaks.
+    protekt::sim::Scenario scenario;
+    scenario.seed = 42;
+    scenario.spawns.push_back(
+        protekt::sim::Spawn{protekt::sim::UnitKind::Tank, protekt::sim::Side::Player, 50, 50});
+    scenario.spawns.push_back(
+        protekt::sim::Spawn{protekt::sim::UnitKind::Turret, protekt::sim::Side::Player, 54, 53});
+    scenario.spawns.push_back(
+        protekt::sim::Spawn{protekt::sim::UnitKind::Factory, protekt::sim::Side::Enemy, 10, 10});
+    BarBattle b = bar_battle();
+    b.sim = protekt::sim::Sim::create(scenario);
+    const protekt::sim::UnitId turret = b.sim.units().at(1).id;
+    for (int t = 0; t < 200 && protekt::game::weapon_reloading(b.sim, turret); ++t) {
+        b.sim.step(); // a fresh gun starts reloading
+    }
+    ASSERT_TRUE(protekt::sim::is_mounted(b.sim.units().at(1)));
+    ASSERT_FALSE(protekt::game::weapon_reloading(b.sim, turret));
+    EXPECT_FALSE(protekt::game::trigger_spent(b.sim, turret)) << "mounted and loaded: ready";
+    unmount(b, 1, 56);
+    ASSERT_FALSE(protekt::sim::is_mounted(b.sim.units().at(1)));
+    EXPECT_FALSE(protekt::game::weapon_reloading(b.sim, turret)) << "no cooldown runs";
+    EXPECT_TRUE(protekt::game::trigger_spent(b.sim, turret)) << "but nothing would fire";
+    EXPECT_FALSE(protekt::game::trigger_spent(b.sim, protekt::sim::UnitId{})) << "nobody driven";
+}
+
+TEST(MountPlate, NoPlateAtAnyTickFromTheMoveToTheRemount) {
+    BarBattle b = turret_battle();
+    unmount(b, 1, 58);
+    // The hostile turret's bolts share the plate's yellow (`kHostileBoltColour`) and it opens fire
+    // a couple of dozen ticks in, so over a long run only a quad of the old plate's size counts.
+    const auto plate_sized = [&]() {
+        const std::vector<PixelRect> yellow
+            = mount_plates_of(b.options, build_scene(b.sim, b.options));
+        return std::count_if(yellow.begin(), yellow.end(), [](const PixelRect& rect) {
+            return rect.width() >= 100.0F && rect.height() >= 15.0F;
+        });
+    };
+    int unmounted_frames = 0;
+    for (int t = 0; t < 400 && !protekt::sim::is_mounted(b.sim.units().at(1)); ++t) {
+        if (t % 8 == 0) {
+            ++unmounted_frames;
+            EXPECT_EQ(plate_sized(), 0) << "tick " << t << " after the move order";
+        }
+        b.sim.step();
+    }
+    EXPECT_GT(unmounted_frames, 2) << "not vacuous: it was looked at while travelling and settling";
+    ASSERT_TRUE(protekt::sim::is_mounted(b.sim.units().at(1)));
+    EXPECT_NE(protekt::game::trigger_refusal(protekt::game::Weapon::Gun, b.sim.units().at(1)),
+              "the turret is deploying.")
+        << "mounted, the readout says something else";
 }
 
 TEST(MountPlate, AHostileTurretNeverWearsOne) {
@@ -5938,25 +6003,6 @@ TEST(MountPlate, ATankOrHoverTankNeverWearsOne) {
     BarBattle b = turret_battle();
     unmount(b, 3, 52); // the hover tank moves
     EXPECT_TRUE(mount_plates_of(b.options, build_scene(b.sim, b.options)).empty());
-}
-
-TEST(MountPlate, ThePlateFollowsTheTurretLikeABar) {
-    BarBattle b = turret_battle();
-    unmount(b, 1, 58);
-    const auto check = [&]() {
-        const std::vector<PixelRect> plates
-            = mount_plates_of(b.options, build_scene(b.sim, b.options));
-        ASSERT_EQ(plates.size(), 1U);
-        const protekt::game::Projected top = top_of(b.options, b.sim.units().at(1));
-        EXPECT_NEAR(plates.front().centre_x(), top.x, 1.0F);
-        EXPECT_LT(plates.front().bottom, top.y);
-        EXPECT_GT(plates.front().bottom, top.y - 12.0F);
-    };
-    check();
-    for (int t = 0; t < 10; ++t) {
-        b.sim.step();
-    }
-    check(); // it has moved on, and the plate with it
 }
 
 TEST(MountPlate, TheRemountedTurretLosesItsPlate) {

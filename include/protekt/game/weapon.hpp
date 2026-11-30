@@ -106,10 +106,17 @@ struct WeaponLineup {
 /// that flies its `max_travel` first fizzles there, and that distance is returned.
 [[nodiscard]] float mortar_landing_tiles(float pitch) noexcept;
 
-/// Whether the driven unit's gun is still reloading: the reticle reads it. It is the sim's own
-/// cooldown, so the reticle is spent for exactly as long as a trigger would be refused -- 45 ticks
-/// after a mortar shell, 15 after a tank's bolt. A unit that is not there is not reloading.
+/// Whether the driven unit's gun is still reloading: the sim's own cooldown, 45 ticks after a
+/// mortar shell, 15 after a tank's bolt. It is not the whole of "a trigger would be refused" -- an
+/// unmounted turret with no cooldown refuses too; the reticle reads `trigger_spent`, which adds it.
+/// A unit that is not there is not reloading.
 [[nodiscard]] bool weapon_reloading(const sim::Sim& sim, sim::UnitId driven) noexcept;
+
+/// Whether a trigger pulled now would launch nothing, which is what the reticle's spent shade says
+/// (`SceneOptions::reloading`): the gun is reloading (`weapon_reloading`), or the driven unit is a
+/// turret that is not mounted (`sim::is_mounted`) -- G25, the reticle carries what the DEPLOYING
+/// plate used to say. A unit that is not there is not spent.
+[[nodiscard]] bool trigger_spent(const sim::Sim& sim, sim::UnitId driven) noexcept;
 
 /// Why a trigger the sim declined was declined, for the HUD: "the turret is deploying." for a
 /// turret not yet mounted, otherwise "the <weapon> is reloading.".

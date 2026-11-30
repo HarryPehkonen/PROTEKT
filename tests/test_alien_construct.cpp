@@ -190,6 +190,41 @@ TEST(AlienConstruct, TheNameTableGivesTheAlienNamesAndExtractorOnBothSides) {
     EXPECT_EQ(kind_label(UnitKind::DeployedScavenger, Faction::Human), "EXTRACTOR");
 }
 
+// G25: "When I point at an extractor, it says 'E TRACTOR'. The X is missing." The string was always
+// right; the HUD's 5x5 font had no `X`, and a missing glyph draws as a blank cell.
+TEST(HudFont, TheExtractorsReadoutHasEveryLetterAndTheXIsACross) {
+    const std::string_view word = kind_label(UnitKind::DeployedScavenger, Faction::Human);
+    ASSERT_EQ(word, "EXTRACTOR");
+    for (const char c : word) {
+        EXPECT_FALSE(glyph_coverage(c, 5, 5).empty()) << "no glyph for '" << c << "' in " << word;
+    }
+    // The X itself: both diagonals lit, the middle of each edge dark.
+    const std::vector<float> ex = glyph_coverage('X', 5, 5);
+    ASSERT_EQ(ex.size(), 25U);
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_EQ(ex.at(static_cast<std::size_t>((i * 5) + i)), 1.0F) << "the falling stroke " << i;
+        EXPECT_EQ(ex.at(static_cast<std::size_t>((i * 5) + (4 - i))), 1.0F)
+            << "the rising stroke " << i;
+    }
+    EXPECT_EQ(ex.at(2), 0.0F) << "top middle";
+    EXPECT_EQ(ex.at(10), 0.0F) << "left middle";
+}
+
+TEST(HudFont, EveryUnitNameOfEitherFactionDrawsWithoutAGap) {
+    for (const Faction faction : {Faction::Human, Faction::Alien}) {
+        for (int k = 0; k < sim::kUnitKindCount; ++k) {
+            const std::string_view word = kind_label(static_cast<UnitKind>(k), faction);
+            for (const char c : word) {
+                if (c == ' ') {
+                    continue;
+                }
+                EXPECT_FALSE(glyph_coverage(c, 5, 5).empty())
+                    << "no glyph for '" << c << "' in " << word;
+            }
+        }
+    }
+}
+
 TEST(AlienConstruct, EveryLetterOfEveryPanelLabelHasAGlyphSoNoRowDrawsWithAGap) {
     // JAMMER drew as "AMMER" until the 5x5 font had a J: a missing glyph is a silent gap.
     for (const Faction faction : {Faction::Human, Faction::Alien}) {

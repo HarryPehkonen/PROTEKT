@@ -437,6 +437,14 @@ Press a number key to pick a tool.
 
 Clicking with the crosshair off the map does nothing and says `the crosshair is not on the map`.
 
+**Hold the button to keep going (the ground brushes only).** With RAISE OR LOWER (either button) or FLATTEN (left
+button), the press acts at once; keep the button down and, **after 0.3 s, it repeats ten times a second** --
+the same tool, the same brush and the same step the press chose (`Shift`/`Ctrl` at the press). **Move the mouse
+while it repeats and it paints**: it acts wherever the crosshair now is, and a brush moved faster than the
+repeat also acts every `radius` corners along the way (every corner at radius 0 or 1), so a drag lays an unbroken
+ridge, not a row of dabs. Letting go stops it. Moving the mouse inside the first 0.3 s paints nothing, so a
+quick click is still one click. Right click with FLATTEN (the pick-up), the spawns and the pools act once.
+
 #### The brush
 
 - **`[` and `]`, or `-` and `=`,** make it one corner smaller or bigger: **radius 0 to 8, starting at 2.**
@@ -468,8 +476,7 @@ centre.) Heights stop at -512 and 512.
 #### FLATTEN (`2`) -- level ground
 
 - **Left click sets EVERY corner under the brush to the chosen height** -- no falloff, a crisp edge: a pad, a
-  road or a plateau in one click, or a few side by side. (A click acts once, when the button goes down;
-  holding it and moving does not paint.)
+  road or a plateau in one click, or a few side by side -- or hold the button and drag to paint a road.
 - **Right click picks up** the height of the corner under the crosshair as the chosen height
   (`flatten height N`), so you can match ground that is already there without typing a number.
 - **The mouse wheel nudges the chosen height by 8 a notch** (hold `Shift` for 32, `Ctrl` for 1), in ANY tool. It

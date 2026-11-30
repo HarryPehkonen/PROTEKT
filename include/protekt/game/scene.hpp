@@ -1547,8 +1547,9 @@ struct SceneOptions {
     /// The weapon's NAME is never drawn at the reticle (Harri, 2026-11-03: the ship instrument
     /// says it).
     Weapon weapon{Weapon::Gun};
-    /// The driven weapon is reloading: the reticle is drawn spent (a dim ghost of itself) until it
-    /// is ready again. False draws it as it always was.
+    /// A trigger pulled now would launch nothing (`trigger_spent`: reloading, or a turret not yet
+    /// mounted): the reticle is drawn spent (a dim ghost of itself) until it is ready again. False
+    /// draws it as it always was.
     bool reloading{false};
     /// G11: the player's shells bursting at their touchdown tiles. Null draws none. Not owned.
     const ShellBursts* shell_bursts{nullptr};

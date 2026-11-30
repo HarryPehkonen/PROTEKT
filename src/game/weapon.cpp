@@ -89,6 +89,11 @@ bool weapon_reloading(const sim::Sim& sim, sim::UnitId driven) noexcept {
     return unit != nullptr && unit->alive && unit->cooldown > 0;
 }
 
+bool trigger_spent(const sim::Sim& sim, sim::UnitId driven) noexcept {
+    const sim::Unit* unit = sim.find(driven);
+    return unit != nullptr && unit->alive && (unit->cooldown > 0 || !sim::is_mounted(*unit));
+}
+
 std::string_view trigger_refusal(Weapon weapon, const sim::Unit& unit) noexcept {
     if (!sim::is_mounted(unit)) {
         return "the turret is deploying.";

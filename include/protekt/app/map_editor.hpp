@@ -36,11 +36,12 @@ namespace protekt::app {
 /// THE TOOLS, on the number keys; the crosshair is the brush, as it is the gun in a battle:
 ///   1 GROUND   left click RAISES, right click LOWERS the corners under the brush, with a falloff
 ///              (`raise_ground`): 8 height units (a quarter metre) at the centre per click, Shift
-///              32 (a metre), Ctrl 1.
+///              32 (a metre), Ctrl 1. HELD, it keeps going and paints where the crosshair goes
+///              (`kEditRepeatDelaySeconds`).
 ///   2 FLATTEN  left click SETS every corner under the brush to the chosen height
-///              (`flatten_ground`); right click PICKS UP the height of the corner under the
-///              crosshair as the chosen height. The wheel nudges the chosen height by 8 a notch
-///              (Shift 32, Ctrl 1) in any tool.
+///              (`flatten_ground`), and held paints a pad as GROUND does; right click PICKS UP the
+///              height of the corner under the crosshair as the chosen height. The wheel nudges the
+///              chosen height by 8 a notch (Shift 32, Ctrl 1) in any tool.
 ///   3 PLAYER SPAWN, 4 ENEMY SPAWN  left click moves that side's spawn to the tile (`place_spawn`).
 ///   5 POOL     left click puts a pool on the tile, right click takes one off (`add_pool`,
 ///              `remove_pool`).
@@ -82,6 +83,17 @@ inline constexpr float kEditEyeClearanceMetres = 2.0F;
 /// north this far down.
 inline constexpr float kEditStartAboveMetres = 30.0F;
 inline constexpr float kEditStartPitch = -0.75F;
+
+/// THE HELD BRUSH (G25). A ground brush -- GROUND either button, FLATTEN's left -- whose button is
+/// held past `kEditRepeatDelaySeconds` repeats the same brush (tool, radius, and the step the press
+/// chose) every `kEditRepeatSeconds` after that, at wherever the crosshair NOW is; and while it
+/// repeats, a brush that has moved `max(1, radius)` corners since it last applied applies again
+/// along the way, so a fast drag paints an unbroken stroke rather than a row of dabs. Inside the
+/// delay nothing repeats and a drag paints nothing: a tap that jiggles is still one tap.
+inline constexpr float kEditRepeatDelaySeconds = 0.30F;
+inline constexpr float kEditRepeatSeconds = 0.10F;
+/// A stalled frame does not dump a second of repeats on one spot.
+inline constexpr int kEditRepeatsPerFrameMax = 3;
 
 /// The beacon colours: `protekt-map draw`'s spawn discs, green for the player and red the enemy.
 inline constexpr math::Vec3 kEditPlayerSpawnColour{0.15F, 0.85F, 0.25F};
@@ -159,11 +171,30 @@ private:
     } held_{};
     std::string message_{};
     std::vector<game::TileBeacon> beacons_{};
+    /// A ground brush whose button is down (G25): which button, the step its press chose, how long
+    /// it has been held, when it next repeats, and where it last applied once repeating.
+    struct Stroke {
+        input::MouseButton button{input::MouseButton::Left};
+        bool shift{};
+        bool ctrl{};
+        float held{};
+        float next{kEditRepeatDelaySeconds};
+        bool repeating{};
+        Corner last{};
+    };
+    std::optional<Stroke> stroke_{};
 
     [[nodiscard]] game::SceneOptions options() const;
     void key(const input::KeyEvent& key, EditRequest& request);
     void fly(const input::InputFrame& hands, float seconds);
     void click(const input::Click& click);
+    /// The held brush's frame: its repeats and its drag, once past the delay.
+    void stroke();
+    /// One application of the ground brush in hand at `corner`, the document only; true if it
+    /// changed. The caller installs the changed ground once for however many it made.
+    bool brush_at(const Corner& corner, bool left, int step);
+    /// The document's ground changed: install it, rebuild the world, and mark the edit unsaved.
+    void edited(bool ground);
     /// The ground changed: install it again, and forget the memo of the old one.
     void ground_changed();
     /// The pools or spawns changed: build the still world and the beacons again.
