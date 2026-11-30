@@ -450,7 +450,13 @@ TEST(Observer, RenamingTheSupportVehiclesMovedNoRecordedBattle) {
     // detour budget's tiers alone leave it at the old value -- no plan round a friend in this
     // battle runs out of 2048 tiles. Routes are hashed, and the cone changes routes over seed 42's
     // steepest faces. Two runs, in two processes, agree.
-    EXPECT_EQ(log.final_hash, 512650040893747801ULL);
+    // RE-RECORDED, G26 (THE RECYCLER IS SOLID IN EVERY FORM): old value 512650040893747801 is the
+    // code at 80ab5a9, restored exactly with G26's three parts compiled out (temporary toggles,
+    // removed). The SPAWN alone (each recycler placed clear of its neighbours) gives
+    // 14132989872177757718; the BODY alone (the wheeled recycler solid to the mover and the
+    // bolt) gives 13055451973116532093; the HEIGHT alone (`body_height_of(Recycler)` 2.5 m to
+    // 7.02 m) leaves the old value; all three, the value below. Two runs agree.
+    EXPECT_EQ(log.final_hash, 2588353865928634572ULL);
 }
 
 TEST(Observer, TheFiredStreamForAScriptedBattleIsUnchanged) {

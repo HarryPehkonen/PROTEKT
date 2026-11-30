@@ -334,7 +334,7 @@ Fixed body_top(UnitKind kind) noexcept {
 }
 
 Fixed roof_top(UnitKind kind) noexcept {
-    if (!has_footprint(kind)) {
+    if (!has_solid_body(kind)) {
         return body_top(kind);
     }
     return volume_of(kind).top; // ONE height: the volume the mover is stopped by (M5)
@@ -858,7 +858,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
             // addition: a bolt still leaving its own gun -- its step starts inside the hit radius
             // of the shooter's centre -- passes through the gun that fired it, because it is born
             // on top of it and would otherwise hit its shooter on its first tick.
-            if (!unit.alive || unit.id == bolt.bounced_off || has_footprint(unit.kind)) {
+            if (!unit.alive || unit.id == bolt.bounced_off || has_solid_body(unit.kind)) {
                 continue; // (a building is struck by its drawn box, below)
             }
             if (unit.kind == UnitKind::PowerLung && unit.id != bolt.aimed_at) {
@@ -909,7 +909,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
         // over (see `meets_building`).
         const Clock::time_point buildings_from = hit_mark();
         for (Unit& unit : units) {
-            if (!unit.alive || !has_footprint(unit.kind) || unit.id == bolt.bounced_off
+            if (!unit.alive || !has_solid_body(unit.kind) || unit.id == bolt.bounced_off
                 || unit.id == bolt.shooter || unit.id == through) {
                 continue; // a building's own bolt leaves through its own walls
             }

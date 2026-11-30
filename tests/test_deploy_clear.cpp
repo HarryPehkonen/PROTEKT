@@ -153,14 +153,20 @@ TEST(DeployClear, ATankCannotDriveThroughADeployedRecycler) {
     EXPECT_GE(sim.find(tank)->x.floor_int(), site.x + 8) << "it must get round to the far side";
 }
 
-TEST(DeployClear, ARecyclerWhoseCountdownIsRunningIsStillAUnitAndThenSolid) {
+// RENAMED AND RE-PINNED, G26 (was "...IsStillAUnitAndThenSolid", and asserted the counting
+// recycler's centre tile was OPEN): that open tile is the hole G14's own report named -- "one
+// counting down to deploy can still be driven and shot through" -- and the owner then drove
+// through an undeployed recycler. Every form of the recycler is solid since G26: counting (a
+// `Recycler` still, on its body's disc) and then deployed (on its mask).
+TEST(DeployClear, ARecyclerWhoseCountdownIsRunningIsSolidAndThenSolidStill) {
     const Level open = find_open();
     ASSERT_GE(open.x, 0);
     const Level site{open.x + 12, open.y + 12};
     Sim sim = recycler_rig(site, {});
     run(sim, 10);
     EXPECT_EQ(sim.units().at(0).kind, UnitKind::Recycler);
-    EXPECT_FALSE(building_stops_units(sim.units(), site.x + 4, site.y + 4));
+    EXPECT_NE(sim.units().at(0).deploy_ticks, 0) << "the rig must have it counting";
+    EXPECT_TRUE(building_stops_units(sim.units(), site.x + 4, site.y + 4));
     run(sim, static_cast<int>(kDeployTicks) + 20);
     EXPECT_TRUE(building_stops_units(sim.units(), site.x + 4, site.y + 4));
 }
@@ -247,12 +253,17 @@ TEST(DeployClear, LitterThatLandsOnTheSiteDuringTheCountdownIsSweptToo) {
     ASSERT_GE(open.x, 0);
     const Level site{open.x + 12, open.y + 12};
     const Footprint footprint = footprint_at(site.x, site.y);
-    // A one-hit tank is shot to pieces on the site's east edge while the recycler counts: its wreck
-    // lands on the site. The enemy (a tank's range is 12) is out of reach of the recycler itself.
-    Spawn victim = spawn(UnitKind::Tank, Side::Player, site.x + 7, site.y + 3);
+    // A one-hit tank is shot to pieces on the site's north-east corner tile while the recycler
+    // counts: its wreck lands on the site. The enemy (a tank's range is 12) is out of reach of the
+    // recycler itself. RE-RIGGED, G26: the victim stood at the site's east edge three rows down,
+    // which is inside the counting recycler's body now (`wheeled_recycler_solid_at`, 3.2 tiles from
+    // its centre): every bolt meant for it struck the recycler and killed it. The corner tile is
+    // outside the body (5 tiles from the centre), and the enemy fires along the row above the
+    // site, which no tile of the body reaches.
+    Spawn victim = spawn(UnitKind::Tank, Side::Player, site.x + 7, site.y);
     victim.hp = 1;
     Sim sim = recycler_rig(site, {},
-                           {victim, spawn(UnitKind::Tank, Side::Enemy, site.x + 18, site.y + 3)});
+                           {victim, spawn(UnitKind::Tank, Side::Enemy, site.x + 18, site.y - 1)});
     int wrecked_at = -1;
     for (int t = 0; t < static_cast<int>(kDeployTicks) - 2; ++t) {
         sim.step();

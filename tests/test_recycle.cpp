@@ -28,8 +28,12 @@ constexpr std::uint64_t kSeed = 20261026;
 Scenario recycle_battle() {
     Scenario s;
     s.seed = kSeed;
+    // RE-RIGGED, G26: the tank stood four tiles east of the recycler; the wheeled recycler is a
+    // solid body four tiles round since G26, and a recycle into it arrives at the body's edge
+    // (`within_recycle_reach`), so at four tiles the tank was consumed where it stood, without the
+    // drive this battle exists to show. Ten tiles out it drives six to the edge first.
     s.spawns = {Spawn{UnitKind::Recycler, Side::Player, 50, 50},
-                Spawn{UnitKind::Tank, Side::Player, 54, 50},
+                Spawn{UnitKind::Tank, Side::Player, 60, 50},
                 Spawn{UnitKind::Tank, Side::Enemy, 110, 110}};
     return s;
 }
@@ -81,7 +85,7 @@ TEST(Recycle, TheTankDrivesToItsRecyclerAndIsConsumedIntoTheScrapReserve) {
     sim.enqueue(Order{tank, protekt::sim::orders::Recycle{recycler}});
     ASSERT_EQ(sim.command_log().size(), 1U) << "the order was accepted";
 
-    // The ship GOES TO the recycler: four tiles west of it, it must actually close the distance
+    // The ship GOES TO the recycler: ten tiles east of it, it must actually close the distance
     // before it is consumed -- a recycle that killed it where it stood would pass the ledger
     // checks below without ever driving.
     bool moved = false;

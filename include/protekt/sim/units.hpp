@@ -1067,8 +1067,11 @@ inline constexpr Fixed kFactoryBodyHeight = Fixed::from_raw(144 * Fixed::kOne);
 /// two numbers followed the drawing. THE RECYCLER is not an authored shape: its number is its cab
 /// roof, 1.25 m at the tank's scale (`kCabRoof` in `build_recycler`), at `kRecyclerScale` (2):
 /// 2.5 m. G17 MEASURED ITS MESH: the mobile recycler is ALSO drawn at `kBuildingModelScale` (4,
-/// `is_scaled_model`), so its drawn top is 10.03 m. This 2.5 m is therefore NOT its drawing --
-/// reported, not changed (raising it changes what a recycler fits under, and the map's hatch).
+/// `is_scaled_model`), so its drawn top was 10.03 m, and the 2.5 m was not its drawing. G26 REDREW
+/// it smaller (`game::kRecyclerScale` 2.0 to 1.4: the hatch top is 1.254 m x 1.4 x 4 = 7.022 m) and
+/// this number now IS its drawing (test_scene.cpp measures the mesh against it). So the recycler is
+/// the tallest mover, and `tallest_body` -- the map's hatch -- is its 7.02 m (was the
+/// walker's 2.71).
 ///
 /// A kind that NEVER MOVES (every building, the deployed recycler and scavenger, the deployed
 /// turret aside, the Power Lung) never asks the height rule as a mover: it keeps the body it had,
@@ -1090,7 +1093,7 @@ inline constexpr Fixed kFactoryBodyHeight = Fixed::from_raw(144 * Fixed::kOne);
     case UnitKind::Scavenger:
         return height_of_mm(1786); // the boom (1.7856 m); the alien harvester is drawn otherwise
     case UnitKind::Recycler:
-        return height_of_mm(2500); // the cab roof, 1.25 m drawn at twice the tank's scale
+        return height_of_mm(7022); // G26: the drawn hatch top (was 2500, the drawing 10.03 m)
     case UnitKind::Scout:
         return height_of_mm(1300);
     case UnitKind::AssaultTank:
@@ -1235,6 +1238,51 @@ inline constexpr SolidMask kGunSpireMask = mask_of_rows<4>(4, {0b1001U, 0b1001U,
 inline constexpr SolidMask kDeployedRecyclerMask
     = mask_of_rows<8>(8, {0x7EU, 0x7EU, 0x7EU, 0x7EU, 0x7EU, 0x7EU, 0x7EU, 0x7EU});
 
+/// THE WHEELED RECYCLER'S BODY (G26, the owner, 2026-11-29: "I can still go right through at least
+/// an undeployed recycler" and "you should not be able to shoot through an undeployed recycler").
+/// Until G26 a recycler on wheels -- and one COUNTING DOWN to deploy -- was an ordinary vehicle to
+/// the sim: a 0.75-tile body gap, a half-tile bolt circle up to 2 m, and nothing at all to the
+/// strafe or to a shove's carry. It was drawn 9.4 m across and 20.8 m long.
+///
+/// Now it is SOLID IN THE GROUND, as its deployed form is, so every path that asks the ground
+/// (`WorldGround::factor`: the driven move, the strafe, a shove's carry, a jump's landing, the
+/// route planner) and the bolt (`for_each_solid_rect`) are refused by the one shape. The sim keeps
+/// no heading for it (only a turn-limited machine has one), and the drawing turns with the way it
+/// drives, so the shape is the one that holds the hull at EVERY heading: a DISC, this radius round
+/// its centre, solid on every tile it touches (`wheeled_recycler_solid_at`). The radius is half its
+/// deployed footprint's side, 4 tiles: the wheeled and the deployed recycler are one machine, and
+/// the disc is the circle its square site is drawn round. The hull is drawn to fit inside it (the
+/// redraw, `game::kRecyclerScale`; test_scene.cpp pins every vertex on a solid tile at many
+/// headings). The disc is round and the hull is long, so beside its flanks a unit stops short of
+/// the drawn side (about 2.3 tiles at worst): the body never smaller than the drawing, as the brief
+/// rules, at the cost of a gap the sim cannot close without a heading.
+inline constexpr int kRecyclerBodyRadiusTiles = kDeployedRecyclerFootprint.width / 2;
+
+/// Whether the WHEELED recycler `unit` (moving, or counting down to deploy) is solid on tile
+/// (`tile_x`, `tile_y`): the tile comes inside its body's disc -- the tile's nearest point to the
+/// recycler's centre is less than `kRecyclerBodyRadiusTiles` away. So a unit standing on a tile
+/// that is NOT solid is at least the radius from the centre, and every drawn point (each within the
+/// radius) is on a solid tile.
+[[nodiscard]] constexpr bool wheeled_recycler_solid_at(const Unit& unit, int tile_x,
+                                                       int tile_y) noexcept {
+    const auto gap = [](std::int64_t at, int tile) {
+        const std::int64_t lo = static_cast<std::int64_t>(tile) * Fixed::kOne;
+        const std::int64_t hi = lo + Fixed::kOne;
+        return at < lo ? lo - at : (at > hi ? at - hi : 0);
+    };
+    const std::int64_t dx = gap(unit.x.raw, tile_x);
+    const std::int64_t dy = gap(unit.y.raw, tile_y);
+    const std::int64_t radius = static_cast<std::int64_t>(kRecyclerBodyRadiusTiles) * Fixed::kOne;
+    return (dx * dx) + (dy * dy) < radius * radius;
+}
+
+/// A kind with a SOLID BODY IN THE GROUND (G26): every kind on a footprint, and the wheeled
+/// recycler. What the mover (`building_stops_units`) and the bolt (`advance_projectiles`) ask of
+/// the ground's solids, so the recycler is the same thing to both in every form.
+[[nodiscard]] constexpr bool has_solid_body(UnitKind kind) noexcept {
+    return has_footprint(kind) || kind == UnitKind::Recycler;
+}
+
 /// The solid mask of `kind`, in the building's own frame; EMPTY for a kind that declares none,
 /// which is then as solid as its drawn box (`drawn_box`), exactly as before M4. A declared mask is
 /// the size of the kind's footprint (a test pins it).
@@ -1253,8 +1301,12 @@ inline constexpr SolidMask kDeployedRecyclerMask
 /// What stops a unit (`building_stops_units`) and what stops a bolt (`for_each_solid_rect`) both
 /// read it, so what may pass and what is hit are the same shape. A kind with no mask is solid on
 /// its drawn box; one with a mask, on the mask's solid tiles, placed on the footprint and turned
-/// with the building. Never outside the footprint.
+/// with the building. Never outside the footprint. G26: and a WHEELED recycler, which has no
+/// footprint, on its body's disc (`wheeled_recycler_solid_at`) -- moving or counting down alike.
 [[nodiscard]] constexpr bool building_solid_at(const Unit& unit, int tile_x, int tile_y) noexcept {
+    if (unit.kind == UnitKind::Recycler) {
+        return wheeled_recycler_solid_at(unit, tile_x, tile_y);
+    }
     const SolidMask mask = solid_mask_of(unit.kind);
     if (mask.empty()) {
         return drawn_box(unit).covers(tile_x, tile_y);
@@ -1264,16 +1316,33 @@ inline constexpr SolidMask kDeployedRecyclerMask
            && mask.solid_placed(whole.x, whole.y, unit.turned, tile_x, tile_y);
 }
 
+/// The rectangle of tiles `building_solid_at` may answer yes on, for a kind that is solid tile by
+/// tile (a mask, or the wheeled recycler's disc): the footprint, or the square round the disc.
+[[nodiscard]] constexpr Footprint solid_region(const Unit& unit) noexcept {
+    if (unit.kind == UnitKind::Recycler) {
+        constexpr int kSide = (2 * kRecyclerBodyRadiusTiles) + 2;
+        return Footprint{unit.x.floor_int() - kRecyclerBodyRadiusTiles - 1,
+                         unit.y.floor_int() - kRecyclerBodyRadiusTiles - 1, kSide, kSide};
+    }
+    return footprint_around(unit);
+}
+
+/// Whether the kind's solid shape is ONE box (`drawn_box`): a building that declares no mask. The
+/// wheeled recycler is tile by tile, like a mask.
+[[nodiscard]] constexpr bool solid_is_one_box(UnitKind kind) noexcept {
+    return kind != UnitKind::Recycler && solid_mask_of(kind).empty();
+}
+
 /// Calls `visit(Footprint)` for each rectangle that together make up the building's solid shape:
 /// the one drawn box for a kind with no mask, else one rectangle per solid tile. The very tiles
 /// `building_solid_at` answers for.
 template <typename Visitor>
 constexpr void for_each_solid_rect(const Unit& unit, const Visitor& visit) {
-    if (solid_mask_of(unit.kind).empty()) {
+    if (solid_is_one_box(unit.kind)) {
         visit(drawn_box(unit));
         return;
     }
-    const Footprint whole = footprint_around(unit);
+    const Footprint whole = solid_region(unit);
     for (int ty = whole.y; ty < whole.y + whole.height; ++ty) {
         for (int tx = whole.x; tx < whole.x + whole.width; ++tx) {
             if (building_solid_at(unit, tx, ty)) {
@@ -1287,10 +1356,10 @@ constexpr void for_each_solid_rect(const Unit& unit, const Visitor& visit) {
 /// kind with no mask, the mask's solid tiles' bounds for one with. What a "distance from the wall"
 /// is measured to (`within_recycle_reach`), so it moves with the shape and is not a copy of it.
 [[nodiscard]] constexpr Footprint solid_bounds(const Unit& unit) noexcept {
-    if (solid_mask_of(unit.kind).empty()) {
+    if (solid_is_one_box(unit.kind)) {
         return drawn_box(unit);
     }
-    const Footprint whole = footprint_around(unit);
+    const Footprint whole = solid_region(unit);
     int x0 = whole.x + whole.width;
     int y0 = whole.y + whole.height;
     int x1 = whole.x - 1;

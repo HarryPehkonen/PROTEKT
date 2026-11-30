@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <format>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <optional>
@@ -5099,7 +5101,11 @@ TEST(RecyclerShape, TheRecyclerIsExactlyItsRoundedMassesAndItsFlatDetail) {
 // square) and 5.2 m along, which OVERHANGS that square 0.6 m at each end. That overhang is the
 // disclosed consequence of "twice as big" (docs/PLAN.md), left for the sim's footprint to answer
 // one day.
-TEST(RecyclerShape, ItIsLongerThanItIsWideAndItsLengthOverhangsTheFootprint) {
+//
+// G26 RENAMED IT AGAIN (it was "...AndItsLengthOverhangsTheFootprint"): the owner ruled "Let's make
+// the recycler shorter", `kRecyclerScale` went from 2.0 to 1.4, and the length that overhung the
+// footprint by 2.4 m at each end now stops 0.72 m short of each end.
+TEST(RecyclerShape, ItIsLongerThanItIsWideAndItsLengthFitsTheFootprint) {
     const auto recycler = scaled_box_of(UnitKind::Recycler);
     ASSERT_EQ(recycler.size(), protekt::game::kRecyclerVertices);
     const std::size_t all = protekt::game::kRecyclerVertices;
@@ -5113,20 +5119,21 @@ TEST(RecyclerShape, ItIsLongerThanItIsWideAndItsLengthOverhangsTheFootprint) {
     // Measured at `kRecyclerScale` = 2.0: 2.36 m wide, 5.2 m along, 2.5 m up. RE-RECORDED for round
     // 19, L2 (the owner: "scale the factory and recycler"): every drawn dimension is
     // `kBuildingModelScale` (4) times that now, so 9.44 m wide, 20.8 m along and 10 m up -- against
-    // a footprint that is 8 tiles (16 m) across, not the 2 tiles (4 m) it was.
+    // a footprint that is 8 tiles (16 m) across, not the 2 tiles (4 m) it was. RE-RECORDED, G26
+    // (the redraw, `kRecyclerScale` 2.0 to 1.4): 6.608 m wide, 14.56 m along, 7.022 m up.
     constexpr float kFootprintSide
         = static_cast<float>(protekt::sim::kDeployedRecyclerFootprint.width) * kMetresPerTile;
     constexpr float kCentre = 100.0F * kMetresPerTile;
     const float across_half
         = std::max(std::abs(across[0] - kCentre), std::abs(across[1] - kCentre));
     EXPECT_LT(2.0F * across_half, kFootprintSide)
-        << "9.44 m across (was 2.36): inside the 16 m square";
-    EXPECT_NEAR(along[1] - along[0], 20.8F, kTolerance) << "20.8 m along (was 5.2)";
-    EXPECT_GT(along[1] - along[0], kFootprintSide)
-        << "and longer than the square it stands in: the length OVERHANGS it";
-    EXPECT_NEAR(along[1], kCentre + 10.4F, kTolerance)
-        << "2.4 m past the square's own front edge (was 0.6 m)";
-    EXPECT_LE(up[1] - up[0], 10.032F + kTolerance) << "10 m tall (was 2.5), four times what it was";
+        << "6.608 m across (9.44 before G26): inside the 16 m square";
+    EXPECT_NEAR(along[1] - along[0], 14.56F, kTolerance) << "14.56 m along (20.8 before G26)";
+    EXPECT_LT(along[1] - along[0], kFootprintSide)
+        << "and SHORTER than the square it stands in: the length no longer overhangs it";
+    EXPECT_NEAR(along[1], kCentre + 7.28F, kTolerance)
+        << "0.72 m inside the square's own front edge (2.4 m past it before G26)";
+    EXPECT_LE(up[1] - up[0], 7.0224F + kTolerance) << "7.02 m tall (10.03 before G26)";
 }
 
 TEST(RecyclerShape, TheCabIsTheTallestPartAndSitsTowardTheFront) {
@@ -5193,16 +5200,19 @@ TEST(RecyclerScale, TheDrawnRecyclerMeasuresTwiceWhatItDid) {
     // four times as big again ("we also need to scale the factory and recycler"); the old numbers
     // are the 2x (`kRecyclerScale`) of the tank-scale 1.18, 2.6 and 1.25, and the new ones are
     // those four times (`kBuildingModelScale`).
-    EXPECT_NEAR(across[1] - across[0], 9.44F, kTolerance)
-        << "was 2.36 m across (1.18 doubled); now four times that";
-    EXPECT_NEAR(along[1] - along[0], 20.8F, kTolerance)
-        << "was 5.2 m along (2.6 doubled); now four times that";
-    EXPECT_NEAR(up[1] - up[0], 10.032F, kTolerance)
-        << "was 2.508 m up (1.25 doubled); now four times";
-    // About the base centre: the half-length is 10.4 m either end (was 2.6).
+    // RE-RECORDED, G26 (the owner: "Let's make the recycler shorter"): `kRecyclerScale` 2.0 became
+    // 1.4, so each is seven tenths of the round-19 number: 9.44 -> 6.608, 20.8 -> 14.56,
+    // 10.032 -> 7.0224, and the half-length 10.4 -> 7.28. The test's name is the slice-A history.
+    EXPECT_NEAR(across[1] - across[0], 6.608F, kTolerance)
+        << "was 2.36 m across (1.18 doubled), 9.44 m at round 19; 1.18 x 1.4 x 4 now";
+    EXPECT_NEAR(along[1] - along[0], 14.56F, kTolerance)
+        << "was 5.2 m along (2.6 doubled), 20.8 m at round 19; 2.6 x 1.4 x 4 now";
+    EXPECT_NEAR(up[1] - up[0], 7.0224F, kTolerance)
+        << "was 2.508 m up (1.25 doubled), 10.032 m at round 19; 1.254 x 1.4 x 4 now";
+    // About the base centre: the half-length is 7.28 m either end (10.4 at round 19, 2.6 before).
     constexpr float kCentre = 100.0F * kMetresPerTile;
-    EXPECT_NEAR(along[0], kCentre - 10.4F, kTolerance) << "scaled about the base centre";
-    EXPECT_NEAR(along[1], kCentre + 10.4F, kTolerance) << "scaled about the base centre";
+    EXPECT_NEAR(along[0], kCentre - 7.28F, kTolerance) << "scaled about the base centre";
+    EXPECT_NEAR(along[1], kCentre + 7.28F, kTolerance) << "scaled about the base centre";
 }
 
 TEST(RecyclerScale, TheSizeIsTheConstantsTimesTheTankScaleModel) {
@@ -5255,10 +5265,12 @@ TEST(RecyclerScale, ADeployedOneStandsSquareOnItsFootprintAndAVehicleTurnsWithIt
         }
     }
     const auto along = parts_span(deployed_turned, 0, all, 2);
-    EXPECT_NEAR(along[0], kCentre - 10.4F, kTolerance) << "square to the pad's axes, long along Z";
-    EXPECT_NEAR(along[1], kCentre + 10.4F, kTolerance);
+    // RE-RECORDED, G26 (`kRecyclerScale` 2.0 to 1.4): 10.4 -> 7.28 and 9.44 -> 6.608.
+    EXPECT_NEAR(along[0], kCentre - 7.28F, kTolerance) << "square to the pad's axes, long along Z";
+    EXPECT_NEAR(along[1], kCentre + 7.28F, kTolerance);
     const auto across = parts_span(deployed_turned, 0, all, 0);
-    EXPECT_NEAR(across[1] - across[0], 9.44F, kTolerance) << "was 2.36 before round 19, L2";
+    EXPECT_NEAR(across[1] - across[0], 6.608F, kTolerance)
+        << "was 2.36 before round 19, L2; 9.44 before G26";
 
     // The vehicle: its own heading, so it is NOT the square one and its footprint on X has grown.
     const auto turned_across = parts_span(vehicle_turned, 0, all, 0);
@@ -5278,14 +5290,15 @@ TEST(RecyclerScale, ADeployedOneStandsSquareOnItsFootprintAndAVehicleTurnsWithIt
 // solid. Before G14 the volume's extent was the generic 6 x 6 drawn box, so the nose and the tail
 // rows were drawn hull with no sim body under them.
 //
-// TWO GAPS ARE DISCLOSED, NOT HIDDEN, and each is pinned so a change to it is noticed:
-//   * THE OVERHANG: along its length the hull runs 10.4 m either side of the centre, past the 8 m
-//     half-side of its footprint. A volume is solid only on its own footprint, so the 2.4 m past
-//     each end has no body. The ruling it needs is on the footprint or the drawing.
-//   * THE CAB'S TOP: the drawn cab stands 10 m, and the volume's top is the generic building
-//     roof, 7.4 m (238 units). Raising it to the cab would put a recycler out of a mortar's arc
-//     (its apex is some 340 units), against the owner's "I should still be able to lob a mortar
-//     over a recycler". That is his call, so the roof is unchanged.
+// G26 CLOSED BOTH GAPS G14 DISCLOSED, by redrawing the hull (`kRecyclerScale` 2.0 to 1.4; the
+// owner: "Let's make the recycler shorter"), and this test is STRICT now: EVERY vertex, not only
+// those over the footprint, is on a tile the volume makes solid, and none is above the volume's
+// top.
+//   * THE OVERHANG was 2.4 m of hull past each end of the footprint, with no body under it. It is
+//     gone: the hull runs 7.28 m either side of the centre, inside the 8 m half-side.
+//   * THE CAB'S TOP was 10.03 m against the 7.45 m roof (238.4 units). The cab is drawn 7.02 m now,
+//     under the roof, so no "floating cuboid" (a second volume with its base above zero) was
+//     needed: the roof is unchanged, and a mortar still lobs over a recycler (the owner's ruling).
 TEST(RecyclerSolid, TheDrawnDeployedHullIsInsideTheSimsVolume) {
     const auto hull = recycler_facing(UnitKind::DeployedRecycler, 0.0F);
     ASSERT_EQ(hull.size(), protekt::game::kRecyclerVertices);
@@ -5304,7 +5317,6 @@ TEST(RecyclerSolid, TheDrawnDeployedHullIsInsideTheSimsVolume) {
           / static_cast<float>(protekt::sim::Fixed::kOne) * kMetresPerHeightUnit;
     int open = 0;
     int too_tall = 0;
-    int past_the_ends = 0;
     for (const SceneVertex& v : hull) {
         // A vertex on a tile edge belongs to the tile it bounds from inside the hull: nudge it a
         // hair toward the centre before reading its tile.
@@ -5313,17 +5325,61 @@ TEST(RecyclerSolid, TheDrawnDeployedHullIsInsideTheSimsVolume) {
         const int tx = static_cast<int>(std::floor(wx + (wx < 100.0F ? 1e-3F : -1e-3F)));
         const int ty = static_cast<int>(std::floor(wz + (wz < 100.0F ? 1e-3F : -1e-3F)));
         too_tall += v.position.at(1) - ground > top_metres + kTolerance ? 1 : 0;
-        if (!whole.covers(tx, ty)) {
-            past_the_ends += (whole.x <= tx && tx < whole.x + whole.width) ? 1 : 0;
-            continue;
-        }
         open += protekt::sim::building_solid_at(unit, tx, ty) ? 0 : 1;
     }
-    EXPECT_EQ(open, 0) << "vertices of the drawn hull over open ground inside the footprint";
-    EXPECT_GT(too_tall, 0) << "the cab above the roof exists: if this goes to zero the roof or "
-                              "the drawing changed, and the comment above must too";
-    EXPECT_GT(past_the_ends, 0) << "the overhang past the ends exists: if this goes to zero the "
-                                   "drawing or the footprint changed, and this comment must too";
+    EXPECT_EQ(open, 0) << "vertices of the drawn hull over open ground (G14 skipped those past the "
+                          "footprint's ends; there are none to skip now)";
+    EXPECT_EQ(too_tall, 0) << "vertices of the drawn hull above the volume's roof";
+}
+
+// G26: THE SAME GUARD FOR THE WHEELED RECYCLER, the form the owner drove through. Its body is a
+// disc (`sim::wheeled_recycler_solid_at`, `sim::kRecyclerBodyRadiusTiles`), because the sim keeps
+// no heading for it and the drawing turns with the way it drives: so the guard is asked at EVERY
+// heading, 128 of them round the circle, and every vertex at each must be on a tile the body is
+// solid on and no higher than the volume's top. A recycler COUNTING DOWN to deploy is this same
+// kind, drawn by this same code at its heading: it is this test too.
+TEST(RecyclerSolid, TheDrawnWheeledHullIsInsideItsBodyAtEveryHeading) {
+    const auto sim = sim_of({{Side::Player, UnitKind::Recycler, 100, 100}});
+    const protekt::sim::Unit& unit = sim.units().at(0);
+    const float top_metres = static_cast<float>(protekt::sim::volume_of(UnitKind::Recycler).top.raw)
+                             / static_cast<float>(protekt::sim::Fixed::kOne) * kMetresPerHeightUnit;
+    constexpr int kHeadings = 128;
+    constexpr float kTau = 6.2831853F;
+    int open = 0;
+    int too_tall = 0;
+    float farthest = 0.0F;
+    float tallest = 0.0F;
+    for (int h = 0; h < kHeadings; ++h) {
+        const float heading = kTau * static_cast<float>(h) / static_cast<float>(kHeadings);
+        const auto hull = recycler_facing(UnitKind::Recycler, heading);
+        ASSERT_EQ(hull.size(), protekt::game::kRecyclerVertices) << "heading " << heading;
+        float ground = std::numeric_limits<float>::max();
+        for (const SceneVertex& v : hull) {
+            ground = std::min(ground, v.position.at(1));
+        }
+        for (const SceneVertex& v : hull) {
+            const float wx = v.position.at(0) / kMetresPerTile;
+            const float wz = v.position.at(2) / kMetresPerTile;
+            const int tx = static_cast<int>(std::floor(wx + (wx < 100.0F ? 1e-3F : -1e-3F)));
+            const int ty = static_cast<int>(std::floor(wz + (wz < 100.0F ? 1e-3F : -1e-3F)));
+            open += protekt::sim::building_solid_at(unit, tx, ty) ? 0 : 1;
+            too_tall += v.position.at(1) - ground > top_metres + kTolerance ? 1 : 0;
+            farthest = std::max(farthest, std::hypot(wx - 100.0F, wz - 100.0F));
+            tallest = std::max(tallest, v.position.at(1) - ground);
+        }
+    }
+    std::cout << std::format("[ G26 ] wheeled hull: farthest vertex {:.4f} tiles from the centre "
+                             "(body radius {}), drawn top {:.4f} m (roof {:.4f} m)\n",
+                             farthest, protekt::sim::kRecyclerBodyRadiusTiles, tallest, top_metres);
+    EXPECT_EQ(open, 0) << "vertices of the drawn wheeled hull over open ground, all headings";
+    EXPECT_EQ(too_tall, 0) << "vertices of the drawn wheeled hull above its roof";
+    EXPECT_LT(farthest, static_cast<float>(protekt::sim::kRecyclerBodyRadiusTiles));
+    // The sim's body height for the recycler as a MOVER is this drawn top, to a millimetre (the
+    // table is whole millimetres): `body_height_of` is what the map's hatch reads.
+    const float body_metres
+        = static_cast<float>(protekt::sim::body_height_of(UnitKind::Recycler).raw)
+          / static_cast<float>(protekt::sim::Fixed::kOne) * kMetresPerHeightUnit;
+    EXPECT_NEAR(body_metres, tallest, 0.001F) << "body_height_of(Recycler) is not its drawing";
 }
 
 TEST(RecyclerShape, ItRunsOnTwoSeparateTrackAssemblies) {

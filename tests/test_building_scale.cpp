@@ -578,9 +578,15 @@ TEST(BuildingScale, TheRecyclersAndTheFactoryDrawFourTimesAsTallWideAndLongAsThe
         const sim::Sim without = world({});
         const Drawn d
             = measure(with, without, static_cast<float>(t.x + 8), static_cast<float>(t.y + 8));
-        EXPECT_NEAR(d.height(), was.height * kFour, 0.02F) << static_cast<int>(was.kind);
-        EXPECT_NEAR(d.east - d.west, was.across * kFour, 0.05F) << static_cast<int>(was.kind);
-        EXPECT_NEAR(d.south - d.north, was.along * kFour, 0.05F) << static_cast<int>(was.kind);
+        // RE-PINNED, G26 (the owner: "Let's make the recycler shorter"): both recycler forms are
+        // drawn at `kRecyclerScale` 1.4 where they were drawn at 2.0, seven tenths of L2's size.
+        // The factory is untouched.
+        const float redraw = was.kind == UnitKind::Factory ? 1.0F : 1.4F / 2.0F;
+        EXPECT_NEAR(d.height(), was.height * kFour * redraw, 0.02F) << static_cast<int>(was.kind);
+        EXPECT_NEAR(d.east - d.west, was.across * kFour * redraw, 0.05F)
+            << static_cast<int>(was.kind);
+        EXPECT_NEAR(d.south - d.north, was.along * kFour * redraw, 0.05F)
+            << static_cast<int>(was.kind);
     }
 }
 

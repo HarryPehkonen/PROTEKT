@@ -478,7 +478,11 @@ TEST_F(GameCliTest, WithNoMapFileTheDefaultBattleIsExactlyWhatItWas) {
     // enemy's columns plan their way out of a base in hill country, and routes are hashed; the
     // detour budget's tiers alone leave it at the old value. Three runs, in three processes, print
     // the same hash.
-    EXPECT_NE(out.find("tick 40, hash 8611176487991887859"), std::string::npos) << out;
+    // RE-RECORDED, G26: old value 8611176487991887859 is the code at 80ab5a9, restored exactly
+    // with G26's three parts compiled out (temporary toggles, removed). The recyclers' SPAWN alone
+    // gives the new value; the BODY alone gives 11269283182889408860 (once the spawn has moved,
+    // the body changes nothing in these 40 ticks); the HEIGHT alone leaves the old value.
+    EXPECT_NE(out.find("tick 40, hash 11223997760526576317"), std::string::npos) << out;
     EXPECT_EQ(
         run({"--headless", "--frames", "1", "--width", "32", "--height", "24", "--log-spawns"}, err,
             &out),
@@ -669,7 +673,11 @@ TEST_F(GameCliTest, TheSameMapPlayedTwiceIsTheSameBattleAndIsNotTheDefaultOne) {
     // enemy's columns plan their way out of a base in hill country, and routes are hashed; the
     // detour budget's tiers alone leave it at the old value. Three runs, in three processes, print
     // the same hash.
-    EXPECT_NE(out.find("tick 40, hash 8611176487991887859"), std::string::npos) << out;
+    // RE-RECORDED, G26: old value 8611176487991887859 is the code at 80ab5a9, restored exactly
+    // with G26's three parts compiled out (temporary toggles, removed). The recyclers' SPAWN alone
+    // gives the new value; the BODY alone gives 11269283182889408860 (once the spawn has moved,
+    // the body changes nothing in these 40 ticks); the HEIGHT alone leaves the old value.
+    EXPECT_NE(out.find("tick 40, hash 11223997760526576317"), std::string::npos) << out;
 }
 
 // --- --log-spawns: the composition, read back ------------------------------------------------

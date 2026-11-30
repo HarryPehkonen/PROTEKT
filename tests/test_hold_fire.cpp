@@ -13,10 +13,13 @@
 /// EVERYBODY SHOULD TRY TO AVOID FRIENDLY FIRE (Harri, after his turrets killed one another round
 /// an enemy extractor). A gun that has a target holds fire when its shot would hurt a friend; it
 /// does not disable firing, and the damage a friendly takes from a round that does reach it is not
-/// touched. The targets here are RECYCLERS (unarmed), so every hp change is the gun under test's.
-/// (A RECYCLER stands in for the factory these once used: it is unarmed and idle too, and stands on
-/// no footprint -- a factory is 8 x 8 since round 19, L2, so two of them four tiles apart cannot
-/// exist.)
+/// touched. The targets here are CONSTRUCTORS (unarmed), so every hp change is the gun under
+/// test's. (A RECYCLER stood in for the factory these once used: it is unarmed and idle too, and
+/// stands on no footprint -- a factory is 8 x 8 since round 19, L2, so two of them four tiles apart
+/// cannot exist. G26 made the wheeled recycler a solid body four tiles round, so two of THEM four
+/// tiles apart cannot exist either, and a gun beside one stands on its edge: the CONSTRUCTOR stands
+/// in now -- unarmed, idle, on no footprint, and a plain vehicle body as the recycler was before
+/// G26.)
 namespace protekt::sim {
 namespace {
 
@@ -102,8 +105,8 @@ TEST(HoldFire, ADirectGunHoldsFireWhenAFriendStandsInItsLane) {
     const RowAt row = level_row(8);
     ASSERT_GE(row.x, 0);
     Sim sim = make({{Side::Player, UnitKind::Tank, row.x, row.y},
-                    {Side::Player, UnitKind::Recycler, row.x + 4, row.y},
-                    {Side::Enemy, UnitKind::Recycler, row.x + 8, row.y}});
+                    {Side::Player, UnitKind::Constructor, row.x + 4, row.y},
+                    {Side::Enemy, UnitKind::Constructor, row.x + 8, row.y}});
     run(sim, 150);
     EXPECT_EQ(hp(sim, kFriend), full(sim, kFriend)) << "it shot through its own side";
     EXPECT_EQ(hp(sim, kEnemy), full(sim, kEnemy)) << "the friend shields it, so it was not shot";
@@ -113,8 +116,8 @@ TEST(HoldFire, ADirectGunHoldsFireWhenAFriendStandsInItsLane) {
 TEST(HoldFire, ADirectGunWithAClearLaneStillFires) {
     // The same friend, three tiles off the line: out of the lane, so the enemy is shot.
     Sim sim = make({{Side::Player, UnitKind::Tank, 100, 14},
-                    {Side::Player, UnitKind::Recycler, 104, 17},
-                    {Side::Enemy, UnitKind::Recycler, 108, 14}});
+                    {Side::Player, UnitKind::Constructor, 104, 17},
+                    {Side::Enemy, UnitKind::Constructor, 108, 14}});
     run(sim, 150);
     EXPECT_LT(hp(sim, kEnemy), full(sim, kEnemy));
     EXPECT_EQ(hp(sim, kFriend), full(sim, kFriend));
@@ -124,9 +127,9 @@ TEST(HoldFire, AGunPassesOverABlockedTargetForOneItCanShoot) {
     // The near enemy is behind the friend; a second enemy, farther but clear, is shot instead of
     // the gun standing idle: it TRIES not to hurt a friend, it does not stop fighting.
     Sim sim = make({{Side::Player, UnitKind::Tank, 100, 100},
-                    {Side::Player, UnitKind::Recycler, 104, 100},
-                    {Side::Enemy, UnitKind::Recycler, 106, 100},
-                    {Side::Enemy, UnitKind::Recycler, 100, 109}});
+                    {Side::Player, UnitKind::Constructor, 104, 100},
+                    {Side::Enemy, UnitKind::Constructor, 106, 100},
+                    {Side::Enemy, UnitKind::Constructor, 100, 109}});
     run(sim, 150);
     EXPECT_EQ(hp(sim, kFriend), full(sim, kFriend));
     EXPECT_EQ(hp(sim, 3), full(sim, 3));
@@ -155,8 +158,8 @@ TEST(HoldFire, ALobbedShellGoesOverAFriendUnderItsArc) {
     // The friend is four tiles out on the straight line to the enemy at eleven. A straight-lane
     // test would refuse; the shell goes OVER it and comes down on the enemy, so the mortar fires.
     Sim sim = make({{Side::Player, UnitKind::MortarBike, 100, 14},
-                    {Side::Player, UnitKind::Recycler, 104, 14},
-                    {Side::Enemy, UnitKind::Recycler, 111, 14}});
+                    {Side::Player, UnitKind::Constructor, 104, 14},
+                    {Side::Enemy, UnitKind::Constructor, 111, 14}});
     run(sim, 200);
     EXPECT_LT(hp(sim, kEnemy), full(sim, kEnemy)) << "the mortar refused a shot that was clear";
     EXPECT_EQ(hp(sim, kFriend), full(sim, kFriend));
@@ -165,8 +168,8 @@ TEST(HoldFire, ALobbedShellGoesOverAFriendUnderItsArc) {
 TEST(HoldFire, ALobbedShellHoldsWhenAFriendStandsInItsSplash) {
     // The friend is a tile from the enemy, inside the 1.5-tile splash: the shell would burst on it.
     Sim sim = make({{Side::Player, UnitKind::MortarBike, 100, 100},
-                    {Side::Player, UnitKind::Recycler, 111, 101},
-                    {Side::Enemy, UnitKind::Recycler, 111, 100}});
+                    {Side::Player, UnitKind::Constructor, 111, 101},
+                    {Side::Enemy, UnitKind::Constructor, 111, 100}});
     run(sim, 200);
     EXPECT_EQ(hp(sim, kFriend), full(sim, kFriend));
     EXPECT_EQ(hp(sim, kEnemy), full(sim, kEnemy));
@@ -177,8 +180,8 @@ TEST(HoldFire, ALobbedShellWithAClearLandingFires) {
     // MOVED, G7, to the strip where nothing rolls (`QuietGround`): at (100, 100), a hillside, the
     // idle friend ROLLED into the splash (84 of 100 hit points left, measured).
     Sim sim = make({{Side::Player, UnitKind::MortarBike, 110, 14},
-                    {Side::Player, UnitKind::Recycler, 121, 17},
-                    {Side::Enemy, UnitKind::Recycler, 121, 14}});
+                    {Side::Player, UnitKind::Constructor, 121, 17},
+                    {Side::Enemy, UnitKind::Constructor, 121, 14}});
     run(sim, 200);
     EXPECT_LT(hp(sim, kEnemy), full(sim, kEnemy));
     EXPECT_EQ(hp(sim, kFriend), full(sim, kFriend));

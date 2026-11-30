@@ -70,8 +70,12 @@ struct PlacedVolume {
 /// ask `WorldGround::factor`. The bolt asks it too (`for_each_solid_rect`). G14 gave the recycler
 /// its own extent (`kDeployedRecyclerMask`), the plan of the hull it is drawn as. Before that it
 /// had the generic box, so the drawing was a second shape that nothing in the sim read. Its ROOF is
-/// still the generic one (7.4 m against a 10 m drawn cab). Raising it would put a recycler out of
-/// a mortar's reach to lob over, against the owner's lob ruling, so that is reported, not done.
+/// still the generic one, 7.45 m (238.4 units), the height a mortar still lobs over (the owner's
+/// lob ruling). G26 settled the cab against it by REDRAWING the hull (`game::kRecyclerScale`): the
+/// cab was drawn 10.03 m, over the roof by 2.6 m; it is drawn 7.02 m now, under it. G26 also gave
+/// the WHEELED recycler (moving or counting down) this same volume: its extent is its body's disc
+/// (`wheeled_recycler_solid_at`, the empty mask here standing for "not one box"), and its top is
+/// this roof, because `kBodyHeight` is what every non-Factory kind's volume is made from.
 [[nodiscard]] constexpr Volume volume_of(UnitKind kind) noexcept {
     const Fixed body = kind == UnitKind::Factory ? kFactoryBodyHeight : kBodyHeight;
     return Volume{solid_mask_of(kind), Fixed::zero(),

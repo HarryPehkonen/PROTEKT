@@ -535,10 +535,17 @@ TEST(StartingConditions, AnUnmodifiedScenarioIsExactlyWhatItWasBefore) {
     // The pin that protects every recording: a fold over every spawn, piece of litter and pool of
     // three seeds, taken from the tree BEFORE this slice. A scenario that names no initial
     // condition -- the built-in one, and a file of groups alone -- must reproduce it exactly.
+    // RE-RECORDED, G26: the wheeled recycler is a solid body four tiles round, and nothing is
+    // placed inside it (`taken`/`place` in scenario.cpp), so each side's recycler -- the last of
+    // its spawns -- moves off the units already standing within four tiles of its tile (seed 42:
+    // the player's from 20,40 to 18,38, the enemy's from 146,165 to 155,162); no other spawn
+    // moves. Old values (the code at 80ab5a9, restored exactly with G26's parts compiled out):
+    // seed 1 8853736118488700918, seed 42 68732737021255861, seed 777 424896281085665198. The
+    // spawn placement alone gives the new values; the body and the height alone leave the old.
     constexpr std::array<std::pair<std::uint64_t, std::uint64_t>, 3> kPins{
-        {{1ULL, 8853736118488700918ULL},
-         {42ULL, 68732737021255861ULL},
-         {777ULL, 424896281085665198ULL}}};
+        {{1ULL, 17349460852874092400ULL},
+         {42ULL, 3019450754178822417ULL},
+         {777ULL, 18281092168054433716ULL}}};
     for (const auto& [seed, want] : kPins) {
         const auto fold = [](const Scenario& s) {
             std::uint64_t h = 1469598103934665603ULL;

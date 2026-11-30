@@ -231,10 +231,11 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
 struct WorldGround {
     std::uint64_t seed;
     std::span<const Unit> units;
-    /// Whether any unit in `units` stands on a footprint. While none does -- every battle until
-    /// something deploys -- `building_blocks` is "no" for every tile, and asking it per tile anyway
-    /// cost the route planner a fifth of its time (protekt-measure 2400: 99.6 s without the
-    /// question, 122.2 s asking it of every tile). `ground_of` reads it off the units.
+    /// Whether any unit in `units` has a solid body (`has_solid_body`: a footprint, or since G26 a
+    /// wheeled recycler -- so in a battle with a recycler this is always yes). While none does --
+    /// every battle until something deploys -- `building_blocks` is "no" for every tile, and asking
+    /// it per tile anyway cost the route planner a fifth of its time (protekt-measure 2400: 99.6 s
+    /// without the question, 122.2 s asking it of every tile). `ground_of` reads it off the units.
     bool buildings;
     /// The world-anchored volumes (`Scenario::volumes`): terrain that stops a unit at some heights.
     std::span<const PlacedVolume> terrain{};
@@ -250,8 +251,11 @@ struct WorldGround {
     /// flight altitude for an aircraft. Every height question below passes it to the one rule
     /// (`volume_stops`); nothing here names a kind.
     Fixed floor{kRideHeight};
+    /// WHO is asking (G26, `Asker`): a wheeled recycler is not stopped by its own body, and a unit
+    /// inside one may drive out of it. Nobody, for a ground no unit asks.
+    Asker asker{};
     [[nodiscard]] std::int64_t factor(int tile_x, int tile_y) const noexcept {
-        if (buildings && building_stops_units(units, tile_x, tile_y, lift, body, floor)) {
+        if (buildings && building_stops_units(units, tile_x, tile_y, lift, body, floor, asker)) {
             return 0;
         }
         for (const PlacedVolume& placed : terrain) {
@@ -284,7 +288,7 @@ struct WorldGround {
                                     std::span<const PlacedVolume> terrain, const Unit& asker,
                                     Fixed lift) noexcept {
     const bool buildings = std::any_of(units.begin(), units.end(), [](const Unit& unit) {
-        return unit.alive && has_footprint(unit.kind);
+        return unit.alive && has_solid_body(unit.kind);
     });
     return WorldGround{seed,
                        units,
@@ -292,7 +296,8 @@ struct WorldGround {
                        terrain,
                        lift,
                        body_height_of(asker.kind),
-                       span_floor_of(asker.kind)};
+                       span_floor_of(asker.kind),
+                       Asker{true, asker.id, asker.x, asker.y}};
 }
 
 /// Where a position-bearing order sends the unit; unused points are the origin, as they always
@@ -2045,7 +2050,9 @@ bool recycle_step(std::vector<Unit>& units, std::vector<Scrap>& scraps, Unit& un
     // whose drawn box is solid (G2), so its centre can never be reached: arriving is being within
     // `kRecycleReachTiles` of the box's nearest point -- the edge the route ends beside. Asking for
     // the centre there was the stall: the unit pressed on the wall for ever and was never consumed.
-    const bool reached = target->kind == UnitKind::DeployedRecycler
+    // G26: and a recycler ON WHEELS is a solid body now too (`wheeled_recycler_solid_at`), its
+    // centre as unreachable as the deployed one's: both forms are reached at the edge of the solid.
+    const bool reached = has_solid_body(target->kind)
                              ? within_recycle_reach(unit, *target)
                              : dist2(unit.x, unit.y, target->x, target->y) < kArrive * kArrive;
     if (!reached) {
@@ -2383,10 +2390,17 @@ enum class Whose : std::uint8_t { Any, Friend, Foe };
 /// narrows the question to friends or to foes.
 [[nodiscard]] Unit* vehicle_in_the_way(std::vector<Unit>& units, const Unit& unit, std::int64_t dx,
                                        std::int64_t dy, Whose whose = Whose::Any) noexcept {
-    constexpr std::int64_t kRadius = kBodyRadiusRaw;
+    // G26: a WHEELED RECYCLER is a solid in the ground (`has_solid_body`), so it is not a vehicle
+    // anyone runs into -- the ground refuses it first, and nothing shoves it. When it is the one
+    // MOVING, what it runs into is met at the edge of its body, not three quarters of a tile from
+    // its centre, so it does not drive its body over a vehicle.
+    const std::int64_t radius
+        = unit.kind == UnitKind::Recycler
+              ? (static_cast<std::int64_t>(kRecyclerBodyRadiusTiles) * Fixed::kOne) + kBodyRadiusRaw
+              : kBodyRadiusRaw;
     for (Unit& other : units) {
         if (!other.alive || other.id == unit.id || other.deploy_ticks != 0
-            || !profile(other.kind).mobile) {
+            || !profile(other.kind).mobile || other.kind == UnitKind::Recycler) {
             continue;
         }
         if ((whose == Whose::Friend && other.side != unit.side)
@@ -2397,7 +2411,7 @@ enum class Whose : std::uint8_t { Any, Friend, Foe };
         const std::int64_t oy = other.y.raw - unit.y.raw;
         const std::int64_t before = (ox * ox) + (oy * oy);
         const std::int64_t after = ((ox - dx) * (ox - dx)) + ((oy - dy) * (oy - dy));
-        if (after < kRadius * kRadius && after < before) {
+        if (after < radius * radius && after < before) {
             return &other;
         }
     }
@@ -2458,6 +2472,7 @@ void shove_step(std::vector<Unit>& units, const WorldGround& ground, Unit& unit,
     carried.lift = other->lift;
     carried.body = body_height_of(other->kind);
     carried.floor = span_floor_of(other->kind);
+    carried.asker = Asker{true, other->id, other->x, other->y};
     for (const Step& c : carry) {
         if (can_stand(carried, other->x.raw + c.dx, other->y.raw + c.dy)) {
             other->x = Fixed::from_raw(static_cast<std::int32_t>(other->x.raw + c.dx));
@@ -2933,8 +2948,14 @@ constexpr int kLaneProbeTicks = 10 * kTicksPerSecond;
     std::vector<Unit> near;
     near.reserve(units.size());
     for (const Unit& unit : units) {
+        // G26: a wheeled recycler is reached by the edge of its body's disc, a tile past its
+        // radius at most (`solid_region`).
         const std::int64_t margin
-            = has_footprint(unit.kind) ? widest * Fixed::kOne / 2 * 3 / 2 : 0; // half-diagonal
+            = has_footprint(unit.kind)
+                  ? widest * Fixed::kOne / 2 * 3 / 2 // half-diagonal
+                  : (unit.kind == UnitKind::Recycler
+                         ? static_cast<std::int64_t>(kRecyclerBodyRadiusTiles + 1) * Fixed::kOne
+                         : 0);
         const std::int64_t within = reach + margin;
         if (unit.alive && dist2(shooter.x, shooter.y, unit.x, unit.y) <= within * within) {
             near.push_back(unit);
@@ -3672,14 +3693,47 @@ bool building_blocks(std::span<const Unit> units, int tile_x, int tile_y) noexce
     });
 }
 
+namespace {
+
+/// The squared distance from the centre of tile (`tx`, `ty`) to (`x`, `y`), in raw units.
+[[nodiscard]] std::int64_t tile_centre_d2(int tx, int ty, Fixed x, Fixed y) noexcept {
+    const std::int64_t dx
+        = (static_cast<std::int64_t>(tx) * Fixed::kOne) + (Fixed::kOne / 2) - x.raw;
+    const std::int64_t dy
+        = (static_cast<std::int64_t>(ty) * Fixed::kOne) + (Fixed::kOne / 2) - y.raw;
+    return (dx * dx) + (dy * dy);
+}
+
+/// G26: whether the wheeled recycler `rec`'s body lets `asker` onto tile (`tx`, `ty`), which it is
+/// solid on: never its own body, and OUT of it for a unit already inside (see `Asker`).
+[[nodiscard]] bool wheeled_lets_through(const Unit& rec, const Asker& asker, int tx,
+                                        int ty) noexcept {
+    if (!asker.named) {
+        return false;
+    }
+    if (asker.id == rec.id) {
+        return true;
+    }
+    const int ax = asker.x.floor_int();
+    const int ay = asker.y.floor_int();
+    if (!wheeled_recycler_solid_at(rec, ax, ay)) {
+        return false; // outside it: the body is a wall
+    }
+    return tile_centre_d2(tx, ty, rec.x, rec.y) >= tile_centre_d2(ax, ay, rec.x, rec.y);
+}
+
+} // namespace
+
 bool building_stops_units(std::span<const Unit> units, int tile_x, int tile_y, Fixed lift,
-                          Fixed body, Fixed floor) noexcept {
+                          Fixed body, Fixed floor, Asker asker) noexcept {
     return std::any_of(
-        units.begin(), units.end(), [tile_x, tile_y, lift, body, floor](const Unit& unit) {
-            return unit.alive && has_footprint(unit.kind)
+        units.begin(), units.end(), [tile_x, tile_y, lift, body, floor, &asker](const Unit& unit) {
+            return unit.alive && has_solid_body(unit.kind)
                    && !(has_drivable_footprint(unit.kind) && !under_construction(unit))
                    && building_solid_at(unit, tile_x, tile_y)
-                   && volume_stops(volume_of(unit.kind), lift, body, floor);
+                   && volume_stops(volume_of(unit.kind), lift, body, floor)
+                   && !(unit.kind == UnitKind::Recycler
+                        && wheeled_lets_through(unit, asker, tile_x, tile_y));
         });
 }
 

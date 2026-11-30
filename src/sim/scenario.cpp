@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "protekt/rng.hpp"
+#include "protekt/sim/fixed.hpp"
+#include "protekt/sim/units.hpp"
 #include "protekt/world/ground.hpp"
 #include "protekt/world/world.hpp"
 
@@ -32,8 +34,23 @@ bool passable(std::uint64_t seed, int x, int y) {
 /// Whether a spawn already placed stands on the tile: a unit on its own tile, a building (its
 /// spawn tile is its footprint's north-west corner, as `Sim::create` reads it) on any tile of its
 /// footprint -- so nothing is placed inside a building.
+/// A wheeled recycler standing where `Sim::create` stands a spawn on (`tile_x`, `tile_y`): the
+/// tile's corner. Only its kind and position are read (`wheeled_recycler_solid_at`).
+[[nodiscard]] Unit recycler_at(int tile_x, int tile_y) {
+    Unit unit{};
+    unit.kind = UnitKind::Recycler;
+    unit.x = Fixed::from_int(tile_x);
+    unit.y = Fixed::from_int(tile_y);
+    return unit;
+}
+
+/// G26: a WHEELED recycler's body is solid (`wheeled_recycler_solid_at`), so nothing is placed
+/// inside it either: a spawn already placed takes every tile of the body round it.
 bool taken(const std::vector<Spawn>& spawns, int x, int y) {
     return std::any_of(spawns.begin(), spawns.end(), [x, y](const Spawn& s) {
+        if (s.kind == UnitKind::Recycler) {
+            return wheeled_recycler_solid_at(recycler_at(s.tile_x, s.tile_y), x, y);
+        }
         return has_footprint(s.kind)
                    ? footprint_at(footprint_of(s.kind), s.tile_x, s.tile_y).covers(x, y)
                    : s.tile_x == x && s.tile_y == y;
@@ -50,6 +67,17 @@ Spawn place(std::uint64_t seed, const std::vector<Spawn>& spawns, UnitKind kind,
     const auto free
         = [&](int tx, int ty) { return passable(seed, tx, ty) && !taken(spawns, tx, ty); };
     const auto ok = [&](int tx, int ty) {
+        if (kind == UnitKind::Recycler) {
+            // G26: its own tile free, and no tile of its body over anything already placed.
+            if (!free(tx, ty)) {
+                return false;
+            }
+            const Unit body = recycler_at(tx, ty);
+            const Footprint region = solid_region(body);
+            return region.all_tiles([&](int bx, int by) {
+                return !wheeled_recycler_solid_at(body, bx, by) || !taken(spawns, bx, by);
+            });
+        }
         if (!has_footprint(kind)) {
             return free(tx, ty);
         }

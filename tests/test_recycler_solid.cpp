@@ -316,8 +316,9 @@ TEST(RecyclerSolid, ABoltAcrossTheNoseHitsTheRecyclerAndNotTheTankBehindIt) {
     const Level at = find_level();
     ASSERT_GE(at.x, 0);
     // The recycler is centred 8 tiles out on the strip's row, so its footprint is x 4..11 and
-    // y -4..3 and the drawn hull runs from y -5.2 to +5.2. The lane is three and a half tiles north
-    // of its centre: the footprint's first row, the nose, outside the old 6 x 6 box.
+    // y -4..3 and the drawn hull ran from y -5.2 to +5.2 (from -3.64 to +3.64 since G26's redraw).
+    // The lane is three and a half tiles north of its centre: the footprint's first row, the nose,
+    // outside the old 6 x 6 box.
     constexpr int kLane = -7 * kTile / 2;
     const Flown flown = fire({unit_at(1, UnitKind::Turret, Side::Enemy, at, 0, kLane),
                               unit_at(2, UnitKind::DeployedRecycler, Side::Player, at, 8 * kTile),

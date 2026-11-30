@@ -238,11 +238,14 @@ TEST(VehicleHeight, EveryAuthoredKindsBodyHeightIsItsDrawnHeight) {
         ++checked;
     }
     EXPECT_EQ(checked, 17) << "every vehicle and the turret pair";
-    // The recycler is not an authored shape: its 2.5 m is its cab roof at twice the tank's scale.
-    EXPECT_EQ(body_height_of(UnitKind::Recycler).raw, height_of_mm(2500).raw);
-    // G17: the walker was redrawn taller (2.71 m): it, and no longer the recycler, is the tallest.
-    EXPECT_EQ(tallest_body().raw, body_height_of(UnitKind::Walker).raw)
-        << "the tallest vehicle is the walker";
+    // The recycler is not an authored shape. Its number was 2.5 m, its cab roof at twice the tank's
+    // scale, while the mesh was drawn 10.03 m (G17). RE-PINNED, G26: the hull was redrawn
+    // (`kRecyclerScale` 2.0 to 1.4) and this number is now the mesh's top, 7.022 m
+    // (test_scene.cpp, TheDrawnWheeledHullIsInsideItsBodyAtEveryHeading, measures it).
+    EXPECT_EQ(body_height_of(UnitKind::Recycler).raw, height_of_mm(7022).raw);
+    // G17 made the walker (2.71 m) the tallest; G26's true recycler height (7.02 m) is taller.
+    EXPECT_EQ(tallest_body().raw, body_height_of(UnitKind::Recycler).raw)
+        << "the tallest vehicle is the recycler, since its height became its drawing (G26)";
 }
 
 TEST(VehicleHeight, TheRuleIsSpanOverlapAndOnlyTheBodyDiffers) {
@@ -344,11 +347,12 @@ TEST(VehicleHeightG17, TheWalkerIsItsDrawnHeightAndTallerThanAnythingElseByAMarg
     const double drawn_m = static_cast<double>(game::shape_extent(UnitKind::Walker).up_max);
     const double sim_m = units_of_raw(body_height_of(UnitKind::Walker).raw) / kUnitsPerMetre;
     EXPECT_NEAR(sim_m, drawn_m, 0.0005);
-    // Against the next tallest kind that moves (every one, the recycler included).
+    // Against the next tallest AUTHORED kind that moves. G26: the recycler is left out -- its
+    // height became its drawing (7.02 m) and it is taller than the walker by 4.3 m.
     UnitKind next = UnitKind::Tank;
     for (int k = 0; k < kUnitKindCount; ++k) {
         const auto kind = static_cast<UnitKind>(k);
-        if (kind != UnitKind::Walker && profile(kind).mobile
+        if (kind != UnitKind::Walker && kind != UnitKind::Recycler && profile(kind).mobile
             && body_height_of(kind).raw > body_height_of(next).raw) {
             next = kind;
         }
@@ -366,9 +370,12 @@ TEST(VehicleHeightG17, TheWalkerIsItsDrawnHeightAndTallerThanAnythingElseByAMarg
     // test covers. G17 measured its mesh: the mobile recycler is ALSO drawn at kBuildingModelScale
     // (4), so its drawn top is 10.03 m. REPORTED, not changed here: the walker is taller than the
     // recycler the sim holds, not than the one drawn. Every AUTHORED shape is under it by 0.9 m.
-    EXPECT_EQ(next, UnitKind::Recycler) << "the next tallest in the table is the recycler's 2.5 m";
+    // RE-PINNED, G26: the next tallest was the recycler's 2.5 m; with the recycler left out it is
+    // the turret pair's 1.8 m.
+    EXPECT_EQ(next, UnitKind::Turret) << "the next tallest authored mover is the turret's 1.8 m";
     EXPECT_GE(walker_u - next_u, 2 * kMarginUnits) << "taller than anything else by 2 dm or more";
-    EXPECT_EQ(tallest_body().raw, body_height_of(UnitKind::Walker).raw);
+    EXPECT_EQ(tallest_body().raw, body_height_of(UnitKind::Recycler).raw)
+        << "G26: the recycler (7.02 m) is the tallest mover; the walker was until then";
 }
 
 TEST(VehicleHeightG17, ASlabTheRecyclerPassesUnderStopsTheWalkerAndAThreeMetreOneDoesNot) {
@@ -378,7 +385,8 @@ TEST(VehicleHeightG17, ASlabTheRecyclerPassesUnderStopsTheWalkerAndAThreeMetreOn
     constexpr std::int32_t kLow = 91 * Fixed::kOne;
     const Volume low{SolidMask{1, 1, 1}, Fixed::from_raw(kLow),
                      Fixed::from_raw(kLow + kSlabThickRaw)};
-    EXPECT_FALSE(volume_stops(low, Fixed::zero(), body_height_of(UnitKind::Recycler)));
+    // RE-PINNED, G26: the recycler passed under it at 2.5 m; at its drawn 7.02 m it is stopped.
+    EXPECT_TRUE(volume_stops(low, Fixed::zero(), body_height_of(UnitKind::Recycler)));
     const Pass walker_low = drive(UnitKind::Walker, kLow, kWalkerRunTicks);
     // 96 units (3 m) up, the map tests' "every vehicle fits under" slab: the walker still does.
     constexpr std::int32_t kHigh = 96 * Fixed::kOne;
@@ -390,7 +398,8 @@ TEST(VehicleHeightG17, ASlabTheRecyclerPassesUnderStopsTheWalkerAndAThreeMetreOn
                              walker_low.under ? "PASSED UNDER" : "did not pass under");
     std::cout << std::format("[ G17 ]   slab at 96: {}\n",
                              walker_high.under ? "PASSED UNDER" : "did not pass under");
-    EXPECT_FALSE(walker_low.under) << "a slab the recycler passes under stops the walker";
+    EXPECT_FALSE(walker_low.under)
+        << "a 2.84 m slab (the recycler's head before G26) stops the walker";
     EXPECT_TRUE(walker_high.under) << "a 3 m slab is still over every vehicle";
 }
 

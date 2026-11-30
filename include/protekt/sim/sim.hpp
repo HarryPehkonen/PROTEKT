@@ -130,9 +130,24 @@ protected:
 /// G18: and FROM A FLOOR, `floor` (`span_floor_of` the asker's kind): the ride height by default,
 /// an aircraft's flight altitude for an aircraft -- which is above every roof, so no building
 /// stops one.
+///
+/// G26: and OF WHOM, `asker` (the unit asking; none by default). The WHEELED recycler is a solid
+/// too now (`has_solid_body`), and it MOVES, so two things follow that no building ever needed:
+///   * a recycler is not stopped by ITS OWN body (`Asker::id`);
+///   * a unit that finds itself INSIDE a wheeled recycler's body (a scenario stood it there, or the
+///     recycler's own drive brought its body over it -- `vehicle_in_the_way` meets a vehicle at
+///     the disc's edge, but a tile corner reaches past it) is not held there: it may enter any tile
+///     of that body whose centre is no nearer the recycler's centre than its own tile's is -- out,
+///     never further in.
+struct Asker {
+    bool named{};
+    UnitId id{};
+    Fixed x{};
+    Fixed y{};
+};
 [[nodiscard]] bool building_stops_units(std::span<const Unit> units, int tile_x, int tile_y,
                                         Fixed lift = Fixed::zero(), Fixed body = tallest_body(),
-                                        Fixed floor = kRideHeight) noexcept;
+                                        Fixed floor = kRideHeight, Asker asker = {}) noexcept;
 
 /// The living Constructor of `site`'s own side that is within `kBuildReachTiles` of its footprint
 /// (the nearest point of the rectangle), lowest id first; null when there is none. THE one answer

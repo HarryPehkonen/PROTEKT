@@ -389,7 +389,9 @@ TEST(MapShapes, AFloatingSlabIsDrawnFloating) {
     // G16: the base was 80, "a tank fits under"; the tallest vehicle (the recycler, 2.5 m, its head
     // at 8 + 80 = 88) does not, and the hatch is asked for the tallest. 96 (3 m) clears every one
     // -- G17: the tallest is now the walker, 2.71 m, its head at 8 + 86.72 = 94.72, still under.
-    text += volume_text(6, 6, 96, 120, {"####", "####"});
+    // RAISED, G26: the recycler's height became its drawing, 7.02 m (head at 8 + 224.7 = 232.7),
+    // so a 3 m slab no longer clears every vehicle and is hatched; 240 (7.5 m) does.
+    text += volume_text(6, 6, 240, 264, {"####", "####"});
     const app::MapDoc map = parsed(text);
     const world::ScopedGround guard(app::map_ground(map));
     const sim::Sim sim = battle_on(map);
@@ -398,12 +400,12 @@ TEST(MapShapes, AFloatingSlabIsDrawnFloating) {
     const auto it = drawn.find({7, 7});
     ASSERT_NE(it, drawn.end());
     const float datum = datum_metres(map.seed, 7, 7);
-    EXPECT_NEAR(it->second.bottom - datum, 96.0F * game::kMetresPerHeightUnit, 1e-3F)
-        << "the underside is 3 m up";
-    EXPECT_NEAR(it->second.top - datum, 120.0F * game::kMetresPerHeightUnit, 1e-3F);
+    EXPECT_NEAR(it->second.bottom - datum, 240.0F * game::kMetresPerHeightUnit, 1e-3F)
+        << "the underside is 7.5 m up";
+    EXPECT_NEAR(it->second.top - datum, 264.0F * game::kMetresPerHeightUnit, 1e-3F);
     EXPECT_FALSE(
         sim::volume_stops(sim.volumes().at(0).volume, sim::Fixed::zero(), sim::tallest_body()))
-        << "every vehicle fits under 96 units (the tallest's head is at 94.72, G16 88)";
+        << "every vehicle fits under 240 units (the tallest's head is at 232.7: the recycler, G26)";
     EXPECT_FALSE(game::ground_blocked(sim.volumes(), 7, 7));
     EXPECT_TRUE(game::ground_overhead(sim.volumes(), 7, 7));
 }
@@ -412,8 +414,8 @@ TEST(MapShapes, TheMapToolShadesASlabYouDriveUnderAndHatchesOneYouCannot) {
     // `protekt-map draw` follows the game's ground rule: hatched where a grounded unit is refused,
     // shaded with a thin red line where a volume is over (or under) a unit that passes.
     std::string text = app::write_map(app::generate_map(3, 24));
-    text += volume_text(6, 6, 96, 120, {"#"}); // every vehicle fits under (G16: was 80)
-    text += volume_text(10, 6, 30, 60, {"#"}); // too low to
+    text += volume_text(6, 6, 240, 264, {"#"}); // every vehicle fits under (G16: 80; G26: 96)
+    text += volume_text(10, 6, 30, 60, {"#"});  // too low to
     const app::MapDoc map = parsed(text);
     const std::filesystem::path png = std::filesystem::temp_directory_path()
                                       / ("protekt-shapes-" + std::to_string(::getpid()) + ".png");

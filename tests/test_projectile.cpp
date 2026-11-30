@@ -733,9 +733,12 @@ TEST(Projectile, ABoltAimedAtATargetStillFliesAlongTheDirection) {
         int dx;
         int dy;
     };
+    // G26: the named unit is a CONSTRUCTOR (it was a recycler): a wheeled recycler is a solid body
+    // four tiles round since G26, so one four tiles off put the tank's muzzle on its edge and the
+    // bolt struck it on its first tick. This test is about where a bolt flies, not what it meets.
     for (const Where w : {Where{4, 0}, Where{0, 4}, Where{-4, 0}, Where{-3, -3}, Where{4, 3}}) {
         Sim world = make({{Side::Player, UnitKind::Tank, kOx, kOy},
-                          {Side::Player, UnitKind::Recycler, kOx + w.dx, kOy + w.dy}});
+                          {Side::Player, UnitKind::Constructor, kOx + w.dx, kOy + w.dy}});
         reload(world);
         world.enqueue(Order{kFirst, orders::FireTowards{dir_x, dir_y, kSecond}});
         world.step();

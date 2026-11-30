@@ -1072,8 +1072,19 @@ inline constexpr std::size_t kFactoryVertices = 288U + (3U * 36U) + 468U + (2U *
 /// (1.2 x 2.6 x 1.25 m). Harri's number: "I think the recycler should be bigger. Maybe twice as
 /// big. It's pretty big in BattleZone 2." (2026-11-02). Every vertex is scaled by it about the
 /// machine's base centre, once, so the shape stays one description and the size one dial: change
-/// this and nothing else. Presentation only -- the sim's solid footprint is 4 m square regardless.
-inline constexpr float kRecyclerScale = 2.0F;
+/// this and nothing else. On top of it the model is drawn at `kBuildingModelScale` (4, round 19,
+/// L2: `sim::is_scaled_model`), so the drawn size is the two multiplied.
+///
+/// G26, THE REDRAW (the owner, 2026-11-29: "Let's make the recycler shorter"): 2.0 became 1.4. At
+/// 2.0 the drawn hull was 9.44 m across, 20.8 m long and 10.03 m tall -- 2.4 m past each end of its
+/// 16 m deployed footprint, 2.6 m above the 7.45 m roof its volume stops a unit and a bolt under,
+/// and (on wheels) a body nothing in the sim stopped at all. At 1.4 it is 6.66 m across, 14.56 m
+/// long and 7.02 m tall: inside the footprint's mask with 0.72 m to spare at each end, under the
+/// roof, and on wheels inside its body's disc (`sim::kRecyclerBodyRadiusTiles`, 8 m) at every
+/// heading, its farthest corner 7.8 m out. The proportions are unchanged: one dial, as before. The
+/// sim's numbers follow the drawing, not this constant (`sim::body_height_of(Recycler)` is the 7.02
+/// m top), and test_scene.cpp ties each to the mesh.
+inline constexpr float kRecyclerScale = 1.4F;
 
 /// A drawn recycler: a track assembly each side (the track, six road wheels, the skirt), the
 /// belly, the side panel and its strip, the body, its spine, two grilles, the rear bumper, the

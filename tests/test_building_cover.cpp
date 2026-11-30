@@ -517,10 +517,12 @@ TEST(LobRule, AnApexAboveTheRoofDoesNotClearACrossingBelowIt) {
 TEST(LobRule, TheRoofIsTheHeightTheModelIsDrawnAndPickedAt) {
     // ONE roof height source: for every kind with a footprint the sim's roof is the same height the
     // game draws and picks the model at (`unit_box_height_metres`, 32 height units to the metre),
-    // above the ride height; a kind without one has no roof but its body.
+    // above the ride height; a kind without one has no roof but its body. G26: "with a footprint"
+    // became "with a solid body" (`has_solid_body`), which adds the WHEELED recycler: its roof is
+    // its deployed form's, 7.45 m, and its pick box is 1.8 m x 4 = 7.2 m above the ride height.
     for (int raw = 0; raw < 64; ++raw) {
         const auto kind = static_cast<UnitKind>(raw);
-        if (!has_footprint(kind)) {
+        if (!has_solid_body(kind)) {
             EXPECT_EQ(roof_top(kind).raw, body_top(kind).raw);
             continue;
         }
