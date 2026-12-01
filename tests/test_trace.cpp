@@ -277,48 +277,38 @@ struct Stuck {
     return stuck;
 }
 
-/// Tiles between two raw positions.
-[[nodiscard]] double tiles_apart(const Unit& a, const Unit& b) {
-    const double dx = (static_cast<double>(a.x.raw) - b.x.raw) / Fixed::kOne;
-    const double dy = (static_cast<double>(a.y.raw) - b.y.raw) / Fixed::kOne;
-    return std::sqrt((dx * dx) + (dy * dy));
-}
-
-void expect_trace_shows_the_scavenger_going_nowhere(const Stuck& stuck) {
+/// WHAT THE TRACE OF HIS DUMPS SAYS NOW (G31). Until G31 these two replayed to HIS hash and the
+/// trace of his scavenger read as going round in a circle (a Deploy order ended `NoProgress` again
+/// and again, never further than four tiles from where the window began) -- which is what led to
+/// the cause: the planner priced the slope's press at nothing, and routed him along a crest
+/// (`tests/test_ledge.cpp`). With the press priced every route on his map differs, so a replay of
+/// his command log is no longer his battle: the hash differs, and the scavenger is killed
+/// elsewhere. What stays true is that the replay runs, the instrument watches it, and every line is
+/// a line.
+void expect_trace_of_the_replay_reads(const Stuck& stuck) {
     ASSERT_TRUE(stuck.ok);
-    ASSERT_GT(stuck.ticks.size(), 3000U);
-    const std::size_t end = stuck.ticks.size();
-    // The last 3000 ticks he captured: a Deploy order, ended `NoProgress` again and again, the unit
-    // never further than a few tiles from where the window began.
-    const std::size_t from = end - 3000;
-    std::size_t endings = 0;
-    double furthest = 0.0;
-    for (std::size_t i = from; i < end; ++i) {
-        const Unit& unit = stuck.ticks.at(i).unit;
-        if (unit.route.failure == RouteFailure::NoProgress
-            && (i == from
-                || stuck.ticks.at(i - 1).unit.route.failure != RouteFailure::NoProgress)) {
-            ++endings;
-        }
-        furthest = std::max(furthest, tiles_apart(unit, stuck.ticks.at(from).unit));
+    ASSERT_GT(stuck.ticks.size(), 3000U) << "the unit is traced from its first tick";
+    ASSERT_EQ(stuck.ticks.size(), stuck.lines.size());
+    for (const std::string& line : stuck.lines) {
+        ASSERT_NE(line.find(" leg="), std::string::npos) << line;
+        ASSERT_NE(line.find(" strays="), std::string::npos) << line;
+        ASSERT_NE(line.find(" refused=["), std::string::npos) << line;
     }
-    EXPECT_GE(endings, 3U) << "the order ended NoProgress and was given again, over and over";
-    EXPECT_LT(furthest, 4.0) << "3000 ticks, and the unit stayed within 4 tiles of where it began";
     EXPECT_NE(stuck.lines.back().find("stance="), std::string::npos);
 }
 
-TEST(Trace, HisSecondCaptureOfTheStuckScavengerReadsAsGoingRoundInACircle) {
+TEST(Trace, HisSecondCaptureReplaysAndIsTraced) {
     const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick16066.txt", 25);
-    ASSERT_TRUE(stuck.ok);
-    EXPECT_EQ(stuck.hash, stuck.dump_hash) << "the replay IS his battle: the trace is of it";
-    expect_trace_shows_the_scavenger_going_nowhere(stuck);
+    expect_trace_of_the_replay_reads(stuck);
+    EXPECT_NE(stuck.hash, stuck.dump_hash)
+        << "a replay under G31's planner is not his battle (it replayed to his hash before it)";
 }
 
-TEST(Trace, HisThirdCaptureOfTheStuckScavengerReadsAsGoingRoundInACircle) {
+TEST(Trace, HisThirdCaptureReplaysAndIsTraced) {
     const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick19023.txt", 25);
-    ASSERT_TRUE(stuck.ok);
-    EXPECT_EQ(stuck.hash, stuck.dump_hash) << "the replay IS his battle: the trace is of it";
-    expect_trace_shows_the_scavenger_going_nowhere(stuck);
+    expect_trace_of_the_replay_reads(stuck);
+    EXPECT_NE(stuck.hash, stuck.dump_hash)
+        << "a replay under G31's planner is not his battle (it replayed to his hash before it)";
 }
 
 } // namespace

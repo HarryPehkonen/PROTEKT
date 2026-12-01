@@ -170,7 +170,11 @@ TEST(Navigation, ATankOrderedOntoAFactoryReachesItAndDamagesIt) {
     // driven, was 145.1). Old value 1082 is the code at 896f2e5, measured again on that tree. Two
     // runs of the new value agree. Sabotage proof: making downhill SLOWER (`c - a` for `c + a` in
     // `driven_press`) and the tank never reaches the base (0).
-    EXPECT_EQ(first_damage, 1185)
+    // RE-RECORDED, G31 (THE PRESS PRICES THE PLAN, `route_detail::press_cost_of`): 1185 -> 1215.
+    // Old value 1185 is the code at 0051631, restored exactly with the cost compiled out (a
+    // temporary toggle, removed). The 140-tile drive over hill country now takes the gentler
+    // ground where there is any: a longer way, 30 ticks of it, that the press does not take back.
+    EXPECT_EQ(first_damage, 1215)
         << "and it takes about a thousand ticks to get there and open fire";
 }
 

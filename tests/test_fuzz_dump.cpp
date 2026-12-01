@@ -3,6 +3,11 @@
 // generated hostile bytes. The valid corpus entry is a real dump `protekt-game` wrote (P on frame
 // 5 of a seed-42 battle), and it must still REPLAY to its own hash -- a corpus whose valid entry
 // went stale would stop testing the accepting path.
+// RE-RECORDED, G31 (THE PRESS PRICES THE PLAN, `route_detail::press_cost_of`): the corpus entry's
+// hash 13866755492772992119 became 3273017289517403859 -- its command log and input are the
+// bytes they were, its header hash and `state` block are the replay's on this tree (the enemy
+// columns' routes in the first four ticks differ). The old file is restored exactly, and replays
+// to its old hash, with the cost compiled out (a temporary toggle, removed).
 #include <gtest/gtest.h>
 
 #include <algorithm>

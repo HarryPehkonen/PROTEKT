@@ -24,8 +24,14 @@ namespace protekt::sim {
 ///
 /// `wp` is the waypoint `next` names (the one being driven at; `-` once the route is spent). `leg`
 /// is the PLANNER'S view of the straight way from the unit's tile to that waypoint
-/// (`route_leg_open`, what makes `update_route` plan again): `shut` while the mover is still
-/// driving is the planner and the mover disagreeing. `step` is which attempt of `plan_step` the
+/// (`route_leg_open`, read in `update_route`): `shut` is NOT the mover refusing anything (that is
+/// `refused`) and not the planner and the mover disagreeing (G31 measured it) -- it is the unit
+/// standing where the route's line no longer is: the press carried it off the line onto a tile
+/// from which the straight way to the waypoint is not drivable. Once the route is `kReplanMinTicks`
+/// old `update_route` counts a stray (`strays`) and plans again from where the unit stands. It is
+/// read after that and before the unit moves, so the tick that planned again shows the NEW route's
+/// leg (`replan=1`, `strays` one higher); the leg that caused it was judged from where the tick
+/// before had carried the unit, and is not on any line. `step` is which attempt of `plan_step` the
 /// mover took: want, slide_x, slide_y, detour_want, detour, escape.
 ///
 /// A refusal entry is `<stage>:<reason>@<tx>,<ty>(<hx>,<hy>)`, the reason the mover's own word --

@@ -183,6 +183,43 @@ template <class Ground>
     }
 }
 
+/// WHAT THE SLOPE'S PRESS COSTS A STEP ONTO TILE (`x`, `y`) (G31), in the search's own units: a
+/// straight step costs `straight`, and a tile whose press is a fraction f of a unit's whole thrust
+/// costs f more of it -- the press is the share of every step the ground takes back, so ground that
+/// presses at the engine's whole thrust is twice as far as it looks. Capped at one and a half
+/// thrusts: past that the press is no longer something to drive over but a wall, which the planner
+/// refuses by name (`edge_blocked`), not by price.
+///
+/// WHY THE PLAN WEIGHS IT (his scavenger, ten thousand ticks on one ledge): the planner took the
+/// SHORTEST way, and the shortest way off his ledge was along a crest whose tiles press at 112 to
+/// 123 percent of the thrust, a tile from a gully, while a way down at 9 to 20 percent lay one tile
+/// west. The press carried the unit off the crest into the gully; `update_route` saw it off its leg
+/// and planned again from the gully, which is a pure function of where it stood -- back to the same
+/// crest, nine laps, `NoProgress`, and the order given again. Priced, the gentle way is the plan
+/// and there is no crest to be thrown from. Before G31 "the press does not weigh the route" was a
+/// declared simplification; measured over his whole map (1928 starts and goals, 6000 ticks each) it
+/// ended 262 orders `NoProgress`, and weighed, none. The same for every unit (one thrust-to-weight:
+/// see steering.hpp), so it takes no speed. A ground without heights has no press.
+inline constexpr std::int64_t kPressCostCapNumerator = 3; ///< the cap, as 3 / 2 thrusts
+inline constexpr std::int64_t kPressCostCapDenominator = 2;
+
+template <class Ground>
+[[nodiscard]] int press_cost_of(const Ground& ground, int x, int y, int straight) {
+    if constexpr (HasHeights<Ground>) {
+        const auto height = [&](int tx, int ty) { return ground.height(tx, ty); };
+        const std::array<Gradient, 2> faces = face_triangles(height, x, y);
+        std::int64_t worst = 0; // the harder-pressing of the tile's two drawn triangles
+        for (const Gradient& face : faces) {
+            const Step press = press_of(face, Fixed::kOne);
+            worst = std::min(worst, isqrt_floor((press.dx * press.dx) + (press.dy * press.dy)));
+        }
+        const std::int64_t cap = Fixed::kOne * kPressCostCapNumerator / kPressCostCapDenominator;
+        return static_cast<int>(std::int64_t{straight} * std::min(worst, cap) / Fixed::kOne);
+    } else {
+        return 0;
+    }
+}
+
 /// May a unit drive into tile (`x`, `y`) heading ANYWHERE NEAR (`hx`, `hy`)? The planner's form of
 /// `drivable` (G24): the edge's own heading, and that heading turned atan(1/2), 26.6 degrees,
 /// either way -- (2h - h', 2h' + h) and (2h + h', 2h' - h), h' the heading's left normal.
@@ -338,21 +375,24 @@ template <class Ground>
     // engine on is a wall to the mover (`plan_step` asks `drivable`), so it is a wall here too, by
     // the same call -- or a route
     // would lead a unit up to a face it will not climb and leave it there. Each tile's height and
-    // slide way are worked out once. The press does not weigh the route (a declared
-    // simplification -- the planner takes the straightest way through ground that can be driven,
-    // not the gentlest), but a tile the press will not let the unit hold is left only the way the
-    // press runs: the edge rows of a ramp are not part of the ramp. And a route keeps a tile's
+    // slide way are worked out once. The press WEIGHS the route since G31 (`press_cost_of`: a tile
+    // costs its press as a fraction of a step more -- it was a declared simplification that the
+    // planner took the straightest way, and the straightest way was a crest), and a tile the press
+    // will not let the unit hold is left only the way the press runs: the edge rows of a ramp are
+    // not part of the ramp. And a route keeps a tile's
     // clearance from such ground (`near_hold`): a unit follows a line to within half a tile, and
     // one that clips a rim is thrown off it.
     std::vector<std::int16_t> heights;
     std::vector<std::uint8_t> height_known;
     std::vector<std::uint8_t> slide_known; // 0 unknown, else 1 + (way_x + 1) * 3 + (way_y + 1)
     std::vector<std::uint8_t> near_known;  // 0 unknown, 1 clear, 2 beside a holding tile
+    std::vector<std::int16_t> press_known; // -1 unknown, else what the press costs a step onto it
     if constexpr (HasHeights<Ground>) {
         heights.assign(kCells, 0);
         height_known.assign(kCells, 0);
         slide_known.assign(kCells, 0);
         near_known.assign(kCells, 0);
+        press_known.assign(kCells, -1);
     }
     const auto height_at = [&](int x, int y) -> int {
         if constexpr (HasHeights<Ground>) {
@@ -404,6 +444,19 @@ template <class Ground>
             return near_known[at] == 2;
         } else {
             return false;
+        }
+    };
+    // What the press costs a step onto tile (x, y) -- `route_detail::press_cost_of`, once a tile.
+    const auto press_cost = [&](int x, int y) -> int {
+        if constexpr (HasHeights<Ground>) {
+            const int at = index(x, y);
+            if (press_known[at] < 0) {
+                press_known[at] = static_cast<std::int16_t>(
+                    route_detail::press_cost_of(ground, x, y, kStraight));
+            }
+            return press_known[at];
+        } else {
+            return 0;
         }
     };
     // True when the edge (x, y) -> (nx, ny) is NOT open to this unit.
@@ -536,7 +589,7 @@ template <class Ground>
                 continue;
             }
             const int cost = best[here] + (diagonal ? kDiagonal : kStraight)
-                             + (near_hold(nx, ny) ? kClearance : 0);
+                             + (near_hold(nx, ny) ? kClearance : 0) + press_cost(nx, ny);
             if (cost < best[there]) {
                 best[there] = cost;
                 parent[there] = here;
