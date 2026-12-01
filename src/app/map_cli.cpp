@@ -10,6 +10,7 @@
 // Prints the world as ASCII plus the region hash. Its purpose is the one thing unit tests
 // cannot check: that the SAME seed gives the SAME bytes in a DIFFERENT process.
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -22,10 +23,35 @@
 #include <string_view>
 
 #include "protekt/app/args.hpp"
+#include "protekt/app/help.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/world/world.hpp"
 
 namespace {
+
+/// The vocabulary (G28): the verbs first, then the options; `--help` prints it. The verbs are
+/// matched in `main`, the options in the two loops below, and every `--option` literal in this file
+/// has to appear here (tests/test_help.cpp reads this source to check).
+constexpr std::array<protekt::app::OptionSpec, 8> kMapOptions{{
+    {"gen", "--seed N [--size N] [--out PATH]", "write a seed's map as a text document"},
+    {"draw", "MAP [--out PATH.png]", "render a map document to an image"},
+    {"check", "MAP", "load a map document and say what it holds"},
+    {"save", "MAP [--out PATH]", "load a map and write it back in canonical form"},
+    {"--seed", "N", "the world seed (default 1)"},
+    {"--size", "N",
+     "gen: the map's width and height; otherwise the ASCII chunk's side, clamped to 2..chunk size"},
+    {"--chunk", "CX CY", "print the chunk at these chunk coordinates (default 0 0)"},
+    {"--out", "PATH",
+     "gen, draw and save: where to write (default: stdout, the .png beside the "
+     "map, the map itself)"},
+}};
+
+/// With no verb: `--seed N --size N [--chunk CX CY]` prints one chunk as ASCII and its hash.
+const protekt::app::HelpPage kMapHelp{
+    "protekt-map", "[--seed N] [--size N] [--chunk CX CY]\n       protekt-map VERB ...",
+    "Makes, draws, checks and saves map documents; with no verb, prints one chunk of a seed's\n"
+    "world as ASCII with its region hash.  A bad command line: a line on stderr, exit 2.",
+    kMapOptions};
 
 /// The 1-based line of the first byte where `a` and `b` differ, or 0 when they are the same.
 int first_difference(std::string_view a, std::string_view b) {
@@ -76,6 +102,10 @@ int run_document(std::string_view verb, std::span<char*> args) {
     for (std::size_t i = 2; i < args.size(); ++i) {
         const std::string_view arg = args[i];
         const bool has_value = i + 1 < args.size();
+        if (protekt::app::is_help(arg)) {
+            protekt::app::print_help(std::cout, kMapHelp);
+            return 0;
+        }
         if (arg == "--out" || (verb == "gen" && (arg == "--seed" || arg == "--size"))) {
             if (!has_value) {
                 std::cerr << "protekt-map: " << arg << " needs a value\n";
@@ -173,6 +203,10 @@ int main(int argc, char** argv) {
         };
         std::string_view text;
         std::string_view second;
+        if (protekt::app::is_help(arg)) {
+            protekt::app::print_help(std::cout, kMapHelp);
+            return 0;
+        }
         if (arg == "--seed") {
             if (!next(text)) {
                 return 2;

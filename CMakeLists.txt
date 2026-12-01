@@ -382,6 +382,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_observer.cpp
         tests/test_commander.cpp
         tests/test_cli.cpp
+        tests/test_help.cpp
         tests/test_args.cpp
         tests/test_fuzz_entry.cpp
         fuzz/replay_entry.cpp
@@ -430,17 +431,23 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     protekt_warnings(protekt-map)
     add_dependencies(protekt_tests protekt-map)
     target_compile_definitions(protekt_tests PRIVATE PROTEKT_MAP="$<TARGET_FILE:protekt-map>")
+    # G28: the help tests run every binary and read every parser's source, so each is built first.
+    target_compile_definitions(protekt_tests PRIVATE PROTEKT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
     # The sim CLI: the same battle the tests run, printed for a human.
     add_executable(protekt-sim src/app/sim_cli.cpp)
     target_link_libraries(protekt-sim PRIVATE protekt_app)
     protekt_warnings(protekt-sim)
+    add_dependencies(protekt_tests protekt-sim)
+    target_compile_definitions(protekt_tests PRIVATE PROTEKT_SIM="$<TARGET_FILE:protekt-sim>")
 
     # The commander measurement: "better than scripted" as a number, reproducible by anyone, with a
     # placebo arm, because the obvious metric (units lost) is won by a commander that does nothing.
     add_executable(protekt-measure tools/measure_commanders.cpp)
     target_link_libraries(protekt-measure PRIVATE protekt_core)
     protekt_warnings(protekt-measure)
+    add_dependencies(protekt_tests protekt-measure)
+    target_compile_definitions(protekt_tests PRIVATE PROTEKT_MEASURE="$<TARGET_FILE:protekt-measure>")
 
     # The radar terrain wireframe's frame cost (RADAR3D-2): the mesh alone at both grid steps, and
     # the whole frame with it on and off. The brief asked for this measurement before choosing the
@@ -448,12 +455,16 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_executable(protekt-meshcost tools/meshcost.cpp)
     target_link_libraries(protekt-meshcost PRIVATE protekt_game protekt_core)
     protekt_warnings(protekt-meshcost)
+    add_dependencies(protekt_tests protekt-meshcost)
+    target_compile_definitions(protekt_tests PRIVATE PROTEKT_MESHCOST="$<TARGET_FILE:protekt-meshcost>")
 
     # N6: where the frame's time goes, by phase, in real milliseconds, with the build type printed.
     # Links protekt_app so the renderer is there when the build has one (PROTEKT_RENDER).
     add_executable(protekt-framecost tools/framecost.cpp)
     target_link_libraries(protekt-framecost PRIVATE protekt_app)
     protekt_warnings(protekt-framecost)
+    add_dependencies(protekt_tests protekt-framecost)
+    target_compile_definitions(protekt_tests PRIVATE PROTEKT_FRAMECOST="$<TARGET_FILE:protekt-framecost>")
     string(TOUPPER "${CMAKE_BUILD_TYPE}" PROTEKT_BT_UPPER)
     target_compile_definitions(protekt-framecost PRIVATE
         PROTEKT_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
@@ -475,6 +486,8 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_executable(protekt-game src/app/game_cli.cpp)
     target_link_libraries(protekt-game PRIVATE protekt_app)
     protekt_warnings(protekt-game)
+    add_dependencies(protekt_tests protekt-game)
+    target_compile_definitions(protekt_tests PRIVATE PROTEKT_GAME="$<TARGET_FILE:protekt-game>")
     if(PROTEKT_RENDER)
         add_dependencies(protekt-game protekt_shaders)
     endif()
@@ -484,6 +497,9 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         add_executable(protekt-render src/app/render_cli.cpp)
         target_link_libraries(protekt-render PRIVATE protekt_app)
         protekt_warnings(protekt-render)
+        add_dependencies(protekt_tests protekt-render)
+        target_compile_definitions(protekt_tests
+            PRIVATE PROTEKT_RENDER_BIN="$<TARGET_FILE:protekt-render>")
     endif()
 
     # libFuzzer on the replay parser. The suite already feeds the SAME entry point the corpus and

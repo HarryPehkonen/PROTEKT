@@ -1,5 +1,6 @@
 #include "protekt/app/cli.hpp"
 
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -12,6 +13,7 @@
 #include "protekt/ai/utility.hpp"
 #include "protekt/app/args.hpp"
 #include "protekt/app/dump.hpp"
+#include "protekt/app/help.hpp"
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/replay.hpp"
@@ -23,7 +25,29 @@ namespace {
 
 constexpr std::uint64_t kMaxTicks = 1'000'000; ///< a sanity bound: the log keeps per-tick state
 
+/// The vocabulary (G28): `--help` prints it and `parse_args` checks every flag against it, so a
+/// flag the parser takes is a flag the help names.
+constexpr std::array<OptionSpec, 7> kSimOptions{{
+    {"--seed", "N", "the battle's seed (default 42)"},
+    {"--ticks", "N", "how many ticks to run (default 900, at most 1000000)"},
+    {"--commander", "none|scripted|utility",
+     "who gives orders: scripted drives both sides (default), utility is the enemy's AI, none "
+     "gives no orders"},
+    {"--replay", "FILE", "play a recorded replay instead of a commander's battle"},
+    {"--replay-out", "FILE", "write the orders issued, as a replay that plays this battle again"},
+    {"--status-period", "N", "ticks between status lines; 0 prints events only (default 60)"},
+    {"--dump", "FILE", "replay a dump the game wrote on P, and check its state hash"},
+}};
+
+constexpr HelpPage kSimHelp{
+    "protekt-sim", "[OPTIONS]",
+    "Runs a battle with no window and prints its log: the same battle the tests run, for a human.\n"
+    "Exit status: 0 success, 1 a dump that does not match, 2 a bad command line, 3 a file that\n"
+    "cannot be read.",
+    kSimOptions};
+
 struct Options {
+    bool help = false;
     std::uint64_t seed = 42;
     std::uint32_t ticks = 900;
     std::uint32_t status_period = 60;
@@ -39,11 +63,12 @@ struct Options {
 std::optional<std::string> parse_args(std::span<const std::string_view> args, Options& opt) {
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view flag = args[i];
-        const bool known = flag == "--seed" || flag == "--ticks" || flag == "--commander"
-                           || flag == "--replay" || flag == "--replay-out"
-                           || flag == "--status-period" || flag == "--dump";
-        if (!known) {
-            return "unknown argument '" + std::string(flag) + "'";
+        if (is_help(flag)) {
+            opt.help = true;
+            return std::nullopt;
+        }
+        if (find_option(kSimOptions, flag) == nullptr) {
+            return "unknown option '" + std::string(flag) + "'";
         }
         if (i + 1 >= args.size()) {
             return "missing value for " + std::string(flag);
@@ -167,6 +192,10 @@ int run_cli(std::span<const std::string_view> args, std::ostream& out, std::ostr
     if (const auto problem = parse_args(args, opt)) {
         err << "protekt-sim: " << *problem << '\n';
         return 2;
+    }
+    if (opt.help) {
+        print_help(out, kSimHelp);
+        return 0;
     }
     if (opt.dump_in) {
         return replay_dump_file(*opt.dump_in, out, err);

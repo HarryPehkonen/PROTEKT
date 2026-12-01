@@ -1,5 +1,6 @@
 #include "protekt/ai/scripted.hpp"
 #include "protekt/ai/utility.hpp"
+#include "protekt/app/help.hpp"
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/scenario.hpp"
@@ -119,11 +120,30 @@ constexpr std::array<Arm, 5> kArms{{
 
 } // namespace
 
+/// The vocabulary (G28): the one positional, which `--help` prints.
+constexpr std::array<protekt::app::OptionSpec, 1> kOptions{{
+    {"TICKS", "", "ticks per battle (default 2400); optional, and the only argument"},
+}};
+
+constexpr protekt::app::HelpPage kHelp{
+    "protekt-measure", "[TICKS]",
+    "Runs the commander measurement: scripted vs utility AI over ten seeds, with a placebo arm.\n"
+    "Exit status: 0 success, 2 a bad command line.",
+    kOptions};
+
 int run_measure_commanders(std::span<const std::string_view> args, std::ostream& out,
                            std::ostream& err) {
     unsigned ticks = 2400;
     if (!args.empty()) {
         const std::string_view arg = args.front();
+        if (protekt::app::is_help(arg)) {
+            protekt::app::print_help(out, kHelp);
+            return 0;
+        }
+        if (arg.starts_with("-")) {
+            err << "protekt-measure: unknown option '" << arg << "'\n";
+            return 2;
+        }
         const auto parsed = std::from_chars(arg.data(), arg.data() + arg.size(), ticks);
         if (parsed.ec != std::errc{}) {
             err << "usage: protekt-measure [ticks]  (default 2400)\n";

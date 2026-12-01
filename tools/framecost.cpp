@@ -43,6 +43,8 @@
 
 #include "protekt/ai/scripted.hpp"
 #include "protekt/ai/utility.hpp"
+#include "protekt/app/args.hpp"
+#include "protekt/app/help.hpp"
 #include "protekt/app/time_accumulator.hpp"
 #include "protekt/game/atlas.hpp"
 #include "protekt/game/building_cache.hpp"
@@ -1128,21 +1130,80 @@ void measure_drift(const Battle& battle, const char* out_dir, std::uint64_t seed
     }
 }
 
+/// The vocabulary (G28): the modes, then the options; `--help` prints it and `main` checks every
+/// word against it, so a mode or option the parser takes is one the help names.
+constexpr std::array<protekt::app::OptionSpec, 7> kOptions{{
+    {"all", "", "every measurement below (the default mode)"},
+    {"bases", "", "the frame, by phase, on bases of growing size"},
+    {"battle", "", "the frame, by phase, in a battle"},
+    {"floor", "", "the renderer's floor: the same render with an almost empty scene"},
+    {"drift", "[OUT_DIR [SEED...]]",
+     "run the battles and print their shot, kill and survivor counts; write per-tick files to "
+     "OUT_DIR if given (default seed 42)"},
+    {"--readback", "", "copy the finished frame out of the GPU, as every frame did before N12"},
+    {"--no-building-cache", "", "measure without the building cache"},
+}};
+
+constexpr protekt::app::HelpPage kHelp{
+    "protekt-framecost", "[MODE] [OPTIONS]",
+    "Where the frame's time goes, by phase, in real milliseconds, with the build type printed "
+    "first\n"
+    "(a build without optimisation says so loudly: use the Release build directory).\n"
+    "Exit status: 0 success, 2 a bad command line.",
+    kOptions};
+
 } // namespace
 
 // A probe, run by hand: a throw is the report. No state to unwind.
 // NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char** argv) {
-    // `protekt-framecost [bases|battle]`: both by default.
+    // G28: every word is checked. An option this tool does not have, or a mode it does not know,
+    // is refused with exit 2 BEFORE a benchmark starts -- it used to be ignored, and run anyway.
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
-    for (const char* a : args) {
-        (void)readback_wanted(std::string_view(a) == "--readback");
+    bool use_building_cache = true;
+    std::vector<std::string_view> words; ///< the mode, and for `drift` its out-dir and seeds
+    for (const char* raw : args.subspan(1)) {
+        const std::string_view arg = raw;
+        if (protekt::app::is_help(arg)) {
+            protekt::app::print_help(std::cout, kHelp);
+            return 0;
+        }
+        if (arg == "--readback") {
+            (void)readback_wanted(true);
+        } else if (arg == "--no-building-cache") {
+            use_building_cache = false;
+        } else if (arg.starts_with("-")) {
+            std::cerr << "protekt-framecost: unknown option '" << arg << "' (try --help)\n";
+            return 2;
+        } else {
+            words.push_back(arg);
+        }
     }
-    const std::string_view what = args.size() > 1 ? args[1] : "all";
+    const std::string_view what = words.empty() ? "all" : words.front();
+    if (protekt::app::find_option(kOptions, what) == nullptr) {
+        std::cerr << "protekt-framecost: unknown mode '" << what << "' (try --help)\n";
+        return 2;
+    }
+    if (what != "drift" && words.size() > 1) {
+        std::cerr << "protekt-framecost: unexpected argument '" << words.at(1) << "' after '"
+                  << what << "' (try --help)\n";
+        return 2;
+    }
+    const std::string out_dir{words.size() > 1 ? words[1] : std::string_view{}};
+    std::vector<std::uint64_t> drift_seeds;
+    if (what == "drift") {
+        for (std::size_t i = 2; i < words.size(); ++i) {
+            std::uint64_t seed = 0;
+            if (!protekt::app::parse_number(words.at(i), seed)) {
+                std::cerr << "protekt-framecost: drift wants seeds that are whole numbers, got '"
+                          << words.at(i) << "'\n";
+                return 2;
+            }
+            drift_seeds.push_back(seed);
+        }
+    }
     std::cout << std::format("protekt-framecost: build type {}, flags: {}\n", PROTEKT_BUILD_TYPE,
                              PROTEKT_BUILD_FLAGS);
-    const bool use_building_cache
-        = !(args.size() > 2 && std::string_view(args[2]) == "--no-building-cache");
     std::cout << std::format("protekt-framecost: readback {}\n",
                              readback_wanted()
                                  ? "ON (--readback: the frame is copied out, as before N12)"
@@ -1165,16 +1226,13 @@ int main(int argc, char** argv) {
     if (what == "drift") {
         // `drift [out-dir [seed...]]`: seed 42 (the framecost battles' own) unless others are
         // named.
-        std::vector<std::uint64_t> seeds;
-        for (std::size_t i = 3; i < args.size(); ++i) {
-            seeds.push_back(std::stoull(args[i]));
-        }
+        std::vector<std::uint64_t> seeds = drift_seeds;
         if (seeds.empty()) {
             seeds.push_back(kSeed);
         }
         for (const std::uint64_t seed : seeds) {
             for (const Battle& battle : battles()) {
-                measure_drift(battle, args.size() > 2 ? args[2] : nullptr, seed);
+                measure_drift(battle, words.size() > 1 ? out_dir.c_str() : nullptr, seed);
             }
         }
         return 0;

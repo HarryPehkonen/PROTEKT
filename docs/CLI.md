@@ -5,21 +5,24 @@ here was read out of the parsers and then run; the outputs pasted below are real
 (`CliDoc.EveryFlagAParserAcceptsIsInTheDocumentAndNothingElseIs`, in `tests/test_cli.cpp`) fails if a
 parser gains or loses a flag and this file does not follow.
 
-There is no help flag on any binary: `-h`, `-x` and any other unrecognised option are refused the
-same way. Real output of an unrecognised option, one per binary:
+Every binary answers `--help` (or `-h`) on stdout, exits 0, and lists what it takes. Each list is
+written from the table that tool's own parser checks its words against, and
+`tests/test_help.cpp` fails if a parser accepts an option its `--help` does not name. An option a
+binary does not have is refused the same way everywhere: one line on stderr naming it, exit 2, no work
+done. Real output of an unrecognised option, one per binary:
 
 ```
 $ protekt-game -x
 protekt-game: unknown option '-x'
 [exit 2]
 $ protekt-sim -x
-protekt-sim: unknown argument '-x'
+protekt-sim: unknown option '-x'
 [exit 2]
 $ protekt-render -x
-protekt-render: unknown argument '-x'
+protekt-render: unknown option '-x'
 [exit 2]
 $ protekt-atlas-gen -x
-usage: protekt-atlas-gen [--seed N] [--out PATH]
+protekt-atlas-gen: unknown option '-x' (try --help)
 [exit 2]
 ```
 
@@ -43,6 +46,7 @@ protekt-game: unknown option '--status-period'
 | `protekt-measure` | the commander measurement: scripted vs utility AI, over ten seeds | you want "is the AI better" as a number |
 | `protekt-meshcost` | a timing probe for the radar wireframe | you are tuning the radar mesh; it is run by hand and asserts nothing |
 | `protekt-atlas-gen` | writes the texture atlas as a PNG | the atlas pixel builder changed |
+| `protekt-framecost` | the frame's time by phase, in milliseconds (`--help` lists its modes and two options) | you are chasing a frame-rate complaint; it validates its words, and refuses an unknown one with exit 2 |
 
 `protekt-render` is only built when the renderer is (`PROTEKT_RENDER`); the others always are.
 
@@ -224,7 +228,7 @@ prints `protekt-sim: <reason>` to stderr and exits 2 (a bad or missing replay fi
 | `--dump` | `FILE` | replay a dump `protekt-game` wrote when `P` was pressed (G23): the battle rebuilt from the file's own map and composition, its command log fed in from tick zero, stepped to the dumped tick, and the state hash compared with the file's. Prints `protekt-sim: tick T hash H matches the dump: the same battle` and exits 0; every other flag is ignored | `protekt-sim: tick T hash H does NOT match the dump's H2` and the first state line that differs (exit 1); `protekt-sim: cannot read dump 'FILE'`, `protekt-sim: bad dump 'FILE': <reason>`, `protekt-sim: dump 'FILE' cannot be replayed: <reason>` (exit 3) |
 
 Missing value: `protekt-sim: missing value for --seed`. Unknown argument, including a stray
-positional: `protekt-sim: unknown argument 'extra'`.
+positional: `protekt-sim: unknown option 'extra'`.
 
 ---
 
@@ -248,7 +252,7 @@ no `--look-yaw`, no `--look-up`.** To aim at the sky, use `protekt-game`.
 | `--gpu` | `NAME` | the Vulkan device to use | `protekt-render: cannot create a renderer: no Vulkan device matches 'NAME'; available: '...'` (exit 4) |
 | `--list-gpus` | none | print the devices (`NAME (discrete\|integrated\|cpu)`) and exit | `protekt-render: no Vulkan device: <reason>` (exit 4) |
 
-Missing value: `protekt-render: --seed needs a value`. Unknown: `protekt-render: unknown argument '-x'`.
+Missing value: `protekt-render: --seed needs a value`. Unknown: `protekt-render: unknown option '-x'`.
 
 ---
 
@@ -341,8 +345,9 @@ placebo enemy -- the enemy side gets NO orders at all
 
 (the other four arms follow; their totals at 600 ticks are 19/16, 18/5, 5/15 and 9/3, player lost / enemy lost.)
 
-A non-number, an empty string or a negative number prints `usage: protekt-measure [ticks]  (default
-2400)` and exits 2. A number followed by junk is accepted (`5x` ran 5 ticks), and a second argument
+A non-number or an empty string prints `usage: protekt-measure [ticks]  (default 2400)` and exits 2;
+anything starting with `-` (a negative number included) prints `protekt-measure: unknown option 'X'`
+and exits 2. A number followed by junk is accepted (`5x` ran 5 ticks), and a second argument
 is ignored.
 
 ---
@@ -370,8 +375,8 @@ committed `assets/atlas.png` byte for byte (checked with `cmp`).
 | `--seed` | `N` | picks the camo and metal patterns | `protekt-atlas-gen: --seed needs a whole number` (exit 2) |
 | `--out` | `PATH` | where to write the PNG | `protekt-atlas-gen: cannot write PATH` (exit 3) |
 
-Anything else, and a flag missing its value, prints `usage: protekt-atlas-gen [--seed N] [--out PATH]`
-and exits 2. Success prints `protekt-atlas-gen: wrote PATH (512x512, seed 1)`.
+Anything else prints `protekt-atlas-gen: unknown option 'X' (try --help)`, and a flag missing its
+value `protekt-atlas-gen: --seed needs a value`; both exit 2. Success prints `protekt-atlas-gen: wrote PATH (512x512, seed 1)`.
 
 ---
 

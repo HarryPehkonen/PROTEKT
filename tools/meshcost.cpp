@@ -8,8 +8,10 @@
 #include <cstddef>
 #include <format>
 #include <iostream>
+#include <span>
 #include <vector>
 
+#include "protekt/app/help.hpp"
 #include "protekt/game/radar.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/game/terrain_cache.hpp"
@@ -43,8 +45,26 @@ template <class F> double ms_each(std::size_t n, const F& f) {
 // A probe, run by hand: if the stream or the formatting machinery throws, the runtime's own message
 // and a non-zero exit ARE the report -- there is no state to unwind and nothing to clean up.
 // NOLINTNEXTLINE(bugprone-exception-escape)
-int main() {
+int main(int argc, char** argv) {
     using namespace protekt;
+    // G28: it takes no option, so `--help` prints that, and anything else is refused rather than
+    // ignored while a benchmark runs.
+    constexpr app::HelpPage help{
+        "protekt-meshcost",
+        "",
+        "A timing probe for the radar terrain wireframe: takes no options, "
+        "runs by hand, asserts nothing.\nExit status: 0 success, 2 a "
+        "bad command line.",
+        {}};
+    const std::span<char*> args{argv, static_cast<std::size_t>(argc)};
+    for (const char* arg : args.subspan(1)) {
+        if (app::is_help(arg)) {
+            app::print_help(std::cout, help);
+            return 0;
+        }
+        std::cerr << "protekt-meshcost: unknown option '" << arg << "' (try --help)\n";
+        return 2;
+    }
     const game::RadarPanel panel = game::radar_panel(game::Extent{1280, 720});
     std::cout << std::format("radar panel: {:.0f} x {:.0f} px at 1280x720\n", panel.width,
                              panel.height);

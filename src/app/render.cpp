@@ -1,5 +1,6 @@
 #include "protekt/app/render.hpp"
 
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <memory>
@@ -8,12 +9,30 @@
 #include <vector>
 
 #include "protekt/app/args.hpp"
+#include "protekt/app/help.hpp"
 #include "protekt/game/atlas.hpp"
 #include "protekt/render/renderer.hpp"
 
 namespace protekt::app {
 
 namespace {
+
+/// The vocabulary (G28): `--help` prints it; the parser's own literals must all appear here.
+constexpr std::array<OptionSpec, 6> kRenderOptions{{
+    {"--seed", "N", "the world's seed (default 42)"},
+    {"--width", "N", "frame width in pixels (default 640)"},
+    {"--height", "N", "frame height in pixels (default 400)"},
+    {"--out", "FILE", "where to write the PPM (default frame.ppm)"},
+    {"--gpu", "NAME", "the Vulkan device to use, by name"},
+    {"--list-gpus", "", "list the Vulkan devices and exit"},
+}};
+
+constexpr HelpPage kRenderHelp{
+    "protekt-render", "[OPTIONS]",
+    "Renders one terrain frame straight from the renderer to a PPM: for testing the renderer or a\n"
+    "GPU, not the game.  Exit status: 0 success, 1 the file could not be written, 2 a bad command\n"
+    "line, 4 no usable Vulkan device.",
+    kRenderOptions};
 
 struct Options {
     std::uint64_t seed{42};
@@ -44,6 +63,10 @@ int run_render_cli(std::span<const std::string_view> args, std::ostream& out, st
         };
         std::string_view text;
         bool ok = true;
+        if (is_help(arg)) {
+            print_help(out, kRenderHelp);
+            return 0;
+        }
         if (arg == "--list-gpus") {
             opt.list_gpus = true;
         } else if (arg == "--seed") {
@@ -71,7 +94,7 @@ int run_render_cli(std::span<const std::string_view> args, std::ostream& out, st
             ok = value(text);
             opt.gpu = std::string(text);
         } else {
-            err << "protekt-render: unknown argument '" << arg << "'\n";
+            err << "protekt-render: unknown option '" << arg << "'\n";
             ok = false;
         }
         if (!ok) {

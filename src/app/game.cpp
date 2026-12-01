@@ -23,6 +23,7 @@
 #include "protekt/app/audio_pipeline.hpp"
 #include "protekt/app/dump.hpp"
 #include "protekt/app/game_presenter.hpp"
+#include "protekt/app/help.hpp"
 #include "protekt/app/map_editor.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/player_view.hpp"
@@ -54,6 +55,8 @@ namespace protekt::app {
 namespace {
 
 struct Options {
+    /// `--help` / `-h`: print the options and exit 0, before anything is built.
+    bool help{false};
     /// `--alien`: play on the ALIEN side, with the humans as the enemy -- the story-mission swap
     /// `faction.hpp` anticipates.  Presentation and data only; the sim is untouched.
     bool alien{false};
@@ -239,7 +242,63 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
     return true;
 }
 
-/// Returns 0 on success, or 2 after printing why the command line was refused.
+/// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
+/// option the parser takes is an option the help names. FRAME is 1-based throughout.
+constexpr std::array<OptionSpec, 37> kGameOptions{{
+    {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
+    {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
+    {"--scenario", "FILE", "play the composition in this TOML file instead of the built-in one"},
+    {"--alien", "", "play the alien side: names, build lists and kit follow"},
+    {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
+    {"--headless", "", "render offscreen, no window"},
+    {"--frames", "N", "run exactly N frames, unpaced (default 0: until the window closes)"},
+    {"--width", "N", "window or frame width in pixels (default 1280)"},
+    {"--height", "N", "window or frame height in pixels (default 720)"},
+    {"--fullscreen", "", "start in full screen"},
+    {"--ticks-per-frame", "N", "sim ticks per frame (default 1)"},
+    {"--gpu", "NAME", "the Vulkan device to use, by name"},
+    {"--capture", "FILE", "write the last frame as a binary PPM"},
+    {"--no-fxaa", "", "edge smoothing off"},
+    {"--no-radar", "", "no radar"},
+    {"--no-radar-mesh", "", "no terrain wireframe in the radar"},
+    {"--no-sound", "", "never open the sound device"},
+    {"--autodrive", "", "hold W for the whole run"},
+    {"--cursor", "X Y",
+     "accepted (pixels from the left and the top) but currently moves nothing; see docs/CLI.md"},
+    {"--pulse", "PERCENT", "hold the reticle's pulse at 0-100"},
+    {"--press", "f11|ctrl+q|alt+enter", "press this key (on every frame, not only the first)"},
+    {"--key", "FRAME NAME",
+     "press a key on that frame: space, tab, tilde, f1-f10, t, v, escape, f12, minus, equals, p "
+     "(repeatable)"},
+    {"--digit", "FRAME N", "press number key 0-9 on that frame (repeatable)"},
+    {"--nav", "FRAME", "press N on that frame, arming a nav mark (repeatable)"},
+    {"--go", "FRAME", "press G on that frame (repeatable)"},
+    {"--map", "FRAME", "press R on that frame: open or close the map view (repeatable)"},
+    {"--targets", "FRAME", "press 3 on that frame, the menu's ATTACK (repeatable)"},
+    {"--switch", "N", "right-click once on each of the first N frames: switch weapon"},
+    {"--fire", "FRAME", "pull the trigger on that frame"},
+    {"--look-up", "N", "tilt the view up N hundredths of a radian"},
+    {"--look-yaw", "N", "turn the view N hundredths of a radian from the turret (negative: left)"},
+    {"--look-level", "FRAME", "on that frame bring the view back down by what --look-up raised"},
+    {"--click", "FRAME left|right", "click that mouse button on that frame (repeatable)"},
+    {"--look", "FRAME DX DY",
+     "move the mouse DX right and DY down pixels on that frame (repeatable)"},
+    {"--log-tile", "X Y",
+     "print what the game reads at that tile before the first frame (repeatable)"},
+    {"--log-spawns", "", "print every unit the scenario spawned, once, before the first frame"},
+    {"--dump-dir", "DIR", "where P writes its dump (default .)"},
+}};
+
+constexpr HelpPage kGameHelp{
+    "protekt-game", "[OPTIONS]",
+    "Plays the game: a window if there is a display, an offscreen buffer with --headless. Most of\n"
+    "the options are for scripted runs (captures and verification) with nobody at the keys.\n"
+    "Exit status: 0 success, 1 a frame could not be produced, 2 a bad command line, 4 no renderer\n"
+    "or window.  Every flag is also described in docs/CLI.md.",
+    kGameOptions};
+
+/// Returns 0 on success (with `options.help` set when --help was asked for), or 2 after printing
+/// why the command line was refused.
 int parse_args(std::span<const std::string_view> args, Options& options, std::ostream& err) {
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
@@ -252,6 +311,14 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             return true;
         };
         std::string_view value;
+        if (is_help(arg)) {
+            options.help = true;
+            return 0;
+        }
+        if (find_option(kGameOptions, arg) == nullptr) {
+            err << "protekt-game: unknown option '" << arg << "'\n";
+            return 2;
+        }
         if (arg == "--headless") {
             options.headless = true;
         } else if (arg == "--no-radar") {
@@ -1129,6 +1196,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     Options options;
     if (const int code = parse_args(args, options, err); code != 0) {
         return code;
+    }
+    if (options.help) {
+        print_help(out, kGameHelp);
+        return 0;
     }
 
     // A named scenario that cannot be read or parsed refuses to start, before any window opens: a

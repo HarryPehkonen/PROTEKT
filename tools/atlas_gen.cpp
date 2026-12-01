@@ -4,6 +4,7 @@
 // of a tile; this tool only gives it a file name. The output is a pure function of the pixels: two
 // runs write byte-identical files. --seed picks the camo and metal patterns (default 1, the
 // game's game::kAtlasSeed); the committed assets/atlas.png is the default.
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -12,8 +13,26 @@
 #include <string_view>
 
 #include "protekt/app/args.hpp"
+#include "protekt/app/help.hpp"
 #include "protekt/game/atlas.hpp"
 #include "protekt/game/png.hpp"
+
+namespace {
+
+/// The vocabulary (G28): `--help` prints it; the parser's own literals must all appear here.
+constexpr std::array<protekt::app::OptionSpec, 2> kOptions{{
+    {"--seed", "N", "the camo and metal patterns' seed (default: the game's own atlas seed)"},
+    {"--out", "PATH", "where to write the PNG (default assets/atlas.png)"},
+}};
+
+constexpr protekt::app::HelpPage kHelp{
+    "protekt-atlas-gen", "[OPTIONS]",
+    "Writes the texture atlas as a PNG, from the same builder the game falls back to; two runs\n"
+    "write byte-identical files.  Exit status: 0 success, 2 a bad command line, 3 the file could\n"
+    "not be written.",
+    kOptions};
+
+} // namespace
 
 int main(int argc, char** argv) {
     std::uint64_t seed = protekt::game::kAtlasSeed;
@@ -21,16 +40,25 @@ int main(int argc, char** argv) {
     const std::span<char*> args{argv, static_cast<std::size_t>(argc)};
     for (std::size_t i = 1; i < args.size(); ++i) {
         const std::string_view arg = args[i];
-        if (arg == "--seed" && i + 1 < args.size()) {
+        if (protekt::app::is_help(arg)) {
+            protekt::app::print_help(std::cout, kHelp);
+            return 0;
+        }
+        if (protekt::app::find_option(kOptions, arg) == nullptr) {
+            std::cerr << "protekt-atlas-gen: unknown option '" << arg << "' (try --help)\n";
+            return 2;
+        }
+        if (i + 1 >= args.size()) {
+            std::cerr << "protekt-atlas-gen: " << arg << " needs a value\n";
+            return 2;
+        }
+        if (arg == "--seed") {
             if (!protekt::app::parse_number(args[++i], seed)) {
                 std::cerr << "protekt-atlas-gen: --seed needs a whole number\n";
                 return 2;
             }
-        } else if (arg == "--out" && i + 1 < args.size()) {
-            out = args[++i];
         } else {
-            std::cerr << "usage: protekt-atlas-gen [--seed N] [--out PATH]\n";
-            return 2;
+            out = args[++i];
         }
     }
     const auto pixels = protekt::game::atlas_pixels(seed);

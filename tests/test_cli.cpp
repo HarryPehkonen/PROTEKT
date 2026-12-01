@@ -246,6 +246,10 @@ TEST(CliDoc, EveryFlagAParserAcceptsIsInTheDocumentAndNothingElseIs) {
         }
     }
 
+    // Every binary answers --help (G28), but through help.hpp rather than a literal in its parser,
+    // so the scan above cannot see it; tests/test_help.cpp is what proves each binary does.
+    everything.insert("--help");
+
     // Anywhere else in the document, a flag may be mentioned only if some parser really has it.
     static const std::regex mention{R"re(--[a-z][a-z0-9-]*)re"};
     for (std::sregex_iterator it{doc.begin(), doc.end(), mention}, end; it != end; ++it) {
