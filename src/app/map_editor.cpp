@@ -120,7 +120,9 @@ void MapEditor::world_changed() {
 }
 
 void MapEditor::adopt_seed_pools() {
-    if (parsed_.map.pools.empty()) {
+    // Only a map that SAYS NOTHING shows (and so adopts) the seed's pools; one that says none
+    // shows none, and must not have the seed's written back over it (G29).
+    if (parsed_.map.pools.empty() && !parsed_.map.no_pools) {
         parsed_.map.pools = world_->pools();
     }
 }
@@ -334,7 +336,7 @@ void MapEditor::click(const input::Click& click) {
         if (!changed) {
             parsed_.map = before; // a refusal changes nothing, not even the adoption
         } else if (parsed_.map.pools.empty()) {
-            said = "no pool is named now, so the battle lays the seed's own again";
+            said = "no pools: this map says it has none";
         }
         break;
     }

@@ -308,6 +308,26 @@ public:
         return true;
     }
 
+    /// The OPTIONAL `pools` key (G29): absent leaves `none` unset (the map says nothing about
+    /// pools); present, its one value is "none" or the file is refused by name.
+    [[nodiscard]] bool pools_none(bool& none) {
+        const auto at = std::find_if(section_->entries.begin(), section_->entries.end(),
+                                     [](const Entry& entry) { return entry.key == "pools"; });
+        if (at == section_->entries.end()) {
+            return true;
+        }
+        std::string value;
+        if (!string("pools", value)) {
+            return false;
+        }
+        if (value != "none") {
+            *failure_ = {at->line, "'pools' is \"none\" (a map that names pools lists [[pool]]s)"};
+            return false;
+        }
+        none = true;
+        return true;
+    }
+
     [[nodiscard]] const std::vector<std::string>* rows() {
         const Entry* entry = find("rows");
         if (entry == nullptr) {
@@ -550,6 +570,7 @@ std::string write_map(const MapDoc& map) {
     out += "[map]\nname = " + quote(map.name) + "\nseed = " + std::to_string(map.seed)
            + "\nwidth = " + std::to_string(map.width) + "\nheight = " + std::to_string(map.height)
            + "\nclimate = \"" + std::string{game::climate_name(map.climate)} + "\"\n";
+    out += map.no_pools ? "pools = \"none\"\n" : "";
     std::vector<std::string> rows;
     for (int y = 0; y < map.height; ++y) {
         std::string row;
@@ -681,7 +702,7 @@ MapParse parse_map(std::string_view text) {
             return fail({seed_entry->line, "'seed' wants an unsigned integer"});
         }
         map.seed = parsed_seed;
-        if (!f.climate(map.climate)) {
+        if (!f.climate(map.climate) || !f.pools_none(map.no_pools)) {
             return fail(failure);
         }
         if (!f.nothing_left()) {
@@ -734,6 +755,9 @@ MapParse parse_map(std::string_view text) {
             map.volumes.push_back(volume);
         } else if (section.name == "pool") {
             sim::Pool pool;
+            if (map.no_pools) {
+                return fail({section.line, "[[pool]] contradicts pools = \"none\" in [map]"});
+            }
             if (!f.integer("x", pool.tile_x, 0, map.width - 1)
                 || !f.integer("y", pool.tile_y, 0, map.height - 1) || !f.nothing_left()) {
                 return fail(failure);
@@ -841,8 +865,10 @@ sim::ScenarioData map_scenario_data(const MapDoc& map, sim::ScenarioData base) {
         }
     }
     base.volumes = placed_volumes(map);
-    if (!map.pools.empty()) {
-        base.pools = map.pools; // the map's own; a map with none keeps the seed's lay
+    if (map.no_pools) {
+        base.no_pools = true; // the map SAYS none: the seed lays none (G29)
+    } else if (!map.pools.empty()) {
+        base.pools = map.pools; // the map's own; a map that says nothing keeps the seed's lay
     }
     return base;
 }

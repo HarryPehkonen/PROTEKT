@@ -56,8 +56,10 @@ namespace protekt::app {
 ///
 /// THE POOLS THE SEED LAYS. A map with no `[[pool]]` plays the seed's pools (G20), and the mode
 /// shows those. The first pool he places or takes off on such a map writes the seed's pools down
-/// first, so the ones he can see do not vanish when one more is added; and taking the LAST pool off
-/// a map leaves it naming none, which the battle reads as "the seed lays them" -- the mode says so.
+/// first, so the ones he can see do not vanish when one more is added. Taking the LAST pool off
+/// leaves a map that SAYS NONE (G29, `MapDoc::no_pools`, `pools = "none"` in the file): it plays
+/// with no pools and the seed's are not written back -- absence is not emptiness. On such a map a
+/// left click names one pool (and only it), and a right click is refused "there is no pool".
 enum class EditTool : std::uint8_t { Ground, Flatten, PlayerSpawn, EnemySpawn, Pool };
 
 /// What a frame of the edit mode asks of the loop that runs it.

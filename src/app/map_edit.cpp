@@ -120,6 +120,7 @@ std::string add_pool(MapDoc& map, int x, int y) {
         return "a pool is already on tile " + tile_name(x, y);
     }
     map.pools.push_back(pool);
+    map.no_pools = false; // naming a pool retracts "none" (G29)
     return {};
 }
 
@@ -129,6 +130,7 @@ std::string remove_pool(MapDoc& map, int x, int y) {
         return "there is no pool on tile " + tile_name(x, y);
     }
     map.pools.erase(found);
+    map.no_pools = map.pools.empty(); // the LAST one gone is "none", not "nothing said" (G29)
     return {};
 }
 

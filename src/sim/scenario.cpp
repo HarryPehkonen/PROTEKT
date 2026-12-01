@@ -266,11 +266,16 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     // and clear of both bases. The seed's lay draws only its own streams, so a map's pools move
     // nothing else. And the store both sides open with.
     const std::array<Pool, 2> bases{Pool{player_x, player_y}, Pool{enemy_x, enemy_y}};
-    scenario.pools
-        = !data.pools.empty()
-              ? data.pools
-              : lay_pools(seed, data.pool_count > 0 ? data.pool_count : pool_count_for(seed),
-                          bases);
+    // A map that says NONE (G29) has none: absence of pools (the seed's lay) is not emptiness.
+    if (data.no_pools) {
+        scenario.pools.clear();
+    } else {
+        scenario.pools
+            = !data.pools.empty()
+                  ? data.pools
+                  : lay_pools(seed, data.pool_count > 0 ? data.pool_count : pool_count_for(seed),
+                              bases);
+    }
     scenario.store_capacity = data.store_capacity;
     return scenario;
 }

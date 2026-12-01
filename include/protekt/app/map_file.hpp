@@ -28,9 +28,14 @@ namespace protekt::app {
 ///               an extent in its OWN frame set down on the world at (x, y), and the heights it
 ///               occupies; the very `sim::PlacedVolume`, and a building's mask is the same letters)
 ///   [[pool]]    x, y        (a BIOMETAL POOL, G20: the very `sim::Pool`, one tile. A map
-///               that names any pool has exactly those and no others; a map that names none keeps
-///               the pools the seed lays, as every map did before. Two pools on one tile, or a
-///               pool on a `[solid]` tile, is refused.)
+///               that names any pool has exactly those and no others; a map that says NOTHING
+///               about pools keeps the pools the seed lays, as every map did before. Two pools on
+///               one tile, or a pool on a `[solid]` tile, is refused.)
+///   pools = "none"   in [map], optional (G29): the map says it has NO pools, and plays with none.
+///               It is a header key because an empty list cannot be written as a table, and a
+///               key beside `climate` is where the map's own facts live; absent files are
+///               unchanged. "none" is the only value; with a [[pool]] it is a contradiction and
+///               the file is refused.
 ///
 /// THE ROUND TRIP (G20). `write_map(parse_map(text).map) == text` for every file in CANONICAL
 /// FORM, which is what `write_map` itself writes, and the shipped Proving Ground is in it. The
@@ -131,9 +136,14 @@ struct MapDoc {
     std::vector<MapSpawn> spawns{};
     std::vector<MapPlace> places{};
     std::vector<MapVolume> volumes{};
-    /// THE MAP'S OWN BIOMETAL POOLS (G20), in file order. Empty is "the seed lays them", exactly as
-    /// before pools could be written down.
+    /// THE MAP'S OWN BIOMETAL POOLS (G20), in file order. Empty AND `no_pools` unset is "the seed
+    /// lays them", exactly as before pools could be written down: the map SAYS NOTHING.
     std::vector<sim::Pool> pools{};
+    /// THE MAP SAYS NONE (G29: "Some maps should not have any"). Absence is not emptiness: with
+    /// this set the map has no pools and the seed lays none. Written as `pools = "none"` in
+    /// `[map]`; never set together with a pool (the reader refuses the file, `add_pool` unsets it,
+    /// and `remove_pool` sets it when it takes off the last one).
+    bool no_pools{false};
     /// The comment lines the file opens with, before `[map]`, each with its newline, verbatim --
     /// what makes a hand-written header survive a save. Empty writes no header comment at all.
     std::string preamble{};

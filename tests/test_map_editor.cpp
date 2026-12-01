@@ -431,4 +431,56 @@ TEST(MapEditor, OnlyTheGroundBrushesRepeatAndTheFlattenPickUpDoesNot) {
     EXPECT_EQ(editor.doc(), one_pool) << "a held placement places once";
 }
 
+// ---- G29: deleting the LAST pool leaves none, and the file says so ------------------------------
+
+/// The tile the crosshair is on over the middle of the Proving Ground (pool tool not needed).
+sim::Pool the_aimed_tile() {
+    const ScratchMap probe{"protekt_g29_probe.map", proving_ground_text()};
+    app::MapEditor editor{probe.load(), probe.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKey1 + 4), kExtent, kFrameSeconds);
+    const std::optional<app::EditAim> aim = editor.aim();
+    const app::EditAim at = aim.value_or(app::EditAim{});
+    return sim::Pool{at.tile_x, at.tile_y};
+}
+
+std::string with_one_pool(const sim::Pool& pool) {
+    return proving_ground_text() + "\n[[pool]]\nx = " + std::to_string(pool.tile_x)
+           + "\ny = " + std::to_string(pool.tile_y) + "\n";
+}
+
+TEST(MapEditor, DeletingTheLastPoolSavesAMapWithNoneAndItReloadsWithNone) {
+    const sim::Pool only = the_aimed_tile();
+    const ScratchMap scratch{"protekt_g29_last.map", with_one_pool(only)};
+    {
+        app::MapEditor editor{scratch.load(), scratch.path(), 0};
+        ASSERT_EQ(editor.doc().pools, std::vector<sim::Pool>{only});
+        editor.place_camera(over_the_middle());
+        (void)editor.frame(keys(input::kKey1 + 4), kExtent, kFrameSeconds);
+        (void)editor.frame(click(input::MouseButton::Right), kExtent, kFrameSeconds);
+        EXPECT_TRUE(editor.doc().pools.empty());
+        EXPECT_TRUE(editor.world().pools().empty())
+            << "the mode shows what he made: no pool, not the seed's again (" << editor.message()
+            << ")";
+        const app::MapSave saved = editor.save();
+        ASSERT_TRUE(saved.ok) << saved.error;
+    }
+    const app::MapParse back = scratch.load();
+    ASSERT_TRUE(back.ok) << back.error;
+    EXPECT_TRUE(back.map.pools.empty());
+    const world::ScopedGround guard(app::map_ground(back.map));
+    const sim::Scenario scenario
+        = sim::skirmish(back.map.seed, app::map_scenario_data(back.map, sim::default_data()));
+    EXPECT_TRUE(scenario.pools.empty()) << "the map plays with no pools";
+    // And reopened in the mode: still none, nothing comes back.
+    app::MapEditor again{back, scratch.path(), 0};
+    EXPECT_TRUE(again.world().pools().empty());
+    // Placing one on that map makes it a map with exactly that one: the seed's do not return.
+    again.place_camera(over_the_middle());
+    (void)again.frame(keys(input::kKey1 + 4), kExtent, kFrameSeconds);
+    (void)again.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    EXPECT_EQ(again.doc().pools, std::vector<sim::Pool>{only}) << again.message();
+    EXPECT_EQ(again.world().pools(), std::vector<sim::Pool>{only});
+}
+
 } // namespace

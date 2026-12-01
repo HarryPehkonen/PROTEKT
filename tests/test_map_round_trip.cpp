@@ -281,4 +281,62 @@ TEST(MapPools, AScavengerDeploysOnAnAuthoredPoolAndASecondDoesNot) {
     EXPECT_EQ(s.command_log().size(), logged) << "not a pool";
 }
 
+// ---- G29. A MAP WITH NO POOLS: absence is not emptiness -----------------------------------------
+// Harri: "Sometimes I would like to start out with no pools. Some maps should not have any."
+// A map that says nothing about pools is the seed's lay (above); a map that says NONE has none.
+
+/// The Proving Ground's text with the one header key a map uses to say it has no pools, set after
+/// `climate` (where the writer puts it).
+std::string proving_ground_saying_none() {
+    std::string text = slurp(proving_ground_path());
+    const std::size_t at = text.find("climate = ");
+    const std::size_t end = text.find('\n', at);
+    text.insert(end + 1, "pools = \"none\"\n");
+    return text;
+}
+
+TEST(MapNoPools, AMapThatSaysNoneHasNoneInTheDocumentTheScenarioAndTheSim) {
+    const app::MapParse parsed = app::parse_map(proving_ground_saying_none());
+    ASSERT_TRUE(parsed.ok) << parsed.error;
+    EXPECT_TRUE(parsed.map.pools.empty());
+    const sim::ScenarioData data = app::map_scenario_data(parsed.map, sim::default_data());
+    const world::ScopedGround guard(app::map_ground(parsed.map));
+    const sim::Scenario scenario = sim::skirmish(parsed.map.seed, data);
+    EXPECT_TRUE(scenario.pools.empty()) << "the seed lays none beside a map that says none";
+    sim::Sim s = sim::Sim::create(scenario);
+    EXPECT_TRUE(s.pools().empty());
+    // The battle runs: the full default skirmish, many ticks, with nothing to deploy onto.
+    for (int t = 0; t < 600; ++t) {
+        s.step();
+    }
+    EXPECT_FALSE(s.units().empty());
+    EXPECT_EQ(s.tick(), 600U);
+}
+
+TEST(MapNoPools, ASaidNoneRoundTripsByteForByteAndIsWrittenOnce) {
+    const std::string text = proving_ground_saying_none();
+    const app::MapParse parsed = app::parse_map(text);
+    ASSERT_TRUE(parsed.ok) << parsed.error;
+    EXPECT_EQ(app::write_map(parsed.map), text);
+    EXPECT_EQ(app::write_map(parsed.map).find("[[pool]]"), std::string::npos);
+    // A map that says nothing is NOT the map that says none: they are different documents.
+    EXPECT_NE(app::parse_map(slurp(proving_ground_path())).map, parsed.map);
+}
+
+TEST(MapNoPools, SayingNoneAndNamingOneIsAContradictionAndRefused) {
+    const app::MapParse parsed
+        = app::parse_map(proving_ground_saying_none() + pool_section(12, 10));
+    EXPECT_FALSE(parsed.ok);
+    EXPECT_NE(parsed.error.find("pool"), std::string::npos) << parsed.error;
+}
+
+TEST(MapNoPools, AnythingButNoneForPoolsIsRefusedByName) {
+    std::string text = slurp(proving_ground_path());
+    const std::size_t end = text.find('\n', text.find("climate = "));
+    text.insert(end + 1, "pools = \"some\"\n");
+    const app::MapParse parsed = app::parse_map(text);
+    EXPECT_FALSE(parsed.ok);
+    EXPECT_NE(parsed.error.find("pools"), std::string::npos) << parsed.error;
+}
+
 } // namespace

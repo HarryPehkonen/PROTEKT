@@ -104,6 +104,9 @@ struct ScenarioData {
     /// the side balance, exactly as before -- and a map that names any has those and no others:
     /// the seed's pool draw is its own stream, so skipping it moves nothing else the seed decides.
     std::vector<Pool> pools{};
+    /// THE MAP SAYS NONE (G29): no pools at all, and the seed lays none. Empty `pools` alone is
+    /// still "the seed's lay"; this is the one way to say "no pools".
+    bool no_pools{false};
 };
 
 inline constexpr int kMaxGroupCount = 64; ///< units in one group, at least 1

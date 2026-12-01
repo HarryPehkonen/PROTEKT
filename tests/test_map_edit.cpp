@@ -246,6 +246,27 @@ TEST(MapEdit, APoolIsAddedLastAndTakenOffAgainAndNothingElseMoves) {
     EXPECT_EQ(map, expected);
 }
 
+TEST(MapEdit, TakingOffTheLastPoolMakesADocumentThatSaysNoneNotOneThatSaysNothing) {
+    // G29: absence is not emptiness. The map before any pool edit says nothing; one whose last
+    // pool was taken off says none -- they are different documents, and the second one keeps
+    // being the second one when it is written and read back.
+    const app::MapDoc original = proving_ground();
+    app::MapDoc map = original;
+    ASSERT_EQ(app::add_pool(map, 20, 22), "");
+    ASSERT_EQ(app::remove_pool(map, 20, 22), "");
+    EXPECT_TRUE(map.pools.empty());
+    EXPECT_NE(map, original) << "'none' is a statement the document keeps";
+    const app::MapParse back = app::parse_map(app::write_map(map));
+    ASSERT_TRUE(back.ok) << back.error;
+    EXPECT_EQ(back.map, map);
+    // Naming a pool on it again retracts the statement: exactly that pool, and a document equal
+    // to one that never said none.
+    ASSERT_EQ(app::add_pool(map, 20, 22), "");
+    app::MapDoc expected = original;
+    expected.pools = {sim::Pool{20, 22}};
+    EXPECT_EQ(map, expected);
+}
+
 // ---- THE ROUND TRIP HOLDS AFTER AN EDIT ---------------------------------------------------------
 
 /// His acceptance, on the document: a hill raised, a hollow lowered, a pad flattened, a pool and a
