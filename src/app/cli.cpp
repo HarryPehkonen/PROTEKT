@@ -18,6 +18,7 @@
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/replay.hpp"
 #include "protekt/sim/scenario.hpp"
+#include "protekt/sim/trace.hpp"
 
 namespace protekt::app {
 
@@ -27,7 +28,7 @@ constexpr std::uint64_t kMaxTicks = 1'000'000; ///< a sanity bound: the log keep
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` checks every flag against it, so a
 /// flag the parser takes is a flag the help names.
-constexpr std::array<OptionSpec, 7> kSimOptions{{
+constexpr std::array<OptionSpec, 10> kSimOptions{{
     {"--seed", "N", "the battle's seed (default 42)"},
     {"--ticks", "N", "how many ticks to run (default 900, at most 1000000)"},
     {"--commander", "none|scripted|utility",
@@ -37,6 +38,12 @@ constexpr std::array<OptionSpec, 7> kSimOptions{{
     {"--replay-out", "FILE", "write the orders issued, as a replay that plays this battle again"},
     {"--status-period", "N", "ticks between status lines; 0 prints events only (default 60)"},
     {"--dump", "FILE", "replay a dump the game wrote on P, and check its state hash"},
+    {"--trace-unit", "ID|all",
+     "with --dump: one line per tick for that unit (or every unit), from tick zero: where it was, "
+     "its route, and every step the mover refused and why"},
+    {"--trace-from", "N", "with --trace-unit: start the trace at this tick (default 0)"},
+    {"--trace-out", "FILE",
+     "with --trace-unit: write the trace to FILE instead of standard output"},
 }};
 
 constexpr HelpPage kSimHelp{
@@ -57,6 +64,10 @@ struct Options {
     std::optional<std::string> replay_out{};
     /// `--dump FILE` (G23): replay a dump the game wrote when P was pressed, and check it.
     std::optional<std::string> dump_in{};
+    /// `--trace-unit ID|all` (G30): trace that unit (0 = all) while the dump replays.
+    std::optional<std::uint32_t> trace_unit{};
+    std::uint32_t trace_from = 0;
+    std::optional<std::string> trace_out{};
 };
 
 /// Parses the arguments; on failure returns the reason.
@@ -102,6 +113,23 @@ std::optional<std::string> parse_args(std::span<const std::string_view> args, Op
             opt.replay_in = std::string(value);
         } else if (flag == "--dump") {
             opt.dump_in = std::string(value);
+        } else if (flag == "--trace-unit") {
+            std::uint64_t n = 0;
+            if (value == "all") {
+                opt.trace_unit = 0;
+            } else if (parse_number(value, n) && n >= 1 && n <= 0xFFFFFFFFULL) {
+                opt.trace_unit = static_cast<std::uint32_t>(n);
+            } else {
+                return "bad --trace-unit value '" + std::string(value) + "' (a unit id, or all)";
+            }
+        } else if (flag == "--trace-from") {
+            std::uint64_t n = 0;
+            if (!parse_number(value, n) || n > 0xFFFFFFFFULL) {
+                return "bad --trace-from value '" + std::string(value) + "'";
+            }
+            opt.trace_from = static_cast<std::uint32_t>(n);
+        } else if (flag == "--trace-out") {
+            opt.trace_out = std::string(value);
         } else {
             opt.replay_out = std::string(value);
         }
@@ -133,7 +161,8 @@ private:
 /// its command log fed in, stepped to its tick -- and the state hash there compared with the one
 /// the game wrote. 0 when they match; 1, with the first line of the state that differs, when they
 /// do not; 3 when the file cannot be read or is not a dump.
-int replay_dump_file(const std::string& path, std::ostream& out, std::ostream& err) {
+int replay_dump_file(const std::string& path, std::ostream& out, std::ostream& err,
+                     const Options& opt) {
     std::string text;
     if (!read_file(path, text)) {
         err << "protekt-sim: cannot read dump '" << path << "'\n";
@@ -145,7 +174,26 @@ int replay_dump_file(const std::string& path, std::ostream& out, std::ostream& e
         err << "protekt-sim: bad dump '" << path << "': " << reason << '\n';
         return 3;
     }
-    const DumpReplay replay = replay_dump(*dump);
+    // THE TRACE (G30): to its own file when asked, else among the lines below.
+    std::ofstream trace_file;
+    std::ostream* trace_to = &out;
+    if (opt.trace_out) {
+        trace_file.open(*opt.trace_out, std::ios::binary);
+        if (!trace_file) {
+            err << "protekt-sim: cannot write trace '" << *opt.trace_out << "'\n";
+            return 3;
+        }
+        trace_to = &trace_file;
+    }
+    sim::TraceSink sink;
+    if (opt.trace_unit) {
+        const std::uint64_t seed = dump->seed;
+        sink = [trace_to, seed](const sim::UnitTick& tick) {
+            *trace_to << sim::trace_line(tick, seed) << '\n';
+        };
+    }
+    const DumpReplay replay
+        = replay_dump(*dump, sink, sim::UnitId{opt.trace_unit.value_or(0)}, opt.trace_from);
     if (!replay.ok) {
         err << "protekt-sim: dump '" << path << "' cannot be replayed: " << replay.error << '\n';
         return 3;
@@ -198,7 +246,7 @@ int run_cli(std::span<const std::string_view> args, std::ostream& out, std::ostr
         return 0;
     }
     if (opt.dump_in) {
-        return replay_dump_file(*opt.dump_in, out, err);
+        return replay_dump_file(*opt.dump_in, out, err, opt);
     }
 
     sim::Replay replay{};

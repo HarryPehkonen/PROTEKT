@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -300,7 +301,30 @@ struct DetourTally {
 struct PlanMeter {
     std::uint32_t plans{}; ///< A* plans run (`Sim::route_plans`)
     DetourTally detours{};
+    /// Where the mover writes the steps it refuses (G30, `Sim::trace`). Null unless the unit being
+    /// moved is being traced: the mover then pays a pointer test on a refusal, and nothing else.
+    StepRefusals* refusals{nullptr};
 };
+
+/// ONE TRACED UNIT, ONE TICK (G30): what `Sim::trace` hands its sink after the tick has run. Plain
+/// data, output and never state -- the unit as it ended the tick, where it moved to, every step the
+/// mover refused with its tile and reason, and what the planner thought of the way to the
+/// waypoint the unit was driving at.
+struct UnitTick {
+    std::uint32_t tick{};   ///< the tick this record is the result of (`Sim::tick()` before it ran)
+    Unit unit{};            ///< as the tick left it
+    std::int32_t moved_x{}; ///< raw (1/65536 tile) the tick carried it, all causes
+    std::int32_t moved_y{};
+    bool replanned{false}; ///< the route was planned afresh this tick
+    bool had_start{false}; ///< `moved_*` is measured from a start this trace saw
+    /// THE PLANNER'S VIEW of the leg the unit is on: -1 no route being followed, 0 the straight
+    /// leg from the unit's tile to the waypoint `route.next` names is SHUT (`route_leg_open`:
+    /// what makes `update_route` re-plan), 1 open.
+    std::int8_t leg{-1};
+    bool mover_asked{false}; ///< the mover was given a velocity to carry out this tick
+    StepRefusals refusals{};
+};
+using TraceSink = std::function<void(const UnitTick&)>;
 
 class Sim final : public OrderSink {
 public:
@@ -405,6 +429,13 @@ public:
     /// outcome, and how, is the game layer's business: the sim only answers the question.
     [[nodiscard]] WarOutcome war_outcome() const noexcept;
 
+    /// THE TRACE (G30): from now on, after each tick, `sink` is handed a `UnitTick` for `only` (or
+    /// for every unit when `only` is invalid) from tick `from_tick` on. An instrument: it reads the
+    /// state and writes nothing to it, so the battle -- every position, every `state_hash` -- is
+    /// the same with a trace as without. With no sink the cost is a null test per unit per tick
+    /// and, on a step the mover refuses, a pointer test. An empty `sink` turns it off.
+    void trace(TraceSink sink, UnitId only = UnitId{}, std::uint32_t from_tick = 0);
+
     /// A hash of the ENTIRE simulation state that can be replayed (units, projectiles and tick).
     /// The determinism oracle: a replay must reproduce it exactly, on any machine.
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
@@ -437,6 +468,11 @@ private:
     std::uint32_t tick_{};
     std::uint32_t next_id_{1};
     PlanMeter meter_{};
+    /// The trace (G30): the sink, whom it follows, from when. Never hashed, never copied into a
+    /// replay: an observer's.
+    TraceSink trace_sink_{};
+    UnitId trace_only_{};
+    std::uint32_t trace_from_{};
     /// `collected`'s tally, per `Side`. Not hashed.
     std::array<std::uint32_t, 2> collected_{};
 };

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 
 #include "protekt/sim/fixed.hpp"
@@ -27,6 +28,51 @@ struct Detour {
     std::int64_t dy{};
     std::uint16_t ticks_left{};
     [[nodiscard]] constexpr bool active() const noexcept { return ticks_left != 0; }
+};
+
+/// WHY THE MOVER REFUSED A STEP (G30), in the mover's own words. An instrument, never state: it
+/// feeds the trace (`Sim::trace`) and nothing that decides a step reads it.
+///   - Impassable: `Ground::factor` is zero where the step lands -- a crater, a building, a solid
+///     tile, the map's edge. The mover's `lands` asks it.
+///   - Drivable: the tile's face is a wall along this heading (`drivable`: the press beats the
+///     engine) -- THE rule the route planner asks too, through `drivable_cone`.
+/// (A friend in the way is not a refusal of the ground's: `move` notes it as `FriendWay`.)
+enum class Refusal : std::uint8_t { None = 0, Impassable, Drivable };
+
+/// Which of `plan_step`'s attempts was refused (or which one landed): the step wanted, one axis of
+/// it alone, the running detour's way, or a candidate of the new escape's ring.
+enum class StepStage : std::uint8_t { Wanted = 0, SlideX, SlideY, Detour, DetourWanted, Escape };
+
+struct StepRefusal {
+    Refusal why{};
+    StepStage stage{};
+    std::int32_t tile_x{}; ///< the tile whose ground said no
+    std::int32_t tile_y{};
+    std::int64_t dx{}; ///< the heading asked, raw (a step)
+    std::int64_t dy{};
+};
+
+/// What `move` did about a friend in the step's way: stepped round it, waited for the route to take
+/// it round, or shoved it.
+enum class FriendWay : std::uint8_t { None = 0, Round, Waited, Shoved };
+
+/// Every step one `plan_step` refused, in the order it asked, and the stage that landed. A fixed
+/// array: a refusal costs a few stores and no allocation. `landed_valid` is false when nothing did.
+struct StepRefusals {
+    static constexpr std::size_t kMax = 16;
+    std::array<StepRefusal, kMax> list{};
+    std::uint8_t count{};
+    bool landed_valid{false};
+    StepStage landed{};
+    /// A FRIEND in the way (`move`, G13): who, and what the mover did about it.
+    std::uint32_t friend_id{};
+    FriendWay friend_way{};
+    void add(const StepRefusal& refusal) noexcept {
+        if (count < kMax) {
+            list.at(count) = refusal;
+            ++count;
+        }
+    }
 };
 
 /// Everything the decision needs, and nothing it does not.
@@ -442,8 +488,13 @@ concept HasHeights = requires(const Ground& ground, int tile) {
 ///   3. a remembered detour, if one is active and still leads somewhere;
 ///   4. a new escape: the eight neighbours of the current tile, ordered so the ones that turn least
 ///      from the wanted direction come first.
+///
+/// `refused`, when given, is filled with EVERY step this refused and why (G30, the trace), and with
+/// the stage that landed. A null `refused` costs a pointer test on a path that is already a
+/// refusal; nothing else about the answer depends on it.
 template <class Ground>
-[[nodiscard]] StepPlan plan_step(const StepRequest& request, const Ground& ground) noexcept {
+[[nodiscard]] StepPlan plan_step(const StepRequest& request, const Ground& ground,
+                                 StepRefusals* refused = nullptr) noexcept {
     const auto sign = [](std::int64_t v) { return v > 0 ? 1 : (v < 0 ? -1 : 0); };
 
     // The tile the unit stands on, which every step is measured from.
@@ -472,6 +523,14 @@ template <class Ground>
     /// True when a raw step can be made, with the terrain-scaled step written to `out`. This is the
     /// movement rule the sim has always used, kept in one place: the tile the raw step reaches must
     /// be enterable, and so must the tile the SCALED step actually lands on.
+    // The attempt being asked, for the refusal log (G30). Written only when a log is wanted.
+    StepStage stage = StepStage::Wanted;
+    const auto refuse = [&](Refusal why, int at_x, int at_y, std::int64_t dx, std::int64_t dy) {
+        if (refused != nullptr) {
+            refused->add(StepRefusal{why, stage, at_x, at_y, dx, dy});
+        }
+        return false;
+    };
     const auto lands = [&](std::int64_t dx, std::int64_t dy, Step& out) {
         if (dx == 0 && dy == 0) {
             return false;
@@ -480,7 +539,7 @@ template <class Ground>
         const Fixed far_y = Fixed::from_raw(static_cast<std::int32_t>(request.y.raw + dy));
         const std::int64_t factor = ground.factor(far_x.floor_int(), far_y.floor_int());
         if (factor == 0) {
-            return false;
+            return refuse(Refusal::Impassable, far_x.floor_int(), far_y.floor_int(), dx, dy);
         }
         if constexpr (HasHeights<Ground>) {
             // THE WALL: refused where the unit would LAND in a tile whose face the press makes a
@@ -488,7 +547,7 @@ template <class Ground>
             // by the slope: what the slope does to a moving unit is the press (`plan_press`),
             // added by the caller, and one force is not also a speed multiplier.
             if (!may_enter(far_x.floor_int(), far_y.floor_int(), dx, dy)) {
-                return false;
+                return refuse(Refusal::Drivable, far_x.floor_int(), far_y.floor_int(), dx, dy);
             }
         }
         const std::int64_t sx = (dx * factor) >> Fixed::kShift;
@@ -496,11 +555,11 @@ template <class Ground>
         const Fixed nx = Fixed::from_raw(static_cast<std::int32_t>(request.x.raw + sx));
         const Fixed ny = Fixed::from_raw(static_cast<std::int32_t>(request.y.raw + sy));
         if (ground.factor(nx.floor_int(), ny.floor_int()) == 0) {
-            return false;
+            return refuse(Refusal::Impassable, nx.floor_int(), ny.floor_int(), dx, dy);
         }
         if constexpr (HasHeights<Ground>) {
             if (!may_enter(nx.floor_int(), ny.floor_int(), dx, dy)) {
-                return false;
+                return refuse(Refusal::Drivable, nx.floor_int(), ny.floor_int(), dx, dy);
             }
         }
         out = Step{sx, sy};
@@ -522,12 +581,19 @@ template <class Ground>
         const int near_x = tile_x + (dx > 0 ? 1 : (dx < 0 ? -1 : 0));
         const int near_y = tile_y + (dy > 0 ? 1 : (dy < 0 ? -1 : 0));
         if (ground.factor(near_x, near_y) == 0) {
-            return false;
+            return refuse(Refusal::Impassable, near_x, near_y, dx, dy);
         }
         return lands(dx, dy, out);
     };
 
     Step step{};
+    const auto landed = [&](const Detour& detour, StepStage at) {
+        if (refused != nullptr) {
+            refused->landed_valid = true;
+            refused->landed = at;
+        }
+        return StepPlan{step, detour, true};
+    };
 
     // 1. While a detour is running, the ONLY thing that ends it is a straight route that is clear
     // at
@@ -535,29 +601,34 @@ template <class Ground>
     //    always true, so an escape was cancelled one tick after it began and the unit paced in
     //    place.
     if (request.detour.active()) {
+        stage = StepStage::DetourWanted;
         if (clear_way(request.want_dx, request.want_dy, step)) {
-            return StepPlan{step, Detour{}, true}; // past the obstacle: back on the direct line
+            return landed(Detour{}, StepStage::DetourWanted); // past it: back on the direct line
         }
+        stage = StepStage::Detour;
         if (clear_way(request.detour.dx, request.detour.dy, step)) {
             Detour next = request.detour;
             --next.ticks_left;
-            return StepPlan{step, next, true}; // still going around it
+            return landed(next, StepStage::Detour); // still going around it
         }
         // else: this detour has run into something too, so pick another below.
     } else {
         // 2. Straight on.
         if (lands(request.want_dx, request.want_dy, step)) {
-            return StepPlan{step, Detour{}, true};
+            return landed(Detour{}, StepStage::Wanted);
         }
         // 3. The axis slides, in the order movement has always tried them: the cheap way past an
         //    edge, with nothing to remember.
+        stage = StepStage::SlideX;
         if (lands(request.want_dx, 0, step)) {
-            return StepPlan{step, Detour{}, true};
+            return landed(Detour{}, StepStage::SlideX);
         }
+        stage = StepStage::SlideY;
         if (lands(0, request.want_dy, step)) {
-            return StepPlan{step, Detour{}, true};
+            return landed(Detour{}, StepStage::SlideY);
         }
     }
+    stage = StepStage::Escape;
 
     // 4. A new escape. The wanted step is reduced to a DIRECTION so the choice is about direction,
     //    not distance. All EIGHT neighbours are candidates, nearest to the wanted direction first.
@@ -592,7 +663,7 @@ template <class Ground>
         if (!clear_way(dx, dy, step)) {
             continue;
         }
-        return StepPlan{step, Detour{dx, dy, kDetourTicks}, true};
+        return landed(Detour{dx, dy, kDetourTicks}, StepStage::Escape);
     }
 
     return StepPlan{Step{}, request.detour, false};

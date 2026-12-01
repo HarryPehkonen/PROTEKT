@@ -538,7 +538,8 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
     return dump;
 }
 
-DumpReplay replay_dump(const Dump& dump) {
+DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitId only,
+                       sim::Tick from) {
     DumpReplay result;
     sim::ScenarioData data = sim::default_data();
     if (!dump.scenario.path.empty()) {
@@ -567,6 +568,9 @@ DumpReplay replay_dump(const Dump& dump) {
         data = map_scenario_data(map.map, std::move(data));
     }
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
+    if (trace) {
+        battle.trace(trace, only, from);
+    }
     // Each command was taken on the tick it is stamped with and applied by the step after it, so
     // it is enqueued before that step; the ones stamped with the dump's own tick were still
     // pending when the key was pressed, and are enqueued after the last step, unstepped.

@@ -2585,7 +2585,7 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
         unit.vy = Fixed::zero();
         unit.shove_ticks = 0;
     };
-    StepPlan plan = plan_step(request, ground);
+    StepPlan plan = plan_step(request, ground, meter.refusals);
     if (!plan.moved) {
         unit.detour = plan.detour;
         unit.vx = Fixed::zero();
@@ -2600,9 +2600,18 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
         = vehicle_in_the_way(units, unit, plan.step.dx, plan.step.dy, Whose::Friend);
         ahead != nullptr) {
         plan_around_friends(ground, unit, *ahead, meter);
+        if (meter.refusals != nullptr) {
+            meter.refusals->friend_id = ahead->id.value;
+        }
+        const auto way = [&meter](FriendWay chosen) {
+            if (meter.refusals != nullptr) {
+                meter.refusals->friend_way = chosen;
+            }
+        };
         const bool routed = unit.route.has_goal && !airborne(unit);
         if (routed && unit.route.no_way_round) {
             shoved = Whose::Any; // 3: the planner found no way round -- push, the guarantee
+            way(FriendWay::Shoved);
         } else {
             const Step aside = step_aside(unit, *ahead, Step{unit.vx.raw, unit.vy.raw});
             StepPlan round = plan;
@@ -2617,11 +2626,14 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
                          != nullptr;
             if (!refused) {
                 plan = round; // 1: round it
+                way(FriendWay::Round);
             } else if (routed) {
+                way(FriendWay::Waited);
                 wait(); // 2: a way round exists, or is not yet asked for: the route takes it round
                 return;
             } else {
                 shoved = Whose::Any; // 3: no route to go round by, and no step round: push
+                way(FriendWay::Shoved);
             }
         }
     } else {
@@ -3216,6 +3228,17 @@ void Sim::step(StepTimings* timings) {
             lap_start = now;
         }
     };
+    // THE TRACE (G30): off, this is one test of a bool. On, each traced unit's record is begun here
+    // (where it stood) and finished where the tick ends; nothing in between reads it.
+    const bool tracing = static_cast<bool>(trace_sink_) && tick_ >= trace_from_;
+    std::vector<UnitTick> traced;
+    if (tracing) {
+        traced.resize(units_.size());
+        for (std::size_t i = 0; i < units_.size(); ++i) {
+            traced[i].moved_x = units_[i].x.raw;
+            traced[i].moved_y = units_[i].y.raw;
+        }
+    }
     // 1. orders, in the order enqueued.
     shots_.clear();
     // A turret that has not moved yet this tick has been still one tick longer; any move below
@@ -3260,6 +3283,10 @@ void Sim::step(StepTimings* timings) {
         if (!unit.alive) {
             continue;
         }
+        const auto slot = static_cast<std::size_t>(&unit - units_.data());
+        const bool watched = tracing && (!trace_only_.valid() || unit.id == trace_only_);
+        meter_.refusals = watched ? &traced[slot].refusals : nullptr;
+        const std::uint32_t plans_before = meter_.plans;
         // The deploy, before the mover: it may stand the recycler still, or turn it into a
         // building that does not move at all.
         // A unit held by an errand of its own this tick does not roll on (G7): its roll is spent.
@@ -3325,6 +3352,17 @@ void Sim::step(StepTimings* timings) {
             timings->steer_ns
                 += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - steer_from)
                        .count();
+        }
+        if (watched) {
+            UnitTick& record = traced[slot];
+            record.replanned = meter_.plans != plans_before;
+            record.mover_asked = unit.vx.raw != 0 || unit.vy.raw != 0;
+            if (unit.route.following() && !airborne(unit)) {
+                record.leg = route_leg_open(ground, tile_of(unit.x, unit.y),
+                                            unit.route.points.at(unit.route.next))
+                                 ? 1
+                                 : 0;
+            }
         }
         // The ground of the tick: where the unit stood before it drove, strafe included -- the
         // press reads it (`press`).
@@ -3608,6 +3646,22 @@ void Sim::step(StepTimings* timings) {
     for (std::size_t i = 0, n = units_.size(); i < n; ++i) {
         production_step(units_, ore_, next_id_, scenario_.seed, i);
     }
+    if (tracing) {
+        meter_.refusals = nullptr;
+        for (std::size_t i = 0; i < traced.size() && i < units_.size(); ++i) {
+            const Unit& unit = units_[i];
+            if (trace_only_.valid() && unit.id != trace_only_) {
+                continue;
+            }
+            UnitTick& record = traced[i];
+            record.tick = tick_;
+            record.had_start = true;
+            record.moved_x = unit.x.raw - record.moved_x;
+            record.moved_y = unit.y.raw - record.moved_y;
+            record.unit = unit;
+            trace_sink_(record);
+        }
+    }
     ++tick_;
     lap(&StepTimings::rest_ns);
     if (timed) {
@@ -3615,6 +3669,12 @@ void Sim::step(StepTimings* timings) {
             = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - step_start)
                   .count();
     }
+}
+
+void Sim::trace(TraceSink sink, UnitId only, std::uint32_t from_tick) {
+    trace_sink_ = std::move(sink);
+    trace_only_ = only;
+    trace_from_ = from_tick;
 }
 
 std::uint32_t Sim::tick() const noexcept { return tick_; }

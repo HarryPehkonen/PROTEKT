@@ -1,0 +1,45 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "protekt/sim/sim.hpp"
+
+namespace protekt::sim {
+
+/// THE TRACE'S LINE (G30): what one unit did in one tick, as text -- the form `protekt-sim --dump F
+/// --trace-unit N` writes, one line per tick, so a person reads where a unit stopped making
+/// headway and a script greps it. `key=value` fields in a fixed order, positions and velocities in
+/// tiles to four decimals (integer arithmetic only: the same bytes on every machine):
+///
+///   t=<tick> u=<id> <kind> stance=<stance> pos=<x>,<y> tile=<tx>,<ty> v=<vx>,<vy> moved=<dx>,<dy>
+///   drift=<dx>,<dy> under=<a,b/c,d> route=<next>/<count> wp=<tx>,<ty>|- from=<tx>,<ty>
+///   goal=<tx>,<ty>|- leg=open|shut|- age=<a> stall=<n> strays=<n> fail=<name> replan=0|1
+///   shunned=<n> beats=<n> order=<x>,<y> target=<id> mover=asked|idle step=<stage that landed>|none
+///   refused=[<one entry per refused step>]
+///
+/// `drift` is `moved` less `v`: what the SLOPE's press and the terrain did to the step the unit was
+/// carried by (the commanded step is `v`) -- a unit driving north-west and drifting south-east is
+/// being pushed back. `under` is the four corner heights of the tile it stands on.
+///
+/// `wp` is the waypoint `next` names (the one being driven at; `-` once the route is spent). `leg`
+/// is the PLANNER'S view of the straight way from the unit's tile to that waypoint
+/// (`route_leg_open`, what makes `update_route` plan again): `shut` while the mover is still
+/// driving is the planner and the mover disagreeing. `step` is which attempt of `plan_step` the
+/// mover took: want, slide_x, slide_y, detour_want, detour, escape.
+///
+/// A refusal entry is `<stage>:<reason>@<tx>,<ty>(<hx>,<hy>)`, the reason the mover's own word --
+/// `impassable` (`Ground::factor` is zero: a crater, a building, a solid tile, the edge) or
+/// `drivable` (the tile's face is a wall along that heading: `drivable`, the press beats the
+/// engine; its four corner heights follow as `h=a,b/c,d`, the wall being a rise of more than
+/// `steepest_drivable_rise()` a tile straight on, less across) -- the tile whose ground said no and
+/// the heading asked, in tiles per tick. A friend in the way is `friend:<id>:round|waited|shoved`.
+[[nodiscard]] std::string trace_line(const UnitTick& tick, std::uint64_t seed);
+
+/// The mover's words, for a reader and for a test.
+[[nodiscard]] const char* to_string(Refusal why) noexcept;
+[[nodiscard]] const char* to_string(StepStage stage) noexcept;
+[[nodiscard]] const char* to_string(FriendWay way) noexcept;
+[[nodiscard]] const char* to_string(RouteFailure failure) noexcept;
+
+} // namespace protekt::sim

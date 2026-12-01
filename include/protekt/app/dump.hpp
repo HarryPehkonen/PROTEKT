@@ -147,7 +147,13 @@ struct DumpReplay {
 /// Replays `dump`. Installs the map's ground for as long as it runs (`world::ScopedGround`), as the
 /// game does for a battle on a map, and takes it away again. Refuses a dump whose map or
 /// composition does not read, or whose log runs past its tick.
-[[nodiscard]] DumpReplay replay_dump(const Dump& dump);
+///
+/// THE TRACE (G30): with a `trace` sink the replay is watched -- after each tick from `from`, the
+/// sink gets `only`'s `UnitTick` (every unit's when `only` is invalid). A dump replays from tick
+/// zero, so this is the whole history that led to the moment the key was pressed, not a snapshot.
+/// The battle is the same with or without: the trace reads, and `hash`/`state` say so.
+[[nodiscard]] DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace = {},
+                                     sim::UnitId only = {}, sim::Tick from = 0);
 
 /// The first line at which two state texts differ, as "line N: <a> | <b>"; empty when they are the
 /// same. What a failed replay prints, so a mismatch names the unit and the field.
