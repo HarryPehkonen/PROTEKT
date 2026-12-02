@@ -38,3 +38,26 @@ A defect was found while testing this and fixed in the same change: "computed an
 nothing" and "could not compute" both returned non-zero, so a clean tree was analysed in full
 instead of skipped. They are now separate (0 with empty output vs 2), because exit status is the
 only channel between them. Verified: a clean tree SKIPs in 0.099s instead of sweeping all 119.
+
+## 2026-12-02 — the long replays run only where they earn their minutes (`tools/ci.sh`)
+
+`51685a4` added six recorded battles (`tests/data/g30/`, 3.2 MB, 8 000 to 25 000 ticks) that
+`tests/test_trace.cpp` and `tests/test_ledge.cpp` replay. There is one ctest test, so every stage
+re-ran every replay: the full gate went from 11 603 s to 21 400 s, and (G35) the fast tier -- which
+runs the same `tests` stage -- cost the wrapper two extra hours on a one-hour slice. `dev`'s promise
+was that a pull builds and passes quickly; the dumps broke it.
+
+Change: a test declares its own cost (`PROTEKT_SLOW_TEST()`, `tests/slow_tests.hpp`) and is skipped
+when `PROTEKT_SLOW_TESTS=0`; unset, or any other value, it runs. `tools/ci.sh` sets it to 0 in the
+**fast tier, tsan, release and pristine** (knob `CI_SLOW_SKIP_STAGES`, default `tsan release
+pristine`, plus the `tests` stage when invoked as `fast`), and keeps the replays in the full tier's
+`tests` stage and in `asan`. An environment variable and not a `--gtest_filter` because no stage
+then needs to know a test's name; not ctest labels because one ctest test cannot be split by label.
+The skips are not silent: the stage counts them from gtest's XML, prints their names, and carries
+`[N slow replay test(s) SKIPPED ...]` on its line of the summary.
+
+Coverage given up: tsan, release and pristine no longer run five replays (three in test_trace, two
+in test_ledge). Nothing was deleted and no assertion changed. The replay path is single-threaded,
+so TSan has little to find in it; the optimised configuration still runs the rest of the suite
+including the scripted-scenario ledge test (`AScavengerOnHisLedgeIsNotStrandedWhereverItIsSent`).
+Measurements are in the G34 report.

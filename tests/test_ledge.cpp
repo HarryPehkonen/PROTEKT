@@ -48,6 +48,7 @@
 #include "protekt/sim/trace.hpp"
 #include "protekt/world/ground.hpp"
 #include "protekt/world/world.hpp"
+#include "slow_tests.hpp"
 
 namespace protekt::sim {
 namespace {
@@ -309,6 +310,7 @@ struct Walk {
 }
 
 TEST(Ledge, HisThirdCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
+    PROTEKT_SLOW_TEST();
     // 10 000 ticks of the 19 023 in his battle. RED before G31.
     const Walk walk = walk_of("protekt-dump-seed42-tick19023.txt", 25);
     ASSERT_TRUE(walk.ok);
@@ -317,6 +319,7 @@ TEST(Ledge, HisThirdCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
 }
 
 TEST(Ledge, HisSecondCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
+    PROTEKT_SLOW_TEST();
     // 7 000 of the 16 066. RED before G31.
     const Walk walk = walk_of("protekt-dump-seed42-tick16066.txt", 25);
     ASSERT_TRUE(walk.ok);

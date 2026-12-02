@@ -23,6 +23,7 @@
 #include "protekt/sim/sim.hpp"
 #include "protekt/sim/trace.hpp"
 #include "protekt/world/ground.hpp"
+#include "slow_tests.hpp"
 
 namespace protekt::sim {
 namespace {
@@ -229,6 +230,7 @@ TEST(Trace, WithNoTraceAskedForNothingIsCalledAndTheHashIsTheOneItWas) {
 }
 
 TEST(Trace, AReplayOfHisDumpHashesTheSameWatchedAsUnwatched) {
+    PROTEKT_SLOW_TEST();
     const std::optional<app::Dump> dump = load_dump("protekt-dump-seed42-tick543.txt");
     if (!dump.has_value()) {
         FAIL() << "tests/data/g30 has no tick-543 dump";
@@ -298,6 +300,7 @@ void expect_trace_of_the_replay_reads(const Stuck& stuck) {
 }
 
 TEST(Trace, HisSecondCaptureReplaysAndIsTraced) {
+    PROTEKT_SLOW_TEST();
     const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick16066.txt", 25);
     expect_trace_of_the_replay_reads(stuck);
     EXPECT_NE(stuck.hash, stuck.dump_hash)
@@ -305,6 +308,7 @@ TEST(Trace, HisSecondCaptureReplaysAndIsTraced) {
 }
 
 TEST(Trace, HisThirdCaptureReplaysAndIsTraced) {
+    PROTEKT_SLOW_TEST();
     const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick19023.txt", 25);
     expect_trace_of_the_replay_reads(stuck);
     EXPECT_NE(stuck.hash, stuck.dump_hash)

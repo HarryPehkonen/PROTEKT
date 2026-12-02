@@ -24,6 +24,10 @@
 #   full  (pre-push)    --require-clean tree format kitprobes build tests version tsan release
 #                       asan tidy pristine   (tsan early: it is the only stage that has ever failed)
 #
+# The long replays of recorded battles (tests/data/g30) run only where they earn their minutes: the
+# `tests` stage of the FULL tier and `asan`. The fast tier, tsan, release and pristine skip them
+# (PROTEKT_SLOW_TESTS=0), say how many, and name them -- see run_tests and CI_SLOW_SKIP_STAGES.
+#
 # `format` is in the fast tier because it is the one check that says "the file you are about to
 # commit is not the file the formatter would write" — measured at well under a second on a warm
 # tree, and the cheap half of the rule the full tier enforces on the way out.
@@ -343,9 +347,66 @@ tidy_key() {
         | sed 's/:[0-9]*:[0-9]*:/:/'
 }
 
-run_tests() {  # run_tests <build-dir> <logfile>
+# The suite's long replays (tests/data/g30, 8 000-25 000 ticks each) declare themselves slow
+# (tests/slow_tests.hpp) and are skipped when PROTEKT_SLOW_TESTS=0. This is the one place that
+# decides where that happens: they run in `tests` (the behaviour check, full tier) and `asan` (a
+# real 25 000-tick battle is exactly the input a memory bug shows on) and are skipped where they buy
+# little for a lot of minutes -- the fast tier (a pre-commit must be quick), tsan (the replay path
+# is single-threaded, and tsan pays most for the longest replay), release, pristine. See INCIDENTS.md
+# (2026-12-02). CI_SLOW_SKIP_STAGES is the knob; set it to "" and every stage runs everything.
+CI_SLOW_SKIP_STAGES=${CI_SLOW_SKIP_STAGES:-"tsan release pristine"}
+FAST_TIER_REQUESTED=0
+
+# slow_tests_off_for <stage>: succeed when this stage skips the slow tests.
+slow_tests_off_for() {
+    case " $CI_SLOW_SKIP_STAGES " in *" $1 "*) return 0 ;; esac
+    [ "$1" = "tests" ] && [ "$FAST_TIER_REQUESTED" = "1" ]
+}
+
+# run_tests <build-dir> <logfile> [stage]. With a stage the slow-test policy applies, and the
+# skips are COUNTED out of gtest's XML and said aloud: a green gate must not be able to mean "the
+# expensive checks did not run" without anyone knowing. Sets SLOW_NOTE for the stage's result line.
+SLOW_NOTE=""
+run_tests() {
+    local stage="${3:-}" xml="" rc=0 off=0
+    SLOW_NOTE=""
+    if [ -n "$stage" ]; then
+        xml="$PWD/$2.xml"
+        rm -f "$xml"
+        export GTEST_OUTPUT="xml:$xml"
+    fi
+    if [ -n "$stage" ] && slow_tests_off_for "$stage"; then
+        off=1
+        export PROTEKT_SLOW_TESTS=0
+    else
+        unset PROTEKT_SLOW_TESTS
+    fi
     # shellcheck disable=SC2086
-    eval "$CI_TEST_CMD" > "$2" 2>&1
+    eval "$CI_TEST_CMD" > "$2" 2>&1 || rc=$?
+    unset PROTEKT_SLOW_TESTS GTEST_OUTPUT
+    [ -n "$xml" ] || return "$rc"
+    if [ ! -f "$xml" ]; then
+        # (a custom CI_TEST_CMD that is not a gtest binary writes none)
+        [ "$off" = "1" ] && { SLOW_NOTE="slow-test skips NOT COUNTED (no gtest XML written)"
+            printf '    WARNING: PROTEKT_SLOW_TESTS=0 was set but no gtest XML appeared, so the skips could not be counted\n'; }
+        return "$rc"
+    fi
+    local n
+    n=$(grep -c '<skipped message=.*PROTEKT_SLOW_TESTS=0' "$xml" || true)
+    if [ "$off" = "1" ]; then
+        SLOW_NOTE="$n slow replay test(s) SKIPPED by PROTEKT_SLOW_TESTS=0"
+        printf '    SKIPPED %s slow replay test(s) (PROTEKT_SLOW_TESTS=0 for stage %s; they run in tests and asan):\n' "$n" "$stage"
+        # the <testcase> line is the one just before its <skipped>
+        grep -B1 '<skipped message=.*PROTEKT_SLOW_TESTS=0' "$xml" | grep -o 'testcase name="[^"]*"' \
+            | sed 's/testcase name="\(.*\)"/      \1/' || true
+    elif [ "$n" != "0" ]; then
+        # a stage that must run them reported them skipped: that is a hole, not a pass
+        printf '    ERROR: %s slow replay test(s) were SKIPPED in stage %s, which must run them\n' "$n" "$stage"
+        rc=1
+    else
+        printf '    slow replay tests ran (none skipped)\n'
+    fi
+    return "$rc"
 }
 
 mkdir -p "$CI_LOG_DIR"
@@ -536,12 +597,12 @@ stage_tests() {
     if [ ! -f "$CI_BUILD_DIR/CMakeCache.txt" ]; then
         ci_fail tests "no build configured in $CI_BUILD_DIR — run the build stage first"
     fi
-    if ! run_tests "$CI_BUILD_DIR" "$CI_LOG_DIR/tests.log"; then
+    if ! run_tests "$CI_BUILD_DIR" "$CI_LOG_DIR/tests.log" tests; then
         grep -E "FAILED|Failed|\*\*\*Failed|assert" "$CI_LOG_DIR/tests.log" | head -30 | sed 's/^/      /'
         ci_fail tests "test failures (all of them are above; full output in the log)" "$CI_LOG_DIR/tests.log"
     fi
     grep -E "tests passed|100% tests passed" "$CI_LOG_DIR/tests.log" | tail -1 | sed 's/^/      /'
-    ci_pass tests
+    ci_pass "tests${SLOW_NOTE:+ [$SLOW_NOTE]}"
 }
 
 # The optimized configuration, in its own build dir. Every other stage builds
@@ -577,13 +638,13 @@ stage_release() {
     local saved="$CI_TEST_CMD"
     # shellcheck disable=SC2086
     CI_TEST_CMD="$(printf '%s' "$saved" | sed "s|\$CI_BUILD_DIR|$CI_RELEASE_BUILD_DIR|g")"
-    if ! run_tests "$CI_RELEASE_BUILD_DIR" "$CI_LOG_DIR/release-tests.log"; then
+    if ! run_tests "$CI_RELEASE_BUILD_DIR" "$CI_LOG_DIR/release-tests.log" release; then
         grep -E "FAILED|Failed|\*\*\*Failed|assert" "$CI_LOG_DIR/release-tests.log" | head -30 | sed 's/^/      /'
         ci_fail release "test failures in an optimized build (all of them are above; full output in the log)" "$CI_LOG_DIR/release-tests.log"
     fi
     CI_TEST_CMD="$saved"
     grep -E "tests passed|100% tests passed" "$CI_LOG_DIR/release-tests.log" | tail -1 | sed 's/^/      /'
-    ci_pass release
+    ci_pass "release${SLOW_NOTE:+ [$SLOW_NOTE]}"
 }
 
 stage_version() {
@@ -676,7 +737,7 @@ stage_asan() {
         export LSAN_OPTIONS="suppressions=$PWD/.ci/lsan.supp"
     fi
     if ! UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=1 \
-        run_tests "$CI_ASAN_BUILD_DIR" "$CI_LOG_DIR/asan-tests.log"; then
+        run_tests "$CI_ASAN_BUILD_DIR" "$CI_LOG_DIR/asan-tests.log" asan; then
         grep -E "ERROR: AddressSanitizer|runtime error|FAILED" "$CI_LOG_DIR/asan-tests.log" | head -20 | sed 's/^/      /'
         ci_fail asan "ASan/UBSan reported something" "$CI_LOG_DIR/asan-tests.log"
     fi
@@ -698,13 +759,13 @@ stage_tsan() {
         || ci_fail tsan "ThreadSanitizer build failed" "$CI_LOG_DIR/tsan-build.log"
     local saved="$CI_TEST_CMD"
     CI_TEST_CMD="$(printf '%s' "$saved" | sed "s|\$CI_BUILD_DIR|$CI_TSAN_BUILD_DIR|g")"
-    if ! TSAN_OPTIONS=halt_on_error=1 run_tests "$CI_TSAN_BUILD_DIR" "$CI_LOG_DIR/tsan.log"; then
+    if ! TSAN_OPTIONS=halt_on_error=1 run_tests "$CI_TSAN_BUILD_DIR" "$CI_LOG_DIR/tsan.log" tsan; then
         grep -E "WARNING: ThreadSanitizer|data race|FAILED" "$CI_LOG_DIR/tsan.log" | head -20 | sed 's/^/      /'
         ci_fail tsan "ThreadSanitizer reported a data race (or a wrong answer)" "$CI_LOG_DIR/tsan.log"
     fi
     CI_TEST_CMD="$saved"
     printf '    no data races reported\n'
-    ci_pass tsan
+    ci_pass "tsan${SLOW_NOTE:+ [$SLOW_NOTE]}"
 }
 
 stage_tidy() {
@@ -833,7 +894,7 @@ stage_pristine() {
         || ci_fail pristine "a fresh checkout of HEAD does not build" "$CI_LOG_DIR/pristine-build.log"
     local saved="$CI_TEST_CMD"
     CI_TEST_CMD="$(printf '%s' "$saved" | sed "s|\$CI_BUILD_DIR|$tmp/build|g")"
-    if ! run_tests "$tmp/build" "$CI_LOG_DIR/pristine-tests.log"; then
+    if ! run_tests "$tmp/build" "$CI_LOG_DIR/pristine-tests.log" pristine; then
         ci_fail pristine "tests fail on a fresh checkout of HEAD" "$CI_LOG_DIR/pristine-tests.log"
     fi
     CI_TEST_CMD="$saved"
@@ -843,7 +904,7 @@ stage_pristine() {
     else
         rm -rf "$tmp"
     fi
-    ci_pass pristine
+    ci_pass "pristine${SLOW_NOTE:+ [$SLOW_NOTE]}"
 }
 
 cleanup() {
@@ -870,7 +931,7 @@ while [ $# -gt 0 ]; do
             done
             printf '\n'
             exit 0 ;;
-        fast) STAGES_REQUESTED+=($CI_FAST_STAGES) ;;
+        fast) STAGES_REQUESTED+=($CI_FAST_STAGES); FAST_TIER_REQUESTED=1 ;;
         full) STAGES_REQUESTED+=($CI_FULL_STAGES) ;;
         --require-clean) REQUIRE_CLEAN=1 ;;
         --allow-untracked) ALLOW_UNTRACKED=1 ;;
