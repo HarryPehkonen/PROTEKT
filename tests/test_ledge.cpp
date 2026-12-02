@@ -243,7 +243,9 @@ TEST(Ledge, AScavengerOnHisLedgeIsNotStrandedWhereverItIsSent) {
     // every one of them ended `NoProgress` on the ledge or at its edge (the sweep over 72 starts
     // and goals round it: 49 of them did). His map's ground, from the dump he sent.
     const std::optional<app::Dump> dump = load_dump("protekt-dump-seed42-tick19023.txt");
-    ASSERT_TRUE(dump.has_value());
+    if (!dump) {
+        FAIL() << "the dump is not readable";
+    }
     const app::MapParse map = app::parse_map(dump->map.text);
     ASSERT_TRUE(map.ok) << map.error;
     const world::ScopedGround ground(app::map_ground(map.map));
@@ -433,12 +435,15 @@ TEST(Shun, ALongLegShunsOnlyTheTilesNearestTheUnitNeverItsOwnTileOrTheGoal) {
     Shuns shuns;
     shun_leg(shuns, tile(10, 10), tile(40, 10), tile(12, 10), tile(40, 10), 0);
     const std::vector<TileXY> got = live_shuns(shuns, tile(0, 0), tile(1, 1), 1);
-    EXPECT_EQ(got.size(), kShunTiles);
+    // Exactly the eight nearest to (12,10), ties broken by the order along the leg: 11 and 13, 10
+    // and 14, then 15..18 -- not (12,10) itself, not the goal (40,10), nothing further along.
+    std::vector<int> xs;
     for (const TileXY& t : got) {
-        EXPECT_LE(std::abs(t.x - 12), 6) << int{t.x};
-        EXPECT_NE(t.x, 12);
-        EXPECT_NE(t.x, 40);
+        EXPECT_EQ(t.y, 10);
+        xs.push_back(t.x);
     }
+    std::sort(xs.begin(), xs.end());
+    EXPECT_EQ(xs, (std::vector<int>{10, 11, 13, 14, 15, 16, 17, 18}));
 }
 
 } // namespace
