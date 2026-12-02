@@ -1009,14 +1009,23 @@ inline constexpr int kFriendPlanTiles = 3;
 /// `kDetourTiers` searches), the plan is the plain one over terrain and buildings, as it always
 /// was: friends stand aside in time, and a unit is never refused an order because friends are
 /// round it. The plain plan is unbounded, so a route that exists is always found and driven.
+///
+/// AND ROUND THE UNIT'S SHUNNED PLACES (G32, `Shuns`): the live ones (not lapsed at `now`) go in
+/// with the friends' tiles -- the same list, the same fallback. Never its own tile nor the goal's.
+/// When there is no way round them all the plan is the plain one: a shun is a preference, and a
+/// unit whose every way out is shunned drives out by the way it was told not to rather than not at
+/// all (it renews the shun when that fails again, and each lapses on its own).
 void plan_drive(const WorldGround& ground, const Unit& unit, TileXY goal, Route& route,
-                DetourTally& tally) {
+                DetourTally& tally, std::uint32_t now) {
     route.no_way_round = false; // a new plan: whether a friend can be gone round is asked afresh
-    const std::vector<TileXY> friends = friend_tiles(ground.units, unit, nullptr);
+    std::vector<TileXY> friends = friend_tiles(ground.units, unit, nullptr);
+    const TileXY here = tile_of(unit.x, unit.y);
+    const std::vector<TileXY> shunned = live_shuns(unit.shuns, here, goal, now);
+    friends.insert(friends.end(), shunned.begin(), shunned.end());
     if (!friends.empty() && plan_round_friends(ground, unit, friends, goal, route, tally)) {
         return;
     }
-    (void)plan_route(ground, tile_of(unit.x, unit.y), goal, route);
+    (void)plan_route(ground, here, goal, route);
 }
 
 /// Keeps `unit.route` serving `goal`: plans when the goal tile has drifted more than
@@ -1071,6 +1080,10 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
                   || !route_leg_open(ground, tile_of(unit.x, unit.y), route.points.at(route.next));
             if (replan && ++route.strays > kReplanBudget) {
                 route.failure = RouteFailure::NoProgress; // round and round: the order is over
+                // ...and the PLACE is what failed, not the order (G32): the next plan, from
+                // wherever the unit stands, goes round the leg that kept throwing it.
+                shun_leg(unit.shuns, route.from, route.points.at(route.next),
+                         tile_of(unit.x, unit.y), goal, meter.tick);
                 return;
             }
         }
@@ -1079,7 +1092,7 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
         return;
     }
     ++meter.plans;
-    plan_drive(ground, unit, goal, route, meter.detours);
+    plan_drive(ground, unit, goal, route, meter.detours, meter.tick);
 }
 
 /// A unit whose route has failed (or that has made no headway) stops asking: its order ends. It is
@@ -3286,6 +3299,7 @@ void Sim::step(StepTimings* timings) {
         const auto slot = static_cast<std::size_t>(&unit - units_.data());
         const bool watched = tracing && (!trace_only_.valid() || unit.id == trace_only_);
         meter_.refusals = watched ? &traced[slot].refusals : nullptr;
+        meter_.tick = tick_;
         const std::uint32_t plans_before = meter_.plans;
         // The deploy, before the mover: it may stand the recycler still, or turn it into a
         // building that does not move at all.
@@ -3935,6 +3949,13 @@ std::uint64_t Sim::state_hash() const noexcept {
             for (const TileXY& tile : u.shunned) {
                 h.u64(tile.x);
                 h.u64(tile.y);
+            }
+        }
+        if (u.shuns.any()) {
+            for (const Shun& shun : u.shuns.ring) { // only once it has shunned a place (G32)
+                h.u64(shun.tile.x);
+                h.u64(shun.tile.y);
+                h.u64(shun.until);
             }
         }
         if (u.turned) {

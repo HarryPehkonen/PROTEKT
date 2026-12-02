@@ -50,6 +50,69 @@ inline constexpr int kGoalSearchTiles = 24;
 /// keeps being put back where it began is going round in a loop no stall circle can see.
 inline constexpr std::uint8_t kReplanBudget = 8;
 
+/// SHUNNED LOCATIONS (G32). Harri, 2026-11-30: "Can we 'shun' some paths or locations temporarily?
+/// ... That 'shunned paths' could be dangerous. Maybe it should be 'shunned locations'."
+///
+/// WHY: a plan is a pure function of where the unit stands. A unit thrown off a crest into the
+/// gully beside it plans again FROM THE GULLY and is led back to the same crest, `kReplanBudget`
+/// times, and then its order ends (`NoProgress`) -- to be given again, and the same plan with it.
+/// When an order ends that way the PLACE is what failed, so the unit remembers the tiles of the
+/// leg that threw it (`shun_leg`) and its next plans go round them (`live_shuns`, added to the
+/// tiles `plan_drive` already routes round: friends' bodies).
+///
+/// BOUNDED, in three ways. (1) At most `kShunTiles` places at once: a ring, and a new one takes a
+/// dead slot first, else the soonest to lapse. (2) EACH EXPIRES `kShunTicks` after it was made --
+/// the sim's own tick, no wall clock, so a shun is state and replays, and is hashed. (3) It is a
+/// preference and never a wall: a plan that has no way round the live shuns is made again without
+/// them (`plan_drive`), so a unit cannot wall itself off from the map; the unit's own tile and the
+/// goal's are never shunned. Not the same list as `Unit::shunned` (a scavenger's GIVEN-UP PILES:
+/// a choice of target, never expiring, four of them): that remembers what not to want; this
+/// remembers where not to drive, for a minute.
+inline constexpr std::size_t kShunTiles = 8;
+inline constexpr std::uint32_t kShunTicks = 1800; ///< a minute at 30 ticks a second
+
+struct Shun {
+    TileXY tile{};
+    std::uint32_t until{}; ///< the tick it lapses at: live while `until > now`; 0 is an empty slot
+};
+
+struct Shuns {
+    std::array<Shun, kShunTiles> ring{};
+
+    [[nodiscard]] bool any() const noexcept {
+        return std::any_of(ring.begin(), ring.end(), [](const Shun& s) { return s.until != 0; });
+    }
+    [[nodiscard]] bool live(TileXY tile, std::uint32_t now) const noexcept {
+        return std::any_of(ring.begin(), ring.end(),
+                           [&](const Shun& s) { return s.until > now && s.tile == tile; });
+    }
+    /// Shun `tile` until `now + kShunTicks`: renews it if it is held, else takes a lapsed slot,
+    /// else the one that lapses soonest (lowest index on a tie).
+    void add(TileXY tile, std::uint32_t now) noexcept {
+        Shun* slot = nullptr;
+        for (Shun& s : ring) {
+            if (s.until != 0 && s.tile == tile) {
+                slot = &s;
+                break;
+            }
+        }
+        if (slot == nullptr) {
+            for (Shun& s : ring) {
+                if (s.until <= now) {
+                    slot = &s;
+                    break;
+                }
+            }
+        }
+        if (slot == nullptr) {
+            slot = &*std::min_element(ring.begin(), ring.end(), [](const Shun& a, const Shun& b) {
+                return a.until < b.until;
+            });
+        }
+        *slot = Shun{tile, now + kShunTicks};
+    }
+};
+
 /// WHY a unit has no route to follow -- the NAMED failure, readable by anything that holds the
 /// unit. `None` while the unit is following a plan or has not planned; a unit that has a failure
 /// is not driving: `steer` ends its order (it is Idle) rather than push at the goal for ever.
@@ -211,7 +274,7 @@ template <class Ground>
         std::int64_t worst = 0; // the harder-pressing of the tile's two drawn triangles
         for (const Gradient& face : faces) {
             const Step press = press_of(face, Fixed::kOne);
-            worst = std::min(worst, isqrt_floor((press.dx * press.dx) + (press.dy * press.dy)));
+            worst = std::max(worst, isqrt_floor((press.dx * press.dx) + (press.dy * press.dy)));
         }
         const std::int64_t cap = Fixed::kOne * kPressCostCapNumerator / kPressCostCapDenominator;
         return static_cast<int>(std::int64_t{straight} * std::min(worst, cap) / Fixed::kOne);
@@ -657,6 +720,51 @@ template <class Ground>
         }
     };
     return route_detail::line_clear(ground, a, b, cliff, [](int, int) { return false; });
+}
+
+/// The unit has been thrown off the leg `a` -> `b` once too often (`kReplanBudget`): shun the
+/// tiles that leg crosses -- the place that threw it -- at most `kShunTiles` of them, the ones
+/// nearest where it `stands` (Chebyshev, then the order along the leg), never `stands` itself nor
+/// the leg's far end when that is the `goal` (a unit can always be sent to where it was sent).
+/// The tiles are stepped as `line_clear` steps a leg: half a tile at a time.
+inline void shun_leg(Shuns& shuns, TileXY a, TileXY b, TileXY stands, TileXY goal,
+                     std::uint32_t now) {
+    std::vector<TileXY> crossed;
+    const int dx = static_cast<int>(b.x) - a.x;
+    const int dy = static_cast<int>(b.y) - a.y;
+    const int n = 2 * std::max(std::abs(dx), std::abs(dy));
+    for (int i = 0; i <= n && n > 0; ++i) {
+        const int cx = (((2 * a.x) + 1) * n + (2 * dx * i)) / (2 * n);
+        const int cy = (((2 * a.y) + 1) * n + (2 * dy * i)) / (2 * n);
+        const TileXY t{static_cast<std::uint8_t>(cx), static_cast<std::uint8_t>(cy)};
+        if (t == stands || t == goal
+            || std::find(crossed.begin(), crossed.end(), t) != crossed.end()) {
+            continue;
+        }
+        crossed.push_back(t);
+    }
+    const auto reach = [&](TileXY t) {
+        return std::max(std::abs(static_cast<int>(t.x) - stands.x),
+                        std::abs(static_cast<int>(t.y) - stands.y));
+    };
+    std::stable_sort(crossed.begin(), crossed.end(),
+                     [&](TileXY l, TileXY r) { return reach(l) < reach(r); });
+    for (std::size_t i = 0; i < crossed.size() && i < kShunTiles; ++i) {
+        shuns.add(crossed[i], now);
+    }
+}
+
+/// The tiles of `shuns` still live at `now`, but never `here` (where a plan starts) nor `goal`:
+/// what a plan goes round besides the friends' bodies.
+[[nodiscard]] inline std::vector<TileXY> live_shuns(const Shuns& shuns, TileXY here, TileXY goal,
+                                                    std::uint32_t now) {
+    std::vector<TileXY> tiles;
+    for (const Shun& shun : shuns.ring) {
+        if (shun.until > now && !(shun.tile == here) && !(shun.tile == goal)) {
+            tiles.push_back(shun.tile);
+        }
+    }
+    return tiles;
 }
 
 /// THE NO-PROGRESS RULE, for a unit that is driving: one tick of it. The unit's position (raw) is

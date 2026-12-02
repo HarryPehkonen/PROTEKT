@@ -107,6 +107,13 @@ void describe_unit(std::string& out, const sim::Unit& u) {
         out += ',';
         out += std::to_string(tile.y);
     }
+    if (u.shuns.any()) { // G32: only once a place has been shunned, so old dumps read as before
+        out += " shuns";
+        for (const sim::Shun& shun : u.shuns.ring) {
+            out += ' ' + std::to_string(shun.tile.x) + ',' + std::to_string(shun.tile.y) + '@'
+                   + std::to_string(shun.until);
+        }
+    }
     field(out, "batch", u.batch);
     field(out, "repair_frac", u.repair_frac);
     field(out, "face_x", u.face_x);

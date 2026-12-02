@@ -380,6 +380,9 @@ struct Unit {
     /// full. It does not choose these piles again. Hashed only when `shunned_count` is non-zero.
     std::array<TileXY, kFetchShunned> shunned{};
     std::uint8_t shunned_count{};
+    /// THE PLACES THIS UNIT'S ROUTES NOW GO ROUND (G32, `Shuns` in route.hpp): the tiles of a leg
+    /// that threw it `kReplanBudget` times, each for `kShunTicks`. Hashed only while any is held.
+    Shuns shuns{};
     /// The batch this unit was BUILT in (BUILD-QUEUE): the id its queue entry carried. Zero for a
     /// unit the scenario placed, which belongs to no batch; a lone build gets an id of its own, so
     /// a built unit's is never zero. The row groups by it. Hashed only when non-zero,

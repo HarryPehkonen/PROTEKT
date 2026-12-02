@@ -1,5 +1,5 @@
-// G31: WHY HIS SCAVENGER CRAWLS. The trace (G30) disproved the first theory -- the mover refused
-// nothing while the unit was stuck -- and the whole run read off it says what did happen.
+// G31/G32: WHY HIS SCAVENGER CRAWLS. The trace (G30) disproved the first theory -- the mover
+// refused nothing while the unit was stuck -- and the whole run read off it says what did happen.
 //
 // HIS TERRAIN, tiles (22..24, 50..53), seed 42, his map. A ledge on a hillside: to the east the
 // ground falls away 40 a tile into a gully (heights at x = 24: -27, -29), to the south the gully's
@@ -19,6 +19,14 @@
 //
 // THE FIX: the press prices the plan (`route_detail::press_cost_of`), so the way down at 9 to 20
 // percent is the route and there is no crest to be thrown from.
+//
+// G32: the committed G31 tree priced the press with `std::min` where `std::max` belonged, so the
+// price was always zero and the planner was unchanged -- these tests were red on it, for that
+// reason, and green once it was `max`. And UNDER the price sits the general loop (section 4): a
+// unit thrown from a place replans from where it fell, to the same place. It now shuns the leg
+// that threw it for `kShunTicks`. Measured on his map, 100 starts/goals round the ledge, 6000
+// ticks, an order given again whenever it ended `NoProgress`: price off and no shun, 36 arrive
+// (1280 orders ended `NoProgress`); price off, shun on, 100 arrive (67); price on, 100 (0).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -303,7 +311,7 @@ TEST(Ledge, HisThirdCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
     const Walk walk = walk_of("protekt-dump-seed42-tick19023.txt", 25);
     ASSERT_TRUE(walk.ok);
     ASSERT_GT(walk.x.size(), 3000U);
-    EXPECT_LT(ticks_on_the_ledge(walk), 600U);
+    EXPECT_LT(ticks_on_the_ledge(walk), 100U); // measured: 21 (a pass-by, down and gone)
 }
 
 TEST(Ledge, HisSecondCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
@@ -311,7 +319,126 @@ TEST(Ledge, HisSecondCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
     const Walk walk = walk_of("protekt-dump-seed42-tick16066.txt", 25);
     ASSERT_TRUE(walk.ok);
     ASSERT_GT(walk.x.size(), 3000U);
-    EXPECT_LT(ticks_on_the_ledge(walk), 600U);
+    EXPECT_LT(ticks_on_the_ledge(walk), 100U); // measured: 21 (a pass-by, down and gone)
+}
+
+// 4. G32: SHUNNED LOCATIONS -- remember the crest you already failed ----------------------------
+//
+// The press-priced plan (above) keeps his unit off that crest, but the loop under it is general:
+// a plan is a pure function of where the unit stands, so a unit thrown from a place into a gully
+// is led back to the same place, `kReplanBudget` times, and its order ends. The unit now remembers
+// the leg that threw it (`shun_leg`) and its next plans go round those tiles (`live_shuns`) for
+// `kShunTicks` -- and only that long.
+
+/// The ledge's ground with some tiles closed -- what `plan_drive` hands the planner for a shun.
+struct Without {
+    std::vector<TileXY> closed;
+    [[nodiscard]] std::int64_t factor(int x, int y) const noexcept {
+        for (const TileXY& t : closed) {
+            if (t.x == x && t.y == y) {
+                return 0;
+            }
+        }
+        return Ledge::factor(x, y);
+    }
+    [[nodiscard]] static int height(int x, int y) noexcept { return Ledge::height(x, y); }
+};
+
+[[nodiscard]] std::vector<TileXY> route_tiles(const Route& route, TileXY from) {
+    std::vector<TileXY> out;
+    for (int i = 0; i < route.count; ++i) {
+        const TileXY to = route.points.at(static_cast<std::size_t>(i));
+        const std::vector<TileXY> crossed = tiles_of_leg(from, to);
+        out.insert(out.end(), crossed.begin(), crossed.end());
+        from = to;
+    }
+    return out;
+}
+
+[[nodiscard]] bool same_route(const Route& a, const Route& b) {
+    return a.count == b.count
+           && std::equal(a.points.begin(), a.points.begin() + a.count, b.points.begin());
+}
+
+TEST(Shun, APlanFromTheGullyIsAPureFunctionOfWhereTheUnitStands) {
+    // NOT a red test: it passes on the tree before G32 and is the loop's whole mechanism. The same
+    // start and goal, planned again after the unit was thrown back to the same tile, is the same
+    // route -- to the same crest.
+    const Ledge ground;
+    Route first{};
+    Route again{};
+    ASSERT_TRUE(plan_route(ground, tile(24, 52), tile(44, 61), first));
+    ASSERT_TRUE(plan_route(ground, tile(24, 52), tile(44, 61), again));
+    EXPECT_TRUE(same_route(first, again));
+    EXPECT_GT(first.count, 0);
+}
+
+TEST(Shun, ARememberedLegIsGoneRoundByTheNextPlan) {
+    const Ledge ground;
+    Route plain{};
+    ASSERT_TRUE(plan_route(ground, tile(24, 52), tile(44, 61), plain));
+    const TileXY goal = tile(44, 61);
+    const TileXY stands = tile(24, 52);
+    Shuns shuns;
+    shun_leg(shuns, stands, plain.points.at(0), stands, goal, 100);
+    ASSERT_TRUE(shuns.any());
+    const std::vector<TileXY> closed = live_shuns(shuns, stands, goal, 101);
+    ASSERT_FALSE(closed.empty());
+    EXPECT_LE(closed.size(), kShunTiles);
+    EXPECT_EQ(std::count(closed.begin(), closed.end(), stands), 0) << "never where it stands";
+    Route round{};
+    // (From the gully the plain route's first leg is (24,52) -> (23,51) -> (22,50), the crest;
+    // closed, the planner finds another way over the rim.)
+    ASSERT_TRUE(plan_route(Without{closed}, stands, goal, round));
+    EXPECT_FALSE(same_route(plain, round)) << "the same crest again";
+    for (const TileXY& t : route_tiles(round, stands)) {
+        const bool is_closed = std::count(closed.begin(), closed.end(), t) != 0;
+        EXPECT_FALSE(is_closed && !(t == stands))
+            << "crosses shunned " << int{t.x} << "," << int{t.y};
+    }
+}
+
+TEST(Shun, AShunLapsOnItsOwnAndThePlanIsThePlainOneAgain) {
+    const Ledge ground;
+    const TileXY stands = tile(24, 52);
+    const TileXY goal = tile(44, 61);
+    Route plain{};
+    ASSERT_TRUE(plan_route(ground, stands, goal, plain));
+    Shuns shuns;
+    shun_leg(shuns, stands, plain.points.at(0), stands, goal, 1000);
+    EXPECT_FALSE(live_shuns(shuns, stands, goal, 1000 + kShunTicks - 1).empty());
+    EXPECT_TRUE(live_shuns(shuns, stands, goal, 1000 + kShunTicks).empty()) << "lapsed at its tick";
+    Route after{};
+    ASSERT_TRUE(plan_route(Without{live_shuns(shuns, stands, goal, 1000 + kShunTicks)}, stands,
+                           goal, after));
+    EXPECT_TRUE(same_route(plain, after));
+}
+
+TEST(Shun, TheRingIsBoundedAndAFullOneGivesUpTheSoonestToLapse) {
+    Shuns shuns;
+    for (int i = 0; i < static_cast<int>(kShunTiles); ++i) {
+        shuns.add(tile(i, 0), 10 + static_cast<std::uint32_t>(i));
+    }
+    shuns.add(tile(0, 1), 50); // full, none lapsed: tile (0,0), the soonest, is the one to go
+    EXPECT_FALSE(shuns.live(tile(0, 0), 50));
+    EXPECT_TRUE(shuns.live(tile(1, 0), 50));
+    EXPECT_TRUE(shuns.live(tile(0, 1), 50));
+    EXPECT_EQ(live_shuns(shuns, tile(200, 200), tile(201, 201), 50).size(), kShunTiles);
+    shuns.add(tile(1, 0), 60); // a place held is renewed, not doubled
+    EXPECT_EQ(live_shuns(shuns, tile(200, 200), tile(201, 201), 50).size(), kShunTiles);
+    EXPECT_TRUE(shuns.live(tile(1, 0), 50 + kShunTicks)) << "renewed to 60 + kShunTicks";
+}
+
+TEST(Shun, ALongLegShunsOnlyTheTilesNearestTheUnitNeverItsOwnTileOrTheGoal) {
+    Shuns shuns;
+    shun_leg(shuns, tile(10, 10), tile(40, 10), tile(12, 10), tile(40, 10), 0);
+    const std::vector<TileXY> got = live_shuns(shuns, tile(0, 0), tile(1, 1), 1);
+    EXPECT_EQ(got.size(), kShunTiles);
+    for (const TileXY& t : got) {
+        EXPECT_LE(std::abs(t.x - 12), 6) << int{t.x};
+        EXPECT_NE(t.x, 12);
+        EXPECT_NE(t.x, 40);
+    }
 }
 
 } // namespace

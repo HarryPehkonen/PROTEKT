@@ -301,6 +301,8 @@ struct DetourTally {
 struct PlanMeter {
     std::uint32_t plans{}; ///< A* plans run (`Sim::route_plans`)
     DetourTally detours{};
+    /// The sim's tick, for the one thing a plan reads it for: when a shun lapses (G32).
+    std::uint32_t tick{};
     /// Where the mover writes the steps it refuses (G30, `Sim::trace`). Null unless the unit being
     /// moved is being traced: the mover then pays a pointer test on a refusal, and nothing else.
     StepRefusals* refusals{nullptr};
