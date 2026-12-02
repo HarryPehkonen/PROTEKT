@@ -42,6 +42,20 @@ inline constexpr std::uint16_t kRouteAgeFresh = 0xFFFF;
 /// turret spends 90 of them unmounting before it moves at all, so this is well clear of that.
 inline constexpr std::uint16_t kStallTicks = 300;
 inline constexpr int kStallRadiusTiles = 1;
+/// A STALL MUST REPLAN (G33). Harri, tick 17491: a scavenger held a three-waypoint route it could
+/// not drive for 266 ticks, `strays` zero -- the stall ended the order at `kStallTicks` and never
+/// once asked for another plan ("it would be so easy to go around"). A unit that has sat inside
+/// its stall circle this many ticks (four seconds) plans again, round the leg it is stuck on
+/// (`shun_leg`: without that a plan from the same tile to the same goal is the same route).
+/// WHY 120: above the 90 ticks a turret spends unmounting before it moves at all (so unmounting
+/// is never read as a stall), and far under the 300 that ends the order -- his own stall was 266
+/// and his other three dumps' stalls sit at 5..29, so no honest unit is within a factor of four.
+inline constexpr std::uint16_t kStallReplanTicks = 120;
+/// At most this many stall replans per order (`Route::stall_replans`, zeroed by a new order, as
+/// `strays` is). Each one restarts the stall count (a plan does), so an impossible place ends the
+/// order after at most `kStallReplanBudget * kStallReplanTicks + kStallTicks` ticks (660) -- the
+/// old rule, `route_stalled`, still the last word.
+inline constexpr std::uint8_t kStallReplanBudget = 3;
 /// How far (Chebyshev, tiles) from a goal tile that cannot be entered the planner will look for
 /// ground that can, before it says there is no route.
 inline constexpr int kGoalSearchTiles = 24;
@@ -195,6 +209,7 @@ struct Route {
     std::int32_t anchor_x{};
     std::int32_t anchor_y{};
     std::uint16_t stall_ticks{};
+    std::uint8_t stall_replans{}; ///< plans a stall asked for this order (`kStallReplanBudget`)
     std::uint8_t strays{}; ///< times this order's route stopped serving the unit (`kReplanBudget`)
     /// G13's FALLBACK: the last plan round a friend in this unit's way found NO way round it (and
     /// no way out). Only then may the unit SHOVE that friend (Harri, 2026-11-25: "If there is no
@@ -786,6 +801,16 @@ inline void shun_leg(Shuns& shuns, TileXY a, TileXY b, TileXY stands, TileXY goa
         return false;
     }
     route.failure = RouteFailure::NoProgress;
+    return true;
+}
+
+/// Whether the stall has lasted long enough for this order's route to be planned again (G33): in
+/// the circle `kStallReplanTicks`, and the order has replans left. Counts the replan it grants.
+[[nodiscard]] inline bool stall_wants_replan(Route& route) noexcept {
+    if (route.stall_ticks < kStallReplanTicks || route.stall_replans >= kStallReplanBudget) {
+        return false;
+    }
+    ++route.stall_replans;
     return true;
 }
 

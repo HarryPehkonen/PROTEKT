@@ -154,6 +154,10 @@ void describe_unit(std::string& out, const sim::Unit& u) {
     field(out, "ring_goal", r.ring_goal);
     field(out, "stall_ticks", r.stall_ticks);
     field(out, "strays", r.strays);
+    if (r.stall_replans
+        != 0) { // G33: written only when it is nonzero, so older dumps compare as before
+        field(out, "stall_replans", r.stall_replans);
+    }
     field(out, "anchor_x", r.anchor_x);
     field(out, "anchor_y", r.anchor_y);
     // Not hashed (see `Route::no_way_round`), and written anyway: it licenses the next shove.

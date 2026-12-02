@@ -159,6 +159,9 @@ std::string trace_line(const UnitTick& tick, std::uint64_t seed) {
     out += " age=" + std::to_string(route.age);
     out += " stall=" + std::to_string(route.stall_ticks);
     out += " strays=" + std::to_string(route.strays);
+    if (route.stall_replans != 0) {
+        out += " stall_replans=" + std::to_string(route.stall_replans);
+    }
     out += std::string(" fail=") + to_string(route.failure);
     out += tick.replanned ? " replan=1" : " replan=0";
     out += " shunned=" + std::to_string(unit.shunned_count);

@@ -1047,6 +1047,7 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
         route.age = kReplanMinTicks;
         route.stall_ticks = 0;
         route.strays = 0;
+        route.stall_replans = 0;
         replan = route.failure != RouteFailure::None;
     } else if (route.age < kRouteAgeFresh - 1) {
         ++route.age; // never reaches the order marker by counting
@@ -1087,6 +1088,19 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
                 return;
             }
         }
+    }
+    // A STALL MUST REPLAN (G33): held in one place `kStallReplanTicks` with a route it cannot
+    // drive, the plan from here is a pure function of here -- so the leg that holds it is shunned
+    // first, and the new plan goes round it. A spent route has no leg to shun: it is planned again
+    // anyway (the goal is steered at live; a fresh plan is the only other thing a stall can
+    // change).
+    if (!replan && route.has_goal && route.failure == RouteFailure::None
+        && stall_wants_replan(route)) {
+        if (route.following()) {
+            shun_leg(unit.shuns, route.from, route.points.at(route.next), tile_of(unit.x, unit.y),
+                     goal, meter.tick);
+        }
+        replan = true;
     }
     if (!replan) {
         return;
@@ -4028,6 +4042,10 @@ std::uint64_t Sim::state_hash() const noexcept {
         h.u64(u.route.ring_goal ? 1 : 0);
         h.u64(u.route.stall_ticks);
         h.u64(u.route.strays);
+        if (u.route.stall_replans
+            != 0) { // G33: absent while zero, so a battle with no stall replan hashes as before
+            h.u64(u.route.stall_replans);
+        }
         if (u.route.stall_ticks != 0) {
             h.u64(static_cast<std::uint32_t>(u.route.anchor_x));
             h.u64(static_cast<std::uint32_t>(u.route.anchor_y));
