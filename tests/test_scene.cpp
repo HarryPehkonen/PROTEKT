@@ -9573,8 +9573,8 @@ TEST(ExtractorShape, TheDrawnDeployedScavengerFitsItsSolidBody) {
                     / static_cast<float>(protekt::sim::Fixed::kOne) / 32.0F,
                 up[1] - up[0], kTolerance)
         << "and the sim's height for it (its roof, and its pick box) is that drawing";
-    for (const float edge : {across[0] - centre_x, across[1] - centre_x, along[0] - centre_z,
-                             along[1] - centre_z}) {
+    for (const float edge :
+         {across[0] - centre_x, across[1] - centre_x, along[0] - centre_z, along[1] - centre_z}) {
         EXPECT_LE(std::abs(edge), kHalfMetres + kTolerance)
             << "the drawn hull comes outside the solid body that stands for it";
     }

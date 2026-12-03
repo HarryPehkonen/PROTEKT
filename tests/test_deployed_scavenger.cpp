@@ -24,8 +24,8 @@
 /// (`building_stops_units`) and none to the bolt (`advance_projectiles`). G26 fixed the recycler
 /// pair and reported this one (memory: two-form-kinds-drive-through). Since G36 an extractor is a
 /// SOLID BODY the size of its drawn hull (`extractor_body`, `extractor_solid_at`: the tiles the
-/// 1.2 m square touches -- ONE tile on a pool's middle), not a footprint: a footprint would shut the
-/// ground round the pool.
+/// 1.2 m square touches -- ONE tile on a pool's middle), not a footprint: a footprint would shut
+/// the ground round the pool.
 ///
 /// THIS FILE ASKS EVERY FORM ALONG EVERY PATH, as test_recycler_every_form.cpp does the recycler:
 ///   * Wheeled  -- a scavenger on wheels, an ordinary vehicle (a shoved body, not a wall);
@@ -66,7 +66,9 @@ struct Level {
     return Level{-1, -1};
 }
 
-[[nodiscard]] Level centre_of(Level open) { return Level{open.x + (kPatch / 2), open.y + (kPatch / 2)}; }
+[[nodiscard]] Level centre_of(Level open) {
+    return Level{open.x + (kPatch / 2), open.y + (kPatch / 2)};
+}
 
 [[nodiscard]] Spawn spawn(UnitKind kind, Side side, int x, int y) {
     Spawn s{};
@@ -200,7 +202,8 @@ TEST_P(EveryScavengerForm, TheHelmDrivenStraightAtItStops) {
     const Level c = centre_of(open);
     // The helm drifts slowly (a hundredth of a tile a tick), so the tank is stood a tile short of
     // the scavenger, and the strafe is aimed along the line to its centre.
-    Sim sim = rig(GetParam(), c, {spawn(UnitKind::Tank, Side::Player, c.x - just_outside(GetParam()), c.y)});
+    Sim sim = rig(GetParam(), c,
+                  {spawn(UnitKind::Tank, Side::Player, c.x - just_outside(GetParam()), c.y)});
     const UnitId tank = sim.units().at(1).id;
     const Unit& body = sim.units().at(0);
     const std::int64_t run_x = body.x.raw - sim.find(tank)->x.raw;
@@ -467,7 +470,8 @@ struct Crossing {
                             unit_at(3, UnitKind::Tank, Side::Player, at, 15 * kTile, kTile / 2)};
     Projectile bolt = launch(units[0], units[2], 10, kSeed);
     bolt.learns = false;
-    // `z` is measured from the terrain datum, so the height is taken above the ground under the body.
+    // `z` is measured from the terrain datum, so the height is taken above the ground under the
+    // body.
     bolt.z = Fixed::from_raw(ground_height(kSeed, units[1].x, units[1].y).raw
                              + static_cast<std::int32_t>(z_units * kTile));
     bolt.vz = Fixed{};
@@ -572,7 +576,8 @@ TEST(DeployedScavenger, TheScavengerStillDeploysOnItsPoolWhereItIsSent) {
     const Level open = find_open();
     ASSERT_GE(open.x, 0);
     const Level c = centre_of(open);
-    const Sim sim = rig(Form::Deployed, c, {spawn(UnitKind::Scavenger, Side::Player, c.x - 8, c.y)});
+    const Sim sim
+        = rig(Form::Deployed, c, {spawn(UnitKind::Scavenger, Side::Player, c.x - 8, c.y)});
     EXPECT_TRUE(holds(sim, Form::Deployed)) << "its own body must not stop its own deploy";
 }
 

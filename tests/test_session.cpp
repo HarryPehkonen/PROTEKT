@@ -559,6 +559,59 @@ TEST(Session, SwappingKeepsTheLook) {
     EXPECT_EQ(session.view_yaw(), yaw_before) << "you keep looking where you were looking";
 }
 
+TEST(Session, XOutOfARealDeathDrivesTheLivingTank) {
+    // G38. His words: "I WAS in a tank that was destroyed, but I swapped into a different one with
+    // x" and then "I told the tank under F1 to follow me. It's not following." A REAL death leaves
+    // the wreck in the world (`alive == false`), unlike the absent id the test above uses.
+    Rig rig{};
+    rig.sim = sim::Sim::create(Scenario{kSeed,
+                                        {{UnitKind::Tank, Side::Player, 40, 40},
+                                         {UnitKind::Tank, Side::Player, 60, 40},
+                                         {UnitKind::Tank, Side::Player, 60, 44},
+                                         {UnitKind::Tank, Side::Enemy, 41, 41},
+                                         {UnitKind::Tank, Side::Enemy, 41, 39},
+                                         {UnitKind::Tank, Side::Enemy, 39, 40}}});
+    rig.tank_a = sim::UnitId{1};
+    rig.tank_b = sim::UnitId{2};
+    rig.options.seed = kSeed;
+    rig.options.extent = kExtent;
+    Session session{rig.tank_a};
+    for (int i = 0; i < 4000 && rig.sim.find(rig.tank_a)->alive; ++i) {
+        std::vector<Order> orders;
+        session.frame(InputFrame{}, rig.sim, rig.options, orders);
+        for (const Order& order : orders) {
+            rig.sim.enqueue(order);
+        }
+        rig.sim.step();
+    }
+    ASSERT_FALSE(rig.sim.find(rig.tank_a)->alive) << "the rig must kill the driven tank";
+    ASSERT_TRUE(rig.sim.find(rig.tank_b)->alive);
+
+    // The mark on tank B, then X.
+    const sim::Unit* b = rig.sim.find(rig.tank_b);
+    rig.options.camera
+        = Camera{static_cast<float>(b->x.raw) / 65536.0F * kMetresPerTile - 20.0F,
+                 static_cast<float>(height_metres(kSeed, 40, 40)) + 3.0F,
+                 static_cast<float>(b->y.raw) / 65536.0F * kMetresPerTile, 1.5707964F, -0.12F};
+    const float bx = static_cast<float>(b->x.raw) / 65536.0F * kMetresPerTile;
+    const float bz = static_cast<float>(b->y.raw) / 65536.0F * kMetresPerTile;
+    const float ground = height_metres(kSeed, b->x.floor_int(), b->y.floor_int());
+    const Projected p = game::project(rig.options.camera, kExtent, bx, ground + 0.9F, bz);
+    rig.options.aim = Aim{p.x, p.y};
+    InputFrame swap;
+    swap.keys.push_back(KeyEvent{input::kKeyX, true, false});
+    std::vector<Order> out;
+    session.frame(swap, rig.sim, rig.options, out);
+    EXPECT_EQ(session.driven(), rig.tank_b) << "X swapped him into the living tank";
+    std::size_t takes = 0;
+    for (const Order& order : out) {
+        if (order.kind() == sim::OrderKind::TakeControl && order.unit == rig.tank_b) {
+            ++takes;
+        }
+    }
+    EXPECT_EQ(takes, 1U) << "and the sim was told, which is what the dump's helm line reads";
+}
+
 // ---------------------------------------------------------------- the helm is told to the sim
 
 /// How many TakeControl orders `orders` holds, and for whom the last one was.

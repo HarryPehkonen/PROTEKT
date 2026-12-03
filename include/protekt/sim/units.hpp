@@ -1120,7 +1120,8 @@ inline constexpr Fixed kFactoryBodyHeight = Fixed::from_raw(144 * Fixed::kOne);
     case UnitKind::ServicePod:
         return height_of_mm(850);
     case UnitKind::DeployedScavenger:
-        return height_of_mm(6200); // G36: the extractor's drawn top (the stack, 6.2 m); test_scene.cpp
+        return height_of_mm(
+            6200); // G36: the extractor's drawn top (the stack, 6.2 m); test_scene.cpp
     case UnitKind::Factory:
         return kFactoryBodyHeight;
     default:
