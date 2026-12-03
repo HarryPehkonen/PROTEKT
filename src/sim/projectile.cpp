@@ -254,7 +254,10 @@ bool meets_building(const Footprint& site, std::int64_t top, std::int64_t from_x
     constexpr std::int64_t kTile = Fixed::kOne;
     if (!clip(from_x, step_x, site.x * kTile, (site.x + site.width) * kTile)
         || !clip(from_y, step_y, site.y * kTile, (site.y + site.height) * kTile)
-        || earlier(leaves, enters)) {
+        || !earlier(enters, leaves)) {
+        // (G37: not `earlier(leaves, enters)`. A step that only TOUCHES the rectangle -- enters and
+        // leaves at one moment, as a bolt does that leaves a gun standing on a tile corner, on
+        // the rim of a wheeled recycler's disc, and flies away from it -- has not met it.)
         return false;
     }
     when = enters;

@@ -378,6 +378,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_harvester_gait.cpp
         tests/test_walker_gait.cpp
         tests/test_ai_aim.cpp
+        tests/test_turret_acquire.cpp
         tests/test_scenario.cpp
         tests/test_scenario_data.cpp
         tests/test_replay.cpp

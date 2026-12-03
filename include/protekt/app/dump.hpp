@@ -153,7 +153,12 @@ struct DumpReplay {
 /// zero, so this is the whole history that led to the moment the key was pressed, not a snapshot.
 /// The battle is the same with or without: the trace reads, and `hash`/`state` say so.
 [[nodiscard]] DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace = {},
-                                     sim::UnitId only = {}, sim::Tick from = 0);
+                                     sim::UnitId only = {}, sim::Tick from = 0,
+                                     sim::Tick extra_ticks = 0);
+
+/// `extra_ticks` (G37) runs the battle on past the dump's tick, with nobody commanding: what a
+/// test asks of a moment the dump froze ("does the turret fire next?"). The state and the hash
+/// are then the later ones, not the dump's.
 
 /// The first line at which two state texts differ, as "line N: <a> | <b>"; empty when they are the
 /// same. What a failed replay prints, so a mismatch names the unit and the field.

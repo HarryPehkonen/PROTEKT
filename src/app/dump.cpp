@@ -550,7 +550,7 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
 }
 
 DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitId only,
-                       sim::Tick from) {
+                       sim::Tick from, sim::Tick extra_ticks) {
     DumpReplay result;
     sim::ScenarioData data = sim::default_data();
     if (!dump.scenario.path.empty()) {
@@ -595,6 +595,9 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
         if (t < dump.tick) {
             battle.step();
         }
+    }
+    for (sim::Tick t = 0; t < extra_ticks; ++t) {
+        battle.step();
     }
     result.ok = true;
     result.tick = battle.tick();
