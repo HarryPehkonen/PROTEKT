@@ -77,6 +77,17 @@ struct PlacedVolume {
 /// (`wheeled_recycler_solid_at`, the empty mask here standing for "not one box"), and its top is
 /// this roof, because `kBodyHeight` is what every non-Factory kind's volume is made from.
 [[nodiscard]] constexpr Volume volume_of(UnitKind kind) noexcept {
+    // G36: a SCAVENGER has a volume only while it counts down to deploy (`extractor_body`): a
+    // vehicle standing still, so its extent is its own drawn height (`body_height_of`, 1.79 m),
+    // not a building's roof -- a jump may clear it, a lobbed shell goes over it. And the DEPLOYED
+    // scavenger is not a SCALED building (no footprint, drawn at its authored size, 6.2 m): its
+    // roof is its drawn top too, not the 7.45 m a building four times its size has. (test_building_
+    // cover.cpp's `TheRoofIsTheHeightTheModelIsDrawnAndPickedAt` found it: the roof and the pick
+    // box of every solid kind must agree.)
+    if (kind == UnitKind::Scavenger || kind == UnitKind::DeployedScavenger) {
+        return Volume{SolidMask{}, Fixed::zero(),
+                      Fixed::from_raw(kRideHeight.raw + body_height_of(kind).raw)};
+    }
     const Fixed body = kind == UnitKind::Factory ? kFactoryBodyHeight : kBodyHeight;
     return Volume{solid_mask_of(kind), Fixed::zero(),
                   Fixed::from_raw(kRideHeight.raw + body.raw * kBuildingFootprintScale)};

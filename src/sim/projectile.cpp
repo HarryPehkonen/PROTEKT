@@ -858,7 +858,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
             // addition: a bolt still leaving its own gun -- its step starts inside the hit radius
             // of the shooter's centre -- passes through the gun that fired it, because it is born
             // on top of it and would otherwise hit its shooter on its first tick.
-            if (!unit.alive || unit.id == bolt.bounced_off || has_solid_body(unit.kind)) {
+            if (!unit.alive || unit.id == bolt.bounced_off || has_solid_body(unit)) {
                 continue; // (a building is struck by its drawn box, below)
             }
             if (unit.kind == UnitKind::PowerLung && unit.id != bolt.aimed_at) {
@@ -909,12 +909,12 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
         // over (see `meets_building`).
         const Clock::time_point buildings_from = hit_mark();
         for (Unit& unit : units) {
-            if (!unit.alive || !has_solid_body(unit.kind) || unit.id == bolt.bounced_off
+            if (!unit.alive || !has_solid_body(unit) || unit.id == bolt.bounced_off
                 || unit.id == bolt.shooter || unit.id == through) {
                 continue; // a building's own bolt leaves through its own walls
             }
             const std::int64_t top
-                = ground_height(seed, unit.x, unit.y).raw + roof_top(unit.kind).raw;
+                = ground_height(seed, unit.x, unit.y).raw + volume_of(unit.kind).top.raw;
             // The building's solid shape (`building_solid_at`: the very tiles that refuse a unit):
             // one rectangle for a kind with no mask, a rectangle per solid tile for one with. The
             // bolt meets the first of them along its path.

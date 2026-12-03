@@ -351,6 +351,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_deploy_clear.cpp
         tests/test_recycler_solid.cpp
         tests/test_recycler_every_form.cpp
+        tests/test_deployed_scavenger.cpp
         tests/test_recycle_trickle.cpp
         tests/test_solid_mask.cpp
         tests/test_volume.cpp

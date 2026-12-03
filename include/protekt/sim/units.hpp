@@ -1076,7 +1076,10 @@ inline constexpr Fixed kFactoryBodyHeight = Fixed::from_raw(144 * Fixed::kOne);
 /// the tallest mover, and `tallest_body` -- the map's hatch -- is its 7.02 m (was the
 /// walker's 2.71).
 ///
-/// A kind that NEVER MOVES (every building, the deployed recycler and scavenger, the deployed
+/// G36: the DEPLOYED SCAVENGER's is its drawn 6.2 m (the Factory's hall and stack, which it is
+/// drawn as), and it is solid at that height (`volume_of`).
+///
+/// A kind that NEVER MOVES (every building, the deployed recycler, the deployed
 /// turret aside, the Power Lung) never asks the height rule as a mover: it keeps the body it had,
 /// `kBodyHeight` (`kFactoryBodyHeight` for the Factory). Its OWN solid is its `volume_of`, not
 /// this.
@@ -1116,6 +1119,8 @@ inline constexpr Fixed kFactoryBodyHeight = Fixed::from_raw(144 * Fixed::kOne);
         return height_of_mm(1200);
     case UnitKind::ServicePod:
         return height_of_mm(850);
+    case UnitKind::DeployedScavenger:
+        return height_of_mm(6200); // G36: the extractor's drawn top (the stack, 6.2 m); test_scene.cpp
     case UnitKind::Factory:
         return kFactoryBodyHeight;
     default:
@@ -1279,11 +1284,52 @@ inline constexpr int kRecyclerBodyRadiusTiles = kDeployedRecyclerFootprint.width
     return (dx * dx) + (dy * dy) < radius * radius;
 }
 
-/// A kind with a SOLID BODY IN THE GROUND (G26): every kind on a footprint, and the wheeled
-/// recycler. What the mover (`building_stops_units`) and the bolt (`advance_projectiles`) ask of
-/// the ground's solids, so the recycler is the same thing to both in every form.
+/// THE EXTRACTOR'S BODY (G36, the owner: "I can drive right through the centre of a deployed
+/// scavenger. I shouldn't be able to."). `DeployedScavenger` is not in `has_footprint` and was
+/// never given a solid, so the mover never refused it and a bolt flew through it: the second
+/// two-form pair after the recycler (G26). It is NOT given a footprint: an extractor SITS ON A
+/// BIOMETAL POOL, and a building's footprint (8 x 8 and more) would shut the tiles round the
+/// pool that the scavengers coming to it drive over. Its body is a SOLID the size of its DRAWN
+/// hull instead, as G26 gave the wheeled recycler: the extractor is drawn as a 1.2 m square
+/// (`build_factory`'s `kHullHalfMetres`, 0.6 m a side from its centre, 0.3 tile; test_scene.cpp
+/// measures the mesh against this number), so its body is the tiles that square touches --
+/// ONE tile for an extractor standing on its pool's middle (the 2 m tile is 0.8 m wider than the
+/// drawing, a tile being the finest ground there is), four for one stood on a tile's corner.
+inline constexpr std::int32_t kExtractorBodyHalfRaw = 3 * Fixed::kOne / 10;
+
+/// Whether `unit` is an EXTRACTOR'S BODY: a deployed scavenger, or a scavenger COUNTING DOWN to
+/// deploy on its pool (`deploy_ticks != 0`, `scavenger_deploy_step`). The counting form is the
+/// extractor-to-be, standing still on its pool for `scavenger_deploy_ticks`: before G36 it was no
+/// body to anything (`vehicle_in_the_way` skips a unit deploying, and it had no solid). A
+/// scavenger on wheels is an ordinary vehicle (a shoved body, not a wall) and is none of this.
+[[nodiscard]] constexpr bool extractor_body(const Unit& unit) noexcept {
+    return unit.kind == UnitKind::DeployedScavenger
+           || (unit.kind == UnitKind::Scavenger && unit.deploy_ticks != 0);
+}
+
+/// Whether the extractor body `unit` is solid on tile (`tile_x`, `tile_y`): the tile comes inside
+/// the square `kExtractorBodyHalfRaw` round the unit's centre (open at the edges, so a hull that
+/// only touches a tile's edge does not take it).
+[[nodiscard]] constexpr bool extractor_solid_at(const Unit& unit, int tile_x, int tile_y) noexcept {
+    const auto inside = [](std::int64_t at, int tile) {
+        const std::int64_t lo = static_cast<std::int64_t>(tile) * Fixed::kOne;
+        return at + kExtractorBodyHalfRaw > lo && at - kExtractorBodyHalfRaw < lo + Fixed::kOne;
+    };
+    return inside(unit.x.raw, tile_x) && inside(unit.y.raw, tile_y);
+}
+
+/// A kind with a SOLID BODY IN THE GROUND (G26): every kind on a footprint, the wheeled recycler,
+/// and (G36) the deployed scavenger. What the mover (`building_stops_units`) and the bolt
+/// (`advance_projectiles`) ask of the ground's solids, so each is the same thing to both in every
+/// form. A scavenger COUNTING DOWN is solid too but is not solid BY KIND (the wheeled form is an
+/// ordinary vehicle): ask the unit's own, below.
 [[nodiscard]] constexpr bool has_solid_body(UnitKind kind) noexcept {
-    return has_footprint(kind) || kind == UnitKind::Recycler;
+    return has_footprint(kind) || kind == UnitKind::Recycler || kind == UnitKind::DeployedScavenger;
+}
+
+/// Whether THIS unit has a solid body now: its kind's, or a scavenger counting down (G36).
+[[nodiscard]] constexpr bool has_solid_body(const Unit& unit) noexcept {
+    return has_solid_body(unit.kind) || extractor_body(unit);
 }
 
 /// The solid mask of `kind`, in the building's own frame; EMPTY for a kind that declares none,
@@ -1306,9 +1352,13 @@ inline constexpr int kRecyclerBodyRadiusTiles = kDeployedRecyclerFootprint.width
 /// its drawn box; one with a mask, on the mask's solid tiles, placed on the footprint and turned
 /// with the building. Never outside the footprint. G26: and a WHEELED recycler, which has no
 /// footprint, on its body's disc (`wheeled_recycler_solid_at`) -- moving or counting down alike.
+/// G36: and an extractor's body (`extractor_body`), on the tiles its drawn hull touches.
 [[nodiscard]] constexpr bool building_solid_at(const Unit& unit, int tile_x, int tile_y) noexcept {
     if (unit.kind == UnitKind::Recycler) {
         return wheeled_recycler_solid_at(unit, tile_x, tile_y);
+    }
+    if (extractor_body(unit)) {
+        return extractor_solid_at(unit, tile_x, tile_y);
     }
     const SolidMask mask = solid_mask_of(unit.kind);
     if (mask.empty()) {
@@ -1327,13 +1377,17 @@ inline constexpr int kRecyclerBodyRadiusTiles = kDeployedRecyclerFootprint.width
         return Footprint{unit.x.floor_int() - kRecyclerBodyRadiusTiles - 1,
                          unit.y.floor_int() - kRecyclerBodyRadiusTiles - 1, kSide, kSide};
     }
+    if (extractor_body(unit)) {
+        return Footprint{unit.x.floor_int() - 1, unit.y.floor_int() - 1, 3, 3}; // hull < 1 tile
+    }
     return footprint_around(unit);
 }
 
-/// Whether the kind's solid shape is ONE box (`drawn_box`): a building that declares no mask. The
-/// wheeled recycler is tile by tile, like a mask.
-[[nodiscard]] constexpr bool solid_is_one_box(UnitKind kind) noexcept {
-    return kind != UnitKind::Recycler && solid_mask_of(kind).empty();
+/// Whether the unit's solid shape is ONE box (`drawn_box`): a building that declares no mask. The
+/// wheeled recycler and an extractor's body (G36) are tile by tile, like a mask.
+[[nodiscard]] constexpr bool solid_is_one_box(const Unit& unit) noexcept {
+    return unit.kind != UnitKind::Recycler && !extractor_body(unit)
+           && solid_mask_of(unit.kind).empty();
 }
 
 /// Calls `visit(Footprint)` for each rectangle that together make up the building's solid shape:
@@ -1341,7 +1395,7 @@ inline constexpr int kRecyclerBodyRadiusTiles = kDeployedRecyclerFootprint.width
 /// `building_solid_at` answers for.
 template <typename Visitor>
 constexpr void for_each_solid_rect(const Unit& unit, const Visitor& visit) {
-    if (solid_is_one_box(unit.kind)) {
+    if (solid_is_one_box(unit)) {
         visit(drawn_box(unit));
         return;
     }
@@ -1359,7 +1413,7 @@ constexpr void for_each_solid_rect(const Unit& unit, const Visitor& visit) {
 /// kind with no mask, the mask's solid tiles' bounds for one with. What a "distance from the wall"
 /// is measured to (`within_recycle_reach`), so it moves with the shape and is not a copy of it.
 [[nodiscard]] constexpr Footprint solid_bounds(const Unit& unit) noexcept {
-    if (solid_is_one_box(unit.kind)) {
+    if (solid_is_one_box(unit)) {
         return drawn_box(unit);
     }
     const Footprint whole = solid_region(unit);

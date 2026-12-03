@@ -9549,3 +9549,33 @@ TEST(RoundBarrel, ItsSideIsSmoothedIntoACylinderAndItsEndsStayFlat) {
         EXPECT_NEAR(std::abs(barrel.at(i).normal[2]), 1.0F, 1.0e-3F) << "cap vertex " << i;
     }
 }
+
+// G36: the deployed scavenger's solid body (`sim::kExtractorBodyHalfRaw`, 0.3 tile either way of
+// its centre, 1.2 m across) is the size of the hull it is DRAWN as. It is drawn by the Factory's
+// builder at its authored scale (it has no footprint, so `is_scaled_model` is false): a 1.2 m
+// square, 6.2 m tall to the stack. Measured by hovering it off the ground, as every shape here.
+TEST(ExtractorShape, TheDrawnDeployedScavengerFitsItsSolidBody) {
+    const auto sim = sim_of({{Side::Player, UnitKind::DeployedScavenger, 100, 100}});
+    const protekt::sim::Unit& unit = sim.units().at(0);
+    const auto box = tank_only(sim, unit, {});
+    ASSERT_FALSE(box.empty());
+    const float centre_x = static_cast<float>(unit.x.raw) / 65536.0F * kMetresPerTile;
+    const float centre_z = static_cast<float>(unit.y.raw) / 65536.0F * kMetresPerTile;
+    const auto across = parts_span(box, 0, box.size(), 0);
+    const auto up = parts_span(box, 0, box.size(), 1);
+    const auto along = parts_span(box, 0, box.size(), 2);
+    constexpr float kHalfMetres = static_cast<float>(protekt::sim::kExtractorBodyHalfRaw)
+                                  / static_cast<float>(protekt::sim::Fixed::kOne) * kMetresPerTile;
+    EXPECT_NEAR(across[1] - across[0], 1.2F, kTolerance) << "1.2 m across";
+    EXPECT_NEAR(along[1] - along[0], 1.2F, kTolerance) << "and 1.2 m along";
+    EXPECT_NEAR(up[1] - up[0], 6.2F, kTolerance) << "6.2 m tall, the stack's top";
+    EXPECT_NEAR(static_cast<float>(protekt::sim::body_height_of(UnitKind::DeployedScavenger).raw)
+                    / static_cast<float>(protekt::sim::Fixed::kOne) / 32.0F,
+                up[1] - up[0], kTolerance)
+        << "and the sim's height for it (its roof, and its pick box) is that drawing";
+    for (const float edge : {across[0] - centre_x, across[1] - centre_x, along[0] - centre_z,
+                             along[1] - centre_z}) {
+        EXPECT_LE(std::abs(edge), kHalfMetres + kTolerance)
+            << "the drawn hull comes outside the solid body that stands for it";
+    }
+}

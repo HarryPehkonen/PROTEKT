@@ -288,7 +288,7 @@ struct WorldGround {
                                     std::span<const PlacedVolume> terrain, const Unit& asker,
                                     Fixed lift) noexcept {
     const bool buildings = std::any_of(units.begin(), units.end(), [](const Unit& unit) {
-        return unit.alive && has_solid_body(unit.kind);
+        return unit.alive && has_solid_body(unit);
     });
     return WorldGround{seed,
                        units,
@@ -2079,7 +2079,7 @@ bool recycle_step(std::vector<Unit>& units, std::vector<Scrap>& scraps, Unit& un
     // the centre there was the stall: the unit pressed on the wall for ever and was never consumed.
     // G26: and a recycler ON WHEELS is a solid body now too (`wheeled_recycler_solid_at`), its
     // centre as unreachable as the deployed one's: both forms are reached at the edge of the solid.
-    const bool reached = has_solid_body(target->kind)
+    const bool reached = has_solid_body(*target)
                              ? within_recycle_reach(unit, *target)
                              : dist2(unit.x, unit.y, target->x, target->y) < kArrive * kArrive;
     if (!reached) {
@@ -2994,7 +2994,7 @@ constexpr int kLaneProbeTicks = 10 * kTicksPerSecond;
                   ? widest * Fixed::kOne / 2 * 3 / 2 // half-diagonal
                   : (unit.kind == UnitKind::Recycler
                          ? static_cast<std::int64_t>(kRecyclerBodyRadiusTiles + 1) * Fixed::kOne
-                         : 0);
+                         : (extractor_body(unit) ? static_cast<std::int64_t>(Fixed::kOne) : 0));
         const std::int64_t within = reach + margin;
         if (unit.alive && dist2(shooter.x, shooter.y, unit.x, unit.y) <= within * within) {
             near.push_back(unit);
@@ -3792,8 +3792,9 @@ namespace {
     return (dx * dx) + (dy * dy);
 }
 
-/// G26: whether the wheeled recycler `rec`'s body lets `asker` onto tile (`tx`, `ty`), which it is
-/// solid on: never its own body, and OUT of it for a unit already inside (see `Asker`).
+/// G26: whether the MOVING solid body `rec` (the wheeled recycler; G36: and an extractor's body, a
+/// scavenger counting down) lets `asker` onto tile (`tx`, `ty`), which it is solid on: never its
+/// own body, and OUT of it for a unit already inside (see `Asker`).
 [[nodiscard]] bool wheeled_lets_through(const Unit& rec, const Asker& asker, int tx,
                                         int ty) noexcept {
     if (!asker.named) {
@@ -3804,10 +3805,14 @@ namespace {
     }
     const int ax = asker.x.floor_int();
     const int ay = asker.y.floor_int();
-    if (!wheeled_recycler_solid_at(rec, ax, ay)) {
+    if (!building_solid_at(rec, ax, ay)) {
         return false; // outside it: the body is a wall
     }
-    return tile_centre_d2(tx, ty, rec.x, rec.y) >= tile_centre_d2(ax, ay, rec.x, rec.y);
+    // Out, never further in. An extractor's body at a tile's corner is four tiles all as near its
+    // centre as each other: STRICTLY farther there, or a unit would cross it tile to tile.
+    return rec.kind == UnitKind::Recycler
+               ? tile_centre_d2(tx, ty, rec.x, rec.y) >= tile_centre_d2(ax, ay, rec.x, rec.y)
+               : tile_centre_d2(tx, ty, rec.x, rec.y) > tile_centre_d2(ax, ay, rec.x, rec.y);
 }
 
 } // namespace
@@ -3816,11 +3821,11 @@ bool building_stops_units(std::span<const Unit> units, int tile_x, int tile_y, F
                           Fixed body, Fixed floor, Asker asker) noexcept {
     return std::any_of(
         units.begin(), units.end(), [tile_x, tile_y, lift, body, floor, &asker](const Unit& unit) {
-            return unit.alive && has_solid_body(unit.kind)
+            return unit.alive && has_solid_body(unit)
                    && !(has_drivable_footprint(unit.kind) && !under_construction(unit))
                    && building_solid_at(unit, tile_x, tile_y)
                    && volume_stops(volume_of(unit.kind), lift, body, floor)
-                   && !(unit.kind == UnitKind::Recycler
+                   && !((unit.kind == UnitKind::Recycler || extractor_body(unit))
                         && wheeled_lets_through(unit, asker, tile_x, tile_y));
         });
 }
