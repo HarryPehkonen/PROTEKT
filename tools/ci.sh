@@ -372,7 +372,8 @@ run_tests() {
     SLOW_NOTE=""
     if [ -n "$stage" ]; then
         xml="$PWD/$2.xml"
-        rm -f "$xml"
+        # the sharded suite (CMakeLists.txt, G41) writes build/gtest-shard-<i>.xml itself
+        rm -f "$xml" "$1"/gtest-shard-*.xml
         export GTEST_OUTPUT="xml:$xml"
     fi
     if [ -n "$stage" ] && slow_tests_off_for "$stage"; then
@@ -385,19 +386,22 @@ run_tests() {
     eval "$CI_TEST_CMD" > "$2" 2>&1 || rc=$?
     unset PROTEKT_SLOW_TESTS GTEST_OUTPUT
     [ -n "$xml" ] || return "$rc"
-    if [ ! -f "$xml" ]; then
+    local xmls=()
+    local f
+    for f in "$xml" "$1"/gtest-shard-*.xml; do [ -f "$f" ] && xmls+=("$f"); done
+    if [ "${#xmls[@]}" = "0" ]; then
         # (a custom CI_TEST_CMD that is not a gtest binary writes none)
         [ "$off" = "1" ] && { SLOW_NOTE="slow-test skips NOT COUNTED (no gtest XML written)"
             printf '    WARNING: PROTEKT_SLOW_TESTS=0 was set but no gtest XML appeared, so the skips could not be counted\n'; }
         return "$rc"
     fi
     local n
-    n=$(grep -c '<skipped message=.*PROTEKT_SLOW_TESTS=0' "$xml" || true)
+    n=$(cat "${xmls[@]}" | grep -c '<skipped message=.*PROTEKT_SLOW_TESTS=0' || true)
     if [ "$off" = "1" ]; then
         SLOW_NOTE="$n slow replay test(s) SKIPPED by PROTEKT_SLOW_TESTS=0"
         printf '    SKIPPED %s slow replay test(s) (PROTEKT_SLOW_TESTS=0 for stage %s; they run in tests and asan):\n' "$n" "$stage"
         # the <testcase> line is the one just before its <skipped>
-        grep -B1 '<skipped message=.*PROTEKT_SLOW_TESTS=0' "$xml" | grep -o 'testcase name="[^"]*"' \
+        cat "${xmls[@]}" | grep -B1 '<skipped message=.*PROTEKT_SLOW_TESTS=0' | grep -o 'testcase name="[^"]*"' \
             | sed 's/testcase name="\(.*\)"/      \1/' || true
     elif [ "$n" != "0" ]; then
         # a stage that must run them reported them skipped: that is a hole, not a pass

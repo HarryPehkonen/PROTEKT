@@ -422,7 +422,32 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         add_dependencies(protekt_tests protekt_shaders)
     endif()
 
-    add_test(NAME protekt_tests COMMAND protekt_tests)
+    # G41: ONE gtest binary is one process, so a 4-core machine ran the ~3 300-test suite on one
+    # core (about an hour in Debug; the hundred whole-battle tests are 94% of it). It is split into
+    # PROTEKT_TEST_SHARDS ctest tests, each running every Nth test of the SAME binary (gtest's own
+    # sharding), so `ctest -j` uses the cores. No test is dropped: shard i runs exactly the tests
+    # whose index % N == i, and every test is in exactly one shard. Each shard gets its own TMPDIR
+    # (several tests write a fixed file name in the temp directory) and its own XML report
+    # (build/gtest-shard-<i>.xml, which tools/ci.sh reads to count skips). 1 = the old single test.
+    cmake_host_system_information(RESULT protekt_cores QUERY NUMBER_OF_LOGICAL_CORES)
+    if(protekt_cores GREATER 4)
+        set(protekt_cores 4)
+    endif()
+    set(PROTEKT_TEST_SHARDS ${protekt_cores} CACHE STRING "ctest shards of protekt_tests (1 = unsharded)")
+    if(PROTEKT_TEST_SHARDS GREATER 1)
+        math(EXPR protekt_last_shard "${PROTEKT_TEST_SHARDS} - 1")
+        foreach(shard RANGE 0 ${protekt_last_shard})
+            set(shard_tmp ${CMAKE_BINARY_DIR}/test-tmp/shard-${shard})
+            file(MAKE_DIRECTORY ${shard_tmp})
+            add_test(NAME protekt_tests_shard_${shard}
+                COMMAND ${CMAKE_COMMAND} -E env TMPDIR=${shard_tmp}
+                    GTEST_TOTAL_SHARDS=${PROTEKT_TEST_SHARDS} GTEST_SHARD_INDEX=${shard}
+                    GTEST_OUTPUT=xml:${CMAKE_BINARY_DIR}/gtest-shard-${shard}.xml
+                    $<TARGET_FILE:protekt_tests>)
+        endforeach()
+    else()
+        add_test(NAME protekt_tests COMMAND protekt_tests)
+    endif()
 
     # The slice queue (tools/queue.sh) and its runner: a shell tool, so a shell witness.
     add_test(NAME queue_tests COMMAND ${CMAKE_SOURCE_DIR}/tools/queue_test.sh)

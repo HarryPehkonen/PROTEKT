@@ -61,3 +61,20 @@ in test_ledge). Nothing was deleted and no assertion changed. The replay path is
 so TSan has little to find in it; the optimised configuration still runs the rest of the suite
 including the scripted-scenario ledge test (`AScavengerOnHisLedgeIsNotStrandedWhereverItIsSent`).
 Measurements are in the G34 report.
+
+## 2026-12-03 — the suite ran on one core of four; the replays were never the cost (G41)
+
+The brief blamed the long replays. Measured (`.ci-logs/tests.log.xml`, the wrapper's own run, 3 240
+tests): the `tests` stage took **3 559 s**, and that run had *already* skipped the five replays. The
+replays cost **25.6 s** with `PROTEKT_SLOW_TESTS` unset (0.66 s with it set; `Trace.*:Ledge.*` plus
+the two unmarked dump tests, `Stall` and `TurretAcquire`, which are 0.2 s and 0.07 s). The cost is
+the ~100 whole-battle tests (`GameCliTest`, `Cli`, `Observer`, `Sim`, `Commander`, `ScriptedRoles`,
+`PauseCliTest`, `UtilityBattle` -- 2 820 s of 3 558 s), which run a battle twice to compare bytes,
+in a Debug (-O0) build. Top 10 tests = 1 636 s; top 100 = 3 328 s.
+
+Cause: ctest saw ONE test (`protekt_tests`), so `-j 4` could do nothing for it: 4 cores, 1 busy.
+Change: `CMakeLists.txt` registers `PROTEKT_TEST_SHARDS` (default min(cores, 4); 1 = old behaviour)
+ctest tests, each the same binary with gtest's `GTEST_TOTAL_SHARDS`/`GTEST_SHARD_INDEX`, its own
+`TMPDIR` (three tests write a fixed temp file name) and its own XML (`<build>/gtest-shard-<i>.xml`).
+`tools/ci.sh` run_tests reads all of them to count the slow-test skips. No test deleted or weakened,
+no stage's slow-test policy changed. Every test is in exactly one shard (gtest's index % N).

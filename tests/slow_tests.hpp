@@ -2,9 +2,9 @@
 //
 // Some tests replay a real recorded battle for 8 000 to 25 000 ticks (`tests/data/g30`). They are
 // the strongest behaviour check the suite has, and they are slow in every configuration that is
-// slower than the plain Debug build. There is ONE ctest test (`protekt_tests`), so no ctest label
-// can tell these apart from the rest; the test itself says what it costs, and no stage of
-// `tools/ci.sh` has to know a test's name.
+// slower than the plain Debug build. The suite is ONE binary (sharded into ctest tests, G41, but a
+// shard is every Nth test, not a class), so no ctest label can tell these apart from the rest; the
+// test itself says what it costs, and no stage of `tools/ci.sh` has to know a test's name.
 //
 //   PROTEKT_SLOW_TESTS unset, or anything but "0"   the slow tests RUN (the default: a developer
 //                                                   running the binary by hand loses nothing)
