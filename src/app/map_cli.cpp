@@ -179,6 +179,9 @@ int run_document(std::string_view verb, std::span<char*> args) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (protekt::app::answer_version(argc, argv, std::cout)) {
+        return 0; // G40: --version names the commit this binary was built from
+    }
     const std::span<char*> all{argv, static_cast<std::size_t>(argc)};
     if (all.size() >= 2) {
         const std::string_view verb = all[1];

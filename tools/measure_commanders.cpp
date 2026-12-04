@@ -176,6 +176,9 @@ int run_measure_commanders(std::span<const std::string_view> args, std::ostream&
 }
 
 int main(int argc, char** argv) {
+    if (protekt::app::answer_version(argc, argv, std::cout)) {
+        return 0; // G40: --version names the commit this binary was built from
+    }
     const std::span<char*> raw{argv, static_cast<std::size_t>(argc)};
     std::vector<std::string_view> args;
     for (std::size_t i = 1; i < raw.size(); ++i) {

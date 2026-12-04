@@ -19,6 +19,7 @@
 #include "protekt/sim/replay.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/trace.hpp"
+#include "protekt/version.hpp"
 
 namespace protekt::app {
 
@@ -199,6 +200,11 @@ int replay_dump_file(const std::string& path, std::ostream& out, std::ostream& e
         return 3;
     }
     out << "protekt-sim: dump " << path << '\n';
+    // G40: a report about a dump is a report about the build that wrote it; say which, and which
+    // build is reading it, so a replay that does not match names whether the two even agree.
+    out << "protekt-sim:   written by "
+        << (dump->build.empty() ? "an unstamped build" : dump->build) << ", read by "
+        << protekt::build_stamp() << '\n';
     out << "protekt-sim:   map "
         << (dump->map.path.empty() ? "none (the seed's world)" : dump->map.path) << ", seed "
         << dump->seed << ", " << dump->commands.commands.size()

@@ -1157,6 +1157,9 @@ constexpr protekt::app::HelpPage kHelp{
 // A probe, run by hand: a throw is the report. No state to unwind.
 // NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char** argv) {
+    if (protekt::app::answer_version(argc, argv, std::cout)) {
+        return 0; // G40: --version names the commit this binary was built from
+    }
     // G28: every word is checked. An option this tool does not have, or a mode it does not know,
     // is refused with exit 2 BEFORE a benchmark starts -- it used to be ignored, and run anyway.
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));

@@ -682,6 +682,32 @@ stage_version() {
     fi
     printf '    %s == %s == %s\n' "CMakeLists.txt" "$header" "$cmake_version"
 
+    # G40: the build's STAMP names the commit it was built from, and that commit has to be the one
+    # being gated -- the RELATION, never a hardcoded hash. The `build` stage runs first and the
+    # stamp is rewritten by every build (not at configure time), so a header that still names an
+    # older commit means the stamp went stale: a stamp that can lie is believed, which is worse than
+    # none. Only the commit is asserted: modified-file counts are provenance (one commit built
+    # clean and built with edits legitimately differ), so the stamp is never compared whole.
+    local stamp_header="${CI_STAMP_HEADER-$(dirname "$header")/build_stamp.hpp}"
+    local stamp_short=""
+    if [ -n "$stamp_header" ]; then
+        if [ ! -f "$stamp_header" ]; then
+            ci_fail version "the build stamp is not at $stamp_header — the build writes it on every run (set CI_STAMP_HEADER= empty to opt out)"
+        fi
+        local stamp_full head_full
+        stamp_full=$(sed -n 's/.*COMMIT_FULL = "\([0-9a-f]*\)".*/\1/p' "$stamp_header" | head -1)
+        head_full=$(git rev-parse HEAD 2>/dev/null || true)
+        if [ -z "$stamp_full" ]; then
+            ci_fail version "$stamp_header holds no COMMIT_FULL = \"<hash>\""
+        fi
+        if [ -n "$head_full" ] && [ "$stamp_full" != "$head_full" ]; then
+            printf '    the build stamp says %s, HEAD is %s\n' "$stamp_full" "$head_full"
+            ci_fail version "the build stamp names a commit other than the one being gated — the stamp is stale or the build is of another commit"
+        fi
+        stamp_short=$(sed -n 's/.*[^_]COMMIT = "\([0-9a-f]*\)".*/\1/p' "$stamp_header" | head -1)
+        printf '    build stamp %s == HEAD\n' "${stamp_short:-$stamp_full}"
+    fi
+
     # And, optionally, the binaries have to report it: a version nobody can ask for is
     # not a version. Off by default because every project names its executables
     # differently — set CI_VERSION_BINARIES="$CI_BUILD_DIR/myapp*" in .ci.env when the
@@ -699,7 +725,9 @@ stage_version() {
             [ -f "$binary" ] && [ -x "$binary" ] || continue
             reported=$("$binary" --version 2>&1 | head -1)
             case "$reported" in
-                *"$cmake_version"*) checked=$((checked + 1)) ;;
+                # The number, and (G40) the commit when the build stamps one: both substrings of the
+                # line, never the line, since the stamp is provenance and not a cache key.
+                *"$cmake_version"*"$stamp_short"*) checked=$((checked + 1)) ;;
                 *) wrong=$((wrong + 1)); printf '      %s --version printed: %s\n' "$(basename "$binary")" "$reported" ;;
             esac
         done

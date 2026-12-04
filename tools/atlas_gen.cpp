@@ -35,6 +35,9 @@ constexpr protekt::app::HelpPage kHelp{
 } // namespace
 
 int main(int argc, char** argv) {
+    if (protekt::app::answer_version(argc, argv, std::cout)) {
+        return 0; // G40: --version names the commit this binary was built from
+    }
     std::uint64_t seed = protekt::game::kAtlasSeed;
     std::string out = "assets/atlas.png";
     const std::span<char*> args{argv, static_cast<std::size_t>(argc)};

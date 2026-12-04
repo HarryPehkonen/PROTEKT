@@ -7,6 +7,8 @@
 #include <string>
 #include <string_view>
 
+#include "protekt/version.hpp"
+
 namespace protekt::app {
 
 /// One entry of a tool's vocabulary (G28): an option, a subcommand or a mode. The table of these is
@@ -30,6 +32,18 @@ struct HelpPage {
 /// `--help` or `-h`.
 [[nodiscard]] constexpr bool is_help(std::string_view arg) {
     return arg == "--help" || arg == "-h";
+}
+
+/// `--version` as the FIRST argument (G40): prints `PROTEKT 0.4.0 -- a1b2c3d, clean` to `out` and
+/// returns true, and the caller exits 0. Every binary's `main` asks this before anything else, so
+/// a person (or the gate) can learn which build they are holding without a tool-specific flag.
+[[nodiscard]] inline bool answer_version(int argc, char** argv, std::ostream& out) {
+    const std::span<char*> words{argv, static_cast<std::size_t>(argc < 0 ? 0 : argc)};
+    if (words.size() < 2 || std::string_view(words[1]) != "--version") {
+        return false;
+    }
+    out << protekt::version_line() << '\n';
+    return true;
 }
 
 /// The entry for `name`, or null when the tool has no such word.
@@ -74,6 +88,7 @@ inline void print_help(std::ostream& out, const HelpPage& page) {
         line(head(option), option.text);
     }
     line(kHelpHead, "Show this help and exit.");
+    line("--version", "Print the version and the commit this build was made from, and exit.");
 }
 
 } // namespace protekt::app

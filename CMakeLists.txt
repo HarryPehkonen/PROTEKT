@@ -19,6 +19,25 @@ configure_file(
     @ONLY
 )
 
+# ================================ build stamp (every build) ================================
+# Which commit, and whether tracked files were modified. NOT a configure_file: that runs at
+# configure time, so committing and rebuilding without reconfiguring would leave the previous
+# commit in the binary. This target has no output file, so it is always out of date and runs
+# on every build; cmake/stamp.cmake rewrites the header only when its text changed. Only
+# src/version.cpp includes it, so a moved stamp recompiles one file and relinks.
+add_custom_target(protekt_stamp
+    COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DOUT=${CMAKE_BINARY_DIR}/generated/build_stamp.hpp
+            -P ${CMAKE_SOURCE_DIR}/cmake/stamp.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/build_stamp.hpp
+    COMMENT "build stamp"
+    VERBATIM
+)
+# And once at configure time so the file exists for IDEs and the first configure.
+execute_process(COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+                        -DOUT=${CMAKE_BINARY_DIR}/generated/build_stamp.hpp
+                        -P ${CMAKE_SOURCE_DIR}/cmake/stamp.cmake)
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -63,6 +82,7 @@ target_include_directories(protekt_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_BINARY_DIR}/generated
 )
+add_dependencies(protekt_core protekt_stamp)  # the stamp is rewritten before version.cpp compiles
 protekt_warnings(protekt_core)
 
 # ================================ command ================================
@@ -283,6 +303,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 
     add_executable(protekt_tests
         tests/test_version.cpp
+        tests/test_stamp_screen.cpp
         tests/test_rng.cpp
         tests/test_world.cpp
         tests/test_world_sample.cpp
@@ -460,7 +481,8 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_dependencies(protekt_tests protekt-map)
     target_compile_definitions(protekt_tests PRIVATE PROTEKT_MAP="$<TARGET_FILE:protekt-map>")
     # G28: the help tests run every binary and read every parser's source, so each is built first.
-    target_compile_definitions(protekt_tests PRIVATE PROTEKT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    target_compile_definitions(protekt_tests PRIVATE PROTEKT_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+                              PROTEKT_STAMP_SCRIPT="${CMAKE_SOURCE_DIR}/cmake/stamp.cmake")
 
     # The sim CLI: the same battle the tests run, printed for a human.
     add_executable(protekt-sim src/app/sim_cli.cpp)

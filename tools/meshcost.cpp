@@ -46,6 +46,9 @@ template <class F> double ms_each(std::size_t n, const F& f) {
 // and a non-zero exit ARE the report -- there is no state to unwind and nothing to clean up.
 // NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char** argv) {
+    if (protekt::app::answer_version(argc, argv, std::cout)) {
+        return 0; // G40: --version names the commit this binary was built from
+    }
     using namespace protekt;
     // G28: it takes no option, so `--help` prints that, and anything else is refused rather than
     // ignored while a benchmark runs.

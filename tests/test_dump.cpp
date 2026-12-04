@@ -27,6 +27,7 @@
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
+#include "protekt/version.hpp"
 #include "protekt/world/ground.hpp"
 
 #if defined(__SANITIZE_THREAD__)
@@ -278,6 +279,21 @@ TEST(Dump, TheHeaderSaysWhatAReaderNeedsFirst) {
     const Dump dump = parsed(recorded.dump_text);
     EXPECT_NE(dump.input.find("input tick 0 frame 0 driven "), std::string::npos) << dump.input;
     EXPECT_LT(std::count(dump.input.begin(), dump.input.end(), '\n'), 30);
+}
+
+// G40: a dump names the build that wrote it, so a report about a dump is a report about something.
+TEST(Dump, ItNamesTheBuildThatWroteIt) {
+    const Recorded recorded = record_battle(30);
+    EXPECT_NE(recorded.dump_text.find("\nbuild " + protekt::build_stamp() + "\n"),
+              std::string::npos);
+    EXPECT_EQ(parsed(recorded.dump_text).build, protekt::build_stamp());
+    // A dump written before the stamp existed still reads, and says it has none.
+    std::string old = recorded.dump_text;
+    const std::size_t at = old.find("\nbuild ");
+    ASSERT_NE(at, std::string::npos);
+    old.erase(at, old.find('\n', at + 1) - at);
+    EXPECT_EQ(old.find("\nbuild "), std::string::npos);
+    EXPECT_TRUE(parsed(old).build.empty());
 }
 
 TEST(Dump, TheStateIsAPureFunctionOfTheBattle) {

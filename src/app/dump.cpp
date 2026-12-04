@@ -351,6 +351,7 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
     out += "hash " + std::to_string(sim.state_hash()) + '\n';
     out += "frame " + std::to_string(context.frame) + '\n';
     out += "version " + std::string(protekt::version()) + '\n';
+    out += "build " + protekt::build_stamp() + '\n'; // G40: which build wrote this
     out += "driven " + std::to_string(context.driven.value) + '\n';
     out += "alien " + std::string(context.alien ? "1" : "0") + '\n';
     out += "map " + (context.map.path.empty() ? std::string("none") : context.map.path) + '\n';
@@ -489,6 +490,8 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
             dump.alien = value == "1";
         } else if (key == "version") {
             dump.version = std::string(value);
+        } else if (key == "build") {
+            dump.build = std::string(value);
         } else if (key == "map") {
             dump.map.path = value == "none" ? std::string() : std::string(value);
         } else if (key == "scenario") {

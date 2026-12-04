@@ -25,8 +25,9 @@ namespace protekt::app {
 /// and a replay of it is the battle. The file therefore carries:
 ///
 ///   - the header: the tick, the seed and the state hash at that tick (so a replay is CHECKED, not
-///     eyeballed), the frame, the game's version, the driven unit, the map's and the composition's
-///     paths and the FNV-1a 64 of each one's bytes;
+///     eyeballed), the frame, the game's version, the build that wrote it (G40: the commit, and
+///     clean or how many tracked files were modified), the driven unit, the map's and the
+///     composition's paths and the FNV-1a 64 of each one's bytes;
 ///   - the map's and the composition's bytes, VERBATIM, so the file stands alone: the map on disk
 ///     may be edited or gone by the time anyone replays it;
 ///   - THE STATE, every field `state_hash` reads, unit by unit, as text (`describe_state`): what a
@@ -119,6 +120,11 @@ struct Dump {
     sim::UnitId driven{};
     bool alien{};
     std::string version{};
+    /// G40: the build that WROTE the dump, as `a1b2c3d, clean` (the commit and whether tracked
+    /// files were modified). Empty for a dump written before the stamp existed. Not replayed or
+    /// checked: it says what the dump is a report about, so a mismatch can be named rather than
+    /// guessed.
+    std::string build{};
     DumpSource map{};
     DumpSource scenario{};
     std::string state{};  ///< the `state` block, verbatim

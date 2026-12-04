@@ -17,6 +17,7 @@
 #include "protekt/game/world_map.hpp"
 #include "protekt/math/math.hpp"
 #include "protekt/sim/spec.hpp"
+#include "protekt/version.hpp"
 
 #include <algorithm>
 #include <array>
@@ -5476,6 +5477,52 @@ void append_outcome(std::vector<SceneVertex>& out, const SceneOptions& options,
     }
 }
 
+/// THE STAMP (G40): `A1B2C3D CLEAN` / `A1B2C3D 3 MODIFIED` in the bottom-right corner, small, on a
+/// black plate, so a screenshot says which build drew it. The bottom-right because the rest of the
+/// HUD keeps to the top and the left and middle, and a build name is read on purpose, never in the
+/// way. The HUD's font has no comma or lower case, hence `protekt::screen_stamp`.
+/// EMITS NOTHING unless `SceneOptions::show_stamp`.
+constexpr std::array<float, 3> kStampInk{0.75F, 0.75F, 0.75F};
+constexpr float kStampCell = 1.5F;
+
+void append_stamp(std::vector<SceneVertex>& out, const SceneOptions& options) {
+    if (!options.show_stamp) {
+        return;
+    }
+    const std::string text = protekt::screen_stamp();
+    const float px = static_cast<float>(options.extent.height) * kHudPerFrameHeight;
+    const float marks_at = math::kNearPlane * kHudClearance * corner_ray_length(options.extent);
+    const auto rect = [&](float distance, float ax, float ay, float bx, float by,
+                          const std::array<float, 3>& rgb) {
+        const auto at = [&](float x, float y) {
+            const RayPoint point = ray_point(options.camera, options.extent, x, y, distance);
+            return Vec3{point.x, point.y, point.z};
+        };
+        emit_quad(out, at(ax, ay), at(bx, ay), at(bx, by), at(ax, by), rgb);
+    };
+    const float cell = kStampCell * px;
+    const float pad = cell;
+    const float text_w = ((static_cast<float>(text.size()) * 6.0F) - 1.0F) * cell;
+    const float left = static_cast<float>(options.extent.width) - text_w - (2.0F * pad);
+    const float top = static_cast<float>(options.extent.height) - (5.0F * cell) - (2.0F * pad);
+    rect(marks_at * kHudBorderRatio, left - pad, top - pad, left + text_w + pad,
+         top + (5.0F * cell) + pad, kOutcomePlate);
+    for (std::size_t index = 0; index < text.size(); ++index) {
+        const std::array<std::uint8_t, 5> rows = mount_glyph(text.at(index));
+        const float glyph_left = left + (static_cast<float>(index) * 6.0F * cell);
+        for (std::size_t row = 0; row < rows.size(); ++row) {
+            for (int col = 0; col < 5; ++col) {
+                if (((rows.at(row) >> (4 - col)) & 1U) == 0U) {
+                    continue;
+                }
+                const float x = glyph_left + (static_cast<float>(col) * cell);
+                const float y = top + (static_cast<float>(row) * cell);
+                rect(marks_at, x, y, x + cell, y + cell, kStampInk);
+            }
+        }
+    }
+}
+
 /// THE STATISTICS SCREEN (AF). Drawn while the game is paused, over the whole frame, and meant to
 /// be read from across a room: an opaque black plate, white ink, a title in the ledger's gold, a
 /// cell 2.5 times the HUD's own and the two sides in the verdict's two colours (green yours, red
@@ -8048,6 +8095,7 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     append_hud_panels(scene.vertices, options, sim, selected);
     append_store_gauge(scene.vertices, options, sim);
     append_outcome(scene.vertices, options, sim);
+    append_stamp(scene.vertices, options);
     append_reticle(scene.vertices, options, sim, aimed);
     append_world_map(scene.vertices, options, sim);
     append_statistics(scene.vertices, options, sim);

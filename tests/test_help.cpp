@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+#include "protekt/version.hpp"
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -91,6 +93,24 @@ TEST(Help, EveryBinaryPrintsAListToStdoutAndExitsZero) {
                 << r.out;
             EXPECT_TRUE(r.err.empty()) << tool.name << ' ' << flag << " wrote to stderr: " << r.err;
         }
+    }
+}
+
+// G40: every binary names the build it is. The NUMBER is compared and the commit is looked for; the
+// whole line is not equal to anything, because the stamp is provenance, not a cache key (one commit
+// built clean and built with edits reads differently, legitimately).
+TEST(Help, EveryBinaryAnswersVersionWithTheNumberAndTheCommit) {
+    for (const Tool& tool : tools()) {
+        const ToolRun r = run_tool(tool.binary, {"--version"});
+        EXPECT_EQ(r.code, 0) << tool.name << "\nstderr: " << r.err;
+        EXPECT_NE(r.out.find(std::string(protekt::version())), std::string::npos)
+            << tool.name << " printed: " << r.out;
+        EXPECT_NE(r.out.find(std::string(protekt::commit())), std::string::npos)
+            << tool.name << " printed: " << r.out;
+        EXPECT_TRUE(r.err.empty()) << tool.name << " wrote to stderr: " << r.err;
+        // And the help page lists it, like every other word.
+        EXPECT_NE(run_tool(tool.binary, {"--help"}).out.find("--version"), std::string::npos)
+            << tool.name;
     }
 }
 

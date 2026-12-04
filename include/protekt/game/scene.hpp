@@ -1683,6 +1683,12 @@ struct SceneOptions {
     /// died (`Sim::war_outcome`) and emitting NOTHING while it is undecided -- so a battle still
     /// being fought is byte-identical to one that never heard of this field.
     bool show_outcome{true};
+    /// THE STAMP (G40): the commit this build was made from, and whether its tracked files were
+    /// modified, in the frame's bottom-right corner (`protekt::screen_stamp`), so a screenshot
+    /// names its build. OFF by default and emitting NOTHING, because the stamp changes with every
+    /// commit and a vertex list that carried it would change every golden with it: the shared test
+    /// rigs never turn it on, and the game and the render tool do.
+    bool show_stamp{false};
     /// THE STATISTICS SCREEN (AF): when set, the counts it points at are drawn over the whole frame
     /// -- built and destroyed, scrap, shots, and the time played -- for BOTH sides, on a black
     /// plate in the nearest layer there is. Null (the default) emits NOTHING, so every frame that

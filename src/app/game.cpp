@@ -703,6 +703,7 @@ public:
         scene_options.viewer_unit = radar_viewer(session_, options_.no_radar);
         scene_options.driven_unit = session_.driven();
         scene_options.show_motes = true;       // the specks in the air (AH): view-only
+        scene_options.show_stamp = true;       // G40: a screenshot names the build that drew it
         scene_options.nav_marks = &nav_marks_; // G-then-a-number reads the marks
         scene_options.row = &row_;             // F1-F10 select what the row holds
         scene_options.factions = game::factions_for(options_.alien); // --alien swaps the pair
