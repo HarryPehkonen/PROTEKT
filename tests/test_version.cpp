@@ -153,10 +153,13 @@ TEST(Stamp, TheScriptFollowsTheCommitAndCountsOnlyTrackedEdits) {
     // And it is not a git checkout at all: the stamp says so rather than guessing.
     const std::string bare = (dir / "tarball").string();
     fs::create_directories(bare);
-    EXPECT_EQ(std::system(("cmake -DSOURCE_DIR='" + bare + "' -DOUT='" + out
-                           + "' -P '" PROTEKT_STAMP_SCRIPT "' >/dev/null 2>&1")
-                              .c_str()),
-              0);
+    // The temp dir can sit INSIDE the live checkout (the sharded ctest run points TMPDIR at
+    // build/test-tmp/), and git would walk up out of `tarball` into it. The ceiling stops the walk.
+    EXPECT_EQ(
+        std::system(("GIT_CEILING_DIRECTORIES='" + dir.string() + "' cmake -DSOURCE_DIR='" + bare
+                     + "' -DOUT='" + out + "' -P '" PROTEKT_STAMP_SCRIPT "' >/dev/null 2>&1")
+                        .c_str()),
+        0);
     std::ifstream in(out);
     std::ostringstream text;
     text << in.rdbuf();
