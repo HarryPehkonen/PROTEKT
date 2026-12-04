@@ -562,6 +562,7 @@ template <class Ground>
         return std::abs(height_at(x, y) - height_at(goal.x, goal.y)) <= steepest_drivable_rise();
     };
     int reach = 0;
+    int wide_reach = 0; // a ring goal's fallback: one ring further, tried when `reach` has no way
     bool want_level = true; // dropped when there is no ground on the goal's level to be had
     route.hold_goal = false;
     route.ring_goal = false;
@@ -588,98 +589,117 @@ template <class Ground>
             route.failure = RouteFailure::NoRoute;
             return false;
         }
-        reach = nearest + 1;
+        reach = nearest;
+        wide_reach = nearest + 1;
     }
     const auto in_goal_set = [&](int x, int y) {
         return std::max(std::abs(x - goal.x), std::abs(y - goal.y)) <= reach
                && (reach == 0 || (standable(x, y) && (!want_level || level_with_goal(x, y))));
     };
-    if (in_goal_set(start.x, start.y)) {
-        return true; // already there: an empty route that did not fail
-    }
     const auto heuristic = [&](int x, int y) {
         const int dx = std::max(0, std::abs(x - goal.x) - reach);
         const int dy = std::max(0, std::abs(y - goal.y) - reach);
         return kStraight * (dx + dy) + (kDiagonal - 2 * kStraight) * std::min(dx, dy);
     };
 
-    std::vector<int> best(kCells, kInf);
-    std::vector<int> parent(kCells, -1);
-    std::vector<std::uint8_t> closed(kCells, 0);
-    // (f, h, x, y): std::tuple orders lexicographically, so the greater-comparator pops the lowest.
-    using Node = std::tuple<int, int, int, int>;
-    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
-
-    best[index(start.x, start.y)] = 0;
-    open.emplace(heuristic(start.x, start.y), heuristic(start.x, start.y), start.x, start.y);
-
-    constexpr std::array<std::array<int, 2>, 8> kRing{{
-        {0, -1},
-        {-1, 0},
-        {1, 0},
-        {0, 1},
-        {-1, -1},
-        {1, -1},
-        {-1, 1},
-        {1, 1},
-    }};
-
     bool found = false;
     TileXY goal_reached = goal;
-    int expanded = 0;
-    while (!open.empty() && expanded < max_expanded) {
-        const auto [f, h, x, y] = open.top();
-        open.pop();
-        (void)f;
-        (void)h;
-        const int here = index(x, y);
-        if (closed[here] != 0) {
-            continue;
+    std::vector<int> parent; // the pass that found the way's tree: the path is read back from it
+    bool exhausted = false;  // the last pass ran out of GROUND (not of budget) without a way
+    // A RING GOAL IS ENDED AS NEAR AS THE GROUND ALLOWS (G39): the tight set first -- the rings of
+    // the nearest ground the goal has -- and the one-ring-wider set only when the tight one has no
+    // way (a pocket the nearest ground is walled into). The wide set alone ended a drive on its
+    // FAR edge, up to four tiles short of a factory whose repair reach is six, and a unit that
+    // stood there was "arrived" for ever (his tank, 12 000 ticks, hp 20).
+    for (int pass = 0; pass < 2 && !found; ++pass) {
+        if (pass == 1) {
+            if (wide_reach == 0 || exhausted == false) {
+                break; // no wider set to try, or the budget (not the ground) ended the tight one
+            }
+            reach = wide_reach;
         }
-        closed[here] = 1;
-        ++expanded;
-        if (in_goal_set(x, y)) {
-            found = true;
-            goal_reached = TileXY{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)};
-            break;
+        if (in_goal_set(start.x, start.y)) {
+            return true; // already there: an empty route that did not fail
         }
-        for (const auto& d : kRing) {
-            const int nx = x + d[0];
-            const int ny = y + d[1];
-            if (!in_map(nx, ny) || ground.factor(nx, ny) == 0 || cliff(x, y, nx, ny)) {
+        std::vector<int> best(kCells, kInf);
+        parent.assign(kCells, -1);
+        std::vector<std::uint8_t> closed(kCells, 0);
+        // (f, h, x, y): std::tuple orders lexicographically, so the greater-comparator pops the
+        // lowest.
+        using Node = std::tuple<int, int, int, int>;
+        std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
+
+        best[index(start.x, start.y)] = 0;
+        open.emplace(heuristic(start.x, start.y), heuristic(start.x, start.y), start.x, start.y);
+
+        constexpr std::array<std::array<int, 2>, 8> kRing{{
+            {0, -1},
+            {-1, 0},
+            {1, 0},
+            {0, 1},
+            {-1, -1},
+            {1, -1},
+            {-1, 1},
+            {1, 1},
+        }};
+
+        int expanded = 0;
+        while (!open.empty() && expanded < max_expanded) {
+            const auto [f, h, x, y] = open.top();
+            open.pop();
+            (void)f;
+            (void)h;
+            const int here = index(x, y);
+            if (closed[here] != 0) {
                 continue;
             }
-            const bool diagonal = d[0] != 0 && d[1] != 0;
-            if (diagonal && (ground.factor(x + d[0], y) == 0 || ground.factor(x, y + d[1]) == 0)) {
-                continue;
+            closed[here] = 1;
+            ++expanded;
+            if (in_goal_set(x, y)) {
+                found = true;
+                goal_reached = TileXY{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)};
+                break;
             }
-            // Nor may a diagonal graze a tile the slope throws a unit off: it is followed to within
-            // half a tile, and the corner of that tile is where it is clipped.
-            if (diagonal) {
-                const std::array<int, 2> side_a = slide_way(x + d[0], y);
-                const std::array<int, 2> side_b = slide_way(x, y + d[1]);
-                if (side_a[0] != 0 || side_a[1] != 0 || side_b[0] != 0 || side_b[1] != 0) {
+            for (const auto& d : kRing) {
+                const int nx = x + d[0];
+                const int ny = y + d[1];
+                if (!in_map(nx, ny) || ground.factor(nx, ny) == 0 || cliff(x, y, nx, ny)) {
                     continue;
                 }
-            }
-            const int there = index(nx, ny);
-            if (closed[there] != 0) {
-                continue;
-            }
-            const int cost = best[here] + (diagonal ? kDiagonal : kStraight)
-                             + (near_hold(nx, ny) ? kClearance : 0) + press_cost(nx, ny);
-            if (cost < best[there]) {
-                best[there] = cost;
-                parent[there] = here;
-                const int hh = heuristic(nx, ny);
-                open.emplace(cost + hh, hh, nx, ny);
+                const bool diagonal = d[0] != 0 && d[1] != 0;
+                if (diagonal
+                    && (ground.factor(x + d[0], y) == 0 || ground.factor(x, y + d[1]) == 0)) {
+                    continue;
+                }
+                // Nor may a diagonal graze a tile the slope throws a unit off: it is followed to
+                // within half a tile, and the corner of that tile is where it is clipped.
+                if (diagonal) {
+                    const std::array<int, 2> side_a = slide_way(x + d[0], y);
+                    const std::array<int, 2> side_b = slide_way(x, y + d[1]);
+                    if (side_a[0] != 0 || side_a[1] != 0 || side_b[0] != 0 || side_b[1] != 0) {
+                        continue;
+                    }
+                }
+                const int there = index(nx, ny);
+                if (closed[there] != 0) {
+                    continue;
+                }
+                const int cost = best[here] + (diagonal ? kDiagonal : kStraight)
+                                 + (near_hold(nx, ny) ? kClearance : 0) + press_cost(nx, ny);
+                if (cost < best[there]) {
+                    best[there] = cost;
+                    parent[there] = here;
+                    const int hh = heuristic(nx, ny);
+                    open.emplace(cost + hh, hh, nx, ny);
+                }
             }
         }
+        exhausted = !found && open.empty();
     }
     if (!found) {
         // Out of GROUND (the open set is empty: every tile it can reach is searched) or out of
         // BUDGET (tiles still open, none of them searched): the two say different things.
-        route.failure = open.empty() ? RouteFailure::NoRoute : RouteFailure::Budget;
+        route.failure = exhausted ? RouteFailure::NoRoute : RouteFailure::Budget;
         return false;
     }
 

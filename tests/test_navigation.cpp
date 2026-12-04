@@ -174,7 +174,12 @@ TEST(Navigation, ATankOrderedOntoAFactoryReachesItAndDamagesIt) {
     // Old value 1185 is the code at 0051631, restored exactly with the cost compiled out (a
     // temporary toggle, removed). The 140-tile drive over hill country now takes the gentler
     // ground where there is any: a longer way, 30 ticks of it, that the press does not take back.
-    EXPECT_EQ(first_damage, 1215)
+    // RE-RECORDED, G39 (A RING GOAL ENDS AS NEAR AS THE GROUND ALLOWS, `plan_route`): 1215 -> 1212.
+    // Old value 1215 is the code at 5176e12, restored exactly by putting the planner's goal set
+    // back to `nearest + 1` rings (the patch reversed, measured). The factory is a building -- a
+    // ring goal -- and the drive used to end on the far edge of the wider set; it ends one ring
+    // nearer, so the tank is in its gun's range three ticks sooner.
+    EXPECT_EQ(first_damage, 1212)
         << "and it takes about a thousand ticks to get there and open fire";
 }
 
