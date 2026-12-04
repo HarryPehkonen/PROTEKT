@@ -33,13 +33,16 @@ namespace {
 /// matched in `main`, the options in the two loops below, and every `--option` literal in this file
 /// has to appear here (tests/test_help.cpp reads this source to check).
 constexpr std::array<protekt::app::OptionSpec, 8> kMapOptions{{
-    {"gen", "--seed N [--size N] [--out PATH]", "write a seed's map as a text document"},
+    {"gen", "--seed N [--size N] [--out PATH]",
+     "write a seed's map as a text document (the whole world, the one protekt-game --seed N "
+     "plays)"},
     {"draw", "MAP [--out PATH.png]", "render a map document to an image"},
     {"check", "MAP", "load a map document and say what it holds"},
     {"save", "MAP [--out PATH]", "load a map and write it back in canonical form"},
     {"--seed", "N", "the world seed (default 1)"},
     {"--size", "N",
-     "gen: the map's width and height; otherwise the ASCII chunk's side, clamped to 2..chunk size"},
+     "gen: the map's width and height, 2..256 (default 256, the world the game plays); otherwise "
+     "the ASCII chunk's side, clamped to 2..chunk size"},
     {"--chunk", "CX CY", "print the chunk at these chunk coordinates (default 0 0)"},
     {"--out", "PATH",
      "gen, draw and save: where to write (default: stdout, the .png beside the "
@@ -96,7 +99,7 @@ int save_document(const std::string& input, const protekt::app::MapParse& parsed
 /// stderr, 2.
 int run_document(std::string_view verb, std::span<char*> args) {
     std::uint64_t seed = 1;
-    int size = protekt::world::kChunkSize;
+    int size = protekt::app::kDefaultMapSide; // G43: the world the game plays
     std::string out;
     std::string input;
     for (std::size_t i = 2; i < args.size(); ++i) {

@@ -16,7 +16,10 @@ cp assets/maps/proving_ground.map /tmp/mine.map         # edit a COPY: a save wr
 ```
 
 You can do the same with a new map: `./build/protekt-map gen --seed 7 --out /tmp/new.map` writes the ground that
-seed grows, 64 x 64 tiles (`--size N` for a smaller square, 2 to 64). **`gen` writes over `--out` without asking.**
+seed grows. **`gen` writes the whole world, 256 x 256 tiles** -- the very world, bases and all, that
+`protekt-game --seed 7` plays, so `gen --seed 7` then `--mapfile` is the same game. `--size N` writes a smaller
+square (2 to 256); a smaller map is honoured as it is -- the game says `world 40x40 tiles` when it loads one, and
+past its edge is crater. **`gen` writes over `--out` without asking.**
 
 ---
 

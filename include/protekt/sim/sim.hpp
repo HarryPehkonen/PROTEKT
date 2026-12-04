@@ -67,6 +67,10 @@ struct Scenario {
     /// built-in rule so that a battle assembled by hand is the war the game ships with, and a
     /// mission is a battle that names its own.
     std::vector<Objective> objectives = built_in_objectives();
+    /// The two base centres `skirmish` chose -- the tile each side's groups are laid round, as a
+    /// map's `[[spawn]]` names them -- so a map written from a seed (`protekt-map gen`) can name
+    /// the very bases the seed's own game plays. Zero for a battle assembled by hand. Never hashed.
+    std::array<std::array<int, 2>, 2> bases{}; ///< [0] the player's (x, y), [1] the enemy's
 };
 
 /// The channel every commander writes into: the human's input layer, the scripted opponent, an AI,

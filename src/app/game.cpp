@@ -1318,6 +1318,18 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             scenario_data = map_scenario_data(map->map, std::move(scenario_data));
         }
         sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
+        // G43: say the size of the world, always: nobody should infer it from where a unit stops.
+        const int world_width = map.has_value() ? map->map.width : sim::kMapTiles;
+        const int world_height = map.has_value() ? map->map.height : sim::kMapTiles;
+        out << "protekt-game: world " << world_width << 'x' << world_height << " tiles, "
+            << (map.has_value() ? "from map " + options.mapfile
+                                : "the seed's own (seed " + std::to_string(options.seed) + ')')
+            << (world_width < sim::kMapTiles || world_height < sim::kMapTiles
+                    ? "; smaller than the " + std::to_string(sim::kMapTiles) + 'x'
+                          + std::to_string(sim::kMapTiles)
+                          + " the seed plays, beyond its edge is crater"
+                    : std::string{})
+            << '\n';
         const sim::UnitId player_id = player_tank(sim);
         if (!player_id.valid()) {
             err << "protekt-game: the scenario has no player tank to drive\n";

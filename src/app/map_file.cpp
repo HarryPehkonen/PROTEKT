@@ -526,7 +526,7 @@ private:
 } // namespace
 
 MapDoc generate_map(std::uint64_t seed, int size) {
-    size = std::clamp(size, kMapMinSide, world::kChunkSize);
+    size = std::clamp(size, kMapMinSide, kMapMaxSide);
     MapDoc map;
     map.name = "seed " + std::to_string(seed);
     map.seed = seed;
@@ -537,15 +537,21 @@ MapDoc generate_map(std::uint64_t seed, int size) {
     map.heights.resize(cells);
     map.solid.assign(cells, 0);
     map.preamble = std::string{kGeneratedPreamble};
-    const world::Chunk chunk = world::generate(seed, 0, 0);
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
-            const world::Tile& tile = chunk.tiles.at(
-                static_cast<std::size_t>(y) * static_cast<std::size_t>(world::kChunkSize)
-                + static_cast<std::size_t>(x));
+            const world::Tile tile = world::sample(seed, x, y);
             map.terrain[map.index(x, y)] = tile.terrain;
             map.heights[map.index(x, y)] = tile.height;
         }
+    }
+    // The bases the seed's own game plays, when the map holds them both.
+    const sim::Scenario played = sim::skirmish(seed);
+    const auto inside
+        = [size](const std::array<int, 2>& base) { return base[0] < size && base[1] < size; };
+    if (inside(played.bases[0]) && inside(played.bases[1])) {
+        map.spawns.push_back({"player", played.bases[0][0], played.bases[0][1]});
+        map.spawns.push_back({"enemy", played.bases[1][0], played.bases[1][1]});
+        return map;
     }
     std::vector<world::Coord> spots;
     for (const world::Coord& spot : world::spawn_candidates(seed, 0, 0)) {

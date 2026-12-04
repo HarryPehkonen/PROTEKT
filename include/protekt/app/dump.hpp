@@ -125,6 +125,10 @@ struct Dump {
     /// checked: it says what the dump is a report about, so a mismatch can be named rather than
     /// guessed.
     std::string build{};
+    /// G43: the world's width and height as the dump's header named them; 0 x 0 for a dump
+    /// written before the header said (the map's own text still says, when there is one).
+    int map_width{};
+    int map_height{};
     DumpSource map{};
     DumpSource scenario{};
     std::string state{};  ///< the `state` block, verbatim

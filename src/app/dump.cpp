@@ -354,6 +354,17 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
     out += "build " + protekt::build_stamp() + '\n'; // G40: which build wrote this
     out += "driven " + std::to_string(context.driven.value) + '\n';
     out += "alien " + std::string(context.alien ? "1" : "0") + '\n';
+    // G43: how big the world was, said rather than inferred -- the map's own size, read from the
+    // very bytes the dump carries, or the whole world when there is no map.
+    int width = sim::kMapTiles;
+    int height = sim::kMapTiles;
+    if (!context.map.path.empty()) {
+        if (const MapParse map = parse_map(context.map.text); map.ok) {
+            width = map.map.width;
+            height = map.map.height;
+        }
+    }
+    out += "map-size " + std::to_string(width) + 'x' + std::to_string(height) + '\n';
     out += "map " + (context.map.path.empty() ? std::string("none") : context.map.path) + '\n';
     if (!context.map.path.empty()) {
         out += "map-fnv1a64 " + hex16(fnv1a64(context.map.text)) + '\n';
@@ -492,6 +503,13 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
             dump.version = std::string(value);
         } else if (key == "build") {
             dump.build = std::string(value);
+        } else if (key == "map-size") {
+            const std::size_t cross = value.find('x');
+            ok = cross != std::string_view::npos
+                 && parse_number(value.substr(0, cross), dump.map_width)
+                 && parse_number(value.substr(cross + 1), dump.map_height)
+                 && dump.map_width >= kMapMinSide && dump.map_width <= kMapMaxSide
+                 && dump.map_height >= kMapMinSide && dump.map_height <= kMapMaxSide;
         } else if (key == "map") {
             dump.map.path = value == "none" ? std::string() : std::string(value);
         } else if (key == "scenario") {
@@ -576,6 +594,13 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
         const MapParse map = parse_map(dump.map.text);
         if (!map.ok) {
             result.error = "the dump's map does not read: " + map.error;
+            return result;
+        }
+        if (dump.map_width != 0
+            && (dump.map_width != map.map.width || dump.map_height != map.map.height)) {
+            result.error = "the dump's header says a " + std::to_string(dump.map_width) + 'x'
+                           + std::to_string(dump.map_height) + " world, its map is "
+                           + std::to_string(map.map.width) + 'x' + std::to_string(map.map.height);
             return result;
         }
         ground.emplace(map_ground(map.map));

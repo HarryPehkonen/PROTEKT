@@ -290,7 +290,8 @@ runs for a very long time, while a coordinate of `-1` or below makes the region 
 
 A map is a document: a TOML-subset header plus rasters of letters and integers, readable and editable
 in a text editor (`include/protekt/app/map_file.hpp` is the format). `gen` writes the world of
-`--seed` (chunk (0,0), cropped to `--size`, default 64) with the seed recorded in `[map]`; two runs of
+`--seed` (from tile (0,0), cropped to `--size`, 2..256, default 256: the world `protekt-game --seed N` plays,
+its two bases included; `protekt-game` says `world WxH tiles` when it loads one, and a dump's header says `map-size WxH`) with the seed recorded in `[map]`; two runs of
 one seed write byte-identical files. `draw` loads a map and writes a PNG, 8 pixels a tile: ground shaded
 by height, cliffs (a rise too steep to climb) as black lines, impassable ground hatched red, craters
 blue-black, named places boxed yellow, spawns as a green (player) or red (enemy) disc, pools as a white

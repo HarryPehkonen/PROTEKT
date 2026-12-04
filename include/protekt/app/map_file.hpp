@@ -17,7 +17,8 @@ namespace protekt::app {
 /// A MAP IS A DOCUMENT (M6). The file is a small strict subset of TOML: a header that names the map
 /// and where it came from, and RASTERS that a person can read and edit in a text editor.
 ///
-///   [map]                 name = "...", seed = N, width = W, height = H   (W, H in 2..256)
+///   [map]                 name = "...", seed = N, width = W, height = H   (W, H in 2..256, the
+///   world's side)
 ///                         climate = "temperate" | "sand" | "ice" | "regolith"   (optional)
 ///   [terrain]  rows = """  H rows of W letters: f flat, r rough, R ridge, c crater
 ///   [height]   rows = """  H rows of W integers (-512..512), each right-aligned in a 4-wide column
@@ -156,11 +157,18 @@ struct MapDoc {
 };
 
 inline constexpr int kMapMinSide = 2;
-inline constexpr int kMapMaxSide = 256;
+/// The largest map is the world the game plays (G43): the sim's own constant, so the two cannot
+/// drift.
+inline constexpr int kMapMaxSide = sim::kMapTiles;
+/// What `protekt-map gen` writes with no `--size`: the whole world, the same one `protekt-game
+/// --seed N` plays.
+inline constexpr int kDefaultMapSide = sim::kMapTiles;
 
-/// The map a seed makes: chunk (0, 0) of the seed's world cropped to `size` x `size` (clamped to
-/// 2..64), with the first and last spawnable tiles as the two spawns. A pure function of its
-/// arguments; the seed is recorded in the document.
+/// The map a seed makes: the seed's world from tile (0, 0), cropped to `size` x `size` (clamped to
+/// 2..kMapMaxSide). At the whole world the two spawns are the very bases the seed's own game
+/// plays (`Scenario::bases`), so `--seed N` and `gen --seed N` + `--mapfile` are one game; a map
+/// too small to hold both bases takes the first and last spawnable tiles of chunk (0, 0). A pure
+/// function of its arguments; the seed is recorded in the document.
 [[nodiscard]] MapDoc generate_map(std::uint64_t seed, int size);
 
 /// The document as text. A pure function of the document: two writes are byte-identical.
