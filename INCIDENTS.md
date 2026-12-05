@@ -89,3 +89,18 @@ seconds, load1, cores, note`; `note` carries what a stage SKIPPED, e.g. the slow
 `tools/ci.sh --history [N]` reads it back. The write is guarded: a failure to write prints one
 WARNING from the EXIT trap and changes no verdict or exit status. The claim in the header is now
 marked unverified until the record can confirm it. Test: `tools/ci_history_test.sh`.
+
+## CORRECTION (2026-12-05): the message on `8f323e4` is wrong about its own state
+
+`8f323e4` is titled `wip(build): the stamp -- complete, but one self-referential test fails`.  **The second
+half is false.**  `Stamp.TheScriptFollowsTheCommitAndCountsOnlyTrackedEdits` runs the stamp script against the
+LIVE repository, so it fails whenever the tree has uncommitted tracked files -- **which is exactly the state it
+was run in by hand, and never the state it runs in under a gate**, where the wrapper commits first and the tree
+is clean.  The stamp landed green in the gate that promoted `1dd42a3` to `main`.
+
+**The message is not rewritten, because rewriting history to change a message would mint a commit no gate saw
+and break `gated hash == hash on main`.**  It is corrected here instead.
+
+**The lesson worth keeping:** a hand-run check and a gated check are not the same check.  A failure observed in
+one is not evidence about the other, and reporting it as a defect ("one self-referential test FAILS") was a
+conclusion drawn from the wrong condition -- the same fault as a timing quoted without its load.
