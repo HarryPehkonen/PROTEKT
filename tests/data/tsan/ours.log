@@ -1,0 +1,10 @@
+==================
+WARNING: ThreadSanitizer: data race (pid=11)
+  Write of size 4 at 0x000000a1b2c0 by thread T2:
+    #0 protekt::sim::bump() /home/harri/hermes-workspace/protekt/src/sim/sim.cpp:77 (protekt_tests+0x1111)
+
+  Previous read of size 4 at 0x000000a1b2c0 by main thread:
+    #0 protekt::sim::peek() /home/harri/hermes-workspace/protekt/src/sim/sim.cpp:81 (protekt_tests+0x2222)
+
+SUMMARY: ThreadSanitizer: data race /home/harri/hermes-workspace/protekt/src/sim/sim.cpp:77 in protekt::sim::bump()
+==================

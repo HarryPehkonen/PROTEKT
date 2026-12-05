@@ -25,6 +25,15 @@
 
 namespace {
 
+// G46: the real game initialises Vulkan (lavapipe), which races inside itself under ThreadSanitizer
+// and cannot be instrumented. Same rule, same idiom as the RenderTest / GameCliTest tests: skip
+// under tsan, RUN everywhere else (`tests`, `asan`, release).
+#if defined(__SANITIZE_THREAD__)
+constexpr bool kUnderThreadSanitizer = true;
+#else
+constexpr bool kUnderThreadSanitizer = false;
+#endif
+
 namespace fs = std::filesystem;
 namespace app = protekt::app;
 namespace sim = protekt::sim;
@@ -174,6 +183,10 @@ TEST(OneSeedOneMap, TheDumpHeaderSaysTheSize) {
 #ifdef PROTEKT_GAME
 // The game SAYS the size, whichever way the world came: the seed's own, a full map, a small one.
 TEST(OneSeedOneMap, TheGameSaysWhatSizeItLoaded) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "skipped under ThreadSanitizer: the game launches Vulkan (lavapipe), which "
+                        "races inside itself and cannot be instrumented; see docs/PLAN.md";
+    }
     const std::string side = std::to_string(sim::kMapTiles);
     const std::string game = std::string{PROTEKT_GAME} + " --headless --frames 1";
     int code = 0;

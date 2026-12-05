@@ -1,0 +1,20 @@
+==================
+WARNING: ThreadSanitizer: data race (pid=13)
+  Write of size 8 at 0x1 by thread T5:
+    #0 <null> <null> (libvulkan_lvp.so+0x1)
+
+  Previous read of size 8 at 0x1 by main thread:
+    #0 <null> <null> (libvulkan_lvp.so+0x2)
+
+SUMMARY: ThreadSanitizer: data race (libvulkan_lvp.so+0x1)
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=13)
+  Write of size 4 at 0x2 by thread T2:
+    #0 protekt::sim::bump() /home/harri/hermes-workspace/protekt/src/sim/sim.cpp:77 (protekt_tests+0x1111)
+
+  Previous read of size 4 at 0x2 by main thread:
+    #0 <null> <null> (libtsan.so.2+0x3)
+
+SUMMARY: ThreadSanitizer: data race /home/harri/hermes-workspace/protekt/src/sim/sim.cpp:77 in protekt::sim::bump()
+==================

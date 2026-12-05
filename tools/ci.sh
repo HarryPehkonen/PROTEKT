@@ -182,6 +182,7 @@ Options:
   --write-tidy-baseline
                       accept every finding tidy reports now into CI_TIDY_BASELINE (runs the
                       build and tidy stages first); prints, and IS NOT, a gate pass
+  --classify-tsan LOG print who owns the race(s) in a ThreadSanitizer log: ours | system | wrong-answer | none
   --history [N]       print the gate's record (.ci-logs/history.tsv, CI_HISTORY_FILE): per stage
                       runs / failed / skipped / mean and max seconds, then every failure with its
                       commit and date, then what stages skipped; N = only the last N runs
@@ -542,6 +543,60 @@ run_tests() {
         printf '    slow replay tests ran (none skipped)\n'
     fi
     return "$rc"
+}
+
+# ---------------------------------------------------------------- whose race is it (G46)
+# tsan_classify <log>: first line is the verdict, then the evidence.
+#   ours          (a) at least one report has a frame of OURS in an access stack -- and a mixed stack,
+#                 or a report with no parsable frame, is ours too: the default is the alarming one
+#   system        (b) every frame of every access stack is in a shared object (libvulkan_lvp.so,
+#                 libtsan.so, libstdc++.so, libc.so ...). Not our code, but NEWS: printed in full
+#   wrong-answer  no race, but a gtest failure
+#   none          neither
+# A frame is "system" when the module in its trailing "(module+0xOFFSET)" is a shared object
+# (name contains ".so"); anything else -- the test binary, protekt-game -- is ours. The stacks
+# that count are the ACCESS stacks (Write/Read/Previous/Atomic/Mutex ... acquired); "Thread Tn
+# created by", "Mutex Mn created at" and "Location is ... allocated" are skipped, because the
+# creation stack of a lavapipe thread runs through our own Vulkan setup and would make every
+# driver race ours.
+tsan_classify() {
+    local log="$1"
+    [ -f "$log" ] || { printf 'tsan_classify: no such log: %s\n' "$log" >&2; return 2; }
+    awk '
+    function finish() {
+        if (!inrep) return
+        n++; kind[n] = (ours > 0 || frames == 0) ? "ours" : "system"; body[n] = buf; libs[n] = lib
+        if (kind[n] == "ours") nours++
+        inrep = 0
+    }
+    /^WARNING: ThreadSanitizer/ { finish(); inrep = 1; ours = 0; frames = 0; buf = ""; lib = ""; skip = 0 }
+    /^\[  FAILED  \] / { failed = failed $0 "\n" }
+    inrep && /^SUMMARY: ThreadSanitizer/ { buf = buf $0 "\n"; finish(); next }
+    inrep {
+        buf = buf $0 "\n"
+        if ($0 ~ /^  [A-Za-z]/) { skip = ($0 ~ /created|Location is|allocated|As if/) ? 1 : 0; next }
+        if (!skip && $0 ~ /^ +#[0-9]+ /) {
+            frames++
+            if (match($0, /\([^()]*\+0x[0-9a-f]+\)[^()]*$/)) {
+                m = substr($0, RSTART + 1, RLENGTH - 1); sub(/\+0x.*/, "", m)
+                if (m ~ /\.so/) { if (index(lib, m) == 0) lib = lib (lib == "" ? "" : ", ") m }
+                else ours++
+            } else ours++
+        }
+    }
+    END {
+        finish()
+        if (n == 0) {
+            if (failed != "") { print "wrong-answer"; printf "%s", failed } else print "none"
+            exit 0
+        }
+        print (nours > 0 ? "ours" : "system")
+        for (i = 1; i <= n; i++) {
+            printf "--- report %d of %d: %s", i, n, (kind[i] == "ours" ? "OURS (a frame of ours in an access stack, or no frame to judge by)\n" : "SYSTEM LIBRARY ONLY: " libs[i] " -- not our code, but NEWS: read it\n")
+            printf "%s", body[i]
+        }
+        if (failed != "") printf "--- failed tests in the same log:\n%s", failed
+    }' "$log"
 }
 
 mkdir -p "$CI_LOG_DIR"
@@ -923,8 +978,22 @@ stage_tsan() {
     local saved="$CI_TEST_CMD"
     CI_TEST_CMD="$(printf '%s' "$saved" | sed "s|\$CI_BUILD_DIR|$CI_TSAN_BUILD_DIR|g")"
     if ! TSAN_OPTIONS=halt_on_error=1 run_tests "$CI_TSAN_BUILD_DIR" "$CI_LOG_DIR/tsan.log" tsan; then
-        grep -E "WARNING: ThreadSanitizer|data race|FAILED" "$CI_LOG_DIR/tsan.log" | head -20 | sed 's/^/      /'
-        ci_fail tsan "ThreadSanitizer reported a data race (or a wrong answer)" "$CI_LOG_DIR/tsan.log"
+        local verdict evidence
+        evidence=$(tsan_classify "$CI_LOG_DIR/tsan.log") || evidence="none"
+        verdict=$(printf '%s\n' "$evidence" | head -1)
+        printf '%s\n' "$evidence" | tail -n +2 | head -80 | sed 's/^/      /'
+        grep -E "WARNING: ThreadSanitizer|FAILED" "$CI_LOG_DIR/tsan.log" | head -20 | sed 's/^/      /'
+        case "$verdict" in
+            system)
+                HIST_NOTE="(b) system-library race only (no frame of ours): $(printf '%s\n' "$evidence" | grep -o "SYSTEM LIBRARY ONLY: [^ ,]*\(, [^ ,]*\)*" | sort -u | head -1)"
+                ci_fail tsan "(b) a race whose every frame is a SYSTEM LIBRARY, not our code -- still NEWS (the full report is above; likely lavapipe: a test that reaches Vulkan must skip under tsan, kUnderThreadSanitizer)" "$CI_LOG_DIR/tsan.log" ;;
+            ours)
+                HIST_NOTE="(a) race with a frame of ours"
+                ci_fail tsan "(a) a data race in OUR frames" "$CI_LOG_DIR/tsan.log" ;;
+            *)
+                HIST_NOTE="wrong answer under tsan (no race reported)"
+                ci_fail tsan "tests failed under tsan with no race reported (a wrong answer)" "$CI_LOG_DIR/tsan.log" ;;
+        esac
     fi
     CI_TEST_CMD="$saved"
     printf '    no data races reported\n'
@@ -1096,6 +1165,9 @@ while [ $# -gt 0 ]; do
             done
             printf '\n'
             exit 0 ;;
+        --classify-tsan)
+            [ $# -gt 1 ] || { printf '%s needs a log file\n' "$1" >&2; exit 2; }
+            tsan_classify "$2"; exit $? ;;
         --history)
             HISTORY_MODE=1
             if [ $# -gt 1 ] && [[ "$2" =~ ^[0-9]+$ ]]; then HISTORY_LAST="$2"; shift; fi ;;

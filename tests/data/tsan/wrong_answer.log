@@ -1,0 +1,3 @@
+[ RUN      ] Foo.Bar
+tests/test_foo.cpp:9: Failure
+[  FAILED  ] Foo.Bar (3 ms)

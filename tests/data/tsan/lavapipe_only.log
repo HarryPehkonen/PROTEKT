@@ -1,0 +1,21 @@
+[ RUN      ] OneSeedOneMap.TheGameSaysWhatSizeItLoaded
+==================
+WARNING: ThreadSanitizer: data race (pid=2566722)
+  Write of size 8 at 0x7b0400001000 by thread T5:
+    #0 pthread_mutex_destroy ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1273 (libtsan.so.2+0x5a0f1)
+    #1 <null> <null> (libvulkan_lvp.so+0x2cc737)
+    #2 <null> <null> (libvulkan_lvp.so+0x2cb001)
+
+  Previous read of size 8 at 0x7b0400001000 by main thread:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_mutex.cpp:100 (libtsan.so.2+0x5b222)
+    #1 <null> <null> (libvulkan_lvp.so+0x2ca9aa)
+    #2 std::mutex::lock() /usr/include/c++/14/bits/std_mutex.h:113 (libstdc++.so.6+0x12345)
+
+  Thread T5 (tid=2566800, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1022 (libtsan.so.2+0x5ac11)
+    #1 protekt::render::Context::create(int) /home/harri/hermes-workspace/protekt/src/render/context.cpp:88 (protekt_tests+0x4d2e10)
+
+SUMMARY: ThreadSanitizer: data race (libvulkan_lvp.so+0x2cc737)
+==================
+tests/test_one_seed_one_map.cpp:181: Failure
+[  FAILED  ] OneSeedOneMap.TheGameSaysWhatSizeItLoaded (108662 ms)
