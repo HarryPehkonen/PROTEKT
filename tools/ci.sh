@@ -11,6 +11,7 @@
 #   tools/ci.sh                      # all default stages, in order
 #   tools/ci.sh build tests          # just these stages, in the order given
 #   tools/ci.sh --list               # what the stages are
+#   tools/ci.sh --history [N]        # what every stage has cost and where it failed (last N runs)
 #   tools/ci.sh --write-tidy-baseline   # accept the tidy findings you inherited
 #   tools/ci.sh --help
 #
@@ -22,7 +23,8 @@
 #
 #   fast  (pre-commit)  format build tests
 #   full  (pre-push)    --require-clean tree format kitprobes build tests version tsan release
-#                       asan tidy pristine   (tsan early: it is the only stage that has ever failed)
+#                       asan tidy pristine   (tsan early: it was believed the only stage that ever failed --
+#                       UNVERIFIED before 2026-12-04, when the gate began keeping a record: --history says)
 #
 # The long replays of recorded battles (tests/data/g30) run only where they earn their minutes: the
 # `tests` stage of the FULL tier and `asan`. The fast tier, tsan, release and pristine skip them
@@ -85,6 +87,13 @@ CI_BUILD_DIR=${CI_BUILD_DIR:-build}
 CI_ASAN_BUILD_DIR=${CI_ASAN_BUILD_DIR:-build-asan}
 CI_TSAN_BUILD_DIR=${CI_TSAN_BUILD_DIR:-build-tsan}
 CI_LOG_DIR=${CI_LOG_DIR:-.ci-logs}
+# The gate's RECORD, as opposed to its logs: the per-stage logs are overwritten by every run, this is
+# appended to by every run (see hist_record). One tab-separated line per stage per run, plain text,
+# append-only, git-ignored with the rest of $CI_LOG_DIR. WHEN IT GETS LARGE (a line is ~100 bytes: a
+# full gate is 12 lines, so a year of daily pushes is well under 1 MB and needs nothing): keep the
+# recent part, e.g.  tail -n 2000 history.tsv > new && { head -1 history.tsv; cat new; } > history.tsv.
+# Nothing else reads the file except `--history`, which copes with any suffix of it. Move it aside
+# rather than editing in place: a half-written line is skipped by the query, not fatal.
 CI_STRICT_TOOLS=${CI_STRICT_TOOLS:-0}           # 1 = a missing tool fails instead of SKIPping
 CI_KEEP_TMP=${CI_KEEP_TMP:-0}                   # 1 = keep the pristine temp dir for inspection
 CI_FAST_STAGES=${CI_FAST_STAGES:-"format build tests"}
@@ -118,6 +127,8 @@ if [ -f .ci.env ]; then
     # shellcheck disable=SC1091
     . ./.ci.env
 fi
+# after .ci.env, so a CI_LOG_DIR set there moves the record with the logs
+CI_HISTORY_FILE=${CI_HISTORY_FILE:-$CI_LOG_DIR/history.tsv}
 
 REQUIRE_CLEAN=0
 ALLOW_UNTRACKED=0
@@ -171,21 +182,140 @@ Options:
   --write-tidy-baseline
                       accept every finding tidy reports now into CI_TIDY_BASELINE (runs the
                       build and tidy stages first); prints, and IS NOT, a gate pass
+  --history [N]       print the gate's record (.ci-logs/history.tsv, CI_HISTORY_FILE): per stage
+                      runs / failed / skipped / mean and max seconds, then every failure with its
+                      commit and date, then what stages skipped; N = only the last N runs
   --list              list the stages and exit
   --help              this text
 EOF
 }
 
+# ---------------------------------------------------------------- the record
+# Every stage of every run appends ONE line to $CI_HISTORY_FILE (hist_record), so "has tsan ever
+# failed" and "what does each stage cost" are answered by `tools/ci.sh --history` instead of by
+# memory. Columns (tab-separated, header written once):
+#   utc      the GATE's start, shared by every line of one run (so it is also the run's id)
+#   commit   git rev-parse HEAD at gate start
+#   tier     fast | full | custom (stages named by hand)
+#   stage    the stage's name
+#   result   pass | fail | skip   ("unknown" = the stage returned 0 without reporting a verdict)
+#   seconds  that stage ALONE (wall clock)
+#   load1    the 1-minute load average at gate start -- a duration without its conditions is not usable
+#   cores    nproc
+#   note     what the stage SKIPPED or why it skipped (a skip is part of what green means), else empty
+# A stage the run never reached (BLOCK) writes nothing: it did not run, and a line would claim it did.
+#
+# The record must never decide a gate: every write is guarded, a failure only sets HIST_FAILED, and
+# the one WARNING is printed by the EXIT trap, after the verdict, once. Nothing here can change an
+# exit status, and no line of it can fail under `set -u`.
+HIST_FAILED=0
+HIST_STAGE=""        # the stage being run, set by the dispatch loop
+HIST_T0=0            # its start, epoch seconds
+HIST_DONE=0          # 1 once this stage has a line (a stage is recorded once, at its first verdict)
+HIST_NOTE=""         # a stage's skip note, set by run_tests (SLOW_NOTE) and ci_skip
+HIST_RUN_UTC=""; HIST_COMMIT=""; HIST_TIER=""; HIST_LOAD=""; HIST_CORES=""
+
+hist_start() {  # hist_start <tier>: once, at gate start
+    HIST_RUN_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || HIST_RUN_UTC="?"
+    HIST_COMMIT=$(git rev-parse HEAD 2>/dev/null) || HIST_COMMIT="?"
+    HIST_TIER="$1"
+    HIST_LOAD=$(awk '{print $1}' /proc/loadavg 2>/dev/null) || HIST_LOAD=""
+    HIST_CORES=$(nproc 2>/dev/null) || HIST_CORES=""
+    [ -n "$HIST_LOAD" ] || HIST_LOAD="?"
+    [ -n "$HIST_CORES" ] || HIST_CORES="?"
+}
+
+hist_record() {  # hist_record <result> [note]
+    [ -n "$HIST_STAGE" ] && [ "$HIST_DONE" = "0" ] || return 0
+    HIST_DONE=1
+    local note="${2:-}" secs
+    note="${note//$'\t'/ }"; note="${note//$'\n'/ }"
+    secs=$(( $(date +%s 2>/dev/null || echo "$HIST_T0") - HIST_T0 )) 2>/dev/null || secs="?"
+    {
+        if [ ! -s "$CI_HISTORY_FILE" ]; then
+            printf 'utc\tcommit\ttier\tstage\tresult\tseconds\tload1\tcores\tnote\n'
+        fi
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$HIST_RUN_UTC" "$HIST_COMMIT" "$HIST_TIER" \
+            "$HIST_STAGE" "$1" "$secs" "$HIST_LOAD" "$HIST_CORES" "$note"
+    } >> "$CI_HISTORY_FILE" 2>/dev/null || HIST_FAILED=1
+    return 0
+}
+
+hist_warn() {  # from the EXIT trap: once, never per stage
+    if [ "$HIST_FAILED" = "1" ]; then
+        printf 'WARNING: the gate history could not be written to %s -- this run is NOT in the record (the gate itself is unaffected)\n' \
+            "$CI_HISTORY_FILE" >&2
+    fi
+    return 0
+}
+
+# tools/ci.sh --history [N]: the record, read back. N = only the last N runs (default: all).
+# A run is the lines sharing one (utc, commit). Mean seconds counts the runs that really ran the
+# stage (pass + fail): a skip costs ~0 and would flatter the mean.
+history_query() {  # history_query <N or empty>
+    if [ ! -s "$CI_HISTORY_FILE" ]; then
+        printf 'no history yet: %s does not exist or is empty (every gate run appends to it)\n' "$CI_HISTORY_FILE"
+        return 0
+    fi
+    awk -F'\t' -v last="${1:-0}" '
+        NR == 1 && $1 == "utc" { next }
+        NF < 8 { next }                         # a half-written line is skipped, not fatal
+        {
+            key = $1 SUBSEP $2
+            if (!(key in run)) { run[key] = ++nruns }
+            line[++n] = $0; rn[n] = run[key]
+        }
+        END {
+            if (n == 0) { print "no history yet: no complete lines in the file"; exit }
+            from = (last > 0 && nruns > last) ? nruns - last + 1 : 1
+            first = ""; lastutc = ""; shown = 0
+            for (i = 1; i <= n; i++) {
+                if (rn[i] < from) continue
+                split(line[i], f, "\t")
+                utc = f[1]; commit = f[2]; stage = f[4]; res = f[5]; sec = f[6] + 0; load = f[7]; note = f[9]
+                if (first == "") first = utc
+                lastutc = utc
+                if (!(stage in seen)) { seen[stage] = 1; order[++ns] = stage }
+                if (res == "skip") skips[stage]++
+                else {
+                    ran[stage]++; total[stage] += sec
+                    if (res == "fail") fails[stage]++
+                    if (!(stage in mx) || sec > mx[stage]) { mx[stage] = sec; mxload[stage] = load }
+                }
+                if (res == "fail") { nf++; fl[nf] = utc "  " commit "  " f[3] "  " stage "  " sec "s  load1 " load "/" f[8] " cores" }
+                if (note != "") { notes[stage SUBSEP note]++; if (!((stage SUBSEP note) in nseen)) { nseen[stage SUBSEP note] = 1; norder[++nn] = stage SUBSEP note } }
+            }
+            nr = nruns - from + 1
+            printf "gate history: %d run(s), %s .. %s\n\n", nr, first, lastutc
+            printf "%-10s %5s %6s %7s %10s %10s  %s\n", "stage", "runs", "failed", "skipped", "mean_s", "max_s", "load1 at the max"
+            for (k = 1; k <= ns; k++) {
+                s = order[k]; r = ran[s] + 0
+                printf "%-10s %5d %6d %7d %10.1f %10d  %s\n", s, r + skips[s], fails[s] + 0, skips[s] + 0, (r ? total[s] / r : 0), mx[s] + 0, (s in mxload ? mxload[s] : "-")
+            }
+            printf "\nFAILURES (%d):\n", nf
+            if (nf == 0) print "  none"
+            for (i = 1; i <= nf; i++) print "  " fl[i]
+            printf "\nSKIPPED SOMETHING:\n"
+            if (nn == 0) print "  nothing"
+            for (i = 1; i <= nn; i++) { split(norder[i], g, SUBSEP); printf "  %-10s x%-4d %s\n", g[1], notes[norder[i]], g[2] }
+        }' "$CI_HISTORY_FILE"
+}
+
 ci_begin() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
-ci_pass() { RESULT_LINES+=("pass  $1"); }
+ci_pass() {
+    RESULT_LINES+=("pass  $1")
+    hist_record pass "$HIST_NOTE"
+}
 ci_skip() {
     RESULT_LINES+=("SKIP  $1 ($2)")
     printf '    SKIP: %s\n' "$2"
+    hist_record skip "$2"
 }
 
 ci_fail() {
     local name="$1" reason="$2" logfile="${3:-}"
     RESULT_LINES+=("FAIL  $name")
+    hist_record fail "$HIST_NOTE"
     printf '\n\033[1;31mFAILED: %s — %s\033[0m\n' "$name" "$reason"
     if [ -n "$logfile" ] && [ -f "$logfile" ]; then
         printf '    last output from %s:\n' "$logfile"
@@ -391,7 +521,7 @@ run_tests() {
     for f in "$xml" "$1"/gtest-shard-*.xml; do [ -f "$f" ] && xmls+=("$f"); done
     if [ "${#xmls[@]}" = "0" ]; then
         # (a custom CI_TEST_CMD that is not a gtest binary writes none)
-        [ "$off" = "1" ] && { SLOW_NOTE="slow-test skips NOT COUNTED (no gtest XML written)"
+        [ "$off" = "1" ] && { SLOW_NOTE="slow-test skips NOT COUNTED (no gtest XML written)"; HIST_NOTE="$SLOW_NOTE"
             printf '    WARNING: PROTEKT_SLOW_TESTS=0 was set but no gtest XML appeared, so the skips could not be counted\n'; }
         return "$rc"
     fi
@@ -399,6 +529,7 @@ run_tests() {
     n=$(cat "${xmls[@]}" | grep -c '<skipped message=.*PROTEKT_SLOW_TESTS=0' || true)
     if [ "$off" = "1" ]; then
         SLOW_NOTE="$n slow replay test(s) SKIPPED by PROTEKT_SLOW_TESTS=0"
+        HIST_NOTE="$SLOW_NOTE"
         printf '    SKIPPED %s slow replay test(s) (PROTEKT_SLOW_TESTS=0 for stage %s; they run in tests and asan):\n' "$n" "$stage"
         # the <testcase> line is the one just before its <skipped>
         cat "${xmls[@]}" | grep -B1 '<skipped message=.*PROTEKT_SLOW_TESTS=0' | grep -o 'testcase name="[^"]*"' \
@@ -946,10 +1077,12 @@ cleanup() {
             [ -n "$dir" ] && [ -d "$dir" ] && rm -rf "$dir"
         done
     fi
+    hist_warn
 }
 trap cleanup EXIT
 
 # ---------------------------------------------------------------- dispatch
+HISTORY_MODE=0; HISTORY_LAST=""; TIER_WORDS=(); NAMED_STAGES=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --help|-h) usage; exit 0 ;;
@@ -963,17 +1096,25 @@ while [ $# -gt 0 ]; do
             done
             printf '\n'
             exit 0 ;;
-        fast) STAGES_REQUESTED+=($CI_FAST_STAGES); FAST_TIER_REQUESTED=1 ;;
-        full) STAGES_REQUESTED+=($CI_FULL_STAGES) ;;
+        --history)
+            HISTORY_MODE=1
+            if [ $# -gt 1 ] && [[ "$2" =~ ^[0-9]+$ ]]; then HISTORY_LAST="$2"; shift; fi ;;
+        fast) STAGES_REQUESTED+=($CI_FAST_STAGES); FAST_TIER_REQUESTED=1; TIER_WORDS+=(fast) ;;
+        full) STAGES_REQUESTED+=($CI_FULL_STAGES); TIER_WORDS+=(full) ;;
         --require-clean) REQUIRE_CLEAN=1 ;;
         --allow-untracked) ALLOW_UNTRACKED=1 ;;
         --strict-tools) CI_STRICT_TOOLS=1 ;;
         --write-tidy-baseline) WRITE_TIDY_BASELINE=1 ;;
         -*) printf 'unknown option: %s (try --help)\n' "$1" >&2; exit 2 ;;
-        *) STAGES_REQUESTED+=("$1") ;;
+        *) STAGES_REQUESTED+=("$1"); NAMED_STAGES=1 ;;
     esac
     shift
 done
+
+if [ "$HISTORY_MODE" = "1" ]; then
+    history_query "$HISTORY_LAST"
+    exit 0
+fi
 
 # Accepting inherited findings is its own mode, not a stage: it produces no verdict about
 # the tree, only a file (and it exits before the summary so it can never print
@@ -990,6 +1131,12 @@ fi
 
 printf '\033[1mlocal CI\033[0m — %s stage(s): %s\n' "${#STAGES_REQUESTED[@]}" "${STAGES_REQUESTED[*]}"
 START=$(date +%s)
+# the tier is what was asked for: `fast` alone, `full` (or nothing) alone; anything else is custom
+if [ "$NAMED_STAGES" = "1" ] || [ "${#TIER_WORDS[@]}" -gt 1 ]; then _tier=custom
+elif [ "${#TIER_WORDS[@]}" = "0" ]; then _tier=full
+else _tier="${TIER_WORDS[0]}"; fi
+[ "$_tier" = full ] && [ "$CI_DEFAULT_STAGES" != "$CI_FULL_STAGES" ] && [ "${#TIER_WORDS[@]}" = "0" ] && _tier=custom
+hist_start "$_tier"
 for stage in "${STAGES_REQUESTED[@]}"; do
     if ! declare -F "stage_$stage" > /dev/null; then
         printf 'unknown stage: %s (try --list)\n' "$stage" >&2
@@ -997,13 +1144,16 @@ for stage in "${STAGES_REQUESTED[@]}"; do
     fi
     # A stage that returns non-zero without reporting a verdict is not a pass, and a stage that
     # dies from a shell error cannot report anything at all — so neither is left to the summary.
+    HIST_STAGE="$stage"; HIST_T0=$(date +%s); HIST_DONE=0; HIST_NOTE=""
     if ! "stage_$stage"; then
+        hist_record fail "$HIST_NOTE"
         FAILED_STAGE="$stage"
         summary
         printf 'FAILED: %s exited non-zero without reporting a verdict\n' "$stage" >&2
         printf '\nGATE FAILED\n' >&2
         exit 1
     fi
+    hist_record unknown "stage returned 0 without reporting a verdict"
     RAN_STAGES+=("$stage")
 done
 ELAPSED=$(( $(date +%s) - START ))

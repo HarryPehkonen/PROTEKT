@@ -78,3 +78,14 @@ ctest tests, each the same binary with gtest's `GTEST_TOTAL_SHARDS`/`GTEST_SHARD
 `TMPDIR` (three tests write a fixed temp file name) and its own XML (`<build>/gtest-shard-<i>.xml`).
 `tools/ci.sh` run_tests reads all of them to count the slow-test skips. No test deleted or weakened,
 no stage's slow-test policy changed. Every test is in exactly one shard (gtest's index % N).
+
+## 2026-12-04 — the gate keeps a record (`--history`)
+
+The per-stage logs are overwritten by every run and nothing recorded timing, so "has tsan ever
+failed on the dumps?" and "which stage earns its keep?" had no answer, and this file's header still
+claimed tsan "is the only stage that has ever failed" with no incident behind it. Every stage of
+every run now appends one line to `.ci-logs/history.tsv` (`utc, commit, tier, stage, result,
+seconds, load1, cores, note`; `note` carries what a stage SKIPPED, e.g. the slow replay count), and
+`tools/ci.sh --history [N]` reads it back. The write is guarded: a failure to write prints one
+WARNING from the EXIT trap and changes no verdict or exit status. The claim in the header is now
+marked unverified until the record can confirm it. Test: `tools/ci_history_test.sh`.
