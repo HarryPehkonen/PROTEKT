@@ -28,14 +28,18 @@
 // mean nothing about the game the player runs).
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <format>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,6 +54,7 @@
 #include "protekt/game/building_cache.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/game/terrain_cache.hpp"
+#include "protekt/math/math.hpp"
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/scenario.hpp"
@@ -80,6 +85,14 @@ using protekt::game::FrameTimings;
 using protekt::sim::Group;
 using protekt::sim::UnitKind;
 using Clock = std::chrono::steady_clock;
+
+// G47a: HEAP TRAFFIC. Every global `operator new` in this process is counted (calls and bytes), so
+// a phase can say how many allocations it makes per frame. The counters are read as before/after
+// differences around a call; nothing else reads them and the counting changes no behaviour.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::atomic<std::uint64_t> g_new_calls{0};
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::atomic<std::uint64_t> g_new_bytes{0};
 
 constexpr std::uint64_t kSeed = 42;
 constexpr int kWarmup = 5;
@@ -1056,6 +1069,363 @@ void measure_floor(protekt::render::Renderer& renderer) {
     std::cout << "   (the old row timed ONE triangle in the HUD pass only, right after a full "
                  "scene's renders; compare it to the 1-triangle row above)\n";
 }
+
+// G47a: THE FIXED COST, ITEMISED. `protekt-framecost fixed` says where a frame that holds almost
+// nothing (bare ground, then base C) spends its time, one named part per line, and the parts add up
+// to the whole frame the loop measured. Nothing in the game changes to measure it.
+//
+// The CPU parts are `build_scene`'s own phases plus the three things it does not time: the
+// terrain's share of the smoothing pass (the same pass run again over a copy of just the terrain
+// range), the scene hand-off (the old Scene's free, the move) and the upload. The GPU parts are the
+// GPU's own timestamps, written between the passes (`FrameRequest::gpu_timestamps`). Run it on the
+// GTX 1060: the llvmpipe numbers below are a SOFTWARE rasteriser's and say nothing about what a GPU
+// charges.
+struct Counts {
+    std::size_t submitted{};
+    std::size_t in_view{};
+};
+
+/// Triangles [first, last) that survive clipping: not every corner outside the same clip plane.
+/// Conservative the right way round (a triangle that straddles a plane counts as in view), so
+/// "in view" is an upper bound on what the rasteriser keeps.
+[[nodiscard]] Counts frustum_counts(const protekt::game::Scene& scene, std::size_t first,
+                                    std::size_t last) {
+    Counts out;
+    for (std::size_t i = first; i + 2 < last; i += 3) {
+        ++out.submitted;
+        std::array<std::array<float, 4>, 3> clip{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto& pos = scene.vertices.at(i + k).position;
+            clip.at(k) = protekt::math::transform(scene.view_projection,
+                                                  protekt::math::Vec3{pos[0], pos[1], pos[2]});
+        }
+        const auto all_outside = [&](auto outside) {
+            return outside(clip[0]) && outside(clip[1]) && outside(clip[2]);
+        };
+        const bool gone = all_outside([](const auto& c) { return c[0] < -c[3]; })
+                          || all_outside([](const auto& c) { return c[0] > c[3]; })
+                          || all_outside([](const auto& c) { return c[1] < -c[3]; })
+                          || all_outside([](const auto& c) { return c[1] > c[3]; })
+                          || all_outside([](const auto& c) { return c[2] < 0.0F; })
+                          || all_outside([](const auto& c) { return c[2] > c[3]; });
+        out.in_view += gone ? 0U : 1U;
+    }
+    return out;
+}
+
+void measure_fixed_scenario(const Base& base, int radius, protekt::render::Renderer& renderer) {
+    using namespace protekt;
+    const sim::Sim sim = sim::Sim::create(sim::skirmish(kSeed, base.data));
+    sim::UnitId viewer{};
+    int alive = 0;
+    float cx = 0.0F;
+    float cy = 0.0F;
+    for (const sim::Unit& unit : sim.units()) {
+        if (unit.alive && unit.side == sim::Side::Player) {
+            if (viewer == sim::UnitId{}) {
+                viewer = unit.id;
+            }
+            ++alive;
+            cx += static_cast<float>(unit.x.raw) / static_cast<float>(sim::Fixed::kOne);
+            cy += static_cast<float>(unit.y.raw) / static_cast<float>(sim::Fixed::kOne);
+        }
+    }
+    cx /= static_cast<float>(alive);
+    cy /= static_cast<float>(alive);
+
+    game::TerrainCache cache{kSeed};
+    const game::BuildingMeshCache building_cache;
+    FrameTimings timings{};
+    game::SceneOptions options{};
+    options.seed = kSeed;
+    options.extent = game::Extent{1280, 720};
+    options.radius_tiles = radius;
+    options.viewer_unit = viewer;
+    options.camera
+        = game::Camera{cx * game::kMetresPerTile, 8.0F, cy * game::kMetresPerTile, 0.0F, 0.0F};
+    options.terrain = &cache;
+    options.buildings = &building_cache;
+    options.timings = &timings;
+
+    const render::FrameRequest probe_less{.extent = options.extent,
+                                          .seed = kSeed,
+                                          .tick = 0,
+                                          .readback = readback_wanted(),
+                                          .gpu_timestamps = true};
+    std::cout << std::format("\n== FIXED COST: {}, radius {} tiles ({}x{} = {} terrain tiles), "
+                             "1280x720, {}\n",
+                             base.name, radius, 2 * radius + 2, 2 * radius + 2,
+                             (2 * radius + 2) * (2 * radius + 2), renderer.device_name());
+
+    // ---- the frame, as the game does it: build the scene, render it, nothing else
+    struct Sample {
+        FrameTimings scene;
+        double outside{}, render_total{}, loop{};
+        std::uint64_t scene_news{}, scene_bytes{}, render_news{};
+        render::FrameTimes gpu;
+        std::uint32_t draw_calls{};
+    };
+    std::vector<Sample> samples;
+    game::Scene scene;
+    render::FrameStats stats{};
+    for (int i = 0; i < kWarmup + kFrames; ++i) {
+        Sample sample;
+        const auto loop0 = Clock::now();
+        const std::uint64_t n0 = g_new_calls.load();
+        const std::uint64_t b0 = g_new_bytes.load();
+        const auto t0 = Clock::now();
+        scene = game::build_scene(sim, options);
+        sample.outside = since_ms(t0);
+        sample.scene = timings;
+        sample.scene_news = g_new_calls.load() - n0;
+        sample.scene_bytes = g_new_bytes.load() - b0;
+        render::FrameRequest request = probe_less;
+        request.scene = &scene;
+        stats = render::FrameStats{};
+        const std::uint64_t n1 = g_new_calls.load();
+        const auto r0 = Clock::now();
+        (void)renderer.render(request, stats);
+        sample.render_total = since_ms(r0);
+        sample.render_news = g_new_calls.load() - n1;
+        sample.loop = since_ms(loop0);
+        sample.gpu = stats.times;
+        sample.draw_calls = stats.draw_calls;
+        if (i >= kWarmup) {
+            samples.push_back(sample);
+        }
+    }
+    const auto mean = [&](auto field) {
+        double sum = 0.0;
+        for (const Sample& s : samples) {
+            sum += field(s);
+        }
+        return sum / static_cast<double>(samples.size());
+    };
+
+    // ---- the terrain's own share of the smoothing pass: the same pass over a copy of its range
+    const std::size_t terrain_n = timings.terrain_vertices;
+    std::vector<game::SceneVertex> terrain_copy;
+    double terrain_smooth = 0.0;
+    constexpr int kSmoothReps = 20;
+    for (int i = 0; i < kSmoothReps; ++i) {
+        terrain_copy.assign(scene.vertices.begin(),
+                            scene.vertices.begin() + static_cast<std::ptrdiff_t>(terrain_n));
+        const auto t0 = Clock::now();
+        game::smooth_vertex_normals(terrain_copy, 0, terrain_copy.size());
+        terrain_smooth += since_ms(t0) / kSmoothReps;
+    }
+
+    // ---- one suspect inside `build_terrain`, timed alone: `ground_tint` is asked once per tile
+    // CORNER, so four times per tile although every corner is shared by four tiles.
+    double tint_per_tile_corner = 0.0;
+    double tint_unique = 0.0;
+    {
+        const int side = (2 * radius) + 2;
+        const int x0
+            = static_cast<int>(std::floor(options.camera.x / game::kMetresPerTile)) - radius - 1;
+        const int y0
+            = static_cast<int>(std::floor(options.camera.z / game::kMetresPerTile)) - radius - 1;
+        float sink = 0.0F;
+        constexpr int kReps = 10;
+        for (int rep = 0; rep < kReps; ++rep) {
+            const auto t0 = Clock::now();
+            for (int ty = 0; ty < side; ++ty) {
+                for (int tx = 0; tx < side; ++tx) {
+                    for (int k = 0; k < 4; ++k) {
+                        sink += game::ground_tint(kSeed, x0 + tx + (k % 2 == 1 ? 1 : 0),
+                                                  y0 + ty + (k >= 2 ? 1 : 0))[0];
+                    }
+                }
+            }
+            tint_per_tile_corner += since_ms(t0) / kReps;
+            const auto t1 = Clock::now();
+            for (int ty = 0; ty <= side; ++ty) {
+                for (int tx = 0; tx <= side; ++tx) {
+                    sink += game::ground_tint(kSeed, x0 + tx, y0 + ty)[0];
+                }
+            }
+            tint_unique += since_ms(t1) / kReps;
+        }
+        if (sink == 12345.678F) {
+            std::cout << ' '; // keeps the loops alive
+        }
+    }
+
+    const double total_scene = mean([](const Sample& s) { return s.scene.total_ms; });
+    const double outside = mean([](const Sample& s) { return s.outside; });
+    const auto cpu_row = [&](const char* label, double ms, const char* note) {
+        std::cout << std::format("   {:<44} {:8.3f} ms  {}\n", label, ms, note);
+    };
+    const double terrain_emit = mean([](const Sample& s) { return s.scene.terrain_ms; });
+    const double shadows = mean([](const Sample& s) { return s.scene.sky_and_shadows_ms; });
+    const double units = mean([](const Sample& s) { return s.scene.units_ms; });
+    const double effects = mean([](const Sample& s) { return s.scene.world_effects_ms; });
+    const double smooth = mean([](const Sample& s) { return s.scene.smooth_ms; });
+    const double fog = mean([](const Sample& s) { return s.scene.fog_ms; });
+    const double hud = mean([](const Sample& s) { return s.scene.hud_ms; });
+    const double handoff = outside - total_scene;
+    const double upload = mean([](const Sample& s) { return s.gpu.upload_ms; });
+    const double record = mean([](const Sample& s) { return s.gpu.record_ms; });
+    const double submit = mean([](const Sample& s) { return s.gpu.submit_ms; });
+    const double wait = mean([](const Sample& s) { return s.gpu.wait_ms; });
+    const double readback = mean([](const Sample& s) { return s.gpu.readback_ms; });
+    const double g_world = mean([](const Sample& s) { return s.gpu.gpu_world_ms; });
+    const double g_filter = mean([](const Sample& s) { return s.gpu.gpu_filter_ms; });
+    const double g_hud = mean([](const Sample& s) { return s.gpu.gpu_hud_ms; });
+    const double g_copy = mean([](const Sample& s) { return s.gpu.gpu_copy_ms; });
+    const bool gpu_valid = samples.back().gpu.gpu_valid;
+    const double loop = mean([](const Sample& s) { return s.loop; });
+
+    std::cout << std::format(
+        "   -- CPU: game::build_scene (mean of {} frames after {} warm-up) --\n", kFrames, kWarmup);
+    cpu_row("terrain mesh built (build_terrain)", terrain_emit,
+            "REBUILT EVERY FRAME from the per-tile memo");
+    cpu_row("  of which ground_tint, 4 calls per tile", tint_per_tile_corner,
+            "re-run alone; the same answer once per unique corner is next");
+    cpu_row("  ... the same, once per unique corner", tint_unique, "");
+    cpu_row("sky dome + unit shadows + volumes", shadows, "");
+    cpu_row("units + buildings", units, "");
+    cpu_row("world effects", effects, "");
+    cpu_row("smooth_vertex_normals (whole world)", smooth, "walks the terrain every frame too");
+    cpu_row("  of which the TERRAIN range alone", terrain_smooth,
+            "same pass re-run over a copy of the terrain vertices");
+    cpu_row("fog (both passes)", fog, "");
+    cpu_row("hud", hud, "");
+    cpu_row("= build_scene, timed inside", total_scene, "");
+    cpu_row("scene hand-off (old Scene freed, move)", handoff,
+            "build_scene timed outside minus inside");
+    std::cout << std::format("   -- CPU: Renderer::render, host side --\n");
+    cpu_row("upload (memcpy of every vertex)", upload,
+            std::format("{} bytes ({} vertices x 52 B), whole scene, every frame",
+                        samples.back().gpu.uploaded_bytes, scene.vertices.size())
+                .c_str());
+    cpu_row("record + submit", record + submit, "");
+    cpu_row("readback", readback, "(off unless --readback)");
+    std::cout << std::format("   -- GPU: {} --\n", gpu_valid ? "the GPU's own timestamps"
+                                                             : "NO timestamps on this queue");
+    if (gpu_valid) {
+        cpu_row("pass 1  world: clear colour+depth, one draw", g_world,
+                std::format("{} draw call(s) in all passes", samples.back().draw_calls).c_str());
+        cpu_row("pass 2  FXAA: one full-screen triangle", g_filter, "1280x720, 3 vertices");
+        cpu_row("pass 3  HUD: one draw", g_hud, "");
+        cpu_row("copy to host", g_copy, "");
+        cpu_row("fence wait not on the GPU's clock", wait - g_world - g_filter - g_hud - g_copy,
+                "driver latency: wait minus the four above");
+    } else {
+        cpu_row("wait (the fence: the GPU, undivided)", wait, "");
+    }
+    const double parts = total_scene + handoff + upload + record + submit + wait + readback;
+    std::cout << std::format("   {:<44} {:8.3f} ms\n",
+                             "SUM of the parts above (CPU build+host+wait)", parts);
+    std::cout << std::format("   {:<44} {:8.3f} ms  = {:.1f} fps   (unaccounted {:+.3f} ms)\n",
+                             "the loop's own wall clock per frame", loop, 1000.0 / loop,
+                             loop - parts);
+
+    // ---- the four questions' numbers
+    const std::uint64_t scene_news = samples.back().scene_news;
+    const std::uint64_t scene_bytes = samples.back().scene_bytes;
+    std::cout << std::format("   -- heap traffic per frame: build_scene {} allocations, {:.2f} MB "
+                             "requested; Renderer::render {} allocations --\n",
+                             scene_news, static_cast<double>(scene_bytes) / 1.0e6,
+                             samples.back().render_news);
+    const Counts terrain_c = frustum_counts(scene, 0, terrain_n);
+    const Counts rest_c = frustum_counts(scene, terrain_n, scene.world_vertex_count);
+    const Counts hud_c = frustum_counts(scene, scene.world_vertex_count, scene.vertices.size());
+    std::cout << std::format(
+        "   -- triangles: submitted {} (world {} + hud {}), in view (not wholly outside one clip "
+        "plane) {} --\n      terrain {} of {} in view ({:.1f}%); other world (sky, units, shadows, "
+        "effects) {} of {}; hud {} of {}\n",
+        scene.vertices.size() / 3U, scene.world_vertex_count / 3U,
+        (scene.vertices.size() - scene.world_vertex_count) / 3U,
+        terrain_c.in_view + rest_c.in_view + hud_c.in_view, terrain_c.in_view, terrain_c.submitted,
+        100.0 * static_cast<double>(terrain_c.in_view) / static_cast<double>(terrain_c.submitted),
+        rest_c.in_view, rest_c.submitted, hud_c.in_view, hud_c.submitted);
+
+    // ---- is the terrain mesh a function of the camera? Two frames, one tile apart: every tile
+    // both windows hold must come out the same (fog aside, which IS the camera's distance).
+    {
+        game::SceneOptions moved = options;
+        moved.timings = nullptr;
+        moved.camera.x += game::kMetresPerTile;
+        const game::Scene other = game::build_scene(sim, moved);
+        const std::size_t side = (static_cast<std::size_t>(radius) * 2U) + 2U;
+        std::size_t compared = 0;
+        std::size_t differ = 0;
+        std::size_t differ_inner = 0;
+        for (std::size_t row = 0; row < side; ++row) {
+            for (std::size_t col = 1; col < side; ++col) {
+                const std::size_t a = ((row * side) + col) * 6U;        // tile in the first window
+                const std::size_t b = ((row * side) + (col - 1U)) * 6U; // the same tile, one left
+                bool same = true;
+                for (std::size_t k = 0; k < 6U; ++k) {
+                    const game::SceneVertex& va = scene.vertices.at(a + k);
+                    const game::SceneVertex& vb = other.vertices.at(b + k);
+                    // every field but `fog`, which IS the camera's distance
+                    same = same && va.position == vb.position && va.colour == vb.colour
+                           && va.alpha == vb.alpha && va.u == vb.u && va.v == vb.v
+                           && va.normal == vb.normal;
+                }
+                ++compared;
+                differ += same ? 0U : 1U;
+                const bool border = row == 0 || row + 1 == side || col == 1 || col + 1 == side;
+                differ_inner += (!same && !border) ? 1U : 0U;
+            }
+        }
+        std::cout << std::format(
+            "   -- the terrain mesh against the camera moved ONE TILE: {} of {} shared tiles "
+            "differ "
+            "(fog excluded), {} of them away from the window's border ring --\n",
+            differ, compared, differ_inner);
+    }
+}
+
+void measure_fixed(protekt::render::Renderer& renderer) {
+    using namespace protekt;
+    // An EMPTY frame first: no vertices at all, so the GPU's part is the clear and the filter and
+    // nothing else, and the host's is the call overhead.
+    {
+        game::Scene empty;
+        empty.view_projection = math::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        const render::FrameRequest request{.extent = game::Extent{1280, 720},
+                                           .seed = kSeed,
+                                           .tick = 0,
+                                           .scene = &empty,
+                                           .readback = readback_wanted(),
+                                           .gpu_timestamps = true};
+        render::FrameStats stats{};
+        for (int i = 0; i < kWarmup; ++i) {
+            (void)renderer.render(request, stats);
+        }
+        render::FrameTimes sum;
+        double wall = 0.0;
+        for (int i = 0; i < kFrames; ++i) {
+            const auto t0 = Clock::now();
+            (void)renderer.render(request, stats);
+            wall += since_ms(t0) / kFrames;
+            sum.record_ms += stats.times.record_ms / kFrames;
+            sum.submit_ms += stats.times.submit_ms / kFrames;
+            sum.wait_ms += stats.times.wait_ms / kFrames;
+            sum.gpu_world_ms += stats.times.gpu_world_ms / kFrames;
+            sum.gpu_filter_ms += stats.times.gpu_filter_ms / kFrames;
+            sum.gpu_hud_ms += stats.times.gpu_hud_ms / kFrames;
+            sum.gpu_copy_ms += stats.times.gpu_copy_ms / kFrames;
+        }
+        std::cout << std::format(
+            "\n== FIXED COST: THE EMPTY FRAME (0 vertices), 1280x720, {}\n"
+            "   Renderer::render {:.3f} ms = record+submit {:.3f} + wait {:.3f}\n"
+            "   GPU timestamps ({}): world pass (clear colour + depth) {:.3f}, FXAA full-screen "
+            "pass "
+            "{:.3f}, HUD pass (nothing to draw) {:.3f}, copy {:.3f}\n",
+            renderer.device_name(), wall, sum.record_ms + sum.submit_ms, sum.wait_ms,
+            stats.times.gpu_valid ? "valid" : "NOT AVAILABLE", sum.gpu_world_ms, sum.gpu_filter_ms,
+            sum.gpu_hud_ms, sum.gpu_copy_ms);
+    }
+    const std::vector<Base> all = bases();
+    for (const int radius : {kRadius, sim::kRadarRadiusTiles}) {
+        measure_fixed_scenario(all.front(), radius, renderer);
+        measure_fixed_scenario(all.back(), radius, renderer);
+    }
+}
 #endif
 
 // N9: THE DRIFT. A beat on the guns' target search changes WHEN a unit decides, so a fight is not
@@ -1132,11 +1502,14 @@ void measure_drift(const Battle& battle, const char* out_dir, std::uint64_t seed
 
 /// The vocabulary (G28): the modes, then the options; `--help` prints it and `main` checks every
 /// word against it, so a mode or option the parser takes is one the help names.
-constexpr std::array<protekt::app::OptionSpec, 7> kOptions{{
+constexpr std::array<protekt::app::OptionSpec, 8> kOptions{{
     {"all", "", "every measurement below (the default mode)"},
     {"bases", "", "the frame, by phase, on bases of growing size"},
     {"battle", "", "the frame, by phase, in a battle"},
     {"floor", "", "the renderer's floor: the same render with an almost empty scene"},
+    {"fixed", "",
+     "the fixed cost of a frame, itemised: CPU phases, upload, the GPU's own per-pass timestamps, "
+     "draw calls, triangles in view, heap traffic (G47a)"},
     {"drift", "[OUT_DIR [SEED...]]",
      "run the battles and print their shot, kill and survivor counts; write per-tick files to "
      "OUT_DIR if given (default seed 42)"},
@@ -1260,6 +1633,9 @@ int main(int argc, char** argv) {
     if ((what == "all" || what == "floor") && renderer) {
         measure_floor(*renderer);
     }
+    if (what == "fixed" && renderer) {
+        measure_fixed(*renderer);
+    }
 #endif
     if (what == "all" || what == "bases") {
         for (const Base& base : bases()) {
@@ -1273,3 +1649,18 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
+
+// G47a: the counting `operator new` (see `g_new_calls`). Replaces the global allocation functions
+// for this tool only; `delete` is the default's, which matches `malloc`.
+// NOLINTBEGIN(cppcoreguidelines-no-malloc,hicpp-no-malloc,misc-new-delete-overloads,cppcoreguidelines-owning-memory)
+[[gnu::noinline]] void* operator new(std::size_t size) {
+    g_new_calls.fetch_add(1, std::memory_order_relaxed);
+    g_new_bytes.fetch_add(size, std::memory_order_relaxed);
+    if (void* p = std::malloc(size == 0 ? 1 : size)) {
+        return p;
+    }
+    throw std::bad_alloc{};
+}
+[[gnu::noinline]] void operator delete(void* p) noexcept { std::free(p); }
+[[gnu::noinline]] void operator delete(void* p, std::size_t /*size*/) noexcept { std::free(p); }
+// NOLINTEND(cppcoreguidelines-no-malloc,hicpp-no-malloc,misc-new-delete-overloads,cppcoreguidelines-owning-memory)

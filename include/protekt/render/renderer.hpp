@@ -42,6 +42,10 @@ struct FrameRequest {
     /// and returns an empty vector -- `FrameStats::completed` then says the frame still rendered.
     /// Set false only by a caller that discards the pixels: the headless game without `--capture`.
     bool readback{true};
+    /// G47a: ask the GPU to time its own passes (`FrameTimes::gpu_*`). A measurement only: it adds
+    /// five timestamp writes and one query read-back to the frame, so a caller that is not
+    /// measuring leaves it false and the recorded commands are exactly what they were.
+    bool gpu_timestamps{false};
 };
 
 /// N11: where `Renderer::render`'s wall-clock time went, in milliseconds, measured inside the call.
@@ -62,6 +66,16 @@ struct FrameTimes {
     double readback_ms{};
     bool vertex_buffer_grew{};
     std::uint64_t uploaded_bytes{};
+    /// G47a: THE GPU'S OWN CLOCK, by pass, in milliseconds -- filled only when the request set
+    /// `gpu_timestamps` and the queue can write timestamps (`gpu_valid`). `world` is the first
+    /// pass (clear colour and depth, then the world's one draw), `filter` the full-screen FXAA
+    /// pass, `hud` the HUD pass, `copy` the image-to-buffer copy (0 with no readback). They sum to
+    /// the GPU's busy time; `wait_ms` is that plus the driver's latency.
+    bool gpu_valid{};
+    double gpu_world_ms{};
+    double gpu_filter_ms{};
+    double gpu_hud_ms{};
+    double gpu_copy_ms{};
 };
 
 struct FrameStats {

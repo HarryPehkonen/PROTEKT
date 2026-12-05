@@ -287,6 +287,32 @@ TEST_F(RenderTest, TwoRendersOfOneRequestAreByteIdentical) {
         << "the same request on the same device must produce the same bytes";
 }
 
+// G47a: asking the GPU to time its passes is a measurement and must not move a pixel. The four
+// intervals are the GPU's busy time, so they cannot add up to more than the fence wait, and the
+// validation layer (this fixture runs with it on) must have nothing to say about the query use.
+TEST_F(RenderTest, GpuTimestampsMeasureTheFrameAndChangeNothingInIt) {
+    const auto draw = [&](bool stamps, protekt::render::FrameStats& stats) {
+        return renderer_->render(
+            protekt::render::FrameRequest{
+                .extent = Extent{kWidth, kHeight}, .seed = 42, .tick = 0, .gpu_timestamps = stamps},
+            stats);
+    };
+    protekt::render::FrameStats plain{};
+    protekt::render::FrameStats stamped{};
+    const auto without = draw(false, plain);
+    const auto with = draw(true, stamped);
+    EXPECT_EQ(without, with) << "timestamps are a measurement: the frame must be byte-identical";
+    EXPECT_FALSE(plain.times.gpu_valid) << "nothing was asked, nothing is reported";
+    if (!stamped.times.gpu_valid) {
+        GTEST_SKIP() << "this queue writes no timestamps";
+    }
+    const protekt::render::FrameTimes& t = stamped.times;
+    EXPECT_GT(t.gpu_world_ms + t.gpu_filter_ms + t.gpu_hud_ms + t.gpu_copy_ms, 0.0);
+    EXPECT_LE(t.gpu_world_ms + t.gpu_filter_ms + t.gpu_hud_ms + t.gpu_copy_ms, t.wait_ms + 1.0)
+        << "the GPU's own intervals cannot exceed the time the host waited for the fence";
+    EXPECT_EQ(renderer_->validation_errors(), 0U);
+}
+
 TEST_F(RenderTest, ADifferentSeedChangesTheGround) {
     const Frame a = render_frame(1);
     const Frame b = render_frame(2);

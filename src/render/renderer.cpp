@@ -1071,6 +1071,34 @@ private:
         return true;
     }
 
+    /// G47a: the five timestamps `FrameRequest::gpu_timestamps` reads. Best effort: a queue that
+    /// cannot write timestamps leaves the pool null and `FrameTimes::gpu_valid` false.
+    void create_timestamp_pool() {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(physical_, &props);
+        std::uint32_t family_count = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &family_count, nullptr);
+        std::vector<VkQueueFamilyProperties> families(family_count);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &family_count, families.data());
+        if (queue_family_ >= family_count || props.limits.timestampPeriod <= 0.0F) {
+            return;
+        }
+        const std::uint32_t bits = families.at(queue_family_).timestampValidBits;
+        if (bits == 0) {
+            return;
+        }
+        VkQueryPoolCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        info.queryCount = 5;
+        if (vkCreateQueryPool(device_, &info, nullptr, &timestamp_pool_) != VK_SUCCESS) {
+            timestamp_pool_ = VK_NULL_HANDLE;
+            return;
+        }
+        timestamp_ns_per_tick_ = static_cast<double>(props.limits.timestampPeriod);
+        timestamp_mask_ = bits >= 64 ? ~0ULL : ((1ULL << bits) - 1ULL);
+    }
+
     bool create_frame_objects(std::string& error) {
         VkCommandPoolCreateInfo pool{};
         pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -1102,6 +1130,7 @@ private:
             error = "could not allocate the vertex buffer on " + device_name_;
             return false;
         }
+        create_timestamp_pool();
         vertex_capacity_bytes_ = sizeof(Vertex) * kVertexCount;
         return true;
     }
@@ -1422,6 +1451,17 @@ private:
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(cmd_, &begin);
+        const bool stamps = request.gpu_timestamps && timestamp_pool_ != VK_NULL_HANDLE;
+        std::uint32_t stamp_count = 0;
+        const auto stamp = [&](VkPipelineStageFlagBits stage) {
+            if (stamps) {
+                vkCmdWriteTimestamp(cmd_, stage, timestamp_pool_, stamp_count++);
+            }
+        };
+        if (stamps) {
+            vkCmdResetQueryPool(cmd_, timestamp_pool_, 0, 5);
+        }
+        stamp(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
 
         const VkViewport viewport{
             0.0F, 0.0F, static_cast<float>(extent.width), static_cast<float>(extent.height),
@@ -1473,6 +1513,7 @@ private:
             draw_scene(0, world_count);
         }
         vkCmdEndRenderPass(cmd_);
+        stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 
         // 2. The filter: one fullscreen triangle that reads the scene image and writes the frame.
         begin_pass(post_pass_, target_.post_framebuffer, {});
@@ -1486,6 +1527,7 @@ private:
         vkCmdDraw(cmd_, 3, 1, 0, 0);
         ++stats.draw_calls;
         vkCmdEndRenderPass(cmd_);
+        stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 
         // 3. The HUD, over the filtered frame and against the world's depth.
         begin_pass(hud_pass_, target_.hud_framebuffer, {});
@@ -1493,6 +1535,7 @@ private:
             draw_scene(world_count, vertex_count - world_count);
         }
         vkCmdEndRenderPass(cmd_);
+        stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 
         // The HUD pass leaves the colour image in TRANSFER_SRC_OPTIMAL (its finalLayout). When a
         // readback was asked for that is exactly what the copy reads. When it was not, the image
@@ -1516,6 +1559,9 @@ private:
                                  0, 0, nullptr, 1, &to_host, 0, nullptr);
             stats.readback_copies = 1;
         }
+        // The fifth stamp is always written (after the copy when there is one, else it equals the
+        // fourth), so the query pool never holds an unwritten slot the read below would wait on.
+        stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
         if (vkEndCommandBuffer(cmd_) != VK_SUCCESS) {
             return {};
         }
@@ -1537,6 +1583,23 @@ private:
         }
         const Clock::time_point readback_start = Clock::now();
         stats.times.wait_ms = since(wait_start, readback_start);
+        if (stamps) {
+            std::array<std::uint64_t, 5> ticks{};
+            if (vkGetQueryPoolResults(device_, timestamp_pool_, 0, 5, sizeof(ticks), ticks.data(),
+                                      sizeof(std::uint64_t),
+                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT)
+                == VK_SUCCESS) {
+                const auto gap = [&](std::size_t from, std::size_t to) {
+                    return static_cast<double>((ticks.at(to) - ticks.at(from)) & timestamp_mask_)
+                           * timestamp_ns_per_tick_ / 1.0e6;
+                };
+                stats.times.gpu_world_ms = gap(0, 1);
+                stats.times.gpu_filter_ms = gap(1, 2);
+                stats.times.gpu_hud_ms = gap(2, 3);
+                stats.times.gpu_copy_ms = gap(3, 4);
+                stats.times.gpu_valid = true;
+            }
+        }
         stats.triangles = kVertexCount / 3U;
         stats.completed = true;
         if (!request.readback) {
@@ -1565,6 +1628,7 @@ private:
             vkDestroyImage(device_, texture_, nullptr);
             vkFreeMemory(device_, texture_memory_, nullptr);
             vkDestroyFence(device_, fence_, nullptr);
+            vkDestroyQueryPool(device_, timestamp_pool_, nullptr);
             vkDestroyCommandPool(device_, pool_, nullptr);
             vkDestroyPipeline(device_, pipeline_, nullptr);
             vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
@@ -1637,6 +1701,9 @@ private:
     VkCommandPool pool_{};
     VkCommandBuffer cmd_{};
     VkFence fence_{};
+    VkQueryPool timestamp_pool_{}; ///< G47a: five GPU timestamps, null when the queue has none
+    double timestamp_ns_per_tick_{};
+    std::uint64_t timestamp_mask_{};
     VkBuffer vertex_buffer_{};
     VkDeviceMemory vertex_memory_{};
     void* vertex_mapped_{};

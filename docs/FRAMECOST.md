@@ -558,3 +558,119 @@ difference is inside run-to-run noise; its worst frame is 114-117 ms). The findi
 ~11-15 ms on his GTX 1060 is a property of that driver's mapped memory and is NOT reproduced on this
 machine; it has to be re-measured there (`protekt-framecost floor` vs `... floor --readback`). Also,
 the windowed game still reads back every frame, because the window blits the returned pixels.
+
+---
+
+# G47a: the fixed cost, itemised -- MEASURE ONLY, nothing optimised
+
+Tool: `protekt-framecost fixed` (new). New hook: `FrameRequest::gpu_timestamps` -> `FrameTimes::gpu_*`
+(five GPU timestamps between the passes; off by default, a frame without it records exactly the old
+commands; `RenderTest.GpuTimestampsMeasureTheFrameAndChangeNothingInIt` pins that the pixels do not move).
+Recorded 2026-12-05, Release `-O3 -DNDEBUG`, seed 42, 1280x720, camera at the base's centroid looking
+down +z (yaw 0), 5 warm-up + 60 counted frames, **renderer = llvmpipe, a SOFTWARE rasteriser. The GTX 1060
+was NOT measurable here**; the GPU rows below are llvmpipe's and are NOT his. The CPU rows are this
+machine's CPU. **Run `protekt-framecost fixed` on the laptop: it prints every row below for his GPU.**
+
+## What this changes about the question
+
+1. **The tool has measured the wrong terrain size since N6.** `kRadius = 24` is called "the app's own
+   terrain radius"; the app plays at `kWorldViewRadiusTiles = kRadarRadiusTiles = 40` (2*40+2 = 82 tiles
+   a side, 6,724 tiles, **2.7x the 2,500 tiles every table above was recorded at**). `fixed` runs both.
+2. **The 14.4 ms in the brief is also the llvmpipe 0-triangle row recorded in N11.** That is a coincidence
+   worth checking, not a measurement of his GPU. What this machine says about a frame at the real radius:
+   bare ground's CPU `build_scene` alone is **13.5 ms**, and base C's is 14.5 ms. His 14.4 ms "fixed" and
+   his 20.1 ms x2-base frame are what 13.5-14.5 ms of CPU plus a few ms of GTX 1060 would add up to.
+   **That is an inference from a different machine, not proof**; the laptop run settles it.
+
+## The itemised frame, bare ground, radius 40 (the app's), this machine
+
+| part | ms | |
+|---|---:|---|
+| terrain mesh built (`build_terrain`) | 6.19 | every frame; of which `ground_tint` 3.39 (4 calls a tile; once per unique corner it is 0.88) |
+| `smooth_vertex_normals` over the world | 5.39 | of which the terrain range alone 4.99 |
+| hud | 1.64 | |
+| fog (both passes) | 0.22 | |
+| sky + shadows + volumes, units, world effects | 0.10 | |
+| **= `build_scene`** | **13.53** | terrain emit + terrain smoothing = **11.2 ms = 83%** of it |
+| scene hand-off | 0.00 | |
+| upload (memcpy, 3,430,284 B) | 0.41 | the whole scene, every frame |
+| record + submit | 0.05 | |
+| GPU, llvmpipe: world pass / FXAA pass / HUD pass / copy | 16.65 / 17.81 / 3.13 / 0.06 | NOT a GTX 1060 |
+| fence wait not on the GPU's clock | 0.08 | |
+| sum / the loop's wall clock | 51.73 / 51.75 | unaccounted +0.02 ms |
+
+The same at radius 24 (what every earlier table used): terrain 1.80, smoothing 1.84 (terrain 1.72), hud 1.28,
+`build_scene` 5.2 ms. Base C at radius 40: `build_scene` 14.5 ms (terrain 5.93, smoothing 5.91 of which terrain
+4.74), upload 0.65 ms for 5,409,612 B, GPU 23.3 / 24.9 / 3.1 on llvmpipe.
+
+**The empty frame** (0 vertices, llvmpipe): `Renderer::render` 13.27 ms; GPU world pass (clear) 0.75, **FXAA
+full-screen pass 12.26**, HUD 0.12, copy 0.06. On llvmpipe the "fixed" render cost is one full-screen filter
+pass run on the CPU. That says nothing about a GPU, which is why the laptop run matters.
+
+## The four answers
+
+**a. Is the terrain mesh built once or every frame? EVERY FRAME.** `TerrainCache` memoises the per-tile
+`world::sample` answers (heights, types), not the mesh. Sabotage, recorded: a counter in `build_terrain`
+read 260 builds for the 260 frames of `bases` (4 scenarios x (5 + 60)), 264 for `fixed` (260 + 4
+camera-moved probes). Every frame also smooths (4.99 ms of its 5.39) and fogs the terrain's vertices.
+The terrain is a function of the tile only: moving the camera one tile leaves every shared tile
+identical (fog excluded) **except the ring at the window's edge** (164 of 6,642 shared tiles at radius 40,
+100 of 2,450 at 24, none inside the ring) -- the ring differs because the smoothing sees only the
+neighbours that are in the window.
+
+**b. Are buffers re-uploaded every frame? YES, all of it.** One persistent mapped vertex buffer; the whole
+scene's vertices are `memcpy`'d each frame: 52 bytes a vertex, **3.43 MB (bare ground) to 5.41 MB (base C)
+per frame at radius 40** (2.08 / 4.06 MB at 24), 0.41-0.65 ms on this CPU. No index buffer (a terrain quad
+is 6 vertices, 312 B, not 4), no instance buffer.
+
+**c. Shadow or depth pass? NONE.** There is no shadow map and no depth pre-pass. The frame is three
+render passes, all 1280x720: world (colour + depth), FXAA (one full-screen triangle), HUD. "Shadows" in
+`build_scene` are CPU-built blob geometry (0.03-0.17 ms). GPU cost per pass: the llvmpipe row above;
+on the laptop, `fixed` prints it.
+
+**d. Draw calls and triangles.** **3 draw calls a frame** (world, filter, HUD). Submitted at radius 40:
+21,989 triangles (bare ground: 15,482 world + 6,507 HUD) to 34,677 (base C). **Terrain: 13,448 submitted,
+3,432 (25.5%) not wholly outside a clip plane** (camera yaw 0, 60 degree vertical FOV; base C 24.3%); the
+other ~75% is built, smoothed, uploaded and clipped for nothing. `FrameStats::triangles` is NOT this
+number (see below).
+
+## Heap traffic per frame (build_scene), reported
+
+Bare ground r40: 281 allocations, 16.8 MB requested; base C r40: 886 allocations, 18.4 MB; r24: 282 / 8.2 MB
+and 885 / 16.2 MB. `Renderer::render`: 0. The scene's vertex vector starts at capacity 0 every frame (N11
+measured ~1.1 ms of growth at H); `smooth_vertex_normals` allocates four vectors the size of the world.
+
+## Proposal -- NOT done, sized by the numbers above (G47b is his to choose)
+
+1. **Bake the terrain mesh at load and edit time, copy the visible chunks per frame.** Removes
+   `build_terrain` + the terrain's smoothing: **11.2 ms of the 13.5 ms CPU `build_scene` at radius 40 on this
+   machine (83%)**, plus the terrain's share of the 0.4 ms upload and of the heap traffic (not separated). Edit cost: the
+   whole bake is the same 11 ms, so a rebuild on mouse release is a one-frame hitch at radius 40 (a whole
+   map, 256x256 tiles, is ~10x that: ~100 ms, the number to hold the editor against, not measured here).
+   The mesh is not purely map: sites, blocked tiles and overhead shade (deployed buildings, volumes) change
+   it, so the invalidation is per tile, and **fog must stop being a per-vertex CPU field** (it is the camera's
+   distance) or the terrain cannot be baked. Not byte-identical at the window's edge ring (above) unless the
+   bake smooths over the window it will be drawn in.
+2. **Cheapest slice of 1: `ground_tint` once per corner**: 3.39 -> 0.88 ms (-2.5 ms), same bytes, no design.
+3. **Cull terrain to the view before building/smoothing**: 74.5% of terrain triangles are not in view; the
+   same ~11 ms scales with what is built.
+4. **The FXAA pass**: 12.3 of the 13.3 ms empty frame on llvmpipe; on a GTX 1060 unmeasured. Dropping or
+   halving it is a visual-quality decision, his, and not measurable here.
+
+Not done: anything on a real GPU; a GPU timestamp split INSIDE the world pass (clear vs draw) except via the
+empty frame; per-frame vertex bytes through a changed camera angle (yaw 0 only).
+
+## Looked around, reported, NOT fixed
+
+- `kRadius = 24` in the tool vs 40 in the game (above): every recorded table here understates the terrain 2.7x.
+- `FrameStats::triangles` is `kVertexCount / 3`, the BUILT-IN test scene's constant, for every frame
+  (`renderer.cpp`); a caller scene's real count is `vertices / 3`. `protekt-game`'s render log
+  (`src/app/render.cpp:154`) prints it. The test only checks `>= 2`.
+- Per frame but constant: `build_terrain` rebuilds the atlas-rect table (terrain x variant, site kinds)
+  and re-derives `ground_tint` four times per corner; `fog_far_metres` is recomputed; `muzzle_flash` and
+  `hit_flash` re-walk every vertex when set (not measured).
+- The `terrain` row in the N6 table (0.45 ms) is stale: the same call is 1.7-1.8 ms at radius 24 today
+  (sites, blocked tiles, overhead shade have been added since).
+- `smooth_vertex_normals` sorts every corner by a position hash every frame; its terrain share is 4.99 ms at r40.
+- Cache invalidation: the building and vehicle meshes are re-keyed per pose (N10), so a moving vehicle
+  rebuilds and re-smooths each frame (N11, 10 of 17 ms at H); not re-measured here.
