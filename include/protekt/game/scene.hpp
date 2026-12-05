@@ -1272,6 +1272,10 @@ struct DeployPreview {
     /// OWN model, tinted by `valid`. Empty for the deploy's grid alone.
     std::optional<sim::UnitKind> ghost{};
     bool ghost_turned{false};
+    /// G44: a colour of its own for the grid, for a tool whose preview says WHAT it would lay and
+    /// not whether the sim would allow it (the editor's ground-type brush). Empty is the green/red
+    /// verdict above, exactly as before.
+    std::optional<math::Vec3> tint{};
 };
 
 /// THE GHOST's strokes: a thin bright ribbon along every edge of the building's model, and a wider

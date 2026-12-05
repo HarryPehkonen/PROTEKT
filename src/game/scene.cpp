@@ -3986,7 +3986,8 @@ void append_deploy_preview(std::vector<SceneVertex>& out, const SceneOptions& op
     const sim::Footprint site = preview.site;
     // The colour is the sim's answer to "would SPACE deploy here?", carried on the preview: green
     // where it would, red where it would refuse. Asked once, in the sim, never re-derived here.
-    const math::Vec3 colour = preview.valid ? kDeployPreviewColour : kDeployPreviewBlockedColour;
+    const math::Vec3 colour
+        = preview.tint.value_or(preview.valid ? kDeployPreviewColour : kDeployPreviewBlockedColour);
     if (preview.ghost.has_value()) {
         append_placement_ghost(out, options, preview, colour);
     }

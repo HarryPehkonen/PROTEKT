@@ -18,6 +18,7 @@
 #include "protekt/app/map_edit.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/sim/pool.hpp"
+#include "protekt/world/ground.hpp"
 #include "protekt/world/world.hpp"
 
 namespace {
@@ -350,6 +351,55 @@ TEST(MapEdit, AnEditedFileWithACommentItCannotKeepIsRefusedAndNothingIsWritten) 
     kept << again.rdbuf();
     EXPECT_EQ(kept.str(), with_comment); // the file he had is the file he has
     std::filesystem::remove(out);
+}
+
+// ---- G44: THE TERRAIN BRUSH ---------------------------------------------------------------------
+
+TEST(MapEdit, ThePaintBrushSetsTheGroundTypeOfExactlyTheTilesUnderItAndNothingElse) {
+    const app::MapDoc before = proving_ground();
+    app::MapDoc map = before;
+    const int cx = 30;
+    const int cy = 30;
+    const int painted = app::paint_terrain(map, cx, cy, 2, world::Terrain::Crater);
+    const std::vector<app::Corner> disc = app::brush_corners(map, cx, cy, 2);
+    EXPECT_GT(painted, 0);
+    EXPECT_LE(painted, static_cast<int>(disc.size()));
+    for (const app::Corner& tile : disc) {
+        EXPECT_EQ(map.terrain[map.index(tile.x, tile.y)], world::Terrain::Crater);
+    }
+    // Put the disc's tiles back: the document is the one it was -- no height, solid or pool moved.
+    for (const app::Corner& tile : disc) {
+        map.terrain[map.index(tile.x, tile.y)] = before.terrain[before.index(tile.x, tile.y)];
+    }
+    EXPECT_EQ(map, before);
+    // Painting what is already there changes nothing and says so.
+    app::MapDoc again = before;
+    (void)app::paint_terrain(again, cx, cy, 2, world::Terrain::Crater);
+    EXPECT_EQ(app::paint_terrain(again, cx, cy, 2, world::Terrain::Crater), 0);
+    // A brush off the map's edge paints the part of the disc that is on it, and does not crash.
+    app::MapDoc edge = before;
+    EXPECT_GT(app::paint_terrain(edge, 0, 0, 3, world::Terrain::Rough), 0);
+    EXPECT_EQ(edge.terrain.size(), before.terrain.size());
+}
+
+TEST(MapEdit, ACraterAndAPatchOfRoughSaveReloadAndReadBackAsWhatWasPainted) {
+    app::MapDoc map = proving_ground();
+    (void)app::paint_terrain(map, 20, 20, 1, world::Terrain::Crater);
+    (void)app::paint_terrain(map, 40, 22, 2, world::Terrain::Rough);
+    const std::filesystem::path out
+        = std::filesystem::temp_directory_path() / "protekt_g44_paint.map";
+    const app::MapSave saved = app::save_map_file(app::MapParse{map, {}, true}, out);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    const app::MapParse back = app::load_map_file(out);
+    std::filesystem::remove(out);
+    ASSERT_TRUE(back.ok) << back.error;
+    EXPECT_EQ(back.map.terrain[back.map.index(20, 20)], world::Terrain::Crater);
+    EXPECT_EQ(back.map.terrain[back.map.index(40, 22)], world::Terrain::Rough);
+    EXPECT_EQ(back.map, map);
+    // And the world the game plays on that file reads the letter, not the seed's own ground.
+    const world::ScopedGround guard(app::map_ground(back.map));
+    EXPECT_EQ(world::sample(back.map.seed, 20, 20).terrain, world::Terrain::Crater);
+    EXPECT_EQ(world::sample(back.map.seed, 40, 22).terrain, world::Terrain::Rough);
 }
 
 } // namespace

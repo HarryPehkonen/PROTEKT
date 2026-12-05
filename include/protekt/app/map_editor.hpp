@@ -45,6 +45,12 @@ namespace protekt::app {
 ///   3 PLAYER SPAWN, 4 ENEMY SPAWN  left click moves that side's spawn to the tile (`place_spawn`).
 ///   5 POOL     left click puts a pool on the tile, right click takes one off (`add_pool`,
 ///              `remove_pool`).
+///   6 GROUND TYPE  left click PAINTS the tiles under the brush with the chosen kind
+///   (`paint_terrain`),
+///              and held paints along the drag as GROUND does; right click PICKS UP the kind of the
+///              tile under the crosshair. 7 FLAT, 8 ROUGH, 9 RIDGE, 0 CRATER choose the kind (and
+///              take the tool in hand). The preview is the brush's square drawn in the kind's own
+///              colour (`terrain_preview_colour`), the HUD and the menu name the kind (G44).
 ///   [ and ], or - and =   the brush radius, 0..8 corners (`kBrushRadiusMin`..`kBrushRadiusMax`),
 ///              2 to start.
 ///
@@ -60,7 +66,7 @@ namespace protekt::app {
 /// leaves a map that SAYS NONE (G29, `MapDoc::no_pools`, `pools = "none"` in the file): it plays
 /// with no pools and the seed's are not written back -- absence is not emptiness. On such a map a
 /// left click names one pool (and only it), and a right click is refused "there is no pool".
-enum class EditTool : std::uint8_t { Ground, Flatten, PlayerSpawn, EnemySpawn, Pool };
+enum class EditTool : std::uint8_t { Ground, Flatten, PlayerSpawn, EnemySpawn, Pool, Terrain };
 
 /// What a frame of the edit mode asks of the loop that runs it.
 enum class EditRequest : std::uint8_t {
@@ -101,6 +107,12 @@ inline constexpr int kEditRepeatsPerFrameMax = 3;
 inline constexpr math::Vec3 kEditPlayerSpawnColour{0.15F, 0.85F, 0.25F};
 inline constexpr math::Vec3 kEditEnemySpawnColour{0.9F, 0.15F, 0.12F};
 
+/// G44: the word the HUD and the menu use for a ground type (in the HUD font's own letters), and
+/// the colour its preview grid is drawn in: four colours apart enough to tell at a glance, none of
+/// them the green or red the placement tools use for "allowed" and "refused".
+[[nodiscard]] std::string terrain_name(world::Terrain kind);
+[[nodiscard]] math::Vec3 terrain_preview_colour(world::Terrain kind) noexcept;
+
 /// Where the crosshair meets the ground: the TILE it is over (what a placement names) and the
 /// lattice CORNER nearest the point it hits (what a brush is centred on).
 struct EditAim {
@@ -140,6 +152,7 @@ public:
     [[nodiscard]] EditTool tool() const noexcept { return tool_; }
     [[nodiscard]] int radius() const noexcept { return radius_; }
     [[nodiscard]] int flatten_height() const noexcept { return flatten_height_; }
+    [[nodiscard]] world::Terrain terrain_kind() const noexcept { return terrain_kind_; }
     [[nodiscard]] bool unsaved() const noexcept { return unsaved_; }
     /// What the last action said ("saved ...", a refusal); empty when it said nothing.
     [[nodiscard]] std::string_view message() const noexcept { return message_; }
@@ -159,6 +172,7 @@ private:
     EditTool tool_{EditTool::Ground};
     int radius_{kBrushRadiusDefault};
     int flatten_height_{0};
+    world::Terrain terrain_kind_{world::Terrain::Rough};
     bool unsaved_{false};
     bool quit_warned_{false};
     struct Held {
@@ -204,11 +218,14 @@ private:
     /// A map naming no pool plays the seed's; before the first pool edit, write those down.
     void adopt_seed_pools();
     [[nodiscard]] int step(bool shift, bool ctrl) const noexcept;
+    /// What the brush in hand is centred on: the TILE under the crosshair for the ground-type
+    /// brush (a tile's letter), the nearest CORNER for the height brushes.
+    [[nodiscard]] Corner centre(const EditAim& at) const noexcept;
 };
 
-/// The rows the edit mode's left menu draws: the five tools (the one in hand marked `>`), the
+/// The rows the edit mode's left menu draws: the six tools (the one in hand marked `>`), the
 /// brush, and the three ways out. A pure function of the editor's state.
 [[nodiscard]] std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius,
-                                                        int flatten_height);
+                                                        int flatten_height, world::Terrain kind);
 
 } // namespace protekt::app

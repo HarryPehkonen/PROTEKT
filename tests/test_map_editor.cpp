@@ -483,4 +483,116 @@ TEST(MapEditor, DeletingTheLastPoolSavesAMapWithNoneAndItReloadsWithNone) {
     EXPECT_EQ(again.world().pools(), std::vector<sim::Pool>{only});
 }
 
+// ---- G44: THE GROUND-TYPE BRUSH IN THE MODE -----------------------------------------------------
+
+TEST(MapEditor, TheTerrainToolPaintsTheChosenKindAndASaveReopensWithIt) {
+    const ScratchMap scratch{"protekt_g44_paint.map", proving_ground_text()};
+    const app::MapDoc before = scratch.load().map;
+    {
+        app::MapEditor editor{scratch.load(), scratch.path(), 0};
+        editor.place_camera(over_the_middle());
+        (void)editor.frame(keys(input::kKey1 + 5), kExtent, kFrameSeconds); // `6`: GROUND TYPE
+        ASSERT_EQ(editor.tool(), app::EditTool::Terrain);
+        EXPECT_EQ(editor.terrain_kind(), world::Terrain::Rough) << "the first brush is rough";
+        (void)editor.frame(keys(input::kKey0), kExtent, kFrameSeconds); // `0`: CRATER
+        EXPECT_EQ(editor.terrain_kind(), world::Terrain::Crater);
+        EXPECT_EQ(editor.tool(), app::EditTool::Terrain);
+        const app::EditAim aim = editor.aim().value_or(app::EditAim{});
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        app::MapDoc expected = before;
+        (void)app::paint_terrain(expected, aim.tile_x, aim.tile_y, app::kBrushRadiusDefault,
+                                 world::Terrain::Crater);
+        EXPECT_EQ(editor.doc(), expected);
+        EXPECT_EQ(editor.doc().terrain[editor.doc().index(aim.tile_x, aim.tile_y)],
+                  world::Terrain::Crater);
+        EXPECT_TRUE(editor.unsaved());
+        // The heights were not touched by a paint.
+        EXPECT_EQ(editor.doc().heights, before.heights);
+        // Right click picks the kind up from the tile under the crosshair (FLAT somewhere flat).
+        (void)editor.frame(keys(input::kKey1 + 6), kExtent, kFrameSeconds); // `7`: FLAT
+        EXPECT_EQ(editor.terrain_kind(), world::Terrain::Flat);
+        (void)editor.frame(click(input::MouseButton::Right), kExtent, kFrameSeconds);
+        EXPECT_EQ(editor.terrain_kind(), world::Terrain::Crater) << "picked up the crater";
+        ASSERT_TRUE(editor.save().ok);
+    }
+    const app::MapParse back = scratch.load();
+    ASSERT_TRUE(back.ok) << back.error;
+    int craters = 0;
+    for (const world::Terrain t : back.map.terrain) {
+        craters += t == world::Terrain::Crater ? 1 : 0;
+    }
+    int craters_before = 0;
+    for (const world::Terrain t : before.terrain) {
+        craters_before += t == world::Terrain::Crater ? 1 : 0;
+    }
+    EXPECT_GT(craters, craters_before);
+}
+
+TEST(MapEditor, HoldingThePaintBrushPaintsAlongTheDrag) {
+    const ScratchMap scratch{"protekt_g44_drag.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKey1 + 5), kExtent, kFrameSeconds);
+    (void)editor.frame(keys(input::kKey1 + 8), kExtent, kFrameSeconds); // `9`: RIDGE
+    ASSERT_EQ(editor.terrain_kind(), world::Terrain::Ridge);
+    const app::MapDoc before = editor.doc();
+    (void)editor.frame(press(input::MouseButton::Left), kExtent, kFrameSeconds);
+    const app::MapDoc after_press = editor.doc();
+    // Held past the delay with the crosshair swept sideways: tiles far from the press get painted.
+    for (int i = 0; i < 40; ++i) {
+        input::InputFrame hands;
+        hands.mouse_dx = 6.0F;
+        (void)editor.frame(hands, kExtent, kFrameSeconds);
+    }
+    int ridge_after = 0;
+    int ridge_press = 0;
+    for (std::size_t i = 0; i < before.terrain.size(); ++i) {
+        ridge_after += editor.doc().terrain[i] == world::Terrain::Ridge ? 1 : 0;
+        ridge_press += after_press.terrain[i] == world::Terrain::Ridge ? 1 : 0;
+    }
+    EXPECT_GT(ridge_after, ridge_press) << "a held brush keeps going and paints";
+    (void)editor.frame(press(input::MouseButton::Left, false), kExtent, kFrameSeconds);
+}
+
+TEST(MapEditor, ThePreviewIsTintedByTheKindAndTheHudNamesIt) {
+    EXPECT_NE(app::terrain_preview_colour(world::Terrain::Crater),
+              app::terrain_preview_colour(world::Terrain::Rough));
+    EXPECT_NE(app::terrain_preview_colour(world::Terrain::Ridge),
+              app::terrain_preview_colour(world::Terrain::Flat));
+    EXPECT_NE(app::terrain_preview_colour(world::Terrain::Flat),
+              app::terrain_preview_colour(world::Terrain::Crater));
+    EXPECT_EQ(app::terrain_name(world::Terrain::Crater), "CRATER");
+    EXPECT_EQ(app::terrain_name(world::Terrain::Rough), "ROUGH");
+    EXPECT_EQ(app::terrain_name(world::Terrain::Ridge), "RIDGE");
+    EXPECT_EQ(app::terrain_name(world::Terrain::Flat), "FLAT");
+
+    // The menu row of the tool in hand carries the kind's name, big and plain.
+    const auto rows = app::edit_menu_rows(app::EditTool::Terrain, 2, 0, world::Terrain::Crater);
+    bool named = false;
+    for (const game::MenuRow& row : rows) {
+        named = named || row.verb.find("CRATER") != std::string::npos;
+    }
+    EXPECT_TRUE(named);
+
+    // And the scene differs between kinds under the same crosshair: the tint is drawn.
+    const ScratchMap scratch{"protekt_g44_tint.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKey1 + 5), kExtent, kFrameSeconds);
+    (void)editor.frame(keys(input::kKey1 + 7), kExtent, kFrameSeconds); // `8`: ROUGH
+    const game::Scene rough = editor.scene();
+    (void)editor.frame(keys(input::kKey0), kExtent, kFrameSeconds); // `0`: CRATER
+    const game::Scene crater = editor.scene();
+    const auto drawn_in = [](const game::Scene& scene, const protekt::math::Vec3& colour) {
+        return std::any_of(scene.vertices.begin(), scene.vertices.end(),
+                           [&](const game::SceneVertex& v) { return v.colour == colour; });
+    };
+    const auto rough_tint = app::terrain_preview_colour(world::Terrain::Rough);
+    const auto crater_tint = app::terrain_preview_colour(world::Terrain::Crater);
+    EXPECT_TRUE(drawn_in(rough, rough_tint));
+    EXPECT_FALSE(drawn_in(rough, crater_tint));
+    EXPECT_TRUE(drawn_in(crater, crater_tint));
+    EXPECT_FALSE(drawn_in(crater, rough_tint));
+}
+
 } // namespace

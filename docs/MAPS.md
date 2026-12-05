@@ -380,8 +380,8 @@ and does nothing else.
 ## Part 2: the edit mode
 
 The edit mode is a mode of `protekt-game`: the map's ground, drawn by the game, with **no unit of either side and
-nothing simulated** -- a camera and a brush. It edits the HEIGHTS, the two SPAWNS and the POOLS. Everything else
-(terrain letters, `[solid]`, volumes, places, the header) is kept exactly as the file had it and is edited by
+nothing simulated** -- a camera and a brush. It edits the HEIGHTS, the GROUND TYPE (the terrain letters), the two SPAWNS and the POOLS. Everything else
+(`[solid]`, volumes, places, the header) is kept exactly as the file had it and is edited by
 hand, Part 1.
 
 ### Getting in and out
@@ -422,7 +422,7 @@ The view reaches 64 tiles, the whole of a 64-tile map.
 - **The line along the top** reads `EDIT  <tool>  BRUSH <r>  STEP <s>  CORNER <x> <y>  HEIGHT <h>`, then `UNSAVED`
   once you have changed something, then `-- <message>` for what the last action said (a refusal, `saved ...`).
   `STEP` shows the step for the keys you are holding right now.
-- **The menu on the left** lists the five tools (the one in hand lit), `- + BRUSH <r>`, `CTRL S SAVE`,
+- **The menu on the left** lists the six tools (the one in hand lit), `- + BRUSH <r>`, `CTRL S SAVE`,
   `F12 SAVE AND PLAY` and `ESC LEAVE`. (The HUD's font has no `[` or `]`, so the brush row says `- +`; the keys are
   below.) Green and red beacons mark the player's and the enemy's spawn.
 
@@ -437,10 +437,13 @@ Press a number key to pick a tool.
 | `3` | **PLAYER SPAWN** | moves your base to the tile | nothing |
 | `4` | **ENEMY SPAWN** | moves the enemy's base to the tile | nothing |
 | `5` | **POOL** | puts a pool on the tile | takes the pool off the tile |
+| `6` | **GROUND TYPE** | paints the tiles under the brush with the chosen kind | picks up the kind of the tile under the crosshair |
+
+`7` FLAT, `8` ROUGH, `9` RIDGE and `0` CRATER choose the kind to paint (and take the paint tool in hand). The menu row reads `PAINT <kind>`, the top line says `PAINT <kind>` and `GROUND <kind of the tile under the crosshair>`, and the preview is the brush's square of tiles drawn in the kind's colour: white flat, orange rough, blue ridge, magenta crater -- so you see what the click will lay before you click. Painting changes only the `[terrain]` letters (never a height), and the game plays the letters the file says: a crater is a crater to the tank and to the picture.
 
 Clicking with the crosshair off the map does nothing and says `the crosshair is not on the map`.
 
-**Hold the button to keep going (the ground brushes only).** With RAISE OR LOWER (either button) or FLATTEN (left
+**Hold the button to keep going (the ground brushes only).** With RAISE OR LOWER (either button), FLATTEN or GROUND TYPE (left
 button), the press acts at once; keep the button down and, **after 0.3 s, it repeats ten times a second** --
 the same tool, the same brush and the same step the press chose (`Shift`/`Ctrl` at the press). **Move the mouse
 while it repeats and it paints**: it acts wherever the crosshair now is, and a brush moved faster than the

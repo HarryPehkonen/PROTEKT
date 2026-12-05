@@ -87,6 +87,18 @@ int flatten_ground(MapDoc& map, int cx, int cy, int radius, int height) {
     return changed;
 }
 
+int paint_terrain(MapDoc& map, int cx, int cy, int radius, world::Terrain kind) {
+    int changed = 0;
+    for (const Corner& tile : brush_corners(map, cx, cy, radius)) {
+        world::Terrain& at = map.terrain[map.index(tile.x, tile.y)];
+        if (at != kind) {
+            at = kind;
+            ++changed;
+        }
+    }
+    return changed;
+}
+
 int corner_height(const MapDoc& map, int x, int y) {
     return on_map(map, x, y) ? map.heights[map.index(x, y)] : 0;
 }

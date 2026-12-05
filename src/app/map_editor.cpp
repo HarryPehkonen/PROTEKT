@@ -1,6 +1,7 @@
 #include "protekt/app/map_editor.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -44,6 +45,8 @@ namespace {
         return "ENEMY SPAWN";
     case EditTool::Pool:
         return "POOL";
+    case EditTool::Terrain:
+        return "GROUND TYPE";
     }
     return {};
 }
@@ -54,7 +57,36 @@ namespace {
 
 } // namespace
 
-std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten_height) {
+std::string terrain_name(world::Terrain kind) {
+    switch (kind) {
+    case world::Terrain::Flat:
+        return "FLAT";
+    case world::Terrain::Rough:
+        return "ROUGH";
+    case world::Terrain::Ridge:
+        return "RIDGE";
+    case world::Terrain::Crater:
+        return "CRATER";
+    }
+    return {};
+}
+
+math::Vec3 terrain_preview_colour(world::Terrain kind) noexcept {
+    switch (kind) {
+    case world::Terrain::Flat:
+        return {0.95F, 0.95F, 0.95F}; // white
+    case world::Terrain::Rough:
+        return {1.0F, 0.62F, 0.05F}; // orange
+    case world::Terrain::Ridge:
+        return {0.25F, 0.55F, 1.0F}; // blue
+    case world::Terrain::Crater:
+        return {0.95F, 0.15F, 0.95F}; // magenta
+    }
+    return {1.0F, 1.0F, 1.0F};
+}
+
+std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten_height,
+                                          world::Terrain kind) {
     // Every label in the HUD font's own letters: it has no `Q`, `/`, `[`, `]` or `^`, and a missing
     // glyph draws as a gap. The tool in hand is the lit row; the others are dim.
     const auto tool_row = [&](std::string_view key, EditTool which, std::string verb) {
@@ -76,6 +108,8 @@ std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten
             tool_row("3", EditTool::PlayerSpawn, "PLAYER SPAWN"),
             tool_row("4", EditTool::EnemySpawn, "ENEMY SPAWN"),
             tool_row("5", EditTool::Pool, "POOL"),
+            tool_row("6", EditTool::Terrain, "PAINT " + terrain_name(kind)),
+            row("7 8 9 0", "FLAT ROUGH RIDGE CRATER"),
             row("- +", "BRUSH " + std::to_string(radius)),
             row("CTRL S", "SAVE"),
             row("F12", "SAVE AND PLAY"),
@@ -234,8 +268,21 @@ void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
         radius_ = std::clamp(radius_ + (wider ? 1 : -1), kBrushRadiusMin, kBrushRadiusMax);
         return;
     }
-    if (key.scancode >= input::kKey1 && key.scancode < input::kKey1 + 5 && !key.ctrl) {
+    if (key.scancode >= input::kKey1 && key.scancode < input::kKey1 + 6 && !key.ctrl) {
         tool_ = static_cast<EditTool>(key.scancode - input::kKey1);
+        return;
+    }
+    // 7 FLAT, 8 ROUGH, 9 RIDGE, 0 CRATER: the kind, and the paint brush in hand with it.
+    if (!key.ctrl
+        && ((key.scancode >= input::kKey1 + 6 && key.scancode <= input::kKey1 + 8)
+            || key.scancode == input::kKey0)) {
+        constexpr std::array<world::Terrain, 4> kinds{world::Terrain::Flat, world::Terrain::Rough,
+                                                      world::Terrain::Ridge,
+                                                      world::Terrain::Crater};
+        terrain_kind_ = kinds.at(key.scancode == input::kKey0
+                                     ? 3U
+                                     : static_cast<std::size_t>(key.scancode - input::kKey1 - 6));
+        tool_ = EditTool::Terrain;
     }
 }
 
@@ -268,7 +315,14 @@ void MapEditor::fly(const input::InputFrame& hands, float seconds) {
     camera_.y = std::max(camera_.y, floor);
 }
 
+Corner MapEditor::centre(const EditAim& at) const noexcept {
+    return tool_ == EditTool::Terrain ? Corner{at.tile_x, at.tile_y} : at.corner;
+}
+
 bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
+    if (tool_ == EditTool::Terrain) {
+        return left && paint_terrain(parsed_.map, corner.x, corner.y, radius_, terrain_kind_) > 0;
+    }
     if (tool_ == EditTool::Ground) {
         return raise_ground(parsed_.map, corner.x, corner.y, radius_, (left ? 1 : -1) * step) > 0;
     }
@@ -303,10 +357,17 @@ void MapEditor::click(const input::Click& click) {
         return;
     }
     const bool left = click.button == input::MouseButton::Left;
-    const Corner corner = at->corner;
+    const Corner corner = centre(*at);
     std::string said;
     bool changed = false;
     switch (tool_) {
+    case EditTool::Terrain:
+        if (!left) {
+            terrain_kind_ = parsed_.map.terrain[parsed_.map.index(corner.x, corner.y)];
+            message_ = "ground type " + terrain_name(terrain_kind_);
+            return;
+        }
+        [[fallthrough]];
     case EditTool::Ground:
     case EditTool::Flatten:
         if (tool_ == EditTool::Flatten && !left) {
@@ -343,7 +404,8 @@ void MapEditor::click(const input::Click& click) {
     }
     message_ = said;
     if (changed) {
-        edited(tool_ == EditTool::Ground || tool_ == EditTool::Flatten);
+        edited(tool_ == EditTool::Ground || tool_ == EditTool::Flatten
+               || tool_ == EditTool::Terrain);
     }
 }
 
@@ -353,7 +415,8 @@ void MapEditor::stroke() {
     }
     Stroke& held = *stroke_;
     const bool left = held.button == input::MouseButton::Left;
-    if (tool_ != EditTool::Ground && !(tool_ == EditTool::Flatten && left)) {
+    if (tool_ != EditTool::Ground
+        && !((tool_ == EditTool::Flatten || tool_ == EditTool::Terrain) && left)) {
         stroke_.reset(); // the tool changed under the button: the stroke is over
         return;
     }
@@ -368,14 +431,15 @@ void MapEditor::stroke() {
         // painted nothing, and paints nothing now.
         held.repeating = true;
         if (at.has_value()) {
-            held.last = at->corner;
+            held.last = centre(*at);
         }
     } else if (at.has_value()) {
         // THE DRAG: a dab every `spacing` corners along the way from where it last applied, so a
         // brush moved faster than the repeat still lays an unbroken stroke.
         const int spacing = std::max(1, radius_);
-        const int dx = at->corner.x - held.last.x;
-        const int dy = at->corner.y - held.last.y;
+        const Corner here = centre(*at);
+        const int dx = here.x - held.last.x;
+        const int dy = here.y - held.last.y;
         const int span = std::max(std::abs(dx), std::abs(dy));
         if (span >= spacing) {
             const Corner from = held.last;
@@ -397,8 +461,8 @@ void MapEditor::stroke() {
         }
         held.next += kEditRepeatSeconds;
         if (at.has_value()) {
-            held.last = at->corner;
-            changed = brush_at(at->corner, left, brush_step) || changed;
+            held.last = centre(*at);
+            changed = brush_at(held.last, left, brush_step) || changed;
         }
     }
     if (changed) {
@@ -452,7 +516,15 @@ game::Scene MapEditor::scene() {
     // A placement tool shows the one tile it would place on, red where it would be refused.
     if (at.has_value()) {
         const bool brush = tool_ == EditTool::Ground || tool_ == EditTool::Flatten;
-        if (brush) {
+        if (tool_ == EditTool::Terrain) {
+            // The tiles the paint reaches: the brush's own disc, outlined as its bounding square of
+            // tiles, in the kind's colour -- what is about to be laid, seen before the click.
+            game::DeployPreview preview{sim::Footprint{at->tile_x - radius_, at->tile_y - radius_,
+                                                       (2 * radius_) + 1, (2 * radius_) + 1},
+                                        true};
+            preview.tint = terrain_preview_colour(terrain_kind_);
+            scene_options.deploy_preview = preview;
+        } else if (brush) {
             scene_options.deploy_preview
                 = game::DeployPreview{sim::Footprint{at->corner.x - radius_, at->corner.y - radius_,
                                                      2 * radius_, 2 * radius_},
@@ -464,12 +536,18 @@ game::Scene MapEditor::scene() {
         }
     }
     // Words and digits the HUD font has (no comma, no slash).
-    std::string status = "EDIT  " + tool_name(tool_) + "  BRUSH " + std::to_string(radius_)
-                         + "  STEP " + std::to_string(step(held_.shift, held_.ctrl));
+    std::string status = "EDIT  " + tool_name(tool_) + "  BRUSH " + std::to_string(radius_);
+    if (tool_ == EditTool::Terrain) {
+        status += "  PAINT " + terrain_name(terrain_kind_);
+    } else {
+        status += "  STEP " + std::to_string(step(held_.shift, held_.ctrl));
+    }
     if (at.has_value()) {
         status += "  CORNER " + std::to_string(at->corner.x) + " " + std::to_string(at->corner.y)
                   + "  HEIGHT "
-                  + std::to_string(corner_height(parsed_.map, at->corner.x, at->corner.y));
+                  + std::to_string(corner_height(parsed_.map, at->corner.x, at->corner.y))
+                  + "  GROUND "
+                  + terrain_name(parsed_.map.terrain[parsed_.map.index(at->tile_x, at->tile_y)]);
     }
     if (unsaved_) {
         status += "  UNSAVED";
@@ -478,7 +556,8 @@ game::Scene MapEditor::scene() {
         status += "  -- " + message_;
     }
     scene_options.notice = status;
-    const std::vector<game::MenuRow> menu = edit_menu_rows(tool_, radius_, flatten_height_);
+    const std::vector<game::MenuRow> menu
+        = edit_menu_rows(tool_, radius_, flatten_height_, terrain_kind_);
     scene_options.show_menu = true;
     scene_options.menu = &menu;
     return game::build_scene(*world_, scene_options);

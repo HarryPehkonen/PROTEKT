@@ -59,6 +59,13 @@ int raise_ground(MapDoc& map, int cx, int cy, int radius, int step);
 /// crisp edge. Returns how many corners changed. Nothing outside the brush is touched.
 int flatten_ground(MapDoc& map, int cx, int cy, int radius, int height);
 
+/// THE GROUND-TYPE BRUSH (G44): every TILE under the brush is SET to `kind` (flat, rough, ridge or
+/// crater -- the letters `[terrain]` already holds), no falloff and no touch of any height. The
+/// terrain raster has one letter per tile and the tile's index is the corner's, so the brush is the
+/// very disc `brush_corners` gives, centred on the tile under the crosshair. Returns how many tiles
+/// changed (0 when they already were `kind`). Nothing but `terrain` is touched.
+int paint_terrain(MapDoc& map, int cx, int cy, int radius, world::Terrain kind);
+
 /// The height at corner (x, y); 0 off the map (the world's edge, `world::MapGround`).
 [[nodiscard]] int corner_height(const MapDoc& map, int x, int y);
 
