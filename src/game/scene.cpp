@@ -12,6 +12,7 @@
 #include "protekt/game/row.hpp"
 #include "protekt/game/site_ground.hpp"
 #include "protekt/game/store_gauge.hpp"
+#include "protekt/game/terrain_bake.hpp"
 #include "protekt/game/vehicle_shape.hpp"
 #include "protekt/game/weapon.hpp"
 #include "protekt/game/world_map.hpp"
@@ -169,7 +170,24 @@ void build_terrain(std::vector<SceneVertex>& out, const TerrainCache* cache, std
     // terrain volume's footprint -- is painted in the map tool's red hatch, over any site and any
     // terrain, upright so the stripes run on from tile to tile, and not repainted by the weather.
     const UvRect blocked_tile = atlas.rect(kBlockedGroundTile);
+    // `ground_tint` is a function of the CORNER, and a corner is shared by four tiles: one row of
+    // corners is worked out once and serves the tiles above it and the tiles below (G47b; it was
+    // asked four times a tile, 3.4 ms of 6.2 at radius 40, for the same answers).
+    const int first_x = centre_x - radius - 1;
+    const auto tint_row = [&](int corner_y, std::vector<Vec3>& row) {
+        row.clear();
+        for (int cx = first_x; cx <= centre_x + radius + 1; ++cx) {
+            row.push_back(ground_tint(seed, cx, corner_y));
+        }
+    };
+    std::vector<Vec3> tint_north;
+    std::vector<Vec3> tint_south;
+    tint_row(centre_y - radius - 1, tint_south);
+    const std::uint64_t window_side = (2U * static_cast<std::uint64_t>(radius)) + 2U;
+    count_terrain_tiles_built(window_side * window_side);
     for (int ty = centre_y - radius - 1; ty <= centre_y + radius; ++ty) {
+        tint_north.swap(tint_south);
+        tint_row(ty + 1, tint_south);
         for (int tx = centre_x - radius - 1; tx <= centre_x + radius; ++tx) {
             const world::Terrain terrain = cached_terrain(cache, seed, tx, ty);
             const bool blocked = ground_blocked(volumes, tx, ty);
@@ -200,7 +218,8 @@ void build_terrain(std::vector<SceneVertex>& out, const TerrainCache* cache, std
                 {{tx, ty}, {tx + 1, ty}, {tx + 1, ty + 1}, {tx, ty + 1}}};
             std::array<SceneVertex, 4> v{};
             for (std::size_t k = 0; k < 4; ++k) {
-                const Vec3 tint = ground_tint(seed, at.at(k).at(0), at.at(k).at(1));
+                const std::size_t column = static_cast<std::size_t>(at.at(k).at(0) - first_x);
+                const Vec3& tint = (at.at(k).at(1) == ty ? tint_north : tint_south).at(column);
                 // THE CLIMATE'S GROUND: its gain turns the tile toward sand, ice or regolith. A
                 // deployed site's own plating is not repainted by the weather.
                 const Vec3& gain = painted ? kNoGroundGain
@@ -7876,9 +7895,20 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
 
     const int centre_x = static_cast<int>(std::floor(options.camera.x / kMetresPerTile));
     const int centre_y = static_cast<int>(std::floor(options.camera.z / kMetresPerTile));
-    build_terrain(scene.vertices, options.terrain, options.seed, centre_x, centre_y,
-                  options.radius_tiles, sites_in_view(sim, options), sim.volumes(),
-                  options.climate);
+    // G47b: the ground comes out of the bake when the caller holds one (and the cache that feeds
+    // it), already smoothed, and the frame's smoothing pass then steps over it; otherwise it is
+    // built here, every frame, and smoothed with everything else. The same bytes either way.
+    const bool baked = options.terrain_bake != nullptr && options.terrain != nullptr
+                       && options.terrain->seed() == options.seed;
+    if (baked) {
+        options.terrain_bake->append(scene.vertices, *options.terrain, options.seed,
+                                     options.climate, centre_x, centre_y, options.radius_tiles,
+                                     sites_in_view(sim, options), sim.volumes());
+    } else {
+        build_terrain(scene.vertices, options.terrain, options.seed, centre_x, centre_y,
+                      options.radius_tiles, sites_in_view(sim, options), sim.volumes(),
+                      options.climate);
+    }
     const std::size_t terrain_end = scene.vertices.size();
     watch_capacity();
     lap(&FrameTimings::terrain_ms);
@@ -7901,6 +7931,9 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     // N8: the runs of the list that came out of the building cache. Their normals are final, so
     // the smoothing pass steps over them.
     std::vector<VertexRange> cached_runs;
+    if (baked) {
+        cached_runs.push_back(VertexRange{0, terrain_end}); // the bake's normals are final
+    }
     std::size_t cached_buildings = 0;
     std::size_t cached_vehicles = 0;
     for (const sim::Unit& unit : sim.units()) {
@@ -8065,8 +8098,18 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     // judged on the final geometry. The sky and the HUD carry no normal and are not touched.
     watch_capacity();
     lap(&FrameTimings::world_effects_ms);
+    // Where the rest of the world has a vertex exactly ON a corner of the ground, smoothing blends
+    // the two; the bake's ground sat this pass out, so those few positions are settled after it.
+    std::vector<TerrainBake::SharedCorner> shared;
+    if (baked) {
+        shared = options.terrain_bake->find_shared(scene.vertices, terrain_end,
+                                                   scene.vertices.size(), cached_runs);
+    }
     const std::size_t smoothed_vertices = smooth_vertex_normals(
         scene.vertices, 0, scene.vertices.size(), kCreaseAngleDegrees, cached_runs);
+    if (baked) {
+        options.terrain_bake->settle_shared(scene.vertices, shared, kCreaseAngleDegrees);
+    }
     lap(&FrameTimings::smooth_ms);
     // WHERE the fog is total is the CLIMATE's: a hazy place closes in sooner than a clear one.
     const float fog_far = fog_far_metres(options.radius_tiles, options.climate);

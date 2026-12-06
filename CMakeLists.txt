@@ -132,6 +132,7 @@ add_library(protekt_game STATIC
     src/game/go_here_aim.cpp
     src/game/png.cpp
     src/game/scene.cpp
+    src/game/terrain_bake.cpp
     src/game/player.cpp
     src/game/pick.cpp
     src/game/interaction.cpp
@@ -339,7 +340,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_alien_buildings.cpp
         tests/test_power.cpp
         tests/test_build_site.cpp
-        tests/test_building_scale.cpp tests/test_building_cache.cpp
+        tests/test_building_scale.cpp tests/test_building_cache.cpp tests/test_terrain_bake.cpp
         tests/test_vehicle_cache.cpp
         tests/test_placement_ghost.cpp
         tests/test_buildings.cpp

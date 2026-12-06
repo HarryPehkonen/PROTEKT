@@ -674,3 +674,115 @@ empty frame; per-frame vertex bytes through a changed camera angle (yaw 0 only).
 - `smooth_vertex_normals` sorts every corner by a position hash every frame; its terrain share is 4.99 ms at r40.
 - Cache invalidation: the building and vehicle meshes are re-keyed per pose (N10), so a moving vehicle
   rebuilds and re-smooths each frame (N11, 10 of 17 ms at H); not re-measured here.
+
+---
+
+# G47b: the terrain bake -- stop rebuilding ground that has not moved
+
+Recorded 2026-12-05, Release `-O3 -DNDEBUG`, same flags as G47a (`protekt-framecost fixed`, seed 42,
+1280x720, 5 warm-up + 60 counted frames, **llvmpipe, a software rasteriser -- not his GTX 1060; the GPU rows
+are not his**). "Before" is HEAD b9ff083 built in a clean worktree; "after" is this tree. New: `TerrainBake`
+(`game/terrain_bake.hpp`), `SceneOptions::terrain_bake`, `protekt-framecost fixed --no-terrain-bake`.
+
+## What it does
+
+The ground's mesh, colours and **smoothed normals** are built once per tile and kept (16x16-tile chunks).
+A frame copies the window it draws out of the bake. **The vertex list is the same bytes as the old path's**
+(`TerrainBake.*` compare the two bit for bit; below for what makes that true).
+
+**Per-tile invalidation, by what feeds the tile:**
+- terrain type + four corner heights: a map edit installs a new ground and the editor remakes its
+  `TerrainCache`; the bake sees `TerrainCache::serial()` / `world::ground_epoch()` move, CHECKS each chunk
+  against the new cache before it is next drawn, and rebuilds only tiles whose answer changed (+ renormalises
+  their 3x3). A one-tile raise rebuilt 4 tiles (a height is the corner of four), renormalised 16; a type paint
+  rebuilt 1.
+- site / blocked / overhead shade: sparse. Each frame builds the set of tiles volumes and sites touch,
+  diffs it with last frame's, and rebuilds only the tiles whose answer moved (a pool toggled: 25 tiles).
+- seed or climate: empties the bake (chosen per battle, not per frame).
+
+**The two traps, and what was done:**
+1. **Fog.** I did NOT move fog into the shader and did NOT bake per camera position. The bake holds the ground
+   with fog 0 (as `build_terrain` makes it) and `build_scene` fogs the *copy* with the same `fog_range` call as
+   before: 0.1-0.2 ms of the 2.1. A per-vertex CPU field stays; it is just no longer part of what is baked. No
+   shader, no GPU-vs-CPU float question, picture unchanged by construction. (If you still want it in the
+   vertex shader that is a separate, optional saving of those ~0.2 ms.)
+2. **The window's edge ring is byte-identical.** Fixed, not hidden: the bake keeps the interior normal (all
+   four faces) and `append` recomputes the window's border vertices (~330 tiles) from the faces inside THIS
+   window, which is what the live smoothing saw. Sabotage: skip that fix and every frame test fails at vertex 0.
+
+**A third trap G47a did not name.** Smoothing blends faces that share an exact position, across *everything*
+in the frame. A volume's foot is drawn down to the lowest corner of its tile, so on the Proving Ground it sits
+exactly on terrain corners and is blended with the ground, and the ground with it. Taking the terrain out of the
+smoothing pass would silently change those normals. `find_shared` / `settle_shared` redo exactly those
+positions (the terrain faces + the other world's, same order, same arithmetic). The Proving Ground test asserts
+shared corners were found (so the path ran) and sabotage (skip `settle_shared`) fails it.
+
+## The numbers (CPU `build_scene`, mean of 60 frames, ms)
+
+| bare ground, r40 | before | after | | base C, r40 | before | after |
+|---|---:|---:|---|---|---:|---:|
+| terrain mesh | 6.28 | 0.58 | | terrain mesh | 6.21 | 0.61 |
+| `smooth_vertex_normals` | 5.51 | 0.16 | | smoothing | 6.28 | 0.61 |
+| fog | 0.24 | 0.22 | | fog | 0.47 | 0.44 |
+| hud (NOT touched) | 1.70 | 1.06 | | hud (NOT touched) | 1.14 | 1.07 |
+| **`build_scene`** | **13.84** | **2.12** | | **`build_scene`** | **15.31** | **3.88** |
+| loop wall clock (llvmpipe) | 53.6 | 40.0 | | loop wall clock | 71.6 | 55.2 |
+
+(The hud row is code this slice did not touch: 1.70 vs 1.06 is run-to-run noise on this box, and it is
+the size of the noise to read the other rows against. r24, bare: 5.4 -> 1.9; base C 7.3 -> 3.7. The loop's wall clock is mostly llvmpipe's FXAA and world passes
+and is not his GPU.) Heap traffic per frame, bare r40: 16.81 MB -> 8.35 MB requested, 281 -> 276 allocations.
+
+**`ground_tint` once per corner, alone** (`--no-terrain-bake`, the old path with only that change, same bytes):
+`build_terrain` 6.28 -> 3.62 ms at r40 (-2.66 ms), 1.83 -> 0.81 ms at r24 (-1.0 ms). In the bake it runs once
+per corner of a chunk, ever (a 17x17 lattice per chunk).
+
+## What an edit costs -- the number to hold the editor against
+
+Measured by the tool (`fixed`, "G47b THE BAKE'S OWN COST"), cold bake, one `append` call:
+
+| | warm cache | cold cache |
+|---|---:|---:|
+| the window the game draws, r40 (82x82) | 7.4 ms | 8.7-9.4 ms |
+| the editor's window, r24 (50x50) | 2.1 ms | 2.6 ms |
+| **the WHOLE 256x256 map** (one 256x256 window) | **48-59 ms** | **61-71 ms** |
+
+**The whole-map number is 61-71 ms on this box, not G47a's ~100 ms estimate**, and nothing ever pays it: the
+bake is lazy, so it only bakes what is drawn. The worst an edit can cost is the window (~9 ms, cold cache,
+cold bake), and that only when every tile in view changed. A one-tile edit, measured end to end (whole
+`build_scene`, includes the editor's remade-cold `TerrainCache`): **2.5 ms bake vs 10.6 ms old path** at r40
+(steady frames 1.8 vs 8.9). So the edit is not a hitch: it is *cheaper than the frame it used to cost every frame*.
+
+The bake holds ~24 MB when the whole map has been seen (80 KB of vertices + 12 KB of records per 256 tiles).
+
+## Proof the frame is the same
+
+- `TerrainBake.*` (9 tests): vertex list, bit for bit, old path vs bake: seed ground x 4 climates with the
+  window sliding/jumping (incl. off-map), the Proving Ground's volumes (every window over the map), a map edit
+  (height, type, nothing), a site that comes and goes; the counter (`terrain_tiles_built()`) stands still over
+  frames; one camera tile builds one column.
+- `--capture` sha256, four scenarios (seed 42 autodrive; Proving Ground autodrive 60 frames; seed 7 + fire
+  + look-yaw; Proving Ground 120 frames + look-yaw), HEAD build vs this tree:
+  **byte-identical except 162x11 pixels at the bottom-right (x 1115-1277, y 708-718): the version stamp**,
+  which reads "clean" in the clean worktree and "N files modified" here (the count of the tree it was built from). With that rectangle masked the four
+  frames' sha256 match (`df8fa413...`, `fc9b285c...`, `61387245...`, `201192d9...`).
+- Sabotage, one value each, all caught: rebuild every frame (4 tests red), skip `settle_shared` (the Proving
+  Ground frame test red), skip the border fix (every frame test red at vertex 0).
+
+## Reported, not fixed (LOOK AROUND)
+
+- `kRadius = 24` in the tool (`framecost.cpp:100`, "the app's own terrain radius") is **still 24**: `bases`
+  and `battle` still measure 2.7x fewer tiles than the app draws. `fixed` runs both; the others were left.
+- `FrameStats::triangles` is still the built-in scene's constant (`renderer.cpp`); `render.cpp:154` prints it.
+- The atlas-rect table (terrain x variant, site kinds) is rebuilt every frame in the OLD path
+  (`build_terrain`); in the bake it is built once per identity. The old path is now only the fallback (no
+  cache, wrong seed) and the test oracle.
+- The window's 74.5% not in view is still built-in-the-bake-once, copied, uploaded and clipped every frame
+  (upload 0.35 ms for 3.4 MB): culling stays a separate decision (not touched).
+- Bake `append` is 0.58 ms at r40: the 7,056-tile chunk walk and the copy dominate; a later slice could skip the
+  walk when the window has not moved.
+
+## Not done as written
+
+- Fog is not in the shader (above): a third path, picture identical, ~0.2 ms left on the CPU.
+- No GPU measurement (llvmpipe only): the laptop run settles his GTX 1060 rows.
+- A scene with **no** `TerrainCache` for the seed (tests, tools that pass none) still builds the ground per frame.

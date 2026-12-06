@@ -89,6 +89,11 @@ public:
 
     [[nodiscard]] bool empty() const noexcept { return tiles_.empty(); }
 
+    /// Every altered tile and its owner, in (x, y) order: the terrain bake diffs it frame to frame.
+    [[nodiscard]] const std::map<std::pair<int, int>, SiteKind>& tiles() const noexcept {
+        return tiles_;
+    }
+
 private:
     std::map<std::pair<int, int>, SiteKind> tiles_;
 };

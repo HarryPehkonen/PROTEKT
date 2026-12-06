@@ -11,6 +11,7 @@
 #include "protekt/app/map_edit.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/game/scene.hpp"
+#include "protekt/game/terrain_bake.hpp"
 #include "protekt/game/terrain_cache.hpp"
 #include "protekt/input/input.hpp"
 #include "protekt/sim/sim.hpp"
@@ -166,6 +167,9 @@ private:
     std::uint64_t seed_;
     std::unique_ptr<sim::Sim> world_;
     std::unique_ptr<game::TerrainCache> terrain_;
+    /// The baked ground (G47b). It OUTLIVES `terrain_`, which is remade on every edit: the bake
+    /// checks its tiles against the new cache and rebuilds only the ones the edit changed.
+    std::unique_ptr<game::TerrainBake> bake_{std::make_unique<game::TerrainBake>()};
     game::Camera camera_{};
     game::Extent extent_{1280, 720};
     std::optional<game::Aim> crosshair_{};

@@ -53,12 +53,14 @@
 #include "protekt/game/atlas.hpp"
 #include "protekt/game/building_cache.hpp"
 #include "protekt/game/scene.hpp"
+#include "protekt/game/terrain_bake.hpp"
 #include "protekt/game/terrain_cache.hpp"
 #include "protekt/math/math.hpp"
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
+#include "protekt/world/ground.hpp"
 #if defined(PROTEKT_HAVE_VULKAN)
 #include "protekt/render/renderer.hpp"
 #endif
@@ -98,6 +100,13 @@ constexpr std::uint64_t kSeed = 42;
 constexpr int kWarmup = 5;
 constexpr int kFrames = 60;
 constexpr int kRadius = 24; ///< the app's own terrain radius, in tiles
+/// G47b: the game bakes its ground (`TerrainBake`); `--no-terrain-bake` measures the old path,
+/// which builds and smooths the ground every frame. Read by `fixed`.
+[[nodiscard]] bool terrain_bake_wanted(const bool off = false) {
+    static bool wanted = true;
+    wanted = wanted && !off;
+    return wanted;
+}
 
 struct Base {
     std::string name;
@@ -1134,6 +1143,7 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
     cy /= static_cast<float>(alive);
 
     game::TerrainCache cache{kSeed};
+    game::TerrainBake terrain_bake;
     const game::BuildingMeshCache building_cache;
     FrameTimings timings{};
     game::SceneOptions options{};
@@ -1144,6 +1154,7 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
     options.camera
         = game::Camera{cx * game::kMetresPerTile, 8.0F, cy * game::kMetresPerTile, 0.0F, 0.0F};
     options.terrain = &cache;
+    options.terrain_bake = terrain_bake_wanted() ? &terrain_bake : nullptr;
     options.buildings = &building_cache;
     options.timings = &timings;
 
@@ -1278,17 +1289,25 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
 
     std::cout << std::format(
         "   -- CPU: game::build_scene (mean of {} frames after {} warm-up) --\n", kFrames, kWarmup);
-    cpu_row("terrain mesh built (build_terrain)", terrain_emit,
-            "REBUILT EVERY FRAME from the per-tile memo");
+    cpu_row(terrain_bake_wanted() ? "terrain mesh (copied out of the bake)"
+                                  : "terrain mesh built (build_terrain)",
+            terrain_emit,
+            terrain_bake_wanted()
+                ? "baked once per tile; a frame copies the window and fixes its border"
+                : "REBUILT EVERY FRAME from the per-tile memo");
     cpu_row("  of which ground_tint, 4 calls per tile", tint_per_tile_corner,
             "re-run alone; the same answer once per unique corner is next");
     cpu_row("  ... the same, once per unique corner", tint_unique, "");
     cpu_row("sky dome + unit shadows + volumes", shadows, "");
     cpu_row("units + buildings", units, "");
     cpu_row("world effects", effects, "");
-    cpu_row("smooth_vertex_normals (whole world)", smooth, "walks the terrain every frame too");
+    cpu_row("smooth_vertex_normals (whole world)", smooth,
+            terrain_bake_wanted() ? "the terrain's range is skipped: it is baked smoothed"
+                                  : "walks the terrain every frame too");
     cpu_row("  of which the TERRAIN range alone", terrain_smooth,
-            "same pass re-run over a copy of the terrain vertices");
+            terrain_bake_wanted()
+                ? "(a separate re-run over a copy: what the bake no longer pays a frame)"
+                : "same pass re-run over a copy of the terrain vertices");
     cpu_row("fog (both passes)", fog, "");
     cpu_row("hud", hud, "");
     cpu_row("= build_scene, timed inside", total_scene, "");
@@ -1376,6 +1395,97 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
             "differ "
             "(fog excluded), {} of them away from the window's border ring --\n",
             differ, compared, differ_inner);
+    }
+
+    // ---- G47b: what the bake costs to MAKE, which is what an edit is held against. Cold bake, and
+    // the cache both warm (the game's, after a minute) and cold (the editor's, remade per edit).
+    if (terrain_bake_wanted()) {
+        const game::SiteGroundMap no_sites;
+        const auto append_ms = [&](int r, int centre_x, int centre_y, const game::TerrainCache& c) {
+            game::TerrainBake fresh;
+            std::vector<game::SceneVertex> sink;
+            const auto t0 = Clock::now();
+            fresh.append(sink, c, kSeed, options.climate, centre_x, centre_y, r, no_sites,
+                         sim.volumes());
+            return since_ms(t0);
+        };
+        const int ctx = static_cast<int>(std::floor(options.camera.x / game::kMetresPerTile));
+        const int cty = static_cast<int>(std::floor(options.camera.z / game::kMetresPerTile));
+        const game::TerrainCache warm{kSeed};
+        (void)append_ms(radius, ctx, cty, warm); // fills the memo for the window
+        const double window_warm = append_ms(radius, ctx, cty, warm);
+        const game::TerrainCache cold_a{kSeed};
+        const double window_cold = append_ms(radius, ctx, cty, cold_a);
+        const game::TerrainCache whole_warm{kSeed};
+        (void)append_ms(127, 128, 128, whole_warm);
+        const double whole_w = append_ms(127, 128, 128, whole_warm);
+        const game::TerrainCache whole_cold_cache{kSeed};
+        const double whole_c = append_ms(127, 128, 128, whole_cold_cache);
+        std::cout << std::format(
+            "   -- G47b THE BAKE'S OWN COST (cold bake, one append call; this is what an edit "
+            "is held against) --\n"
+            "      the window ({}x{} tiles): {:.2f} ms with the cache warm, {:.2f} ms with it "
+            "cold\n"
+            "      the WHOLE 256x256 map (window 256x256 at the centre): {:.1f} ms warm cache, "
+            "{:.1f} ms cold cache\n",
+            (2 * radius) + 2, (2 * radius) + 2, window_warm, window_cold, whole_w, whole_c);
+
+        // a one-tile edit, as the editor does it: a new ground installed, a new (cold) cache
+        world::MapGround ground;
+        ground.width = 256;
+        ground.height = 256;
+        constexpr std::size_t kMapTiles = 256U * static_cast<std::size_t>(256);
+        ground.tiles.resize(kMapTiles);
+        ground.solid.assign(kMapTiles, 0);
+        for (int y = 0; y < 256; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                ground.tiles.at((static_cast<std::size_t>(y) * 256U) + static_cast<std::size_t>(x))
+                    = world::sample(kSeed, x, y);
+            }
+        }
+        const auto frame_ms = [&](const game::TerrainCache& c, game::TerrainBake* b) {
+            game::SceneOptions o = options;
+            o.timings = nullptr;
+            o.terrain = &c;
+            o.terrain_bake = b;
+            const auto t0 = Clock::now();
+            (void)game::build_scene(sim, o);
+            return since_ms(t0);
+        };
+        world::install_ground(ground);
+        game::TerrainBake editing;
+        {
+            const game::TerrainCache first{kSeed};
+            (void)frame_ms(first, &editing);
+        }
+        const game::TerrainCache steady_cache{kSeed};
+        (void)frame_ms(steady_cache, &editing);
+        double steady = 0.0;
+        for (int i = 0; i < 20; ++i) {
+            steady += frame_ms(steady_cache, &editing) / 20.0;
+        }
+        ground.tiles.at((static_cast<std::size_t>(cty) * 256U) + static_cast<std::size_t>(ctx))
+            .height
+            += 80;
+        world::install_ground(ground);
+        const game::TerrainCache edited_a{kSeed};
+        const double edit_bake = frame_ms(edited_a, &editing);
+        const game::TerrainCache edited_b{kSeed};
+        const double edit_old = frame_ms(edited_b, nullptr);
+        const game::TerrainCache edited_c{kSeed};
+        (void)frame_ms(edited_c, nullptr);
+        double old_steady = 0.0;
+        for (int i = 0; i < 20; ++i) {
+            old_steady += frame_ms(edited_c, nullptr) / 20.0;
+        }
+        world::clear_ground();
+        std::cout << std::format(
+            "      ONE-TILE EDIT at the camera, the frame after it (whole build_scene, wall): bake "
+            "{:.2f} ms ({} tiles checked, {} rebuilt, {} renormalled; includes a COLD cache)\n"
+            "        the old path, same edit, same cold cache: {:.2f} ms; steady frames: bake "
+            "{:.2f} ms, old {:.2f} ms\n",
+            edit_bake, editing.report().tiles_checked, editing.report().tiles_built,
+            editing.report().tiles_renormalled, edit_old, steady, old_steady);
     }
 }
 
@@ -1502,7 +1612,7 @@ void measure_drift(const Battle& battle, const char* out_dir, std::uint64_t seed
 
 /// The vocabulary (G28): the modes, then the options; `--help` prints it and `main` checks every
 /// word against it, so a mode or option the parser takes is one the help names.
-constexpr std::array<protekt::app::OptionSpec, 8> kOptions{{
+constexpr std::array<protekt::app::OptionSpec, 9> kOptions{{
     {"all", "", "every measurement below (the default mode)"},
     {"bases", "", "the frame, by phase, on bases of growing size"},
     {"battle", "", "the frame, by phase, in a battle"},
@@ -1515,6 +1625,7 @@ constexpr std::array<protekt::app::OptionSpec, 8> kOptions{{
      "OUT_DIR if given (default seed 42)"},
     {"--readback", "", "copy the finished frame out of the GPU, as every frame did before N12"},
     {"--no-building-cache", "", "measure without the building cache"},
+    {"--no-terrain-bake", "", "fixed: measure the ground built every frame, as before G47b"},
 }};
 
 constexpr protekt::app::HelpPage kHelp{
@@ -1548,6 +1659,8 @@ int main(int argc, char** argv) {
             (void)readback_wanted(true);
         } else if (arg == "--no-building-cache") {
             use_building_cache = false;
+        } else if (arg == "--no-terrain-bake") {
+            (void)terrain_bake_wanted(true);
         } else if (arg.starts_with("-")) {
             std::cerr << "protekt-framecost: unknown option '" << arg << "' (try --help)\n";
             return 2;

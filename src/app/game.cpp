@@ -40,6 +40,7 @@
 #include "protekt/game/session.hpp"
 #include "protekt/game/sounds.hpp"
 #include "protekt/game/stats.hpp"
+#include "protekt/game/terrain_bake.hpp"
 #include "protekt/input/bindings.hpp"
 #include "protekt/input/input.hpp"
 #include "protekt/render/renderer.hpp"
@@ -834,8 +835,9 @@ public:
         headings_.observe(sim_);
         scene_options.headings = &headings_;
         scene_options.strides = &strides_;
-        scene_options.terrain = &terrain_cache_;    // the per-seed memo the mesh reads through
-        scene_options.buildings = &building_cache_; // standing buildings, built once (N8)
+        scene_options.terrain = &terrain_cache_;     // the per-seed memo the mesh reads through
+        scene_options.terrain_bake = &terrain_bake_; // the ground, built once and copied (G47b)
+        scene_options.buildings = &building_cache_;  // standing buildings, built once (N8)
         // The red wash would tint the statistics screen; a frozen tick would hold it forever.
         scene_options.hit_flash = paused_ ? 0.0F : hit_flash_.level(sim_.tick());
         scene_options.statistics = paused_ ? &stats_ : nullptr;
@@ -928,6 +930,10 @@ private:
     /// difference between 12.1 ms and ~2.5 ms of a frame at radius 24. One cache, one seed: the
     /// seed is fixed for the session, so the cache is never stale.
     game::TerrainCache terrain_cache_;
+    /// The ground's mesh and smoothed normals, baked per tile and copied per frame (G47b,
+    /// game/terrain_bake.hpp): 11 of the 13.5 ms a bare-ground frame spent in `build_scene` at
+    /// radius 40. A view; no sim state.
+    game::TerrainBake terrain_bake_;
     /// The standing buildings' meshes (game/building_cache.hpp, N8): built the first frame each is
     /// seen and copied out after, so they are not re-smoothed every frame. A memo; no sim state.
     game::BuildingMeshCache building_cache_;

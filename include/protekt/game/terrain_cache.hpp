@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -45,9 +46,16 @@ inline constexpr std::size_t kTerrainCacheTiles
 class TerrainCache final {
 public:
     explicit TerrainCache(std::uint64_t seed) noexcept
-        : seed_(seed), tiles_(kTerrainCacheTiles), derived_(kTerrainCacheTiles, 0) {}
+        : seed_(seed), serial_(next_serial()), tiles_(kTerrainCacheTiles),
+          derived_(kTerrainCacheTiles, 0) {}
 
     [[nodiscard]] std::uint64_t seed() const noexcept { return seed_; }
+
+    /// WHICH cache this is: unique among every cache this process has built, so two caches at the
+    /// same address (the map editor remakes its cache on every edit) never look alike. The
+    /// terrain bake (`TerrainBake`) reads it, with `world::ground_epoch`, to know it must check
+    /// its tiles against the ground again.
+    [[nodiscard]] std::uint64_t serial() const noexcept { return serial_; }
 
     /// The tile's height in the WORLD's own units: the conversion to metres belongs to the picture,
     /// not here, so the sim could reuse this table without dragging math.hpp into the sim.
@@ -65,6 +73,11 @@ public:
     [[nodiscard]] std::size_t tiles_derived() const noexcept { return derived_count_; }
 
 private:
+    [[nodiscard]] static std::uint64_t next_serial() noexcept {
+        static std::atomic<std::uint64_t> counter{0};
+        return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+
     [[nodiscard]] static bool in_map(int tile_x, int tile_y) noexcept {
         return tile_x >= 0 && tile_y >= 0 && tile_x < kTerrainCacheSide
                && tile_y < kTerrainCacheSide;
@@ -91,6 +104,7 @@ private:
     }
 
     std::uint64_t seed_{};
+    std::uint64_t serial_{};
     mutable std::vector<world::Tile> tiles_{};
     mutable std::vector<std::uint8_t> derived_{};
     mutable world::Tile outside_{}; ///< the scratch tile an off-map coordinate is answered with

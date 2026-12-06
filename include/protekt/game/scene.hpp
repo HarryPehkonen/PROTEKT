@@ -34,6 +34,8 @@
 /// rises and falls by about 16 m. Every number below is in metres; the conversion happens once.
 namespace protekt::game {
 
+class TerrainBake; // terrain_bake.hpp
+
 /// Harri's ruling: an enemy's bar is always red, so it can never be mistaken for one of my own.
 /// The fill length still follows the enemy's health; only the colour is fixed. It is the ramp's own
 /// red (`bar_segments`' 0.33 anchor is 1.0, 0.15, 0.10) pulled a touch off it: a friendly bar is
@@ -1528,6 +1530,10 @@ struct SceneOptions {
     /// because the cache is a memo of a pure function and nothing else. Not owned, and ignored when
     /// its seed is not this frame's seed.
     const TerrainCache* terrain{nullptr};
+    /// G47b: the ground's mesh and smoothed normals, built once per tile and copied per frame
+    /// (game/terrain_bake.hpp). Needs `terrain` (for the same seed); with either missing the
+    /// ground is built every frame as before. The picture is the same bytes either way.
+    TerrainBake* terrain_bake{nullptr};
     /// N8: the standing buildings' meshes, remembered (see game/building_cache.hpp): a building
     /// that stands is copied out of it and left out of the smoothing pass, which is a quarter of
     /// the frame at a big base. ABSENT (null) builds every building live, as before; PRESENT the

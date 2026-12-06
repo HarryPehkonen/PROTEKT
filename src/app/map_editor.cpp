@@ -174,6 +174,7 @@ game::SceneOptions MapEditor::options() const {
     options.radius_tiles = kEditViewRadiusTiles;
     options.aim = crosshair_;
     options.terrain = terrain_.get();
+    options.terrain_bake = bake_.get();
     options.beacons = beacons_;
     // No unit, so no radar, no instrument, no store, no verdict: the HUD of a battle has nothing
     // to say about a still world.
