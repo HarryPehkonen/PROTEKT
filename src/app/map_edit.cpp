@@ -146,4 +146,35 @@ std::string remove_pool(MapDoc& map, int x, int y) {
     return {};
 }
 
+bool has_scenery(const MapDoc& map, game::SceneryKind kind, int x, int y) {
+    return std::any_of(map.scenery.begin(), map.scenery.end(), [&](const MapScenery& plant) {
+        return plant.kind == kind && plant.x == x && plant.y == y;
+    });
+}
+
+std::string add_scenery(MapDoc& map, game::SceneryKind kind, int x, int y) {
+    if (!on_map(map, x, y)) {
+        return "tile " + tile_name(x, y) + " is off the map";
+    }
+    if (has_scenery(map, kind, x, y)) {
+        return "a " + std::string{game::scenery_kind_name(kind)} + " already stands on tile "
+               + tile_name(x, y);
+    }
+    MapScenery plant;
+    plant.kind = kind;
+    plant.x = x;
+    plant.y = y;
+    map.scenery.push_back(plant);
+    return {};
+}
+
+int remove_scenery(MapDoc& map, int x, int y) {
+    const auto gone
+        = std::remove_if(map.scenery.begin(), map.scenery.end(),
+                         [&](const MapScenery& plant) { return plant.x == x && plant.y == y; });
+    const int count = static_cast<int>(map.scenery.end() - gone);
+    map.scenery.erase(gone, map.scenery.end());
+    return count;
+}
+
 } // namespace protekt::app

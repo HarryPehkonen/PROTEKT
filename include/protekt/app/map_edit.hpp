@@ -84,4 +84,20 @@ int paint_terrain(MapDoc& map, int cx, int cy, int radius, world::Terrain kind);
 /// Takes the pool off tile (x, y). Refused when there is none there.
 [[nodiscard]] std::string remove_pool(MapDoc& map, int x, int y);
 
+/// THE SCENERY BRUSH (G49b). A plant is DRAWN AND NOTHING ELSE, so it may stand on any tile, solid
+/// or not, and these refuse only what is pointless. Adds a plant of `kind` on tile (x, y), appended
+/// last as the file keeps them (turned 0; the plant's own turn and place come from the tile).
+/// Refused off the map, and on a tile that ALREADY HOLDS a plant of that kind -- the pose is a pure
+/// function of the tile, so a second one would be drawn on top of the first: this is what keeps a
+/// held brush from laying one per frame. Returns the empty string when it changed the document,
+/// else why not.
+[[nodiscard]] std::string add_scenery(MapDoc& map, game::SceneryKind kind, int x, int y);
+
+/// ERASES: takes EVERY plant off tile (x, y), whatever its kind, and returns how many went (0: the
+/// document is untouched).
+int remove_scenery(MapDoc& map, int x, int y);
+
+/// Whether tile (x, y) holds a plant of `kind`.
+[[nodiscard]] bool has_scenery(const MapDoc& map, game::SceneryKind kind, int x, int y);
+
 } // namespace protekt::app

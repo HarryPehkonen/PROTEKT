@@ -52,6 +52,20 @@ namespace protekt::app {
 ///              tile under the crosshair. 7 FLAT, 8 ROUGH, 9 RIDGE, 0 CRATER choose the kind (and
 ///              take the tool in hand). The preview is the brush's square drawn in the kind's own
 ///              colour (`terrain_preview_colour`), the HUD and the menu name the kind (G44).
+///   P PLANT   (G49b) left click STANDS a plant of the chosen kind on the TILE under the crosshair
+///              (`add_scenery`), right click ERASES every plant on that tile (`remove_scenery`).
+///              TAB chooses the next kind (Shift+TAB the one before): tree, rock, shrub, grass,
+///              bush, thicket; the HUD and the menu name it. BEFORE THE CLICK the plant itself is
+///              drawn where it will stand -- its pose is a pure function of the tile
+///              (`game::scenery_pose`), so the preview is exact -- inside the tile's outline, which
+///              is red where the click would be refused (that kind already stands there). HELD, it
+///              keeps the ground brushes' cadence exactly (G25): nothing inside
+///              `kEditRepeatDelaySeconds`, then one a `kEditRepeatSeconds` (10 a second at the
+///              most) wherever the crosshair is, and a drag lays one each `max(1, radius)` tiles of
+///              the way -- the brush radius is the DRAG'S SPACING, never a scatter. A brush held
+///              STILL lays one plant and then nothing, since a second of the same kind on a tile
+///              would be drawn on the first. A plant is drawn and nothing else: it may go on any
+///              tile, solid or not.
 ///   [ and ], or - and =   the brush radius, 0..8 corners (`kBrushRadiusMin`..`kBrushRadiusMax`),
 ///              2 to start.
 ///
@@ -67,7 +81,15 @@ namespace protekt::app {
 /// leaves a map that SAYS NONE (G29, `MapDoc::no_pools`, `pools = "none"` in the file): it plays
 /// with no pools and the seed's are not written back -- absence is not emptiness. On such a map a
 /// left click names one pool (and only it), and a right click is refused "there is no pool".
-enum class EditTool : std::uint8_t { Ground, Flatten, PlayerSpawn, EnemySpawn, Pool, Terrain };
+enum class EditTool : std::uint8_t {
+    Ground,
+    Flatten,
+    PlayerSpawn,
+    EnemySpawn,
+    Pool,
+    Terrain,
+    Scenery ///< G49b: the plant brush (P)
+};
 
 /// What a frame of the edit mode asks of the loop that runs it.
 enum class EditRequest : std::uint8_t {
@@ -154,6 +176,7 @@ public:
     [[nodiscard]] int radius() const noexcept { return radius_; }
     [[nodiscard]] int flatten_height() const noexcept { return flatten_height_; }
     [[nodiscard]] world::Terrain terrain_kind() const noexcept { return terrain_kind_; }
+    [[nodiscard]] game::SceneryKind plant_kind() const noexcept { return plant_kind_; }
     [[nodiscard]] bool unsaved() const noexcept { return unsaved_; }
     /// What the last action said ("saved ...", a refusal); empty when it said nothing.
     [[nodiscard]] std::string_view message() const noexcept { return message_; }
@@ -171,9 +194,10 @@ private:
     /// checks its tiles against the new cache and rebuilds only the ones the edit changed.
     std::unique_ptr<game::TerrainBake> bake_{std::make_unique<game::TerrainBake>()};
     /// The map's scenery as the scene is told of it (G49a): shown in the edit view so a map's
-    /// plants are seen where they stand. No brush paints them yet (G49b); a save keeps them as they
-    /// were.
+    /// plants are seen where they stand. The plant brush (G49b) changes the document and this is
+    /// made again from it.
     std::vector<game::SceneryPlant> plants_{};
+    game::SceneryKind plant_kind_{game::SceneryKind::Bush};
     game::Camera camera_{};
     game::Extent extent_{1280, 720};
     std::optional<game::Aim> crosshair_{};
@@ -221,6 +245,9 @@ private:
     void edited(bool ground);
     /// The ground changed: install it again, and forget the memo of the old one.
     void ground_changed();
+    /// A plant was placed or erased: the scene's list is made again from the document. No ground
+    /// moved and no pool or spawn, so the still world is NOT rebuilt.
+    void scenery_edited();
     /// The pools or spawns changed: build the still world and the beacons again.
     void world_changed();
     /// A map naming no pool plays the seed's; before the first pool edit, write those down.
@@ -231,9 +258,13 @@ private:
     [[nodiscard]] Corner centre(const EditAim& at) const noexcept;
 };
 
-/// The rows the edit mode's left menu draws: the six tools (the one in hand marked `>`), the
+/// G49b: the kind's name in the HUD font's own letters ("BUSH", "THICKET").
+[[nodiscard]] std::string plant_name(game::SceneryKind kind);
+
+/// The rows the edit mode's left menu draws: the seven tools (the one in hand marked `>`), the
 /// brush, and the three ways out. A pure function of the editor's state.
 [[nodiscard]] std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius,
-                                                        int flatten_height, world::Terrain kind);
+                                                        int flatten_height, world::Terrain kind,
+                                                        game::SceneryKind plant);
 
 } // namespace protekt::app

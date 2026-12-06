@@ -9,6 +9,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -18,8 +20,10 @@
 #include "protekt/game/scenery.hpp"
 #include "protekt/game/terrain_bake.hpp"
 #include "protekt/game/terrain_cache.hpp"
+#include "protekt/game/vehicle_shape.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
+#include "protekt/sim/units.hpp"
 
 namespace {
 
@@ -59,6 +63,125 @@ TEST(Scenery, ThreeKindsRoundTripThroughSaveAndLoad) {
     ASSERT_TRUE(again.ok) << again.error;
     EXPECT_EQ(again.map, parsed.map);
     std::filesystem::remove(path);
+}
+
+// G49b THE RED, written before the two kinds existed. Spelled in names and numbers only, so it
+// FAILS on the tree before the change instead of failing to compile: "bush" is refused as an
+// unknown kind.
+constexpr const char* kAllSixKinds = "\n[[scenery]]\nkind = \"tree\"\nx = 10\ny = 12\n"
+                                     "\n[[scenery]]\nkind = \"rock\"\nx = 11\ny = 12\nturned = 2\n"
+                                     "\n[[scenery]]\nkind = \"shrub\"\nx = 12\ny = 13\n"
+                                     "\n[[scenery]]\nkind = \"grass\"\nx = 13\ny = 13\n"
+                                     "\n[[scenery]]\nkind = \"bush\"\nx = 14\ny = 14\nturned = 1\n"
+                                     "\n[[scenery]]\nkind = \"thicket\"\nx = 15\ny = 15\n";
+
+TEST(Scenery, EveryKindIncludingBushAndThicketRoundTripsThroughSaveAndLoad) {
+    const std::string text = proving_ground_with(kAllSixKinds);
+    const app::MapParse parsed = app::parse_map(text);
+    ASSERT_TRUE(parsed.ok) << parsed.error;
+    ASSERT_EQ(parsed.map.scenery.size(), 6U);
+
+    const std::filesystem::path path
+        = std::filesystem::temp_directory_path() / "protekt_g49b_six_kinds.map";
+    const app::MapSave saved = app::save_map_file(parsed, path);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    EXPECT_EQ(slurp(path.string()), text);
+
+    const app::MapParse again = app::load_map_file(path);
+    std::filesystem::remove(path);
+    ASSERT_TRUE(again.ok) << again.error;
+    ASSERT_EQ(again.map.scenery.size(), 6U);
+    const std::array<std::pair<const char*, std::pair<int, int>>, 6> want{{{"tree", {10, 12}},
+                                                                           {"rock", {11, 12}},
+                                                                           {"shrub", {12, 13}},
+                                                                           {"grass", {13, 13}},
+                                                                           {"bush", {14, 14}},
+                                                                           {"thicket", {15, 15}}}};
+    for (std::size_t i = 0; i < want.size(); ++i) {
+        const app::MapScenery& plant = again.map.scenery.at(i);
+        EXPECT_EQ(game::scenery_kind_name(plant.kind), want.at(i).first);
+        EXPECT_EQ(plant.x, want.at(i).second.first);
+        EXPECT_EQ(plant.y, want.at(i).second.second);
+    }
+    EXPECT_EQ(again.map, parsed.map);
+}
+
+namespace sim_units = protekt::sim;
+
+/// Metres from the ground to the top of a drawn vehicle: the hull stands at the ride height
+/// (`kRideHeight`, 0.25 m -- the same hover under every kind) and the machine's drawn top is
+/// `shape_extent(kind).up_max` above the hull's base (src/game/vehicle_shape.cpp).
+float vehicle_top_above_ground(sim_units::UnitKind kind) {
+    const float ride = static_cast<float>(sim_units::kRideHeight.raw)
+                       / static_cast<float>(sim_units::Fixed::kOne)
+                       * (static_cast<float>(sim_units::kTileMetres)
+                          / static_cast<float>(sim_units::kHeightUnitsPerTile));
+    return ride + game::shape_extent(kind).up_max;
+}
+
+/// The least size multiplier the pose ever gives a plant of `kind` (the range is a per-kind table;
+/// this reads it through the pure function, over a sweep of tiles).
+float smallest_scale(game::SceneryKind kind) {
+    float least = 1e9F;
+    for (int i = 0; i < 4000; ++i) {
+        least = std::min(least, game::scenery_pose({kind, i % 97, i / 97, 0}).scale);
+    }
+    return least;
+}
+
+float top_of(game::SceneryKind kind) {
+    float top = -1e9F;
+    for (const game::SceneVertex& v : game::scenery_mesh(kind)) {
+        top = std::max(top, v.position[1]);
+    }
+    return top;
+}
+
+/// The widest the mesh reaches across (x or z), in metres: twice the farthest vertex from the axis.
+float width_of(game::SceneryKind kind) {
+    float reach = 0.0F;
+    for (const game::SceneVertex& v : game::scenery_mesh(kind)) {
+        reach = std::max(reach, std::max(std::abs(v.position[0]), std::abs(v.position[2])));
+    }
+    return 2.0F * reach;
+}
+
+// THE HEIGHT TEST: "the height that will hide mortar bikes, and one that will hide tanks". Read
+// from the drawing, never typed: the smallest bush of its kind (model top x the smallest pose
+// scale) must stand a margin above the vehicle's drawn top, or a bush level with a turret hides
+// nothing.
+TEST(Scenery, ABushStandsAboveAMortarBikeAndAThicketAboveATank) {
+    const std::optional<game::SceneryKind> bush_named = game::scenery_kind_from_name("bush");
+    const std::optional<game::SceneryKind> thicket_named = game::scenery_kind_from_name("thicket");
+    ASSERT_TRUE(bush_named.has_value()) << "no 'bush' kind yet";
+    ASSERT_TRUE(thicket_named.has_value()) << "no 'thicket' kind yet";
+    const game::SceneryKind bush_kind = bush_named.value_or(game::SceneryKind::Bush);
+    const game::SceneryKind thicket_kind = thicket_named.value_or(game::SceneryKind::Thicket);
+
+    const float bike = vehicle_top_above_ground(sim_units::UnitKind::MortarBike);
+    const float tank = vehicle_top_above_ground(sim_units::UnitKind::Tank);
+    const float bush_least = top_of(bush_kind) * smallest_scale(bush_kind);
+    const float thicket_least = top_of(thicket_kind) * smallest_scale(thicket_kind);
+    std::cout << "[g49b] mortar bike top above ground " << bike << " m (shape_extent up_max "
+              << game::shape_extent(sim_units::UnitKind::MortarBike).up_max << " + ride)\n"
+              << "[g49b] tank top above ground        " << tank << " m (shape_extent up_max "
+              << game::shape_extent(sim_units::UnitKind::Tank).up_max << " + ride)\n"
+              << "[g49b] bush model top " << top_of(bush_kind) << " m, smallest drawn "
+              << bush_least << " m\n"
+              << "[g49b] thicket model top " << top_of(thicket_kind) << " m, smallest drawn "
+              << thicket_least << " m\n";
+    std::cout << "[g49b] bush " << width_of(bush_kind) << " m across, thicket "
+              << width_of(thicket_kind) << " m across, shrub " << width_of(game::SceneryKind::Shrub)
+              << " m across x " << top_of(game::SceneryKind::Shrub) << " m high\n";
+    EXPECT_GT(width_of(bush_kind), 1.3F * top_of(bush_kind))
+        << "wider than tall: a bush, not a box";
+    EXPECT_GT(width_of(thicket_kind), 1.3F * top_of(thicket_kind));
+    constexpr float kMargin = 0.10F; // "slightly above"
+    EXPECT_GE(bush_least, bike + kMargin);
+    EXPECT_GE(thicket_least, tank + kMargin);
+    EXPECT_GT(tank, bike) << "two different heights: the tank is the taller vehicle";
+    EXPECT_GT(top_of(thicket_kind), top_of(bush_kind));
+    EXPECT_GT(bush_least, 1.1F) << "the shrub (1.1 m) hides nothing";
 }
 
 // ---- the document ----------------------------------------------------------------------------
@@ -131,7 +254,7 @@ TEST(Scenery, BlockingIsStoredAndWrittenBackInCanonicalOrderAndObeyedByNoOne) {
 
 TEST(Scenery, EveryKindIsAMeshOfLitColouredTriangles) {
     // The triangle counts are the ones docs/SCENERY.md states.
-    const std::array<std::size_t, game::kSceneryKindCount> expected{274, 180, 69, 14};
+    const std::array<std::size_t, game::kSceneryKindCount> expected{274, 180, 69, 14, 200, 328};
     for (std::size_t i = 0; i < game::kSceneryKindCount; ++i) {
         const auto kind = static_cast<game::SceneryKind>(i);
         const auto mesh = game::scenery_mesh(kind);
@@ -191,7 +314,7 @@ TEST(Scenery, ATreeIsABrownTrunkUnderAGreenCrownAndNotACone) {
 
 TEST(Scenery, APoseIsAPureFunctionOfThePlantAndStaysInItsTile) {
     for (int i = 0; i < 200; ++i) {
-        const game::SceneryPlant plant{static_cast<game::SceneryKind>(i % 4), i % 37, i % 53,
+        const game::SceneryPlant plant{static_cast<game::SceneryKind>(i % 6), i % 37, i % 53,
                                        i % 4};
         const game::SceneryPose a = game::scenery_pose(plant);
         const game::SceneryPose b = game::scenery_pose(plant);

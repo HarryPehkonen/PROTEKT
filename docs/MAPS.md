@@ -242,13 +242,15 @@ x = 22
 y = 14
 ```
 
-`kind` is `"tree"`, `"rock"`, `"shrub"` or `"grass"`; `x`, `y` is a tile of the map. Optional `turned` = 0..3 adds
+`kind` is `"tree"`, `"rock"`, `"shrub"`, `"grass"`, `"bush"` or `"thicket"`; `x`, `y` is a tile of the map. Optional `turned` = 0..3 adds
 quarter turns. **Scenery is only drawn: a unit drives through it, a bolt flies through it, the radar and the sim
 ignore it.** It may stand on any tile, solid or not. `blocking` (`"none"`, or `"vehicles"`, `"bolts"`, `"radar"`
 joined by commas) is **parsed and stored and NOT YET OBEYED** -- a map with `blocking = "vehicles"` blocks nothing
 today; it is reserved for a later slice. What each kind is made of, and what scenery costs a frame, is in
-[`SCENERY.md`](SCENERY.md). The edit mode shows a map's scenery and keeps it through a save; it has no brush for it
-yet.
+[`SCENERY.md`](SCENERY.md). A `"bush"` is drawn taller than a mortar bike and a `"thicket"` taller than a tank, so from a low camera
+one covers the other **in the picture only** -- nothing is hidden from the sim or the AI. **The edit mode paints
+and erases scenery** (`P`, then `Tab` for the kind: README.md, "The edit mode"), and keeps what is there through a
+save.
 
 ### The canonical form, and what a save refuses
 

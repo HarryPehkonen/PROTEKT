@@ -820,3 +820,31 @@ commit itself was not rebuilt for this table.
 - If it does bite, the lever is triangles per plant, not draws: a coarser tree (the crown at 20 triangles a blob is
   80 total), or a second, cheaper mesh for plants beyond some distance chosen when the instance lists are built.
   Neither is done.
+
+# G49b: what two more kinds cost
+
+`protekt-framecost fixed --scenery 500`, the window carrying **500 plants across all six kinds** (the tool's mix is now
+15% trees, 10% rocks, 20% shrubs, 30% grass, **15% bushes, 10% thickets**; G49a's was 20/10/30/40 over four kinds).
+llvmpipe (software; NOT the GTX 1060, still unmeasured), release build, mean of the tool's frames. **"4 kinds" is the
+tree before this slice (the binary rebuilt from the G49a commit's own sources, G49a's mix, run first); "6 kinds" is the tree
+after; "none" is `--scenery 0`.** The two scenery columns do not hold the same plants -- the mix changed, which is the
+point -- so the triangle row differs for that reason and not because a model got dearer.
+
+| ms | bare r24: none | 4 kinds | 6 kinds | base C r24: none | 4 kinds | 6 kinds | bare r40: none | 4 kinds | 6 kinds | base C r40: none | 4 kinds | 6 kinds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| scenery instance lists (CPU) | 0.000 | 0.043 | 0.047 | 0.000 | 0.049 | 0.051 | 0.000 | 0.053 | 0.057 | 0.000 | 0.058 | 0.063 |
+| `build_scene` (whole) | 1.900 | 1.973 | 2.019 | 3.767 | 3.824 | 3.744 | 2.157 | 2.240 | 2.237 | 4.081 | 4.137 | 4.103 |
+| upload (vertices) | 0.233 | 0.227 | 0.239 | 0.538 | 0.532 | 0.498 | 0.367 | 0.371 | 0.380 | 0.733 | 0.761 | 0.749 |
+| GPU world pass | 11.859 | 22.679 | 27.463 | 18.354 | 26.578 | 31.202 | 16.780 | 25.471 | 30.060 | 23.659 | 31.829 | 36.269 |
+| GPU FXAA pass | 13.544 | 15.160 | 15.285 | 22.979 | 22.296 | 22.082 | 17.575 | 18.350 | 18.150 | 26.000 | 26.785 | 25.840 |
+| draw calls in all passes | 3 | 7 | **9** | 3 | 7 | **9** | 3 | 7 | **9** | 3 | 7 | **9** |
+| scenery triangles drawn | 0 | 44,742 | 68,137 | 0 | 44,742 | 68,137 | 0 | 44,742 | 68,137 | 0 | 44,742 | 68,137 |
+| **wall clock per frame** | 30.99 | 44.49 | 49.35 | 49.15 | 56.66 | 60.94 | 40.26 | 49.89 | 54.22 | 58.12 | 67.20 | 70.55 |
+
+- **Draw calls: the frame now makes 9 with all six kinds in view -- the 3 it always made plus one per kind, at most 6 extra.**
+  500 plants or 5,000 cost the same number.
+- **CPU: unchanged** -- the instance lists are 0.047 to 0.063 ms for 500 plants, within 0.005 ms of the four-kind run.
+- **The cost is again the rasteriser's**: +23,395 triangles (the bushes and thickets are 200 and 328 each, 25% of the
+  plants) put the world pass up 4.4 to 4.8 ms on llvmpipe. That is the mix, not the draws. Run it on the 1060.
+- The world-pass and FXAA rows move by a millisecond or so between runs of an unchanged scene (G49a said the same);
+  the "4 kinds" column here is a fresh run and sits up to 1.6 ms over G49a's table (0.4 to 1.6 ms) for that reason.

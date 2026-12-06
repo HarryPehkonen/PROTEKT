@@ -16,11 +16,17 @@ namespace protekt::game {
 /// (`[[scenery]]` in a map file), not sim entities: the sim never sees one, a unit drives through
 /// it, a bolt flies through it, the radar ignores it. What each kind is made of, and how many
 /// triangles it costs, is in `docs/SCENERY.md` and beside each builder in `scenery.cpp`.
-enum class SceneryKind : std::uint8_t { Tree, Rock, Shrub, Grass };
+///
+/// G49b: TWO BUSHES, so a map can put cover in front of a vehicle. `Bush` stands above a mortar
+/// bike's drawn top, `Thicket` above a tank's (docs/SCENERY.md has the numbers and where they were
+/// read). "Hide" is a PICTURE: the camera looks down, so from a low view a bush covers a vehicle
+/// behind it, from higher less, from straight above not at all. It is not a mechanic -- no
+/// occlusion test, nothing hidden from the sim or the AI, and `blocking` is still not obeyed.
+enum class SceneryKind : std::uint8_t { Tree, Rock, Shrub, Grass, Bush, Thicket };
 
-inline constexpr std::size_t kSceneryKindCount = 4;
+inline constexpr std::size_t kSceneryKindCount = 6;
 
-/// The kind's name in a map file ("tree", "rock", "shrub", "grass").
+/// The kind's name in a map file ("tree", "rock", "shrub", "grass", "bush", "thicket").
 [[nodiscard]] std::string_view scenery_kind_name(SceneryKind kind) noexcept;
 [[nodiscard]] std::optional<SceneryKind> scenery_kind_from_name(std::string_view name) noexcept;
 

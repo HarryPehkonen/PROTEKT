@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -47,6 +48,8 @@ namespace {
         return "POOL";
     case EditTool::Terrain:
         return "GROUND TYPE";
+    case EditTool::Scenery:
+        return "PLANT";
     }
     return {};
 }
@@ -85,8 +88,15 @@ math::Vec3 terrain_preview_colour(world::Terrain kind) noexcept {
     return {1.0F, 1.0F, 1.0F};
 }
 
+std::string plant_name(game::SceneryKind kind) {
+    std::string name{game::scenery_kind_name(kind)};
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    return name;
+}
+
 std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten_height,
-                                          world::Terrain kind) {
+                                          world::Terrain kind, game::SceneryKind plant) {
     // Every label in the HUD font's own letters: it has no `Q`, `/`, `[`, `]` or `^`, and a missing
     // glyph draws as a gap. The tool in hand is the lit row; the others are dim.
     const auto tool_row = [&](std::string_view key, EditTool which, std::string verb) {
@@ -110,6 +120,8 @@ std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten
             tool_row("5", EditTool::Pool, "POOL"),
             tool_row("6", EditTool::Terrain, "PAINT " + terrain_name(kind)),
             row("7 8 9 0", "FLAT ROUGH RIDGE CRATER"),
+            tool_row("P", EditTool::Scenery, "PLANT " + plant_name(plant)),
+            row("TAB", "NEXT PLANT"),
             row("- +", "BRUSH " + std::to_string(radius)),
             row("CTRL S", "SAVE"),
             row("F12", "SAVE AND PLAY"),
@@ -264,6 +276,18 @@ void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
         }
         return;
     }
+    if (key.scancode == input::kKeyP && !key.ctrl) {
+        tool_ = EditTool::Scenery;
+        return;
+    }
+    if (key.scancode == input::kKeyTab) {
+        // The next kind (Shift: the one before), and the plant brush in hand with it.
+        const std::size_t count = game::kSceneryKindCount;
+        const std::size_t now = static_cast<std::size_t>(plant_kind_);
+        plant_kind_ = static_cast<game::SceneryKind>((now + (key.shift ? count - 1U : 1U)) % count);
+        tool_ = EditTool::Scenery;
+        return;
+    }
     const bool wider = key.scancode == input::kKeyRightBracket || key.scancode == input::kKeyEquals;
     const bool narrower
         = key.scancode == input::kKeyLeftBracket || key.scancode == input::kKeyMinus;
@@ -319,10 +343,17 @@ void MapEditor::fly(const input::InputFrame& hands, float seconds) {
 }
 
 Corner MapEditor::centre(const EditAim& at) const noexcept {
-    return tool_ == EditTool::Terrain ? Corner{at.tile_x, at.tile_y} : at.corner;
+    return tool_ == EditTool::Terrain || tool_ == EditTool::Scenery ? Corner{at.tile_x, at.tile_y}
+                                                                    : at.corner;
 }
 
 bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
+    if (tool_ == EditTool::Scenery) {
+        // `corner` is the TILE here (`centre`). A refusal (the kind is already there) is not a
+        // change.
+        return left ? add_scenery(parsed_.map, plant_kind_, corner.x, corner.y).empty()
+                    : remove_scenery(parsed_.map, corner.x, corner.y) > 0;
+    }
     if (tool_ == EditTool::Terrain) {
         return left && paint_terrain(parsed_.map, corner.x, corner.y, radius_, terrain_kind_) > 0;
     }
@@ -333,7 +364,17 @@ bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
            && flatten_ground(parsed_.map, corner.x, corner.y, radius_, flatten_height_) > 0;
 }
 
+void MapEditor::scenery_edited() {
+    plants_ = scenery_plants(parsed_.map);
+    unsaved_ = true;
+    quit_warned_ = false;
+}
+
 void MapEditor::edited(bool ground) {
+    if (tool_ == EditTool::Scenery) {
+        scenery_edited();
+        return;
+    }
     if (ground) {
         ground_changed();
     }
@@ -382,6 +423,20 @@ void MapEditor::click(const input::Click& click) {
         // The press applies at once; holding it on is a stroke (`stroke`).
         stroke_ = Stroke{click.button, click.shift, click.ctrl};
         break;
+    case EditTool::Scenery:
+        if (left) {
+            said = add_scenery(parsed_.map, plant_kind_, corner.x, corner.y);
+            changed = said.empty();
+        } else {
+            changed = remove_scenery(parsed_.map, corner.x, corner.y) > 0;
+            said = changed ? ""
+                           : "no plant on tile " + std::to_string(corner.x) + " "
+                                 + std::to_string(corner.y);
+        }
+        // The press acts at once; holding it on is a stroke (`stroke`), at the ground brushes'
+        // pace.
+        stroke_ = Stroke{click.button, click.shift, click.ctrl};
+        break;
     case EditTool::PlayerSpawn:
     case EditTool::EnemySpawn:
         if (!left) {
@@ -418,7 +473,7 @@ void MapEditor::stroke() {
     }
     Stroke& held = *stroke_;
     const bool left = held.button == input::MouseButton::Left;
-    if (tool_ != EditTool::Ground
+    if (tool_ != EditTool::Ground && tool_ != EditTool::Scenery
         && !((tool_ == EditTool::Flatten || tool_ == EditTool::Terrain) && left)) {
         stroke_.reset(); // the tool changed under the button: the stroke is over
         return;
@@ -469,7 +524,7 @@ void MapEditor::stroke() {
         }
     }
     if (changed) {
-        edited(true);
+        edited(true); // (a plant stroke is told apart inside: no ground moved)
     }
 }
 
@@ -517,9 +572,22 @@ game::Scene MapEditor::scene() {
     // The brush where the crosshair meets the ground: the square of corners it can reach, as the
     // deploy grid draws a footprint -- the corners on its lines are the corners a click moves.
     // A placement tool shows the one tile it would place on, red where it would be refused.
+    std::vector<game::SceneryPlant> shown;
     if (at.has_value()) {
         const bool brush = tool_ == EditTool::Ground || tool_ == EditTool::Flatten;
-        if (tool_ == EditTool::Terrain) {
+        if (tool_ == EditTool::Scenery) {
+            // THE PREVIEW: the plant itself, in the pose the click will give it (`scenery_pose` is
+            // a pure function of the tile), inside the tile's outline -- red where that kind
+            // already stands there and a click would be refused.
+            const bool there = has_scenery(parsed_.map, plant_kind_, at->tile_x, at->tile_y);
+            shown = plants_;
+            if (!there) {
+                shown.push_back({plant_kind_, at->tile_x, at->tile_y, 0});
+            }
+            scene_options.scenery = shown;
+            scene_options.deploy_preview
+                = game::DeployPreview{sim::Footprint{at->tile_x, at->tile_y, 1, 1}, !there};
+        } else if (tool_ == EditTool::Terrain) {
             // The tiles the paint reaches: the brush's own disc, outlined as its bounding square of
             // tiles, in the kind's colour -- what is about to be laid, seen before the click.
             game::DeployPreview preview{sim::Footprint{at->tile_x - radius_, at->tile_y - radius_,
@@ -542,6 +610,8 @@ game::Scene MapEditor::scene() {
     std::string status = "EDIT  " + tool_name(tool_) + "  BRUSH " + std::to_string(radius_);
     if (tool_ == EditTool::Terrain) {
         status += "  PAINT " + terrain_name(terrain_kind_);
+    } else if (tool_ == EditTool::Scenery) {
+        status += "  " + plant_name(plant_kind_) + "  PLANTS " + std::to_string(plants_.size());
     } else {
         status += "  STEP " + std::to_string(step(held_.shift, held_.ctrl));
     }
@@ -560,7 +630,7 @@ game::Scene MapEditor::scene() {
     }
     scene_options.notice = status;
     const std::vector<game::MenuRow> menu
-        = edit_menu_rows(tool_, radius_, flatten_height_, terrain_kind_);
+        = edit_menu_rows(tool_, radius_, flatten_height_, terrain_kind_, plant_kind_);
     scene_options.show_menu = true;
     scene_options.menu = &menu;
     return game::build_scene(*world_, scene_options);

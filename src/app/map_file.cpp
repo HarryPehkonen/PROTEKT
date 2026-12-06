@@ -529,8 +529,10 @@ private:
     }
     const std::optional<game::SceneryKind> found = game::scenery_kind_from_name(kind);
     if (!found.has_value()) {
-        failure = {f.line_of("kind"),
-                   "'kind' is \"tree\", \"rock\", \"shrub\" or \"grass\", not \"" + kind + "\""};
+        failure
+            = {f.line_of("kind"),
+               "'kind' is \"tree\", \"rock\", \"shrub\", \"grass\", \"bush\" or \"thicket\", not \""
+                   + kind + "\""};
         return false;
     }
     plant.kind = *found;

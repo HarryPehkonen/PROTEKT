@@ -1156,8 +1156,8 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
     const game::BuildingMeshCache building_cache;
     FrameTimings timings{};
     // G49a: `--scenery N` plants spread evenly (a fixed generator, so every run is the same
-    // frame) over the whole window the terrain meshes, the four kinds in the proportions a
-    // meadow would use: mostly grass and shrubs, fewer trees, a few rocks.
+    // frame) over the whole window the terrain meshes, the six kinds in the proportions a
+    // meadow would use (below).
     std::vector<game::SceneryPlant> plants;
     {
         std::uint64_t state = 0x5DEECE66DULL;
@@ -1168,11 +1168,15 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
         const int ctx = static_cast<int>(std::floor(cx));
         const int cty = static_cast<int>(std::floor(cy));
         for (int i = 0; i < scenery_wanted(); ++i) {
-            const int roll = next(10);
-            const game::SceneryKind kind = roll < 2   ? game::SceneryKind::Tree
-                                           : roll < 3 ? game::SceneryKind::Rock
-                                           : roll < 6 ? game::SceneryKind::Shrub
-                                                      : game::SceneryKind::Grass;
+            // Six kinds, in a meadow's proportions: 15% trees, 10% rocks, 20% shrubs, 30% grass,
+            // 15% bushes, 10% thickets (G49b; G49a had the first four, 20/10/30/40).
+            const int roll = next(20);
+            const game::SceneryKind kind = roll < 3    ? game::SceneryKind::Tree
+                                           : roll < 5  ? game::SceneryKind::Rock
+                                           : roll < 9  ? game::SceneryKind::Shrub
+                                           : roll < 15 ? game::SceneryKind::Grass
+                                           : roll < 18 ? game::SceneryKind::Bush
+                                                       : game::SceneryKind::Thicket;
             plants.push_back({kind, std::clamp(ctx + next((2 * radius) + 1) - radius, 0, 255),
                               std::clamp(cty + next((2 * radius) + 1) - radius, 0, 255), next(4)});
         }
@@ -1684,7 +1688,7 @@ constexpr std::array<protekt::app::OptionSpec, 10> kOptions{{
     {"--no-building-cache", "", "measure without the building cache"},
     {"--no-terrain-bake", "", "fixed: measure the ground built every frame, as before G47b"},
     {"--scenery", "N",
-     "fixed: scatter N plants (trees, rocks, shrubs, grass) over the window, drawn instanced "
+     "fixed: scatter N plants (all six kinds) over the window, drawn instanced "
      "(G49a)"},
 }};
 

@@ -38,13 +38,16 @@ namespace protekt::app {
 ///               key beside `climate` is where the map's own facts live; absent files are
 ///               unchanged. "none" is the only value; with a [[pool]] it is a contradiction and
 ///               the file is refused.
-///   [[scenery]] kind = "tree" | "rock" | "shrub" | "grass", x, y   (G49a: a PLANT OR STONE, drawn
+///   [[scenery]] kind = "tree" | "rock" | "shrub" | "grass" | "bush" | "thicket", x, y   (G49a: a
+///   PLANT OR STONE, drawn
 ///               and NOTHING ELSE. x, y is a tile of the map; where in the tile it stands, its size
 ///               and its turn come from the tile (`game::scenery_pose`), so a map reads the same
 ///               everywhere. Optional `turned` = 0..3 adds quarter turns to that. Scenery is not
 ///               a sim entity: a unit drives through it, a bolt flies through it, the radar and the
 ///               sim's hash never see it; it may stand on any tile, solid or not, and any number
-///               may share one. A kind that is not one of the four is refused by name.
+///               may share one. A kind that is not one of the six is refused by name. (G49b: a
+///               "bush" stands over a mortar bike's drawn top and a "thicket" over a tank's -- a
+///               PICTURE of cover from a low camera, not a mechanic.)
 ///               Optional `blocking` = "none" (the default) or any of "vehicles", "bolts",
 ///               "radar" joined by commas ("vehicles,bolts"): what the plant WOULD stop. **IT IS
 ///               PARSED AND STORED AND NOT YET OBEYED** -- a loaded map with blocking = "vehicles"

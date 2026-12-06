@@ -12,8 +12,8 @@ namespace {
 
 using math::Vec3;
 
-constexpr std::array<std::string_view, kSceneryKindCount> kKindNames{"tree", "rock", "shrub",
-                                                                     "grass"};
+constexpr std::array<std::string_view, kSceneryKindCount> kKindNames{"tree",  "rock", "shrub",
+                                                                     "grass", "bush", "thicket"};
 
 // ---- a tiny deterministic hash: the same plant is the same plant everywhere ------------------
 
@@ -258,9 +258,61 @@ void emit_trunk(std::vector<SceneVertex>& out, int sides, float base_radius, flo
     return out;
 }
 
+/// BUSH (G49b): dense, lumpy and WIDER THAN TALL, a mass that fills in to the ground: a broad
+/// main mound (80 triangles), five smaller mounds round its foot and one on its shoulder (6 x 20),
+/// in a blue-leaning green so it does not read as the olive shrub. 80 + 120 = 200 triangles.
+/// About 2.2 m across and 1.5 m high: its smallest drawn size (x0.92) stands over a mortar bike's
+/// drawn top (1.21 m over the ground) -- see docs/SCENERY.md.
+[[nodiscard]] std::vector<SceneVertex> build_bush() {
+    std::vector<SceneVertex> out;
+    const Vec3 low{0.06F, 0.20F, 0.10F};
+    const Vec3 high{0.27F, 0.52F, 0.21F};
+    emit_blob(out, {{0.0F, 0.68F, 0.0F}, {1.05F, 0.76F, 0.95F}, 1, 0.13F, 501, low, high});
+    constexpr std::array<std::array<float, 5>, 5> kSkirt{{{0.85F, 0.30F, 0.35F, 0.50F, 0.40F},
+                                                          {0.30F, 0.35F, 0.85F, 0.52F, 0.42F},
+                                                          {-0.55F, 0.28F, 0.75F, 0.48F, 0.38F},
+                                                          {-0.85F, 0.32F, -0.20F, 0.50F, 0.40F},
+                                                          {0.15F, 0.30F, -0.85F, 0.55F, 0.42F}}};
+    std::uint64_t salt = 502;
+    for (const auto& m : kSkirt) {
+        emit_blob(out, {{m[0], m[1], m[2]}, {m[3], m[4], m[3]}, 0, 0.20F, salt++, low, high});
+    }
+    emit_blob(out, {{-0.20F, 1.12F, 0.10F}, {0.55F, 0.42F, 0.50F}, 0, 0.18F, 510, low, high});
+    return out;
+}
+
+/// THICKET (G49b): the tall, wide, tangled one -- a very dark green mass of three big mounds
+/// (80 each), four lumps on its crown (4 x 20) and eight dead brown twigs poking out of the top
+/// (8 x 1): 240 + 80 + 8 = 328 triangles. About 3.4 m across and 2.1 m high: its smallest drawn
+/// size (x0.92) stands over a tank's drawn top (1.55 m over the ground) -- see docs/SCENERY.md.
+[[nodiscard]] std::vector<SceneVertex> build_thicket() {
+    std::vector<SceneVertex> out;
+    const Vec3 low{0.04F, 0.15F, 0.08F};
+    const Vec3 high{0.19F, 0.41F, 0.17F};
+    emit_blob(out, {{0.0F, 0.98F, 0.0F}, {1.45F, 0.98F, 1.30F}, 1, 0.13F, 601, low, high});
+    emit_blob(out, {{1.05F, 0.75F, 0.35F}, {0.95F, 0.78F, 0.95F}, 1, 0.16F, 602, low, high});
+    emit_blob(out, {{-0.95F, 0.72F, -0.40F}, {0.95F, 0.76F, 0.90F}, 1, 0.16F, 603, low, high});
+    constexpr std::array<std::array<float, 4>, 4> kCrown{{{0.55F, 1.55F, 0.15F, 0.55F},
+                                                          {-0.60F, 1.50F, -0.25F, 0.55F},
+                                                          {0.10F, 1.58F, -0.65F, 0.50F},
+                                                          {-0.10F, 1.52F, 0.70F, 0.50F}}};
+    std::uint64_t salt = 604;
+    for (const auto& c : kCrown) {
+        emit_blob(out, {{c[0], c[1], c[2]}, {c[3], 0.40F, c[3]}, 0, 0.20F, salt++, low, high});
+    }
+    for (int i = 0; i < 8; ++i) {
+        const float bearing = 2.0F * math::kPi * (static_cast<float>(i) + 0.3F) / 8.0F;
+        const float ring = 0.35F + (0.9F * unit_hash(i, 1, 611));
+        emit_blade(out, {ring * std::cos(bearing), 1.55F, ring * std::sin(bearing)}, 0.04F,
+                   0.30F + (0.25F * unit_hash(i, 2, 611)), bearing, 0.30F, {0.25F, 0.17F, 0.10F},
+                   {0.40F, 0.30F, 0.18F});
+    }
+    return out;
+}
+
 [[nodiscard]] const std::array<std::vector<SceneVertex>, kSceneryKindCount>& meshes() {
     static const std::array<std::vector<SceneVertex>, kSceneryKindCount> built{
-        build_tree(), build_rock(), build_shrub(), build_grass()};
+        build_tree(), build_rock(), build_shrub(), build_grass(), build_bush(), build_thicket()};
     return built;
 }
 
@@ -330,7 +382,13 @@ SceneryPose scenery_pose(const SceneryPlant& plant) noexcept {
     const float turn = unit_hash(plant.x, plant.y, salt + 3);
     const float size = unit_hash(plant.x, plant.y, salt + 4);
     constexpr std::array<std::pair<float, float>, kSceneryKindCount> kSizes{
-        {{0.85F, 1.25F}, {0.70F, 1.40F}, {0.80F, 1.25F}, {0.80F, 1.30F}}};
+        {{0.85F, 1.25F},
+         {0.70F, 1.40F},
+         {0.80F, 1.25F},
+         {0.80F, 1.30F},
+         // The two bushes vary little: the SMALLEST one must still stand over the vehicle it hides.
+         {0.92F, 1.12F},
+         {0.92F, 1.12F}}};
     const auto [smallest, largest] = kSizes.at(static_cast<std::size_t>(plant.kind));
     return SceneryPose{static_cast<float>(plant.x) + 0.5F + (0.7F * (jitter_x - 0.5F)),
                        static_cast<float>(plant.y) + 0.5F + (0.7F * (jitter_y - 0.5F)),
