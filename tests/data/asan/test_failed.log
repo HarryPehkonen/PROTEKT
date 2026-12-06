@@ -1,0 +1,5 @@
+[ RUN      ] RenderTest.GpuTimestampsMeasureTheFrameAndChangeNothingInIt
+tests/test_render.cpp:311: Failure
+  Expected: a <= b
+    actual: 6.03 vs 1.69
+[  FAILED  ] RenderTest.GpuTimestampsMeasureTheFrameAndChangeNothingInIt (447 ms)

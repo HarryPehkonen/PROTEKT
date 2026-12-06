@@ -287,9 +287,13 @@ TEST_F(RenderTest, TwoRendersOfOneRequestAreByteIdentical) {
         << "the same request on the same device must produce the same bytes";
 }
 
-// G47a: asking the GPU to time its passes is a measurement and must not move a pixel. The four
-// intervals are the GPU's busy time, so they cannot add up to more than the fence wait, and the
-// validation layer (this fixture runs with it on) must have nothing to say about the query use.
+// G47a: asking the GPU to time its passes is a measurement and must not move a pixel. That is the
+// claim, and the byte comparison below is its guard. G48: the intervals are written with
+// vkCmdWriteTimestamp on the GPU's clock and `wait_ms` is the HOST's wall clock around the fence,
+// so neither bounds the other (a software GPU's timestamps can sum past the host wait -- asan saw
+// 6.0 ms against 1.7). What the API does promise, and all this checks: the stamps exist, each
+// interval is finite and not negative, and the frame took some time. The validation layer (this
+// fixture runs with it on) must have nothing to say about the query use.
 TEST_F(RenderTest, GpuTimestampsMeasureTheFrameAndChangeNothingInIt) {
     const auto draw = [&](bool stamps, protekt::render::FrameStats& stats) {
         return renderer_->render(
@@ -307,9 +311,11 @@ TEST_F(RenderTest, GpuTimestampsMeasureTheFrameAndChangeNothingInIt) {
         GTEST_SKIP() << "this queue writes no timestamps";
     }
     const protekt::render::FrameTimes& t = stamped.times;
+    for (const double interval : {t.gpu_world_ms, t.gpu_filter_ms, t.gpu_hud_ms, t.gpu_copy_ms}) {
+        EXPECT_TRUE(std::isfinite(interval)) << "a timestamp interval must be a number";
+        EXPECT_GE(interval, 0.0) << "the stamps are written in order, so no interval is negative";
+    }
     EXPECT_GT(t.gpu_world_ms + t.gpu_filter_ms + t.gpu_hud_ms + t.gpu_copy_ms, 0.0);
-    EXPECT_LE(t.gpu_world_ms + t.gpu_filter_ms + t.gpu_hud_ms + t.gpu_copy_ms, t.wait_ms + 1.0)
-        << "the GPU's own intervals cannot exceed the time the host waited for the fence";
     EXPECT_EQ(renderer_->validation_errors(), 0U);
 }
 

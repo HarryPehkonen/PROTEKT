@@ -70,7 +70,8 @@ struct FrameTimes {
     /// `gpu_timestamps` and the queue can write timestamps (`gpu_valid`). `world` is the first
     /// pass (clear colour and depth, then the world's one draw), `filter` the full-screen FXAA
     /// pass, `hud` the HUD pass, `copy` the image-to-buffer copy (0 with no readback). They sum to
-    /// the GPU's busy time; `wait_ms` is that plus the driver's latency.
+    /// the GPU's busy time on ITS clock. `wait_ms` is the HOST's clock around the fence: the two
+    /// are different spans on different clocks and neither bounds the other (G48).
     bool gpu_valid{};
     double gpu_world_ms{};
     double gpu_filter_ms{};

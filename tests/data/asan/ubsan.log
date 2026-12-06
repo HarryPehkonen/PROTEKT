@@ -1,0 +1,3 @@
+[ RUN      ] Thing.Shifts
+/src/thing.cpp:20:9: runtime error: shift exponent 40 is too large for 32-bit type 'int'
+[  FAILED  ] Thing.Shifts (1 ms)

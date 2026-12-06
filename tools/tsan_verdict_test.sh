@@ -27,5 +27,18 @@ check "system verdict prints the report in full"   'echo "$OUT" | grep -q "pthre
 check "system verdict says it is not our code, and that it is news" \
       'echo "$OUT" | grep -qi "not our code" && echo "$OUT" | grep -qi "news"'
 check "a missing log is an error, not a verdict"   '! "$CI" --classify-tsan /nonexistent >/dev/null 2>&1'
+# G48: the asan verdict says WHAT it saw -- a real sanitizer finding, or only a failed assertion.
+A="$HERE/../tests/data/asan"
+afirst() { "$CI" --classify-asan "$1" 2>&1 | head -1; }
+check "asan: a heap overflow is a sanitizer finding, named" \
+      '[ "$(afirst $A/heap_overflow.log)" = "sanitizer: AddressSanitizer: heap-buffer-overflow" ]'
+check "asan: a UBSan runtime error is a sanitizer finding, named" \
+      '[ "$(afirst $A/ubsan.log)" = "sanitizer: UBSan: shift exponent 40 is too large for 32-bit type '"'"'int'"'"'" ]'
+check "asan: a leak is a sanitizer finding, named" \
+      '[ "$(afirst $A/leak.log)" = "sanitizer: LeakSanitizer: detected memory leaks" ]'
+check "asan: a failing assertion with no report is a test failure (what 3303471 logged)" \
+      '[ "$(afirst $A/test_failed.log)" = "wrong-answer" ]'
+check "asan: a clean log is none"                  '[ "$(afirst $A/clean.log)" = "none" ]'
+check "asan: a missing log is an error"            '! "$CI" --classify-asan /nonexistent >/dev/null 2>&1'
 [ "$FAILS" = 0 ] && { echo "all ok"; exit 0; }
 echo "$FAILS failed"; exit 1

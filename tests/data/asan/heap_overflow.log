@@ -1,0 +1,7 @@
+[ RUN      ] Thing.Overflows
+=================================================================
+==4242==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000014 at pc 0x55d1 bp 0x7ffc sp 0x7ffc
+READ of size 4 at 0x602000000014 thread T0
+    #0 0x55d1 in protekt::Thing::poke() /src/thing.cpp:12
+SUMMARY: AddressSanitizer: heap-buffer-overflow /src/thing.cpp:12 in protekt::Thing::poke()
+[  FAILED  ] Thing.Overflows (3 ms)

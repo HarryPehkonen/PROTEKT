@@ -183,6 +183,7 @@ Options:
                       accept every finding tidy reports now into CI_TIDY_BASELINE (runs the
                       build and tidy stages first); prints, and IS NOT, a gate pass
   --classify-tsan LOG print who owns the race(s) in a ThreadSanitizer log: ours | system | wrong-answer | none
+  --classify-asan LOG print what an ASan/UBSan log holds: sanitizer: <kind> | wrong-answer | none
   --history [N]       print the gate's record (.ci-logs/history.tsv, CI_HISTORY_FILE): per stage
                       runs / failed / skipped / mean and max seconds, then every failure with its
                       commit and date, then what stages skipped; N = only the last N runs
@@ -599,6 +600,29 @@ tsan_classify() {
     }' "$log"
 }
 
+# asan_classify <log> (G48): first line is the verdict, then the evidence.
+#   sanitizer: <kind>   a REAL finding: "ERROR: AddressSanitizer: <kind>", "ERROR: LeakSanitizer:
+#                       <kind>" or a UBSan "runtime error: <what>". Never confused with a failed test.
+#   wrong-answer        no sanitizer report, but a gtest failure -- the suite's own assertion
+#   none                neither
+# The no-report half is NOT a second implementation: it is tsan_classify's own wrong-answer/none
+# branch (which scans for "[  FAILED  ]" and finds no ThreadSanitizer report in an asan log).
+asan_classify() {
+    local log="$1" found
+    [ -f "$log" ] || { printf 'asan_classify: no such log: %s\n' "$log" >&2; return 2; }
+    found=$(grep -m1 -E "ERROR: (Address|Leak)Sanitizer: |runtime error: " "$log") || found=""
+    if [ -n "$found" ]; then
+        case "$found" in
+            *"runtime error: "*) printf 'sanitizer: UBSan: %s\n' "${found#*runtime error: }" ;;
+            *) found=${found#*ERROR: }; found=${found%% on address*}; found=${found%% on unknown address*}
+               printf 'sanitizer: %s\n' "$found" ;;
+        esac
+        grep -E "ERROR: (Address|Leak)Sanitizer: |runtime error: |^SUMMARY: |^\[  FAILED  \] " "$log" | head -20
+        return 0
+    fi
+    tsan_classify "$log"
+}
+
 mkdir -p "$CI_LOG_DIR"
 
 # ---------------------------------------------------------------- stages
@@ -956,8 +980,18 @@ stage_asan() {
     fi
     if ! UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=1 \
         run_tests "$CI_ASAN_BUILD_DIR" "$CI_LOG_DIR/asan-tests.log" asan; then
-        grep -E "ERROR: AddressSanitizer|runtime error|FAILED" "$CI_LOG_DIR/asan-tests.log" | head -20 | sed 's/^/      /'
-        ci_fail asan "ASan/UBSan reported something" "$CI_LOG_DIR/asan-tests.log"
+        local evidence verdict
+        evidence=$(asan_classify "$CI_LOG_DIR/asan-tests.log") || evidence="none"
+        verdict=$(printf '%s\n' "$evidence" | head -1)
+        printf '%s\n' "$evidence" | tail -n +2 | head -40 | sed 's/^/      /'
+        case "$verdict" in
+            sanitizer:*)
+                HIST_NOTE="REAL sanitizer finding -- ${verdict#sanitizer: }"
+                ci_fail asan "ASan/UBSan reported ${verdict#sanitizer: } -- a real finding, not a test failure" "$CI_LOG_DIR/asan-tests.log" ;;
+            *)
+                HIST_NOTE="test failed under asan (no sanitizer report)"
+                ci_fail asan "a test failed under asan; the sanitizers reported NOTHING (the failing test and its assertion are above)" "$CI_LOG_DIR/asan-tests.log" ;;
+        esac
     fi
     CI_TEST_CMD="$saved"
     printf '    clean under ASan+UBSan\n'
@@ -1168,6 +1202,9 @@ while [ $# -gt 0 ]; do
         --classify-tsan)
             [ $# -gt 1 ] || { printf '%s needs a log file\n' "$1" >&2; exit 2; }
             tsan_classify "$2"; exit $? ;;
+        --classify-asan)
+            [ $# -gt 1 ] || { printf '%s needs a log file\n' "$1" >&2; exit 2; }
+            asan_classify "$2"; exit $? ;;
         --history)
             HISTORY_MODE=1
             if [ $# -gt 1 ] && [[ "$2" =~ ^[0-9]+$ ]]; then HISTORY_LAST="$2"; shift; fi ;;
