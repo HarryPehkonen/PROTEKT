@@ -573,6 +573,9 @@ public:
     void toggle_calibration() { calibration_ = !calibration_; }
     void toggle_world_map() { world_map_ = !world_map_; }
 
+    /// The map's plants (G49a): drawn by the scene and read by nothing else.
+    void set_scenery(std::vector<game::SceneryPlant> plants) { scenery_ = std::move(plants); }
+
     /// The files this battle was built from, exactly as read (G23): what a dump carries, so the
     /// file it writes stands alone.
     void set_sources(DumpSource map, DumpSource scenario) {
@@ -837,6 +840,7 @@ public:
         scene_options.strides = &strides_;
         scene_options.terrain = &terrain_cache_;     // the per-seed memo the mesh reads through
         scene_options.terrain_bake = &terrain_bake_; // the ground, built once and copied (G47b)
+        scene_options.scenery = scenery_;            // the map's plants: drawn, nothing else (G49a)
         scene_options.buildings = &building_cache_;  // standing buildings, built once (N8)
         // The red wash would tint the statistics screen; a frozen tick would hold it forever.
         scene_options.hit_flash = paused_ ? 0.0F : hit_flash_.level(sim_.tick());
@@ -934,6 +938,7 @@ private:
     /// game/terrain_bake.hpp): 11 of the 13.5 ms a bare-ground frame spent in `build_scene` at
     /// radius 40. A view; no sim state.
     game::TerrainBake terrain_bake_;
+    std::vector<game::SceneryPlant> scenery_; ///< the map's plants (G49a); a view, no sim state
     /// The standing buildings' meshes (game/building_cache.hpp, N8): built the first frame each is
     /// seen and copied out after, so they are not re-smoothed every frame. A memo; no sim state.
     game::BuildingMeshCache building_cache_;
@@ -1382,6 +1387,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
 
         Game game{options, std::move(sim), game::Session{player_id},
                   AudioPipeline{audio_sink ? &*audio_sink : nullptr}};
+        if (map.has_value()) {
+            game.set_scenery(scenery_plants(map->map));
+        }
         game.set_sources(
             map.has_value()
                 ? DumpSource{std::filesystem::absolute(options.mapfile).lexically_normal().string(),

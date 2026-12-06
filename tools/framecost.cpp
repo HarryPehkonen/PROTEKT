@@ -108,6 +108,15 @@ constexpr int kRadius = 24; ///< the app's own terrain radius, in tiles
     return wanted;
 }
 
+/// G49a: how many plants `fixed` scatters over the window (`--scenery N`); 0 is none, as before.
+[[nodiscard]] int scenery_wanted(const int set = -1) {
+    static int count = 0;
+    if (set >= 0) {
+        count = set;
+    }
+    return count;
+}
+
 struct Base {
     std::string name;
     std::string composition; ///< for the record
@@ -1146,6 +1155,28 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
     game::TerrainBake terrain_bake;
     const game::BuildingMeshCache building_cache;
     FrameTimings timings{};
+    // G49a: `--scenery N` plants spread evenly (a fixed generator, so every run is the same
+    // frame) over the whole window the terrain meshes, the four kinds in the proportions a
+    // meadow would use: mostly grass and shrubs, fewer trees, a few rocks.
+    std::vector<game::SceneryPlant> plants;
+    {
+        std::uint64_t state = 0x5DEECE66DULL;
+        const auto next = [&state](int below) {
+            state = (state * 6364136223846793005ULL) + 1442695040888963407ULL;
+            return static_cast<int>((state >> 33U) % static_cast<std::uint64_t>(below));
+        };
+        const int ctx = static_cast<int>(std::floor(cx));
+        const int cty = static_cast<int>(std::floor(cy));
+        for (int i = 0; i < scenery_wanted(); ++i) {
+            const int roll = next(10);
+            const game::SceneryKind kind = roll < 2   ? game::SceneryKind::Tree
+                                           : roll < 3 ? game::SceneryKind::Rock
+                                           : roll < 6 ? game::SceneryKind::Shrub
+                                                      : game::SceneryKind::Grass;
+            plants.push_back({kind, std::clamp(ctx + next((2 * radius) + 1) - radius, 0, 255),
+                              std::clamp(cty + next((2 * radius) + 1) - radius, 0, 255), next(4)});
+        }
+    }
     game::SceneOptions options{};
     options.seed = kSeed;
     options.extent = game::Extent{1280, 720};
@@ -1157,6 +1188,7 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
     options.terrain_bake = terrain_bake_wanted() ? &terrain_bake : nullptr;
     options.buildings = &building_cache;
     options.timings = &timings;
+    options.scenery = plants;
 
     const render::FrameRequest probe_less{.extent = options.extent,
                                           .seed = kSeed,
@@ -1273,6 +1305,7 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
     const double effects = mean([](const Sample& s) { return s.scene.world_effects_ms; });
     const double smooth = mean([](const Sample& s) { return s.scene.smooth_ms; });
     const double fog = mean([](const Sample& s) { return s.scene.fog_ms; });
+    const double scenery_ms = mean([](const Sample& s) { return s.scene.scenery_ms; });
     const double hud = mean([](const Sample& s) { return s.scene.hud_ms; });
     const double handoff = outside - total_scene;
     const double upload = mean([](const Sample& s) { return s.gpu.upload_ms; });
@@ -1309,6 +1342,17 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
                 ? "(a separate re-run over a copy: what the bake no longer pays a frame)"
                 : "same pass re-run over a copy of the terrain vertices");
     cpu_row("fog (both passes)", fog, "");
+    cpu_row("scenery (instance lists, G49a)", scenery_ms,
+            plants.empty() ? "no plants in this run (--scenery N)"
+                           : std::format("{} plants given, {} in view", plants.size(),
+                                         [&] {
+                                             std::size_t n = 0;
+                                             for (const auto& b : scene.scenery) {
+                                                 n += b.instances.size();
+                                             }
+                                             return n;
+                                         }())
+                                 .c_str());
     cpu_row("hud", hud, "");
     cpu_row("= build_scene, timed inside", total_scene, "");
     cpu_row("scene hand-off (old Scene freed, move)", handoff,
@@ -1323,7 +1367,7 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
     std::cout << std::format("   -- GPU: {} --\n", gpu_valid ? "the GPU's own timestamps"
                                                              : "NO timestamps on this queue");
     if (gpu_valid) {
-        cpu_row("pass 1  world: clear colour+depth, one draw", g_world,
+        cpu_row("pass 1  world: clear, the world's draw + one per scenery kind", g_world,
                 std::format("{} draw call(s) in all passes", samples.back().draw_calls).c_str());
         cpu_row("pass 2  FXAA: one full-screen triangle", g_filter, "1280x720, 3 vertices");
         cpu_row("pass 3  HUD: one draw", g_hud, "");
@@ -1347,6 +1391,19 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
                              "requested; Renderer::render {} allocations --\n",
                              scene_news, static_cast<double>(scene_bytes) / 1.0e6,
                              samples.back().render_news);
+    {
+        std::size_t instances = 0;
+        std::size_t triangles = 0;
+        for (const game::SceneryBatch& batch : scene.scenery) {
+            instances += batch.instances.size();
+            triangles += (batch.mesh.size() / 3U) * batch.instances.size();
+        }
+        std::cout << std::format(
+            "   -- scenery: {} batches (= {} extra draw calls), {} instances x {} B = {} B "
+            "uploaded per frame, {} triangles drawn (not counted in the vertex rows) --\n",
+            scene.scenery.size(), scene.scenery.size(), instances, sizeof(game::SceneryInstance),
+            instances * sizeof(game::SceneryInstance), triangles);
+    }
     const Counts terrain_c = frustum_counts(scene, 0, terrain_n);
     const Counts rest_c = frustum_counts(scene, terrain_n, scene.world_vertex_count);
     const Counts hud_c = frustum_counts(scene, scene.world_vertex_count, scene.vertices.size());
@@ -1612,7 +1669,7 @@ void measure_drift(const Battle& battle, const char* out_dir, std::uint64_t seed
 
 /// The vocabulary (G28): the modes, then the options; `--help` prints it and `main` checks every
 /// word against it, so a mode or option the parser takes is one the help names.
-constexpr std::array<protekt::app::OptionSpec, 9> kOptions{{
+constexpr std::array<protekt::app::OptionSpec, 10> kOptions{{
     {"all", "", "every measurement below (the default mode)"},
     {"bases", "", "the frame, by phase, on bases of growing size"},
     {"battle", "", "the frame, by phase, in a battle"},
@@ -1626,6 +1683,9 @@ constexpr std::array<protekt::app::OptionSpec, 9> kOptions{{
     {"--readback", "", "copy the finished frame out of the GPU, as every frame did before N12"},
     {"--no-building-cache", "", "measure without the building cache"},
     {"--no-terrain-bake", "", "fixed: measure the ground built every frame, as before G47b"},
+    {"--scenery", "N",
+     "fixed: scatter N plants (trees, rocks, shrubs, grass) over the window, drawn instanced "
+     "(G49a)"},
 }};
 
 constexpr protekt::app::HelpPage kHelp{
@@ -1649,8 +1709,8 @@ int main(int argc, char** argv) {
     const std::span<char*> args(argv, static_cast<std::size_t>(argc));
     bool use_building_cache = true;
     std::vector<std::string_view> words; ///< the mode, and for `drift` its out-dir and seeds
-    for (const char* raw : args.subspan(1)) {
-        const std::string_view arg = raw;
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        const std::string_view arg = args[i];
         if (protekt::app::is_help(arg)) {
             protekt::app::print_help(std::cout, kHelp);
             return 0;
@@ -1661,6 +1721,16 @@ int main(int argc, char** argv) {
             use_building_cache = false;
         } else if (arg == "--no-terrain-bake") {
             (void)terrain_bake_wanted(true);
+        } else if (arg == "--scenery") {
+            std::uint64_t count = 0;
+            if (i + 1 >= args.size()
+                || !protekt::app::parse_number(std::string_view{args[i + 1]}, count)
+                || count > 100000U) {
+                std::cerr << "protekt-framecost: --scenery wants a count from 0 to 100000\n";
+                return 2;
+            }
+            ++i;
+            (void)scenery_wanted(static_cast<int>(count));
         } else if (arg.starts_with("-")) {
             std::cerr << "protekt-framecost: unknown option '" << arg << "' (try --help)\n";
             return 2;

@@ -7066,11 +7066,12 @@ namespace {
 /// quarter of the tile's corner twist away from it (measured: up to 6.25 cm on seed 42, against a
 /// 0.25 m ride height) -- enough to sink the hull into a slope or float it off one. This follows
 /// the same two planes the mesh does, so the hull, the pick and the picture agree everywhere.
-float blend_corners(std::uint64_t seed, int tx, int ty, float fx, float fy) noexcept {
-    const float h00 = height_metres(seed, tx, ty);
-    const float h10 = height_metres(seed, tx + 1, ty);
-    const float h01 = height_metres(seed, tx, ty + 1);
-    const float h11 = height_metres(seed, tx + 1, ty + 1);
+float blend_corners(std::uint64_t seed, int tx, int ty, float fx, float fy,
+                    const TerrainCache* cache = nullptr) noexcept {
+    const float h00 = cached_height_metres(cache, seed, tx, ty);
+    const float h10 = cached_height_metres(cache, seed, tx + 1, ty);
+    const float h01 = cached_height_metres(cache, seed, tx, ty + 1);
+    const float h11 = cached_height_metres(cache, seed, tx + 1, ty + 1);
     if (fx >= fy) {
         return h00 + ((h10 - h00) * fx) + ((h11 - h10) * fy); // the p00, p10, p11 triangle
     }
@@ -7093,6 +7094,51 @@ float ground_metres(std::uint64_t seed, float tile_x, float tile_y) noexcept {
     return blend_corners(seed, static_cast<int>(fx), static_cast<int>(fy), tile_x - fx,
                          tile_y - fy);
 }
+
+namespace {
+
+/// G49a: the plants in view, one instance list per kind. A plant is in view when its tile is in the
+/// terrain's own window (`radius_tiles` round the camera); its foot is on the drawn ground (the
+/// same two planes the mesh draws, through the terrain's memo when there is one), and its fog is
+/// the terrain's, taken at the foot. Kinds with nothing in view make no batch.
+void append_scenery(Scene& scene, const SceneOptions& options, float fog_far) {
+    if (options.scenery.empty()) {
+        return;
+    }
+    const int camera_tx = static_cast<int>(std::floor(options.camera.x / kMetresPerTile));
+    const int camera_ty = static_cast<int>(std::floor(options.camera.z / kMetresPerTile));
+    std::array<std::vector<SceneryInstance>, kSceneryKindCount> lists;
+    for (const SceneryPlant& plant : options.scenery) {
+        if (std::abs(plant.x - camera_tx) > options.radius_tiles
+            || std::abs(plant.y - camera_ty) > options.radius_tiles) {
+            continue;
+        }
+        const SceneryPose pose = scenery_pose(plant);
+        const float fx = std::floor(pose.tile_x);
+        const float fy = std::floor(pose.tile_y);
+        const float ground = blend_corners(options.seed, static_cast<int>(fx), static_cast<int>(fy),
+                                           pose.tile_x - fx, pose.tile_y - fy, options.terrain);
+        SceneryInstance instance;
+        instance.x = pose.tile_x * kMetresPerTile;
+        instance.y = ground;
+        instance.z = pose.tile_y * kMetresPerTile;
+        instance.yaw = pose.yaw;
+        instance.scale = pose.scale;
+        const float dx = instance.x - options.camera.x;
+        const float dy = instance.y - options.camera.y;
+        const float dz = instance.z - options.camera.z;
+        instance.fog = fog_amount(std::sqrt((dx * dx) + (dy * dy) + (dz * dz)), fog_far);
+        lists.at(static_cast<std::size_t>(plant.kind)).push_back(instance);
+    }
+    for (std::size_t kind = 0; kind < kSceneryKindCount; ++kind) {
+        if (!lists.at(kind).empty()) {
+            scene.scenery.push_back(
+                {scenery_mesh(static_cast<SceneryKind>(kind)), std::move(lists.at(kind))});
+        }
+    }
+}
+
+} // namespace
 
 math::Vec3 ground_normal(std::uint64_t seed, sim::Fixed x, sim::Fixed y) noexcept {
     constexpr float kOne = static_cast<float>(sim::Fixed::kOne);
@@ -8119,6 +8165,10 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     // The renderer smooths the world's edges and draws everything past this index after it.
     scene.world_vertex_count = scene.vertices.size();
     lap(&FrameTimings::fog_ms);
+    // G49a: the plants, as instance lists beside the vertices (never inside them): the renderer
+    // draws one batch per kind in the world pass.
+    append_scenery(scene, options, fog_far);
+    lap(&FrameTimings::scenery_ms);
     // The map and the radar share the bottom-left corner: BZ2's R turns one into the other rather
     // than stacking them, so the radar (and the hull bar it carries) is not drawn while the map is
     // up. Hiding the radar must not change the sim, and it does not: this is a view.

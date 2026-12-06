@@ -1179,3 +1179,79 @@ TEST_F(RenderTest, FramesWithoutReadbackLeaveTheNextReadbackFrameIdentical) {
         << "skipping the copy must not disturb the image or its layout for the next frame";
     EXPECT_EQ(renderer_->validation_errors(), 0U) << "the image was left in a valid layout";
 }
+
+// ---------------------------------------------------------------- G49a: scenery
+
+namespace {
+
+/// A frame of the default battle seen from a camera at tile (60.5, 70.5), looking down at the
+/// ground, with `plants` standing round it.
+protekt::game::Scene scenery_scene(const std::vector<protekt::game::SceneryPlant>& plants) {
+    namespace game = protekt::game;
+    static const protekt::sim::Sim sim
+        = protekt::sim::Sim::create(protekt::sim::skirmish(42, protekt::sim::default_data()));
+    game::SceneOptions o;
+    o.seed = 42;
+    o.extent = Extent{kWidth, kHeight};
+    o.radius_tiles = 14;
+    o.camera.x = 60.5F * game::kMetresPerTile;
+    o.camera.z = 70.5F * game::kMetresPerTile;
+    o.camera.y = 8.0F;
+    o.camera.pitch = -0.7F;
+    o.show_ship_gauge = false;
+    o.show_ledger = false;
+    o.scenery = plants;
+    return game::build_scene(sim, o, {});
+}
+
+std::vector<protekt::game::SceneryPlant> ring_of_plants(int count) {
+    std::vector<protekt::game::SceneryPlant> plants;
+    plants.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        plants.push_back({static_cast<protekt::game::SceneryKind>(i % 3), 52 + ((i * 7) % 17),
+                          62 + ((i * 11) % 17), i % 4});
+    }
+    return plants;
+}
+
+} // namespace
+
+TEST_F(RenderTest, SceneryIsOneInstancedDrawPerKindHoweverManyPlants) {
+    const auto draw = [&](const std::vector<protekt::game::SceneryPlant>& plants) {
+        const protekt::game::Scene scene = scenery_scene(plants);
+        Frame frame;
+        frame.extent = Extent{kWidth, kHeight};
+        frame.pixels = renderer_->render(
+            protekt::render::FrameRequest{
+                .extent = frame.extent, .seed = 42, .tick = 0, .scene = &scene},
+            frame.stats);
+        return frame;
+    };
+    const Frame bare = draw({});
+    const Frame few = draw(ring_of_plants(6));
+    const Frame many = draw(ring_of_plants(400));
+    EXPECT_EQ(few.stats.draw_calls, bare.stats.draw_calls + 3U) << "three kinds, three draws";
+    EXPECT_EQ(many.stats.draw_calls, bare.stats.draw_calls + 3U)
+        << "400 plants cost no more draw calls than 6";
+    EXPECT_NE(bare.pixels, few.pixels) << "the plants are drawn";
+    EXPECT_NE(few.pixels, many.pixels);
+    EXPECT_EQ(renderer_->validation_errors(), 0U);
+}
+
+TEST_F(RenderTest, SceneryFramesAreDeterministicAndLeaveNothingBehind) {
+    const auto draw = [&](const std::vector<protekt::game::SceneryPlant>& plants) {
+        const protekt::game::Scene scene = scenery_scene(plants);
+        protekt::render::FrameStats stats{};
+        return renderer_->render(
+            protekt::render::FrameRequest{
+                .extent = Extent{kWidth, kHeight}, .seed = 42, .tick = 0, .scene = &scene},
+            stats);
+    };
+    const auto bare_before = draw({});
+    const auto with_a = draw(ring_of_plants(120));
+    EXPECT_EQ(with_a, draw(ring_of_plants(120))) << "the same plants, the same bytes";
+    (void)draw(ring_of_plants(3)); // a smaller set after a bigger one
+    EXPECT_EQ(with_a, draw(ring_of_plants(120))) << "and a regrown set still draws the same";
+    EXPECT_EQ(bare_before, draw({})) << "no plants after plants: the frame is as it was";
+    EXPECT_EQ(renderer_->validation_errors(), 0U);
+}

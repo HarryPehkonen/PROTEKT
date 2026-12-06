@@ -786,3 +786,37 @@ The bake holds ~24 MB when the whole map has been seen (80 KB of vertices + 12 K
 - Fog is not in the shader (above): a third path, picture identical, ~0.2 ms left on the CPU.
 - No GPU measurement (llvmpipe only): the laptop run settles his GTX 1060 rows.
 - A scene with **no** `TerrainCache` for the seed (tests, tools that pass none) still builds the ground per frame.
+
+# G49a: what scenery costs
+
+`protekt-framecost fixed --scenery N` scatters N plants over the window the terrain meshes (a fixed generator,
+so every run is the same frame; 20% trees, 10% rocks, 30% shrubs, 40% grass) and prints the scenery's own rows.
+**500 plants, all in view; llvmpipe (a software rasteriser: NOT the GTX 1060, whose numbers are still
+unmeasured); mean of the tool's frames.** "Before" is the same binary with `--scenery 0`: that frame records
+exactly the commands it recorded before the slice (3 draw calls, no scenery pipeline bound) -- the pre-slice
+commit itself was not rebuilt for this table.
+
+| ms | bare r24 | | bare r40 | | base C r24 | | base C r40 | |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| | 0 | 500 | 0 | 500 | 0 | 500 | 0 | 500 |
+| scenery instance lists (CPU) | 0.000 | 0.045 | 0.000 | 0.053 | 0.000 | 0.047 | 0.000 | 0.054 |
+| `build_scene` (whole) | 2.00 | 1.92 | 2.24 | 2.19 | 3.75 | 3.66 | 3.99 | 3.90 |
+| upload (vertices; + 12,000 B of instances) | 0.22 | 0.21 | 0.33 | 0.35 | 0.47 | 0.50 | 0.65 | 0.70 |
+| GPU world pass | 11.97 | 21.06 | 16.61 | 24.63 | 18.49 | 26.18 | 24.18 | 29.62 |
+| GPU FXAA pass | 13.58 | 14.41 | 17.46 | 17.84 | 22.62 | 21.61 | 25.40 | 25.27 |
+| GPU HUD pass | 3.31 | 3.70 | 3.22 | 3.20 | 3.27 | 3.12 | 3.28 | 3.09 |
+| draw calls in all passes | 3 | 7 | 3 | 7 | 3 | 7 | 3 | 7 |
+| **the loop's wall clock per frame** | **31.32** | **41.60** | **40.05** | **48.44** | **48.82** | **55.29** | **57.73** | **62.79** |
+
+(The FXAA and HUD rows differ by up to ~1 ms between runs with no scenery in them: that is this machine's noise.)
+
+- **Extra draw calls: 4 here (one per kind in view; at most 4). The frame made 3; it now makes 3 + kinds in view.**
+- **CPU cost of 500 plants: ~0.05 ms** (instance lists) and 12,000 bytes of instance upload a frame. The CPU
+  budget the bake freed is untouched.
+- **The cost is the rasteriser's, not the CPU's.** 500 plants of this mix are 44,742 triangles (a tree is 274, a rock
+  180, a shrub 69, a blade tuft 14), against about 13,000 triangles of ground at r24 -- the world pass on llvmpipe
+  goes up 5 to 9 ms. Whether a GTX 1060 notices 45k triangles is not measured here; it should not, but "should
+  not" is a hope. Run `protekt-framecost fixed --scenery 500` on it.
+- If it does bite, the lever is triangles per plant, not draws: a coarser tree (the crown at 20 triangles a blob is
+  80 total), or a second, cheaper mesh for plants beyond some distance chosen when the instance lists are built.
+  Neither is done.

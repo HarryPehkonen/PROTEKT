@@ -16,6 +16,7 @@
 #include "protekt/game/faction.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/scene_data.hpp"
+#include "protekt/game/scenery.hpp"
 #include "protekt/game/stats.hpp"
 #include "protekt/game/targets.hpp"
 #include "protekt/game/terrain_cache.hpp"
@@ -1421,6 +1422,7 @@ struct FrameTimings {
     double world_effects_ms{};   ///< projectiles, scrap, pools, beams, effects, motes, beacons
     double smooth_ms{};          ///< `smooth_vertex_normals` over the whole world
     double fog_ms{};             ///< both fog passes
+    double scenery_ms{};         ///< G49a: the plants in view, as per-kind instance lists
     double hud_ms{};             ///< everything after the world: radar, bars, panels, hit flash
     double total_ms{};           ///< the whole call
     std::size_t terrain_vertices{};
@@ -1534,6 +1536,11 @@ struct SceneOptions {
     /// (game/terrain_bake.hpp). Needs `terrain` (for the same seed); with either missing the
     /// ground is built every frame as before. The picture is the same bytes either way.
     TerrainBake* terrain_bake{nullptr};
+    /// G49a: the map's PLANTS, drawn and nothing else (`MapDoc::scenery`, `scenery_plants`). The
+    /// scene puts each one in view into its kind's instance list (`Scene::scenery`) and never into
+    /// `Scene::vertices`, so the ground's bake neither sees nor depends on them. Empty draws none,
+    /// so a frame that never heard of it is byte-identical. Not owned.
+    std::span<const SceneryPlant> scenery{};
     /// N8: the standing buildings' meshes, remembered (see game/building_cache.hpp): a building
     /// that stands is copied out of it and left out of the smoothing pass, which is a quarter of
     /// the frame at a big base. ABSENT (null) builds every building live, as before; PRESENT the

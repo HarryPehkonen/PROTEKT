@@ -233,6 +233,23 @@ NONE plays the pools its `seed` lays.** The Proving Ground names none, which is 
 So the moment you add one pool by hand, the seed's pools are gone -- add every pool you want. (The edit mode
 does this bookkeeping for you; see Part 2.)
 
+#### `[[scenery]]` -- a plant or stone, drawn and nothing else
+
+```
+[[scenery]]
+kind = "tree"
+x = 22
+y = 14
+```
+
+`kind` is `"tree"`, `"rock"`, `"shrub"` or `"grass"`; `x`, `y` is a tile of the map. Optional `turned` = 0..3 adds
+quarter turns. **Scenery is only drawn: a unit drives through it, a bolt flies through it, the radar and the sim
+ignore it.** It may stand on any tile, solid or not. `blocking` (`"none"`, or `"vehicles"`, `"bolts"`, `"radar"`
+joined by commas) is **parsed and stored and NOT YET OBEYED** -- a map with `blocking = "vehicles"` blocks nothing
+today; it is reserved for a later slice. What each kind is made of, and what scenery costs a frame, is in
+[`SCENERY.md`](SCENERY.md). The edit mode shows a map's scenery and keeps it through a save; it has no brush for it
+yet.
+
 ### The canonical form, and what a save refuses
 
 A save -- `protekt-map save`, or the edit mode's -- always writes the file in one fixed shape, the CANONICAL
@@ -240,10 +257,12 @@ FORM. A file already in it comes back byte for byte. A file that is not comes ba
 the canonical spelling, and `protekt-map save` tells you the first line it changed. The shape:
 
 1. your comment block from the top, verbatim, then one blank line;
-2. `[map]`, `[terrain]`, `[height]`, `[solid]`, then every `[[spawn]]`, `[[place]]`, `[[volume]]` and `[[pool]]` in
-   the order you gave them -- **pools last**, so a pool you append to the end of a file is already canonical;
+2. `[map]`, `[terrain]`, `[height]`, `[solid]`, then every `[[spawn]]`, `[[place]]`, `[[volume]]`, `[[pool]]` and `[[scenery]]`
+   in the order you gave them -- **pools, then scenery, last**, so a pool or a plant you append to the end of a
+   file is already canonical;
    one blank line between sections;
-3. keys in the order the tables above list them, written `key = value`; `climate` always written; `[solid]`
+3. keys in the order the tables above list them, written `key = value`; `climate` always written; a scenery's
+   `turned` only when it is not 0 and its `blocking` only when it is not `"none"`; `[solid]`
    always written (all `.` if you left it out);
 4. heights right-aligned in a 4-wide column, one space between;
 5. strings in double quotes, with only `\"` and `\\` escaped;

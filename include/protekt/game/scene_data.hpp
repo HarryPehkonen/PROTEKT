@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 /// Plain data the game builds and the renderer consumes. The game owns these definitions so the
@@ -41,6 +42,27 @@ struct SceneVertex {
     std::array<float, 3> normal{};
 };
 
+/// G49a: ONE PLANT OF A KIND, as the GPU reads it per instance: where it stands (world metres, x
+/// east, y up, z north), how far it is turned about the up axis (radians), its size multiplier, and
+/// its fog amount (0..1, the same `fog_amount` a vertex carries, taken at the plant's foot). Six
+/// floats, uploaded verbatim as the instance-rate vertex stream.
+struct SceneryInstance {
+    float x{};
+    float y{};
+    float z{};
+    float yaw{};
+    float scale{1.0F};
+    float fog{};
+};
+
+/// G49a: EVERY PLANT OF ONE KIND: the kind's mesh (model space, built once and kept by the game --
+/// a view, not a copy) and where each instance stands. The renderer draws a batch with ONE
+/// instanced draw call, however many plants it holds.
+struct SceneryBatch {
+    std::span<const SceneVertex> mesh{};
+    std::vector<SceneryInstance> instances{};
+};
+
 /// A frame's worth of geometry, already in world space, plus whose camera it is.
 struct Scene {
     std::vector<SceneVertex> vertices;       ///< triples: three vertices per triangle
@@ -54,6 +76,11 @@ struct Scene {
     /// What the distance fog fades TO: the climate's horizon (`fog_colour`). Absent on a hand-built
     /// scene, which the renderer fogs with the original sky horizon.
     std::optional<std::array<float, 3>> fog_colour{};
+    /// G49a: the SCENERY, one batch per kind that has a plant in view, drawn in the world pass
+    /// after `vertices` and before the filter. Never part of `vertices` (so never part of the
+    /// terrain's bake and never smoothed with it). Empty draws nothing, so a scene that never heard
+    /// of it is byte-identical to what it was.
+    std::vector<SceneryBatch> scenery{};
 };
 
 /// The radar's wireframe grid pitch in tiles, for RADAR3D-2: 2 gives a 41x41 grid of tile corners

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "protekt/game/climate.hpp"
+#include "protekt/game/scenery.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/volume.hpp"
 #include "protekt/world/ground.hpp"
@@ -37,6 +38,19 @@ namespace protekt::app {
 ///               key beside `climate` is where the map's own facts live; absent files are
 ///               unchanged. "none" is the only value; with a [[pool]] it is a contradiction and
 ///               the file is refused.
+///   [[scenery]] kind = "tree" | "rock" | "shrub" | "grass", x, y   (G49a: a PLANT OR STONE, drawn
+///               and NOTHING ELSE. x, y is a tile of the map; where in the tile it stands, its size
+///               and its turn come from the tile (`game::scenery_pose`), so a map reads the same
+///               everywhere. Optional `turned` = 0..3 adds quarter turns to that. Scenery is not
+///               a sim entity: a unit drives through it, a bolt flies through it, the radar and the
+///               sim's hash never see it; it may stand on any tile, solid or not, and any number
+///               may share one. A kind that is not one of the four is refused by name.
+///               Optional `blocking` = "none" (the default) or any of "vehicles", "bolts",
+///               "radar" joined by commas ("vehicles,bolts"): what the plant WOULD stop. **IT IS
+///               PARSED AND STORED AND NOT YET OBEYED** -- a loaded map with blocking = "vehicles"
+///               blocks NOTHING today; the field is reserved so the format needs no second
+///               revision when a later slice makes it mean something. Written only when it is not
+///               "none", and `turned` only when it is not 0.)
 ///
 /// THE ROUND TRIP (G20). `write_map(parse_map(text).map) == text` for every file in CANONICAL
 /// FORM, which is what `write_map` itself writes, and the shipped Proving Ground is in it. The
@@ -44,8 +58,9 @@ namespace protekt::app {
 ///   - the comment lines before `[map]` are the document's `preamble`, kept verbatim; one
 ///     blank line then separates every table from the one before it;
 ///   - tables in a fixed order -- [map] [terrain] [height] [solid], then every [[spawn]],
-///     [[place]], [[volume]] and [[pool]] in the order the file gave them (pools LAST, so a
-///     pool appended by hand to the end of a file is already canonical); keys in the order this
+///     [[place]], [[volume]], [[pool]] and [[scenery]] in the order the file gave them (pools
+///     then scenery LAST, so a pool or a plant appended by hand to the end of a file is already
+///     canonical); keys in the order this
 ///     comment lists them, written `key = value`; `climate` always written;
 ///   - integers in plain decimal; a height right-aligned in a 4-wide column, one space between;
 ///   - strings in double quotes, `"` and `\` escaped with a backslash and nothing else;
@@ -109,6 +124,18 @@ struct MapVolume {
     bool operator==(const MapVolume&) const = default;
 };
 
+/// A PLANT OR STONE (G49a), the document's side of `game::SceneryPlant`: drawn, never obeyed.
+struct MapScenery {
+    game::SceneryKind kind{game::SceneryKind::Tree};
+    int x{};
+    int y{};
+    int turned{}; ///< quarter turns, 0..3
+    /// RESERVED: what this would stop (`game::kBlockVehicles` | `kBlockBolts` | `kBlockRadar`).
+    /// Parsed, stored and written back; read by NOTHING.
+    std::uint8_t blocking{0};
+    bool operator==(const MapScenery&) const = default;
+};
+
 /// The digit that means the whole height: `#` in a digit mask is stored as it.
 inline constexpr int kMaskFullLevel = 9;
 
@@ -145,6 +172,8 @@ struct MapDoc {
     /// `[map]`; never set together with a pool (the reader refuses the file, `add_pool` unsets it,
     /// and `remove_pool` sets it when it takes off the last one).
     bool no_pools{false};
+    /// THE MAP'S SCENERY (G49a), in file order: plants and stones that are drawn and do nothing.
+    std::vector<MapScenery> scenery{};
     /// The comment lines the file opens with, before `[map]`, each with its newline, verbatim --
     /// what makes a hand-written header survive a save. Empty writes no header comment at all.
     std::string preamble{};
@@ -205,6 +234,9 @@ struct MapSave {
 /// save` and the edit mode both write through this, so there is one writer and one set of
 /// refusals. On a refusal or a failed write nothing at `path` changes and `error` says why.
 [[nodiscard]] MapSave save_map_file(const MapParse& parsed, const std::filesystem::path& path);
+
+/// The map's scenery as the scene is told of it (`SceneOptions::scenery`), in file order.
+[[nodiscard]] std::vector<game::SceneryPlant> scenery_plants(const MapDoc& map);
 
 /// The map's volumes as the sim's own world-anchored volumes (`Scenario::volumes`).
 [[nodiscard]] std::vector<sim::PlacedVolume> placed_volumes(const MapDoc& map);

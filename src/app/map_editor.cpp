@@ -119,6 +119,7 @@ std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten
 MapEditor::MapEditor(MapParse parsed, std::filesystem::path path, std::uint64_t seed)
     : parsed_(std::move(parsed)), path_(std::move(path)), seed_(seed) {
     const MapDoc& map = parsed_.map;
+    plants_ = scenery_plants(map);
     camera_.x = static_cast<float>(map.width) * 0.5F * game::kMetresPerTile;
     camera_.z = static_cast<float>(map.height) * game::kMetresPerTile;
     camera_.y = (static_cast<float>(highest_corner(map)) * game::kMetresPerHeightUnit)
@@ -175,6 +176,7 @@ game::SceneOptions MapEditor::options() const {
     options.aim = crosshair_;
     options.terrain = terrain_.get();
     options.terrain_bake = bake_.get();
+    options.scenery = plants_;
     options.beacons = beacons_;
     // No unit, so no radar, no instrument, no store, no verdict: the HUD of a battle has nothing
     // to say about a still world.

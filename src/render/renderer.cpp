@@ -37,6 +37,7 @@
 #include "post_vert.h"
 #include "scene_frag.h"
 #include "scene_vert.h"
+#include "scenery_vert.h"
 
 namespace protekt::render {
 
@@ -707,7 +708,8 @@ private:
     bool create_pipeline(std::string& error) {
         vert_ = make_shader(std::span<const std::uint32_t>{scene_vert_spv});
         frag_ = make_shader(std::span<const std::uint32_t>{scene_frag_spv});
-        if (vert_ == VK_NULL_HANDLE || frag_ == VK_NULL_HANDLE) {
+        scenery_vert_ = make_shader(std::span<const std::uint32_t>{scenery_vert_spv});
+        if (vert_ == VK_NULL_HANDLE || frag_ == VK_NULL_HANDLE || scenery_vert_ == VK_NULL_HANDLE) {
             error = "vkCreateShaderModule failed";
             return false;
         }
@@ -841,6 +843,34 @@ private:
             != VK_SUCCESS) {
             pipeline_ = VK_NULL_HANDLE;
             error = "vkCreateGraphicsPipelines failed";
+            return false;
+        }
+
+        // G49a: THE SCENERY PIPELINE -- the same state, layout, pass and fragment stage, with the
+        // scenery vertex shader and a second, INSTANCE-rate binding (binding 1: where this plant
+        // stands, its turn, its size, its fog) beside the mesh's per-vertex one.
+        stages[0].module = scenery_vert_;
+        const std::array<VkVertexInputBindingDescription, 2> scenery_bindings{
+            binding, VkVertexInputBindingDescription{1, sizeof(game::SceneryInstance),
+                                                     VK_VERTEX_INPUT_RATE_INSTANCE}};
+        static_assert(sizeof(game::SceneryInstance) == 6 * sizeof(float));
+        std::array<VkVertexInputAttributeDescription, 8> scenery_attributes{};
+        std::copy(attributes.begin(), attributes.end(), scenery_attributes.begin());
+        scenery_attributes[6]
+            = {6, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(game::SceneryInstance, x)};
+        scenery_attributes[7]
+            = {7, 1, VK_FORMAT_R32G32_SFLOAT, offsetof(game::SceneryInstance, scale)};
+        vertex_input.vertexBindingDescriptionCount
+            = static_cast<std::uint32_t>(scenery_bindings.size());
+        vertex_input.pVertexBindingDescriptions = scenery_bindings.data();
+        vertex_input.vertexAttributeDescriptionCount
+            = static_cast<std::uint32_t>(scenery_attributes.size());
+        vertex_input.pVertexAttributeDescriptions = scenery_attributes.data();
+        if (vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr,
+                                      &scenery_pipeline_)
+            != VK_SUCCESS) {
+            scenery_pipeline_ = VK_NULL_HANDLE;
+            error = "vkCreateGraphicsPipelines failed for the scenery";
             return false;
         }
         return true;
@@ -1269,6 +1299,111 @@ private:
                && vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
     }
 
+    /// A host-visible, persistently mapped buffer that only ever grows (G49a: the scenery's two).
+    struct HostBuffer {
+        VkBuffer buffer{};
+        VkDeviceMemory memory{};
+        void* mapped{};
+        VkDeviceSize capacity{};
+    };
+
+    /// Grows `b` to hold at least `bytes`; true when it was REPLACED (its contents are gone).
+    bool ensure_host_buffer(HostBuffer& b, VkDeviceSize bytes, bool& replaced, std::string& error) {
+        replaced = false;
+        if (bytes <= b.capacity) {
+            return true;
+        }
+        free_host_buffer(b);
+        // Round up so a plant added now and then does not regrow every time.
+        const VkDeviceSize size = std::max<VkDeviceSize>(bytes + (bytes / 2U), 4096U);
+        if (!make_buffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, b.buffer, b.memory, b.mapped)) {
+            error = "could not allocate a scenery buffer of " + std::to_string(size) + " bytes on "
+                    + device_name_;
+            return false;
+        }
+        b.capacity = size;
+        replaced = true;
+        return true;
+    }
+
+    void free_host_buffer(HostBuffer& b) noexcept {
+        if (b.mapped != nullptr) {
+            vkUnmapMemory(device_, b.memory);
+        }
+        vkDestroyBuffer(device_, b.buffer, nullptr);
+        vkFreeMemory(device_, b.memory, nullptr);
+        b = HostBuffer{};
+    }
+
+    /// One scenery batch as the command buffer will draw it.
+    struct SceneryDraw {
+        VkDeviceSize mesh_offset{};
+        std::uint32_t vertices{};
+        std::uint32_t first_instance{};
+        std::uint32_t instances{};
+    };
+
+    /// G49a: puts the scene's scenery where the GPU reads it. The MESHES (one per kind, a few
+    /// thousand vertices in all) are copied only when the set of them changes -- the game hands the
+    /// same spans every frame -- and the INSTANCES, 24 bytes a plant, every frame in one copy.
+    /// Fills `scenery_draws_`: one entry per batch, in order.
+    bool upload_scenery(const game::Scene& scene, std::string& error) {
+        scenery_draws_.clear();
+        std::vector<std::pair<const game::SceneVertex*, std::size_t>> signature;
+        VkDeviceSize mesh_bytes = 0;
+        VkDeviceSize instance_bytes = 0;
+        for (const game::SceneryBatch& batch : scene.scenery) {
+            if (batch.mesh.empty() || batch.instances.empty()) {
+                continue;
+            }
+            signature.emplace_back(batch.mesh.data(), batch.mesh.size());
+            mesh_bytes += sizeof(Vertex) * batch.mesh.size();
+            instance_bytes += sizeof(game::SceneryInstance) * batch.instances.size();
+        }
+        if (signature.empty()) {
+            return true;
+        }
+        bool meshes_replaced = false;
+        bool instances_replaced = false; // rewritten every frame, so its loss costs nothing
+        if (!ensure_host_buffer(scenery_meshes_, mesh_bytes, meshes_replaced, error)
+            || !ensure_host_buffer(scenery_instances_, instance_bytes, instances_replaced, error)) {
+            return false;
+        }
+        const std::span<std::uint8_t> mesh_memory{
+            static_cast<std::uint8_t*>(scenery_meshes_.mapped),
+            static_cast<std::size_t>(scenery_meshes_.capacity)};
+        const std::span<std::uint8_t> instance_memory{
+            static_cast<std::uint8_t*>(scenery_instances_.mapped),
+            static_cast<std::size_t>(scenery_instances_.capacity)};
+        if (meshes_replaced || signature != scenery_signature_) {
+            scenery_signature_ = signature;
+            scenery_mesh_offsets_.clear();
+            VkDeviceSize at = 0;
+            for (const auto& [data, count] : signature) {
+                std::memcpy(mesh_memory.subspan(static_cast<std::size_t>(at)).data(), data,
+                            sizeof(Vertex) * count);
+                scenery_mesh_offsets_.push_back(at);
+                at += sizeof(Vertex) * count;
+            }
+        }
+        std::uint32_t first = 0;
+        std::size_t slot = 0;
+        for (const game::SceneryBatch& batch : scene.scenery) {
+            if (batch.mesh.empty() || batch.instances.empty()) {
+                continue;
+            }
+            std::memcpy(instance_memory.subspan(sizeof(game::SceneryInstance) * first).data(),
+                        batch.instances.data(),
+                        sizeof(game::SceneryInstance) * batch.instances.size());
+            scenery_draws_.push_back({scenery_mesh_offsets_.at(slot),
+                                      static_cast<std::uint32_t>(batch.mesh.size()), first,
+                                      static_cast<std::uint32_t>(batch.instances.size())});
+            first += static_cast<std::uint32_t>(batch.instances.size());
+            ++slot;
+        }
+        return true;
+    }
+
     /// Grows the vertex buffer to hold at least `bytes`, if it does not already: a caller-supplied
     /// Scene has no fixed size, unlike the built-in test scene.
     bool ensure_vertex_capacity(VkDeviceSize bytes, std::string& error) {
@@ -1443,6 +1578,14 @@ private:
             mvp = view_projection(extent);
             world_count = vertex_count;
         }
+        scenery_draws_.clear();
+        if (request.scene != nullptr && !request.scene->scenery.empty()) {
+            std::string scenery_error;
+            if (!upload_scenery(*request.scene, scenery_error)) {
+                std::cerr << "protekt render: " << scenery_error << '\n';
+                return {};
+            }
+        }
         const Clock::time_point record_start = Clock::now();
         stats.times.upload_ms = since(upload_start, record_start);
 
@@ -1482,8 +1625,8 @@ private:
         };
         // Both scene passes draw with the one pipeline, matrix and fog; only the vertex range
         // differs.
-        const auto draw_scene = [&](std::uint32_t first, std::uint32_t count) {
-            vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+        const auto bind_scene = [&](VkPipeline pipeline) {
+            vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                                     &descriptor_set_, 0, nullptr);
             vkCmdPushConstants(cmd_, pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Mat4),
@@ -1498,6 +1641,9 @@ private:
                                      math::normalise(game::kSunDirection)};
             vkCmdPushConstants(cmd_, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(Mat4),
                                sizeof(FragmentPush), &light);
+        };
+        const auto draw_scene = [&](std::uint32_t first, std::uint32_t count) {
+            bind_scene(pipeline_);
             const VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(cmd_, 0, 1, &vertex_buffer_, &offset);
             vkCmdDraw(cmd_, count, 1, first, 0);
@@ -1511,6 +1657,19 @@ private:
         begin_pass(render_pass_, target_.scene_framebuffer, clears);
         if (world_count > 0) {
             draw_scene(0, world_count);
+        }
+        // G49a: the scenery, ONE instanced draw per kind, in this pass so it is depth-tested
+        // against the world and smoothed by the filter with it.
+        if (!scenery_draws_.empty()) {
+            bind_scene(scenery_pipeline_);
+            for (const SceneryDraw& draw : scenery_draws_) {
+                const std::array<VkBuffer, 2> buffers{scenery_meshes_.buffer,
+                                                      scenery_instances_.buffer};
+                const std::array<VkDeviceSize, 2> offsets{draw.mesh_offset, 0};
+                vkCmdBindVertexBuffers(cmd_, 0, 2, buffers.data(), offsets.data());
+                vkCmdDraw(cmd_, draw.vertices, draw.instances, 0, draw.first_instance);
+                ++stats.draw_calls;
+            }
         }
         vkCmdEndRenderPass(cmd_);
         stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
@@ -1622,6 +1781,8 @@ private:
             }
             vkDestroyBuffer(device_, vertex_buffer_, nullptr);
             vkFreeMemory(device_, vertex_memory_, nullptr);
+            free_host_buffer(scenery_meshes_);
+            free_host_buffer(scenery_instances_);
             vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
             vkDestroySampler(device_, sampler_, nullptr);
             vkDestroyImageView(device_, texture_view_, nullptr);
@@ -1630,11 +1791,13 @@ private:
             vkDestroyFence(device_, fence_, nullptr);
             vkDestroyQueryPool(device_, timestamp_pool_, nullptr);
             vkDestroyCommandPool(device_, pool_, nullptr);
+            vkDestroyPipeline(device_, scenery_pipeline_, nullptr);
             vkDestroyPipeline(device_, pipeline_, nullptr);
             vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_, set_layout_, nullptr);
             vkDestroyShaderModule(device_, vert_, nullptr);
             vkDestroyShaderModule(device_, frag_, nullptr);
+            vkDestroyShaderModule(device_, scenery_vert_, nullptr);
             vkDestroyPipeline(device_, post_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_, post_layout_, nullptr);
             vkDestroyDescriptorPool(device_, post_pool_, nullptr);
@@ -1688,6 +1851,13 @@ private:
     VkDescriptorSetLayout set_layout_{};
     VkPipelineLayout pipeline_layout_{};
     VkPipeline pipeline_{};
+    VkShaderModule scenery_vert_{};
+    VkPipeline scenery_pipeline_{}; ///< G49a: the scene's pipeline with an instance-rate stream
+    HostBuffer scenery_meshes_;     ///< every kind's mesh, packed, rewritten only when they change
+    HostBuffer scenery_instances_;  ///< every plant of the frame, rewritten each frame
+    std::vector<std::pair<const game::SceneVertex*, std::size_t>> scenery_signature_{};
+    std::vector<VkDeviceSize> scenery_mesh_offsets_{};
+    std::vector<SceneryDraw> scenery_draws_{};
 
     std::vector<std::uint8_t> atlas_rgba_;
     std::uint32_t atlas_side_{0};

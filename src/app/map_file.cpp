@@ -213,6 +213,12 @@ class Fields {
 public:
     Fields(const Section& section, Failure& failure) : section_(&section), failure_(&failure) {}
 
+    /// Whether the section has `key` at all (for an optional one); claims nothing.
+    [[nodiscard]] bool has(const std::string& key) const {
+        return std::any_of(section_->entries.begin(), section_->entries.end(),
+                           [&](const Entry& entry) { return entry.key == key; });
+    }
+
     [[nodiscard]] const Entry* find(const std::string& key) {
         for (const Entry& entry : section_->entries) {
             if (entry.key == key) {
@@ -515,6 +521,40 @@ private:
     return true;
 }
 
+/// One `[[scenery]]` (G49a). `blocking` and `turned` are optional; everything else is required.
+[[nodiscard]] bool read_scenery(Fields& f, const MapDoc& map, MapScenery& plant, Failure& failure) {
+    std::string kind;
+    if (!f.string("kind", kind)) {
+        return false;
+    }
+    const std::optional<game::SceneryKind> found = game::scenery_kind_from_name(kind);
+    if (!found.has_value()) {
+        failure = {f.line_of("kind"),
+                   "'kind' is \"tree\", \"rock\", \"shrub\" or \"grass\", not \"" + kind + "\""};
+        return false;
+    }
+    plant.kind = *found;
+    if (!f.integer("x", plant.x, 0, map.width - 1) || !f.integer("y", plant.y, 0, map.height - 1)) {
+        return false;
+    }
+    if (f.has("turned") && !f.integer("turned", plant.turned, 0, 3)) {
+        return false;
+    }
+    if (f.has("blocking")) {
+        std::string text;
+        if (!f.string("blocking", text)) {
+            return false;
+        }
+        if (!game::parse_scenery_blocking(text, plant.blocking)) {
+            failure = {f.line_of("blocking"),
+                       "'blocking' is \"none\" or \"vehicles\", \"bolts\", \"radar\" joined by "
+                       "commas (parsed and not yet obeyed)"};
+            return false;
+        }
+    }
+    return f.nothing_left();
+}
+
 [[nodiscard]] MapParse fail(const Failure& failure) {
     MapParse parsed;
     parsed.error = failure.line > 0
@@ -651,6 +691,18 @@ std::string write_map(const MapDoc& map) {
         out += "\n[[pool]]\nx = " + std::to_string(pool.tile_x)
                + "\ny = " + std::to_string(pool.tile_y) + "\n";
     }
+    // SCENERY AFTER THE POOLS (G49a): drawn and nothing else, so it goes where a hand-added table
+    // lands. Defaults (turned 0, blocking none) are not written.
+    for (const MapScenery& plant : map.scenery) {
+        out += "\n[[scenery]]\nkind = " + quote(std::string{game::scenery_kind_name(plant.kind)})
+               + "\nx = " + std::to_string(plant.x) + "\ny = " + std::to_string(plant.y) + "\n";
+        if (plant.turned != 0) {
+            out += "turned = " + std::to_string(plant.turned) + "\n";
+        }
+        if (plant.blocking != 0U) {
+            out += "blocking = " + quote(game::scenery_blocking_text(plant.blocking)) + "\n";
+        }
+    }
     return out;
 }
 
@@ -676,7 +728,7 @@ MapParse parse_map(std::string_view text) {
                                : section.name == "solid"   ? &solid
                                                            : nullptr;
         if (section.name == "spawn" || section.name == "place" || section.name == "volume"
-            || section.name == "pool") {
+            || section.name == "pool" || section.name == "scenery") {
             if (!section.array) {
                 return fail({section.line, "[[" + section.name + "]] is a repeated table"});
             }
@@ -780,6 +832,10 @@ MapParse parse_map(std::string_view text) {
                     {section.line, "a pool on a [solid] tile " + tile + " can never be reached"});
             }
             map.pools.push_back(pool);
+        } else if (section.name == "scenery") {
+            if (!read_scenery(f, map, map.scenery.emplace_back(), failure)) {
+                return fail(failure);
+            }
         }
     }
     result.ok = true;
@@ -877,6 +933,15 @@ sim::ScenarioData map_scenario_data(const MapDoc& map, sim::ScenarioData base) {
         base.pools = map.pools; // the map's own; a map that says nothing keeps the seed's lay
     }
     return base;
+}
+
+std::vector<game::SceneryPlant> scenery_plants(const MapDoc& map) {
+    std::vector<game::SceneryPlant> plants;
+    plants.reserve(map.scenery.size());
+    for (const MapScenery& s : map.scenery) {
+        plants.push_back({s.kind, s.x, s.y, s.turned});
+    }
+    return plants;
 }
 
 std::vector<sim::PlacedVolume> placed_volumes(const MapDoc& map) {

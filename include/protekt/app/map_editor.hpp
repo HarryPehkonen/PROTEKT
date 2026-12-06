@@ -170,6 +170,10 @@ private:
     /// The baked ground (G47b). It OUTLIVES `terrain_`, which is remade on every edit: the bake
     /// checks its tiles against the new cache and rebuilds only the ones the edit changed.
     std::unique_ptr<game::TerrainBake> bake_{std::make_unique<game::TerrainBake>()};
+    /// The map's scenery as the scene is told of it (G49a): shown in the edit view so a map's
+    /// plants are seen where they stand. No brush paints them yet (G49b); a save keeps them as they
+    /// were.
+    std::vector<game::SceneryPlant> plants_{};
     game::Camera camera_{};
     game::Extent extent_{1280, 720};
     std::optional<game::Aim> crosshair_{};

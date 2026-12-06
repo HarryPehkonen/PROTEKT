@@ -132,6 +132,7 @@ add_library(protekt_game STATIC
     src/game/go_here_aim.cpp
     src/game/png.cpp
     src/game/scene.cpp
+    src/game/scenery.cpp
     src/game/terrain_bake.cpp
     src/game/player.cpp
     src/game/pick.cpp
@@ -221,7 +222,7 @@ if(PROTEKT_RENDER)
     set(PROTEKT_SHADER_DIR ${CMAKE_BINARY_DIR}/generated/shaders)
     # Shaders are compiled to SPIR-V headers at build time and linked in, so the binary needs no
     # data files beside it and cannot pick up a stale .spv from somebody's home directory.
-    set(PROTEKT_SHADERS scene_vert scene_frag post_vert post_frag)
+    set(PROTEKT_SHADERS scene_vert scene_frag scenery_vert post_vert post_frag)
     set(PROTEKT_SHADER_HEADERS "")
     foreach(shader IN LISTS PROTEKT_SHADERS)
         # scene_vert -> shaders/scene.vert, scene_vert.h, array scene_vert_spv
@@ -433,7 +434,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
                                         tests/test_sounds.cpp tests/test_audio_out.cpp
                                         tests/test_pixels.cpp tests/test_atlas.cpp
                                         tests/test_atlas_files.cpp tests/test_ground_look.cpp tests/test_ground_variants.cpp tests/test_site_ground.cpp tests/test_blocked_ground.cpp tests/test_map_shapes.cpp
-                                        tests/test_map_cli.cpp tests/test_map_file.cpp tests/test_map_round_trip.cpp tests/test_map_edit.cpp tests/test_map_editor.cpp tests/test_world_ground.cpp
+                                        tests/test_scenery.cpp tests/test_map_cli.cpp tests/test_map_file.cpp tests/test_map_round_trip.cpp tests/test_map_edit.cpp tests/test_map_editor.cpp tests/test_world_ground.cpp
                                         tests/test_fog.cpp tests/test_climate.cpp tests/test_dump.cpp tests/test_trace.cpp tests/test_ledge.cpp tests/test_stall.cpp tests/test_held_move.cpp tests/test_one_seed_one_map.cpp
                                         tests/test_fuzz_dump.cpp fuzz/dump_entry.cpp)
     target_link_libraries(protekt_tests PRIVATE protekt_app)
