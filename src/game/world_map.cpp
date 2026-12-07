@@ -60,10 +60,13 @@ constexpr float kReferenceHeight = 720.0F;
     return kPalette;
 }
 
-/// A building's blip is the larger square, a vehicle's the smaller: the same for an asset and for
-/// an enemy sighting of it.
-[[nodiscard]] float blip_half(const sim::Unit& unit, float scale) noexcept {
-    const bool building = unit.kind == sim::UnitKind::Factory || sim::is_turret(unit.kind);
+/// A FACTORY's blip is the larger square; everything else is a vehicle's dot, the same for an asset
+/// and for an enemy sighting of it. A turret is NOT a building here (a point defence, G53), and the
+/// unit the player DRIVES is drawn as him (`driven`), never as its kind -- see `kMapBuildingHalf`
+/// for what the big square is for. The radar does not use this: `radar.cpp` sizes its own marks as
+/// fractions of its panel, from no unit kind, so it never had this bug.
+[[nodiscard]] float blip_half(const sim::Unit& unit, float scale, bool driven = false) noexcept {
+    const bool building = !driven && unit.kind == sim::UnitKind::Factory;
     return (building ? kMapBuildingHalf : kMapUnitHalf) * scale;
 }
 
@@ -173,8 +176,9 @@ WorldMap world_map(const sim::Sim& sim, Extent extent, sim::Side own, sim::UnitI
             continue;
         }
         const MapPoint at = map_point(map.layout, tiles(unit.x), tiles(unit.y));
-        map.assets.push_back(
-            MapAsset{unit.id, unit.kind, at.x, at.y, blip_half(unit, scale), unit.id == driven});
+        map.assets.push_back(MapAsset{unit.id, unit.kind, at.x, at.y,
+                                      blip_half(unit, scale, unit.id == driven),
+                                      unit.id == driven});
     }
     // THE ENEMY, as the radar sees it and no more: the driven unit's detections, at its reach.
     const std::vector<RadarDetection> seen = radar_detections(
@@ -229,6 +233,15 @@ float map_line_heading(const SceneOptions& options, const sim::Unit& unit, MapLi
     return options.headings != nullptr ? options.headings->of(unit) : 0.0F;
 }
 
+MapAsset map_view_marker(const WorldMapLayout& layout, float camera_x, float camera_z,
+                         float frame_scale) noexcept {
+    const float max = static_cast<float>(kWorldMapTiles);
+    const MapPoint at = map_point(layout, std::clamp(camera_x / 2.0F, 0.0F, max),
+                                  std::clamp(camera_z / 2.0F, 0.0F, max));
+    return MapAsset{sim::UnitId{}, sim::UnitKind{}, at.x, at.y, kMapViewMarkerHalf * frame_scale,
+                    true};
+}
+
 std::array<MapPoint, 4> map_heading_needle(const MapAsset& asset, float heading_radians) noexcept {
     // The sim's heading drives a tank forward as world (sin h, cos h); the map's y is flipped into
     // the frame's y, so the needle points along (sin h, -cos h) in screen space. See world_map.hpp.
@@ -236,7 +249,7 @@ std::array<MapPoint, 4> map_heading_needle(const MapAsset& asset, float heading_
     const float dir_y = -std::cos(heading_radians);
     // The needle's length and width grow with the blip it belongs to, so the 3 mm reference length
     // stays 3 mm only at the reference blip size and the needle always reads as the blip's own.
-    const float blip_scale = asset.half / kMapUnitHalf;
+    const float blip_scale = std::min(asset.half / kMapUnitHalf, kMapNeedleMaxScale);
     const float from = asset.half;
     const float to = asset.half + (kMapHeadingLinePixels * blip_scale);
     const float wing = kMapHeadingLineHalfPixels * blip_scale;

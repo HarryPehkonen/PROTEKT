@@ -5851,7 +5851,12 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
     // The strip hangs 128 px (`kStripBottomPixels`) now that its icons are 72, so the rows under it
     // start below ITS bottom edge, not the plate's: otherwise a notice would be drawn over the
     // icons of the keys it sits under.
-    const float notice_top = kNoticeTopPixels * px;
+    // The editor (`map_follows_camera`) draws no command strip, so its notice and menu start at the
+    // top of the frame instead of under the strip's empty space: the menu then ends well above the
+    // map in the bottom-left corner, which the 13 editor rows otherwise reach into (G53).
+    const float notice_top = options.map_follows_camera
+                                 ? (kStripMarginPixels + kStripPadPixels) * px
+                                 : kNoticeTopPixels * px;
     const float stack_gap = kStripStackGapPixels * px;
     const float menu_cell = kMenuCell * px;
     MenuLayout menu_placed;
@@ -6733,6 +6738,7 @@ constexpr float kMapPoolRingRatio = 1.04F;
 constexpr float kMapPoolEdgeRatio = 1.05F;
 /// An enemy blip is NEARER than your assets (fill 1.0, edge 1.02), edge behind fill.
 constexpr float kMapBlipRatio = 0.99F;
+constexpr float kMapReferenceHeight = 720.0F;
 constexpr float kMapBlipEdgeRatio = 1.01F;
 /// The target diamond is NEARER than the blips (0.99): it rings one, and equal depth would lose.
 constexpr float kMapTargetRatio = 0.97F;
@@ -6867,6 +6873,26 @@ void append_world_map(std::vector<SceneVertex>& out, const SceneOptions& options
         const float needle_at = marks_at * 0.995F;
         const auto at_needle = [&](const MapPoint& p) {
             const RayPoint point = ray_point(options.camera, options.extent, p.x, p.y, needle_at);
+            return Vec3{point.x, point.y, point.z};
+        };
+        emit_quad(out, at_needle(needle.at(0)), at_needle(needle.at(1)), at_needle(needle.at(2)),
+                  at_needle(needle.at(3)), kDriven);
+    }
+
+    // THE EDITOR'S MARKER (G53): no unit is "you", so the camera is: a white square at its position
+    // and a needle along its YAW -- the view, because there is no hull to drive. Above the pools.
+    if (options.map_follows_camera) {
+        const MapAsset eye
+            = map_view_marker(layout, options.camera.x, options.camera.z,
+                              static_cast<float>(options.extent.height) / kMapReferenceHeight);
+        const float h = eye.half;
+        rect(1.02F, eye.px - h - scale, eye.py - h - scale, eye.px + h + scale, eye.py + h + scale,
+             kInk);
+        rect(1.0F, eye.px - h, eye.py - h, eye.px + h, eye.py + h, kDriven);
+        const std::array<MapPoint, 4> needle = map_heading_needle(eye, options.camera.yaw);
+        const auto at_needle = [&](const MapPoint& p) {
+            const RayPoint point
+                = ray_point(options.camera, options.extent, p.x, p.y, marks_at * 0.995F);
             return Vec3{point.x, point.y, point.z};
         };
         emit_quad(out, at_needle(needle.at(0)), at_needle(needle.at(1)), at_needle(needle.at(2)),

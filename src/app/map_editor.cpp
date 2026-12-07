@@ -198,6 +198,10 @@ game::SceneOptions MapEditor::options() const {
     options.show_ledger = false;
     options.show_outcome = false;
     options.show_radar_mesh = false;
+    // G53: the world map in the bottom-left corner (the one place the editor's HUD leaves free:
+    // its notice and menu hang from the TOP-left), with where he is and where he looks.
+    options.show_world_map = true;
+    options.map_follows_camera = true;
     return options;
 }
 

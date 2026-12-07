@@ -77,7 +77,21 @@ inline constexpr float kMapMaxFurnitureScale = 1.6F;
 /// needle is scaled by the panel's furniture scale (`asset.half` over this), so resizing the dot
 /// leaves the needle its 3 mm.
 inline constexpr float kMapUnitHalf = 2.0F;
+/// WHAT A BUILDING-SIZED SQUARE (`kMapBuildingHalf`) IS FOR: a FACTORY, the one thing on the map
+/// that is a place and not a piece -- a footprint you plan round. It is NOT for a turret (a point
+/// defence, drawn as a vehicle's dot: 2.0), NOT for a pool's marker, and NOT for the unit the
+/// player is driving, which is drawn as HIM (`kMapUnitHalf`) whatever its kind. Each of those was
+/// once drawn this size and each time he found it HUGE (the pool ring, round 11; a turret's green
+/// dot and the turret he sits in, G53). Do not size a new marker from this without asking.
 inline constexpr float kMapBuildingHalf = 6.5F;
+/// The heading needle grows with the frame (`asset.half` over `kMapUnitHalf`) up to this factor and
+/// no further, so a big frame makes the MAP bigger without making his heading line a slab. It is 1
+/// at 720 high, where the needle is its 3 mm (11.34 px), and does not depend on the blip's size.
+inline constexpr float kMapNeedleMaxScale = 1.5F;
+/// The editor's marker (there is no unit): a half-size at the reference panel, larger than a dot
+/// because it is the only thing on the map he is looking for (he asked for it big and
+/// high-contrast). Scaled by the frame like the dots.
+inline constexpr float kMapViewMarkerHalf = 5.0F;
 /// A BIOMETAL POOL's marker (Harri, 2026-11-02: "the map shows the locations of all biometal
 /// pools"; round 11, AS: "Can the white squares around biometal pools be thin round circles
 /// instead? They could be just a bit bigger than the dots that represent assets like tanks"): a
@@ -196,6 +210,14 @@ inline constexpr MapLineAims kMapLineAims = MapLineAims::Hull;
 /// of its edge. A blip bigger than its own needle still reads: the needle's length grows with it.
 [[nodiscard]] std::array<MapPoint, 4> map_heading_needle(const MapAsset& asset,
                                                          float heading_radians) noexcept;
+
+/// THE EDITOR'S MARKER: where the CAMERA is (`camera_x`, `camera_z` in metres, 2 m a tile) as a
+/// driven-looking (white) asset on the map, clamped onto the map's edge when the camera has flown
+/// past it. Its needle (`map_heading_needle`) is turned to the camera's yaw by the caller: there is
+/// no hull in the editor, so the view is the only direction there is. `frame_scale` is frame height
+/// over 720, as for the dots.
+[[nodiscard]] MapAsset map_view_marker(const WorldMapLayout& layout, float camera_x, float camera_z,
+                                       float frame_scale) noexcept;
 
 /// A pool's marker, centred at (px, py), `radius` the ring's outer radius in frame pixels at the
 /// current frame height. ALL the world's pools, in the sim's order: a pool is terrain, not an

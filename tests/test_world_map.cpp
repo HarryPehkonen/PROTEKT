@@ -1121,4 +1121,109 @@ TEST(TargetMark, DestroyingTheTargetClearsItEverywhere) {
     EXPECT_FALSE(player.readout_lock().valid());
 }
 
+TEST(WorldMap, YouAreNotABuildingTheTurretYouDriveIsDrawnAsYou) {
+    // G53, Harri: "Suddenly the map indicator of my location and direction is HUGE ... only when
+    // I'm in a turret." A turret was a building to `blip_half`, 6.5, so the unit he drives was
+    // 3.25x a tank's dot. The driven unit is drawn as HIM (a vehicle's 2.0), whatever its kind.
+    // Literals, so the test cannot follow the constant. Player turrets at 60,60 and 70,70.
+    Rig rig = make_rig(
+        {{UnitKind::Turret, Side::Player, 60, 60}, {UnitKind::Turret, Side::Player, 70, 70}});
+    const UnitId mine = rig.own.back();
+    const UnitId other = rig.own.at(rig.own.size() - 2);
+    const WorldMap map = world_map(rig.sim, kExtent, Side::Player, mine, nullptr);
+    const auto find = [&](UnitId id) {
+        return std::find_if(map.assets.begin(), map.assets.end(),
+                            [&](const MapAsset& a) { return a.id == id; });
+    };
+    ASSERT_NE(find(mine), map.assets.end());
+    ASSERT_NE(find(other), map.assets.end());
+    EXPECT_TRUE(find(mine)->driven);
+    EXPECT_NEAR(find(mine)->half, 2.0F, 1.0e-4F) << "the turret he is sitting in";
+    // And EVERY turret: a point defence is not a factory ("the turret's green dot is huge too").
+    EXPECT_NEAR(find(other)->half, 2.0F, 1.0e-4F) << "a turret he is not in";
+    // A Factory is still the building's square.
+    for (const MapAsset& asset : map.assets) {
+        if (rig.sim.find(asset.id)->kind == UnitKind::Factory) {
+            EXPECT_NEAR(asset.half, 6.5F, 1.0e-4F);
+        }
+    }
+}
+
+TEST(WorldMap, TheNeedleIsCappedWhateverTheFrameOrBlipSize) {
+    // The needle grows with the frame (the blip's half over `kMapUnitHalf`) only up to
+    // `kMapNeedleMaxScale` (1.5), so a 4K frame is not a slab: at 2160 high (scale 3) it is 1.5x
+    // its 11.34 px, not 3x. At the reference frame it is still 3 mm, 11.34 px (the test above).
+    Rig rig = make_rig();
+    const WorldMap map
+        = world_map(rig.sim, Extent{3840, 2160}, Side::Player, rig.options.viewer_unit, nullptr);
+    const auto driven = std::find_if(map.assets.begin(), map.assets.end(),
+                                     [](const MapAsset& a) { return a.driven; });
+    ASSERT_NE(driven, map.assets.end());
+    EXPECT_NEAR(driven->half, 6.0F, 1.0e-4F);
+    const std::array<MapPoint, 4> needle = map_heading_needle(*driven, 0.0F);
+    const float base_y = (needle.at(0).y + needle.at(1).y) * 0.5F;
+    const float tip_y = (needle.at(2).y + needle.at(3).y) * 0.5F;
+    EXPECT_NEAR(base_y - tip_y, 11.34F * 1.5F, 0.01F);
+    // A building-sized blip handed to the needle does not make a slab either.
+    MapAsset big{};
+    big.half = 6.5F;
+    const std::array<MapPoint, 4> slab = map_heading_needle(big, 0.0F);
+    EXPECT_LE(((slab.at(0).y + slab.at(1).y) * 0.5F) - ((slab.at(2).y + slab.at(3).y) * 0.5F),
+              11.34F * 1.5F + 0.01F);
+}
+
+TEST(WorldMap, TheEditorsMarkerIsWhereTheCameraIsAndPointsWhereItLooks) {
+    const WorldMapLayout layout = world_map_layout(kExtent);
+    // Camera metres to tiles: 2 m a tile. Camera at tile (40, 60) looking east (yaw +90 degrees).
+    const MapAsset at = map_view_marker(layout, 80.0F, 120.0F, 1.0F);
+    const MapPoint expect = map_point(layout, 40.0F, 60.0F);
+    EXPECT_NEAR(at.px, expect.x, 1.0e-3F);
+    EXPECT_NEAR(at.py, expect.y, 1.0e-3F);
+    EXPECT_TRUE(at.driven) << "it is drawn in the player's white";
+    EXPECT_GT(at.half, kMapUnitHalf) << "big: he has asked for that";
+    // Off the map (the editor flies past the edge) it stays on the map's edge.
+    const MapAsset off = map_view_marker(layout, -500.0F, 9000.0F, 1.0F);
+    EXPECT_NEAR(off.px, layout.x, 1.0e-3F);
+    EXPECT_NEAR(off.py, layout.y, 1.0e-3F);
+}
+
+TEST(WorldMap, TheEditorFrameCarriesTheMapAndItFollowsTheLook) {
+    Rig rig = make_rig();
+    SceneOptions options = rig.options;
+    options.viewer_unit = UnitId{};
+    options.show_world_map = true;
+    options.map_follows_camera = true;
+    const auto white_near
+        = [&](const Scene& scene, const Camera& eye, const MapPoint& p, float within) {
+              std::size_t count = 0;
+              for (std::size_t i = scene.world_vertex_count; i < scene.vertices.size(); ++i) {
+                  const SceneVertex& v = scene.vertices.at(i);
+                  if (v.colour[0] != 1.0F || v.colour[1] != 1.0F || v.colour[2] != 1.0F) {
+                      continue;
+                  }
+                  const Projected q
+                      = project(eye, options.extent, v.position[0], v.position[1], v.position[2]);
+                  if (std::abs(q.x - p.x) < within && std::abs(q.y - p.y) < within) {
+                      ++count;
+                  }
+              }
+              return count;
+          };
+    const WorldMapLayout layout = world_map_layout(options.extent);
+    const MapPoint here
+        = map_point(layout, options.camera.x / kMetresPerTile, options.camera.z / kMetresPerTile);
+    options.camera.yaw = 0.0F; // north
+    const Camera north_eye = options.camera;
+    const Scene north = build_scene(rig.sim, options);
+    options.camera.yaw = 3.14159265F; // south
+    const Scene south = build_scene(rig.sim, options);
+    EXPECT_GT(white_near(north, north_eye, here, 8.0F), 0U) << "the marker is at his position";
+    EXPECT_FALSE(same_bytes(north, south)) << "and the needle follows the view";
+    SceneOptions plain = options;
+    plain.map_follows_camera = false;
+    plain.camera = north_eye;
+    EXPECT_GT(white_near(north, north_eye, here, 8.0F),
+              white_near(build_scene(rig.sim, plain), north_eye, here, 8.0F));
+}
+
 } // namespace protekt::game

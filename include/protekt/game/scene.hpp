@@ -1706,6 +1706,10 @@ struct SceneOptions {
     /// The world map (N4), drawn last over everything: the whole world as a square, your own
     /// assets and your nav marks. Off by default, so a frame that never heard of it is unchanged.
     bool show_world_map{false};
+    /// The EDITOR's map (G53): with the map up, also mark where the CAMERA is and which way it
+    /// looks (`map_view_marker`), because the editor has no unit to be the map's "you". Off in a
+    /// battle, so a battle frame is byte-identical.
+    bool map_follows_camera{false};
     /// The ship instrument (SHIPGAUGE-1) in the bottom right: the hull and ammo arcs, the two
     /// readings in the ring's opening and the four carried weapons beside it. ON by default,
     /// because the game draws it; off lets a test or the calibration view measure another HUD
