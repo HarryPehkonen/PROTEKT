@@ -20,6 +20,7 @@
 #include "protekt/game/stats.hpp"
 #include "protekt/game/targets.hpp"
 #include "protekt/game/terrain_cache.hpp"
+#include "protekt/game/time_of_day.hpp"
 #include "protekt/game/vehicle_shape.hpp"
 #include "protekt/game/weapon.hpp"
 #include "protekt/math/math.hpp"
@@ -56,7 +57,9 @@ inline constexpr float kMetresPerHeightUnit
 /// shadow) has one number to match it to, rather than a guess per kind.
 inline constexpr float kHullHalfMetres = kMetresPerTile * 0.3F;
 
-/// THE SUN. Where the light comes FROM, as a world-space direction (x east, y up, z north): high
+/// THE SUN AT NOON (G50: the map's time of day, `time_of_day.hpp`, moves it; the noon row of
+/// `kTimeOfDay` IS this vector, so a map with no time of day is lit as it always was). Where the
+/// light comes FROM, as a world-space direction (x east, y up, z north): high
 /// overhead and a little toward -x / -z, so a unit's top face is brightest, the faces turned toward
 /// -x and -z come next, the faces turned away are darker, and the underside is darkest. Fixed data,
 /// not a function of the camera or the clock: the same scene bytes every frame. Since AP the
@@ -65,9 +68,10 @@ inline constexpr float kHullHalfMetres = kMetresPerTile * 0.3F;
 /// bolts and the particles' prisms have no normal and keep their flat colours.
 inline constexpr math::Vec3 kSunDirection{-0.35F, 0.85F, -0.40F};
 
-/// THE DARKEST A LIT SURFACE GETS, the light of a face square away from the sun. Never black. The
-/// fragment shader reads this and `kSunDirection` from push constants, so the ramp's two numbers
-/// have one definition, here.
+/// THE DARKEST A LIT SURFACE GETS AT NOON, the light of a face square away from the sun. (G50: a
+/// night's ambient is lower, from the table; this is the noon row's, the original.) Never black at
+/// noon. The fragment shader reads this and `kSunDirection` from push constants, so the ramp's two
+/// numbers have one definition, here.
 inline constexpr float kShadeFloor = 0.45F;
 
 /// How lit a surface is: its outward unit normal against the sun, mapped so a normal square to the
@@ -167,7 +171,8 @@ inline constexpr int kSkySegments = 16;
 /// toward +x, at 28 degrees elevation), 5 degrees of rim radius. Like the sun it is its own
 /// emitter: a raw colour, never through `face_light`. It is 90.6 degrees from the sun. A
 /// world-fixed body, so it is in view only while the camera faces within the frame of its bearing
-/// -- as the sun is. There are no stars: nothing in this game has a night.
+/// -- as the sun is. THIS IS THE MOON AT NOON; the time of day (G50) moves it. There are still no
+/// stars: a night is a dark sky, a dim moon and headlights to come.
 inline constexpr math::Vec3 kMoonDirection{0.83F, 0.47F, 0.30F};
 inline constexpr math::Vec3 kMoonDiscColour{0.93F, 0.94F, 0.97F};
 inline constexpr float kMoonAngularRadius = 0.09F; ///< rim radius as a fraction of the distance
@@ -236,6 +241,10 @@ inline constexpr int kFogRampExponent = 1;
 /// Where the fog is total under `climate`: the meshed radius scaled by the climate's haze. A clear
 /// climate (scale 1) is `fog_far_metres(radius_tiles)` exactly.
 [[nodiscard]] float fog_far_metres(int radius_tiles, Climate climate) noexcept;
+
+/// G50: the same under a time of day, whose haze scales it again (noon's scale is 1: the same
+/// number).
+[[nodiscard]] float fog_far_metres(int radius_tiles, Climate climate, const DayLook& day) noexcept;
 
 /// How much of the fog covers something `distance` metres from the eye when the fog is complete at
 /// `far`: 0 at or inside `kFogNearMetres`, EXACTLY 1 at or beyond `far`, the ramp in between. The
@@ -1475,6 +1484,10 @@ struct SceneOptions {
     /// The map's climate (`climate.hpp`): its ground paint, its sky and its fog. A LOOK; the sim
     /// never sees it.
     Climate climate{Climate::Temperate};
+    /// G50: the time on the day's clock (0..1, `time_of_day.hpp`): the light, the sun and moon, the
+    /// sky's colour and the fog's. A LOOK; the sim never sees it. The default is noon, which is
+    /// the picture every scene had before there was a time of day, byte for byte.
+    float day_time{0.5F};
     Camera camera{};
     /// The frame this scene will be drawn into: the projection needs its aspect ratio.
     Extent extent{1280, 720};

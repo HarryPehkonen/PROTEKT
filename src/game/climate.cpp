@@ -78,6 +78,16 @@ const ClimateLook& climate_look(Climate climate) noexcept {
     return kLooks.at(static_cast<std::size_t>(climate));
 }
 
+namespace {
+
+/// Elevation in the sky's own ease (the one `sky_ring_colour` blends horizon to zenith with).
+float sky_ease(std::size_t ring) {
+    const float up = std::clamp(kSkyRingElevationDegrees.at(ring) / 90.0F, 0.0F, 1.0F);
+    return 1.0F - ((1.0F - up) * (1.0F - up));
+}
+
+} // namespace
+
 Vec3 sky_ring_colour(Climate climate, std::size_t ring) noexcept {
     const ClimateLook& look = climate_look(climate);
     if (!look.has_sky) {
@@ -94,8 +104,28 @@ Vec3 sky_ring_colour(Climate climate, std::size_t ring) noexcept {
 
 Vec3 fog_colour(Climate climate) noexcept { return sky_ring_colour(climate, kSkyHorizonRing); }
 
+Vec3 sky_ring_colour(Climate climate, std::size_t ring, const DayLook& day) noexcept {
+    const Vec3 base = sky_ring_colour(climate, ring);
+    const float ease = sky_ease(ring);
+    Vec3 out{};
+    for (std::size_t c = 0; c < 3; ++c) {
+        const float gain
+            = day.horizon_gain.at(c) + ((day.zenith_gain.at(c) - day.horizon_gain.at(c)) * ease);
+        out.at(c) = base.at(c) * gain;
+    }
+    return out;
+}
+
+Vec3 fog_colour(Climate climate, const DayLook& day) noexcept {
+    return sky_ring_colour(climate, kSkyHorizonRing, day);
+}
+
 float fog_far_metres(int radius_tiles, Climate climate) noexcept {
     return fog_far_metres(radius_tiles) * climate_look(climate).fog_far_scale;
+}
+
+float fog_far_metres(int radius_tiles, Climate climate, const DayLook& day) noexcept {
+    return fog_far_metres(radius_tiles, climate) * day.fog_far_scale;
 }
 
 } // namespace protekt::game

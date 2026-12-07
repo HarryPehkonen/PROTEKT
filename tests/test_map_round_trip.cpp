@@ -339,4 +339,35 @@ TEST(MapNoPools, AnythingButNoneForPoolsIsRefusedByName) {
     EXPECT_NE(parsed.error.find("pools"), std::string::npos) << parsed.error;
 }
 
+// G50: TIME OF DAY is a header key of the map, like `climate`: a map says "dusk" and anybody who
+// loads it sees the same dusk. Absent, it is noon and nothing is written, so an old map is the
+// same bytes in and out.
+
+/// The Proving Ground's text with `extra` header lines put right after `climate`.
+std::string proving_ground_with_header(const std::string& extra) {
+    std::string text = slurp(proving_ground_path());
+    const std::size_t end = text.find('\n', text.find("climate = "));
+    text.insert(end + 1, extra);
+    return text;
+}
+
+TEST(MapTimeOfDay, ADuskMapRoundTripsAsTheVeryBytesItWasLoadedFrom) {
+    const std::string text
+        = proving_ground_with_header("time_of_day = \"dusk\"\nday_length_minutes = 15\n");
+    const app::MapParse parsed = app::parse_map(text);
+    ASSERT_TRUE(parsed.ok) << parsed.error;
+    EXPECT_EQ(parsed.map.time_of_day, protekt::game::TimeOfDay::Dusk);
+    EXPECT_EQ(parsed.map.day_length_minutes, 15);
+    EXPECT_EQ(app::write_map(parsed.map), text);
+}
+
+TEST(MapTimeOfDay, TheProvingGroundHasNoTimeOfDayAndIsNoonThatNeverMoves) {
+    const app::MapParse parsed = app::load_map_file(proving_ground_path());
+    ASSERT_TRUE(parsed.ok) << parsed.error;
+    EXPECT_EQ(parsed.map.time_of_day, protekt::game::TimeOfDay::Noon);
+    EXPECT_EQ(parsed.map.day_length_minutes, 0);
+    EXPECT_EQ(app::write_map(parsed.map), slurp(proving_ground_path()))
+        << "an old map is not rewritten to carry a key it never had";
+}
+
 } // namespace

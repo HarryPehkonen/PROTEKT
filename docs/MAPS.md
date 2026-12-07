@@ -73,6 +73,8 @@ climate = "temperate"
 | `seed` | yes | a whole number, 0 or more. The world seed the battle uses for everything the file does NOT say: the biometal pools when the map names none, the litter, the sim's random streams. `protekt-game --seed N` overrides it for one run |
 | `width`, `height` | yes | the map's size in tiles, 2 to 256. Every raster below must be exactly this size |
 | `climate` | no | the LOOK of the map (ground, sky, fog), never a rule: `"temperate"`, `"sand"`, `"ice"` or `"regolith"`. Left out, it is `"temperate"`; a save always writes it |
+| `time_of_day` | no | WHEN in its day the map is lit (G50), a look and never a rule: `"dawn"`, `"morning"`, `"noon"`, `"afternoon"`, `"dusk"` or `"night"`. The sun, the moon, the sky, the fog and how bright the shade is all follow from the name, from ONE table in the game, so `"dusk"` is the same dusk on every map -- send the map and the other person sees it. Left out, it is `"noon"`, which is exactly the picture every map had before this key; a save writes the key only when it is not `"noon"`. `"night"` is dark on purpose (headlights are for that). Nothing is hidden from anybody by the dark. `protekt-game --time-of-day NAME` looks at the map at another time WITHOUT changing the file (CLI.md). Six captures of one map, one per name: `docs/time_of_day_six.png` (and `docs/time_of_day_<name>.png`) |
+| `day_length_minutes` | no | how long a full day takes, in game minutes, 0 to 1440. `0` (the default) means the time NEVER moves: the map stays at its `time_of_day`. `N` makes the sun and moon rise and set, one full turn of the clock in `N` minutes, starting from the `time_of_day`. Written only when it is not 0 |
 
 #### `[terrain]` -- what the ground is made of
 
@@ -263,7 +265,7 @@ the canonical spelling, and `protekt-map save` tells you the first line it chang
    in the order you gave them -- **pools, then scenery, last**, so a pool or a plant you append to the end of a
    file is already canonical;
    one blank line between sections;
-3. keys in the order the tables above list them, written `key = value`; `climate` always written; a scenery's
+3. keys in the order the tables above list them, written `key = value`; `climate` always written (`time_of_day` and `day_length_minutes` only when they are not `"noon"` and 0, right after it); a scenery's
    `turned` only when it is not 0 and its `blocking` only when it is not `"none"`; `[solid]`
    always written (all `.` if you left it out);
 4. heights right-aligned in a 4-wide column, one space between;
@@ -307,6 +309,9 @@ cp assets/maps/proving_ground.map /tmp/mine.map
 **Rename it.** Change the header's `name = "Proving Ground"` to `name = "My Ground"`. Only the label changes.
 
 **Change the look.** `climate = "ice"`. The ground, sky and fog change; nothing plays differently.
+
+**Change the hour.** Add `time_of_day = "dusk"` under `climate`. The light, the sky and the fog change; nothing plays
+differently, and anyone you send the map to sees the same dusk. Add `day_length_minutes = 10` to let the day run.
 
 **Move your base.** In the first `[[spawn]]` (the `side = "player"` one), set `x = 10` and `y = 20`.
 

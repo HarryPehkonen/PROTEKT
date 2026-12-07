@@ -76,7 +76,13 @@ struct FragmentPush {
     Vec3 fog_colour;
     float shade_floor;
     Vec3 sun_direction;
+    float exposure;
+    Vec3 sun_colour;
+    float moon_light;
+    Vec3 moon_direction;
+    float spare; ///< pads the push block to the 128 bytes Vulkan guarantees (64 are the matrix)
 };
+static_assert(sizeof(FragmentPush) == 64, "the fragment push constants fill the rest of 128 bytes");
 
 constexpr std::uint32_t kUnitVertices = 36;
 constexpr std::uint32_t kGroundVertices = 6;
@@ -1637,8 +1643,21 @@ private:
             const std::array<float, 3> horizon = request.scene != nullptr
                                                      ? request.scene->fog_colour.value_or(original)
                                                      : original;
-            const FragmentPush light{horizon, game::kShadeFloor,
-                                     math::normalise(game::kSunDirection)};
+            // The light is the map's time of day (`Scene::light`); a scene that says nothing is lit
+            // by the original noon -- white sun at `kSunDirection`, no moon, exposure one.
+            const game::SceneLight noon{{math::normalise(game::kSunDirection)[0],
+                                         math::normalise(game::kSunDirection)[1],
+                                         math::normalise(game::kSunDirection)[2]},
+                                        {1.0F, 1.0F, 1.0F},
+                                        {0.0F, 1.0F, 0.0F},
+                                        0.0F,
+                                        game::kShadeFloor,
+                                        1.0F};
+            const game::SceneLight lit
+                = request.scene != nullptr ? request.scene->light.value_or(noon) : noon;
+            const FragmentPush light{
+                horizon,        lit.ambient,    lit.sun_direction,  lit.exposure,
+                lit.sun_colour, lit.moon_light, lit.moon_direction, 0.0F};
             vkCmdPushConstants(cmd_, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(Mat4),
                                sizeof(FragmentPush), &light);
         };

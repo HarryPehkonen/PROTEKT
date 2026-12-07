@@ -6,6 +6,7 @@
 #include <optional>
 #include <string_view>
 
+#include "protekt/game/time_of_day.hpp"
 #include "protekt/math/math.hpp"
 
 namespace protekt::game {
@@ -51,5 +52,12 @@ struct ClimateLook {
 
 /// The fog's colour under `climate`: its sky's horizon ring, one source.
 [[nodiscard]] math::Vec3 fog_colour(Climate climate) noexcept;
+
+/// G50: the same under a TIME OF DAY: the climate's sky and fog, each ring scaled by the look's
+/// gains (the horizon's at the horizon, the zenith's overhead, eased as the sky is). A look whose
+/// gains are one -- noon -- returns the climate's own colour bit for bit.
+[[nodiscard]] math::Vec3 sky_ring_colour(Climate climate, std::size_t ring,
+                                         const DayLook& day) noexcept;
+[[nodiscard]] math::Vec3 fog_colour(Climate climate, const DayLook& day) noexcept;
 
 } // namespace protekt::game

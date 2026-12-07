@@ -239,7 +239,8 @@ void build_terrain(std::vector<SceneVertex>& out, const TerrainCache* cache, std
 }
 
 /// The sky dome, centred on the camera. Raw colours, never shaded. See `kSkySegments`.
-void append_sky(std::vector<SceneVertex>& out, const Camera& camera, Climate climate) {
+void append_sky(std::vector<SceneVertex>& out, const Camera& camera, Climate climate,
+                const DayLook& day) {
     const Vec3 eye{camera.x, camera.y, camera.z};
     const auto at = [&](const Vec3& direction, float radius) {
         return Vec3{eye[0] + (direction[0] * radius), eye[1] + (direction[1] * radius),
@@ -253,8 +254,8 @@ void append_sky(std::vector<SceneVertex>& out, const Camera& camera, Climate cli
                   kSkyRadiusMetres);
     };
     for (std::size_t ring = 0; ring + 1 < kSkyRings; ++ring) {
-        const Vec3 low = sky_ring_colour(climate, ring);
-        const Vec3 high = sky_ring_colour(climate, ring + 1);
+        const Vec3 low = sky_ring_colour(climate, ring, day);
+        const Vec3 high = sky_ring_colour(climate, ring + 1, day);
         const bool cap = ring + 2 == kSkyRings;
         for (int segment = 0; segment < kSkySegments; ++segment) {
             const Vec3 a = ring_point(ring, segment);
@@ -273,31 +274,42 @@ void append_sky(std::vector<SceneVertex>& out, const Camera& camera, Climate cli
     }
 
     // A disc is a fan on the plane perpendicular to its direction, a hair inside the dome so it
-    // wins the depth test. The sun sits on exactly the direction the prisms are lit from.
+    // wins the depth test. The sun sits on exactly the direction the prisms are lit from: ONE
+    // direction (`DayLook::sun_direction`) feeds the light and this disc. A body below the horizon
+    // is still emitted, collapsed to a point, so the sky's vertex count never changes with the
+    // hour: a fan of degenerate triangles draws nothing.
     constexpr float kDiscRadius = 0.98F * kSkyRadiusMetres;
     const auto disc
-        = [&](const Vec3& toward, float angular_radius, int segments, const Vec3& colour) {
+        = [&](const Vec3& toward, float angular_radius, int segments, const Vec3& colour, bool up) {
               const Vec3 direction = normalise(toward);
               const Vec3 across = normalise(cross(Vec3{0.0F, 1.0F, 0.0F}, direction));
-              const Vec3 up = cross(direction, across);
+              const Vec3 above = cross(direction, across);
               const Vec3 centre = at(direction, kDiscRadius);
               const auto rim = [&](int segment) {
+                  if (!up) {
+                      return centre;
+                  }
                   const float angle
                       = 2.0F * kPi * static_cast<float>(segment) / static_cast<float>(segments);
                   const float scale = kDiscRadius * angular_radius;
                   const float u = std::cos(angle) * scale;
                   const float v = std::sin(angle) * scale;
-                  return Vec3{centre[0] + (across[0] * u) + (up[0] * v),
-                              centre[1] + (across[1] * u) + (up[1] * v),
-                              centre[2] + (across[2] * u) + (up[2] * v)};
+                  return Vec3{centre[0] + (across[0] * u) + (above[0] * v),
+                              centre[1] + (across[1] * u) + (above[1] * v),
+                              centre[2] + (across[2] * u) + (above[2] * v)};
               };
               for (int segment = 0; segment < segments; ++segment) {
                   emit_triangle(out, centre, rim(segment), rim(segment + 1), colour);
               }
           };
     constexpr float kSunAngularSize = 0.06F; ///< rim radius as a fraction of the distance
-    disc(kSunDirection, kSunAngularSize, kSkySegments, kSunDiscColour);
-    disc(kMoonDirection, kMoonAngularRadius, kMoonSegments, kMoonDiscColour);
+    // The disc takes the light's colour (a red sun at dusk); noon's is one, so the disc is as it
+    // was.
+    const Vec3 sun_disc{kSunDiscColour[0] * day.sun_colour[0],
+                        kSunDiscColour[1] * day.sun_colour[1],
+                        kSunDiscColour[2] * day.sun_colour[2]};
+    disc(day.sun_direction, kSunAngularSize, kSkySegments, sun_disc, day.sun_up);
+    disc(day.moon_direction, kMoonAngularRadius, kMoonSegments, kMoonDiscColour, day.moon_up);
 }
 
 /// Fog the vertices in [first, last) by their distance from the eye: store each one's fog AMOUNT
@@ -7958,7 +7970,8 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     const std::size_t terrain_end = scene.vertices.size();
     watch_capacity();
     lap(&FrameTimings::terrain_ms);
-    append_sky(scene.vertices, options.camera, options.climate);
+    const DayLook day = day_look(options.day_time);
+    append_sky(scene.vertices, options.camera, options.climate, day);
     const std::size_t sky_end = scene.vertices.size();
 
     // The one pick the frame makes: the reticle and the unit tint both read it, so they can never
@@ -8158,10 +8171,16 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     }
     lap(&FrameTimings::smooth_ms);
     // WHERE the fog is total is the CLIMATE's: a hazy place closes in sooner than a clear one.
-    const float fog_far = fog_far_metres(options.radius_tiles, options.climate);
+    const float fog_far = fog_far_metres(options.radius_tiles, options.climate, day);
     fog_range(scene.vertices, 0, terrain_end, options.camera, fog_far);
     fog_world(scene.vertices, sky_end, scene.vertices.size(), emissive, options.camera, fog_far);
-    scene.fog_colour = fog_colour(options.climate);
+    scene.fog_colour = fog_colour(options.climate, day);
+    scene.light = SceneLight{{day.sun_direction[0], day.sun_direction[1], day.sun_direction[2]},
+                             {day.sun_colour[0], day.sun_colour[1], day.sun_colour[2]},
+                             {day.moon_direction[0], day.moon_direction[1], day.moon_direction[2]},
+                             day.moon_light,
+                             day.ambient,
+                             day.exposure};
     // The renderer smooths the world's edges and draws everything past this index after it.
     scene.world_vertex_count = scene.vertices.size();
     lap(&FrameTimings::fog_ms);

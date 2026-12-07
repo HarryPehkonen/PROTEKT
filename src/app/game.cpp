@@ -162,6 +162,13 @@ struct Options {
     /// The map's climate (`game::Climate`), read from its header: a look, never a rule. Temperate
     /// when no map is named.
     game::Climate climate{game::Climate::Temperate};
+    /// G50: when in its day the map is lit, and how long a full day takes (0: the clock never
+    /// runs), read from the map's header. A look, never a rule. Noon and 0 when no map is named.
+    game::TimeOfDay time_of_day{game::TimeOfDay::Noon};
+    int day_length_minutes{0};
+    /// `--time-of-day NAME`: look at the map as this time of day instead. It changes the PICTURE
+    /// and nothing else, and is NEVER written back: the map file's own value is what a save writes.
+    std::optional<game::TimeOfDay> time_of_day_override{};
     /// Whether `--seed` was given. A map records its own seed, and that is the one played unless
     /// the command line names another.
     bool seed_given{false};
@@ -245,9 +252,11 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 37> kGameOptions{{
+constexpr std::array<OptionSpec, 38> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
+    {"--time-of-day", "NAME",
+     "look at the map at dawn|morning|noon|afternoon|dusk|night instead of its own (never saved)"},
     {"--scenario", "FILE", "play the composition in this TOML file instead of the built-in one"},
     {"--alien", "", "play the alien side: names, build lists and kit follow"},
     {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
@@ -424,6 +433,17 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             // Which side the player plays: the flag swaps the pair, and everything that reads a
             // faction -- names, build lists, the alien kit's shapes -- follows from it.
             options.alien = true;
+        } else if (arg == "--time-of-day") {
+            if (!next(value)) {
+                return 2;
+            }
+            options.time_of_day_override = game::time_of_day_from_name(value);
+            if (!options.time_of_day_override.has_value()) {
+                err << "protekt-game: --time-of-day wants one of dawn, morning, noon, afternoon, "
+                       "dusk, night, got '"
+                    << value << "'\n";
+                return 2;
+            }
         } else if (arg == "--seed") {
             if (!next(value)) {
                 return 2;
@@ -699,6 +719,11 @@ public:
         game::SceneOptions scene_options;
         scene_options.seed = options_.seed;
         scene_options.climate = options_.climate; // the map's ground and air: paint only
+        // G50: the map's time of day, on the one clock. Game time is the sim's tick, so a recorded
+        // battle replays under the same sky. A day length of 0 never moves it.
+        scene_options.day_time = game::clock_time(options_.time_of_day, options_.day_length_minutes,
+                                                  static_cast<double>(sim_.tick())
+                                                      / static_cast<double>(sim::kTicksPerSecond));
         scene_options.camera = camera_yawed(camera_for(sim_, session_, options_.seed, hover_.z()),
                                             options_.look_yaw_centirad);
         scene_options.extent = extent;
@@ -1254,6 +1279,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return 2;
         }
         options.climate = parsed.map.climate;
+        // The command line overrides the file for LOOKING; the file's own value is what is kept.
+        options.time_of_day = options.time_of_day_override.value_or(parsed.map.time_of_day);
+        options.day_length_minutes = parsed.map.day_length_minutes;
         if (!options.seed_given) {
             options.seed = parsed.map.seed;
         }
@@ -1409,6 +1437,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return code;
         }
         MapEditor editor{*map, options.mapfile, options.seed};
+        editor.look_as(options.time_of_day_override);
         end = edit(editor, *presenter, options, frame, out, err);
         capture_note = ", edit mode";
         return end == PhaseEnd::Failed ? 1 : 0;

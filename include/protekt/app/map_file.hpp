@@ -8,6 +8,7 @@
 
 #include "protekt/game/climate.hpp"
 #include "protekt/game/scenery.hpp"
+#include "protekt/game/time_of_day.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/volume.hpp"
 #include "protekt/world/ground.hpp"
@@ -21,6 +22,12 @@ namespace protekt::app {
 ///   [map]                 name = "...", seed = N, width = W, height = H   (W, H in 2..256, the
 ///   world's side)
 ///                         climate = "temperate" | "sand" | "ice" | "regolith"   (optional)
+///                         time_of_day = "dawn" | "morning" | "noon" | "afternoon" | "dusk" |
+///                         "night"   (optional, G50: WHEN the map is lit -- a look, never a rule;
+///                         absent is "noon", the picture every map had; written only when not noon)
+///                         day_length_minutes = 0..1440   (optional, G50: 0, the default, never
+///                         moves the time; N is a full day in N game minutes; written only when not
+///                         0)
 ///   [terrain]  rows = """  H rows of W letters: f flat, r rough, R ridge, c crater
 ///   [height]   rows = """  H rows of W integers (-512..512), each right-aligned in a 4-wide column
 ///   [solid]    rows = """  H rows of W letters: # impassable tile, . open  (the WORLD frame)
@@ -64,7 +71,8 @@ namespace protekt::app {
 ///     [[place]], [[volume]], [[pool]] and [[scenery]] in the order the file gave them (pools
 ///     then scenery LAST, so a pool or a plant appended by hand to the end of a file is already
 ///     canonical); keys in the order this
-///     comment lists them, written `key = value`; `climate` always written;
+///     comment lists them, written `key = value`; `climate` always written; `time_of_day` and
+///     `day_length_minutes` only when not noon / 0;
 ///   - integers in plain decimal; a height right-aligned in a 4-wide column, one space between;
 ///   - strings in double quotes, `"` and `\` escaped with a backslash and nothing else;
 ///   - a mask of `#` and `.` alone is written in those; a mask with a digit is written in digits,
@@ -161,6 +169,11 @@ struct MapDoc {
     /// Temperate, the look every map had before climates existed; a value that is not a climate is
     /// refused by name.
     game::Climate climate{game::Climate::Temperate};
+    /// G50: when in its day the map is lit, and how long a full day takes (0 = the clock never
+    /// runs). A look, never a rule. Absent from the header means Noon and 0, the picture every map
+    /// had before there was a time of day; a name that is not a preset is refused by name.
+    game::TimeOfDay time_of_day{game::TimeOfDay::Noon};
+    int day_length_minutes{0};
     std::vector<world::Terrain> terrain{}; ///< width * height, row-major
     std::vector<int> heights{};            ///< width * height, row-major
     std::vector<std::uint8_t> solid{};     ///< width * height, 1 = impassable

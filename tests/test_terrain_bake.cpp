@@ -277,5 +277,41 @@ TEST(TerrainBake, WithACacheOfAnotherSeedTheGroundIsBuiltTheOldWay) {
     EXPECT_EQ(bake.report().tiles_held, 0U) << "a cache that is not this seed's feeds nothing";
 }
 
+// G50: THE BAKE SURVIVES A NEW SUN. The light is in the fragment shader (`u_sun_direction`) and the
+// bake stores NORMALS, not lit colours, so a different time of day -- a different sun angle, sky,
+// fog -- must not invalidate a baked tile. The proof is the counters: every preset, and a clock
+// that moves every frame, rebuild and renormalise nothing, and the baked frame is still the old
+// frame's bytes.
+TEST(TerrainBake, ANewSunAngleOrATimeOfDayThatMovesRebuildsNoTile) {
+    const sim::Sim sim = sim::Sim::create(sim::skirmish(42, sim::default_data()));
+    const game::TerrainCache cache{42};
+    game::TerrainBake bake;
+    game::SceneOptions o = looking_at(42, 60.5F, 60.5F, 8);
+    baked_frame_equals_old(sim, o, cache, bake, "noon");
+    o.terrain = &cache;
+    o.terrain_bake = &bake;
+    const std::uint64_t before = game::terrain_tiles_built();
+    for (const game::TimeOfDay preset :
+         {game::TimeOfDay::Dawn, game::TimeOfDay::Morning, game::TimeOfDay::Afternoon,
+          game::TimeOfDay::Dusk, game::TimeOfDay::Night, game::TimeOfDay::Noon}) {
+        o.day_time = game::preset_time(preset);
+        (void)game::build_scene(sim, o, {});
+        EXPECT_EQ(bake.report().tiles_built, 0U) << game::time_of_day_name(preset);
+        EXPECT_EQ(bake.report().tiles_renormalled, 0U) << game::time_of_day_name(preset);
+    }
+    for (int frame = 0; frame < 40; ++frame) { // a day that runs: the sun moves every frame
+        o.day_time = static_cast<float>(frame) / 40.0F;
+        (void)game::build_scene(sim, o, {});
+        EXPECT_EQ(bake.report().tiles_built, 0U) << "frame " << frame;
+    }
+    EXPECT_EQ(game::terrain_tiles_built(), before) << "no ground was built for any of it";
+    // ...and the baked frame under a non-noon sun is still the old path's frame, bit for bit.
+    game::SceneOptions dusk = looking_at(42, 60.5F, 60.5F, 8);
+    dusk.day_time = game::preset_time(game::TimeOfDay::Dusk);
+    baked_frame_equals_old(sim, dusk, cache, bake, "dusk");
+    dusk.day_time = game::preset_time(game::TimeOfDay::Night);
+    baked_frame_equals_old(sim, dusk, cache, bake, "night");
+}
+
 } // namespace
 } // namespace protekt

@@ -314,6 +314,44 @@ public:
         return true;
     }
 
+    /// G50: the OPTIONAL `time_of_day` key: absent leaves `value` as it was (Noon, the picture
+    /// every map had before there was a time of day). Present, it is one of the presets or the file
+    /// is refused by name, listing them -- never a quiet fallback to noon.
+    [[nodiscard]] bool time_of_day(game::TimeOfDay& value) {
+        const auto at = std::find_if(section_->entries.begin(), section_->entries.end(),
+                                     [](const Entry& entry) { return entry.key == "time_of_day"; });
+        if (at == section_->entries.end()) {
+            return true;
+        }
+        std::string name;
+        if (!string("time_of_day", name)) {
+            return false;
+        }
+        const std::optional<game::TimeOfDay> found = game::time_of_day_from_name(name);
+        if (!found.has_value()) {
+            std::string known;
+            for (int i = 0; i < static_cast<int>(game::kTimeOfDayCount); ++i) {
+                known += (i == 0 ? "" : ", ");
+                known += game::time_of_day_name(static_cast<game::TimeOfDay>(i));
+            }
+            *failure_ = {at->line, "unknown time_of_day \"" + name + "\" (the times of day are "
+                                       + known + ")"};
+            return false;
+        }
+        value = *found;
+        return true;
+    }
+
+    /// G50: the OPTIONAL `day_length_minutes` key: absent leaves `value` (0, the time never moves).
+    [[nodiscard]] bool day_length(int& value) {
+        const auto at = std::find_if(section_->entries.begin(), section_->entries.end(),
+                                     [](const Entry& e) { return e.key == "day_length_minutes"; });
+        if (at == section_->entries.end()) {
+            return true;
+        }
+        return integer("day_length_minutes", value, 0, game::kMaxDayLengthMinutes);
+    }
+
     /// The OPTIONAL `pools` key (G29): absent leaves `none` unset (the map says nothing about
     /// pools); present, its one value is "none" or the file is refused by name.
     [[nodiscard]] bool pools_none(bool& none) {
@@ -618,6 +656,14 @@ std::string write_map(const MapDoc& map) {
     out += "[map]\nname = " + quote(map.name) + "\nseed = " + std::to_string(map.seed)
            + "\nwidth = " + std::to_string(map.width) + "\nheight = " + std::to_string(map.height)
            + "\nclimate = \"" + std::string{game::climate_name(map.climate)} + "\"\n";
+    // G50: written only when it says something, so a map that never had a time of day is saved as
+    // the bytes it was loaded from (the same rule as `pools` and a scenery's `turned`).
+    out += map.time_of_day == game::TimeOfDay::Noon
+               ? ""
+               : "time_of_day = \"" + std::string{game::time_of_day_name(map.time_of_day)} + "\"\n";
+    out += map.day_length_minutes == 0
+               ? ""
+               : "day_length_minutes = " + std::to_string(map.day_length_minutes) + "\n";
     out += map.no_pools ? "pools = \"none\"\n" : "";
     std::vector<std::string> rows;
     for (int y = 0; y < map.height; ++y) {
@@ -762,7 +808,8 @@ MapParse parse_map(std::string_view text) {
             return fail({seed_entry->line, "'seed' wants an unsigned integer"});
         }
         map.seed = parsed_seed;
-        if (!f.climate(map.climate) || !f.pools_none(map.no_pools)) {
+        if (!f.climate(map.climate) || !f.time_of_day(map.time_of_day)
+            || !f.day_length(map.day_length_minutes) || !f.pools_none(map.no_pools)) {
             return fail(failure);
         }
         if (!f.nothing_left()) {

@@ -63,6 +63,17 @@ struct SceneryBatch {
     std::vector<SceneryInstance> instances{};
 };
 
+/// G50: THE LIGHT the lit surfaces are drawn with, in the fragment stage's own terms. Built from a
+/// `DayLook`; the light and the sun disc read the same direction.
+struct SceneLight {
+    std::array<float, 3> sun_direction{};
+    std::array<float, 3> sun_colour{};
+    std::array<float, 3> moon_direction{};
+    float moon_light{};
+    float ambient{};
+    float exposure{};
+};
+
 /// A frame's worth of geometry, already in world space, plus whose camera it is.
 struct Scene {
     std::vector<SceneVertex> vertices;       ///< triples: three vertices per triangle
@@ -76,6 +87,9 @@ struct Scene {
     /// What the distance fog fades TO: the climate's horizon (`fog_colour`). Absent on a hand-built
     /// scene, which the renderer fogs with the original sky horizon.
     std::optional<std::array<float, 3>> fog_colour{};
+    /// G50: the light of the map's time of day. Absent on a hand-built scene, which the renderer
+    /// lights with the original noon (`kSunDirection`, `kShadeFloor`).
+    std::optional<SceneLight> light{};
     /// G49a: the SCENERY, one batch per kind that has a plant in view, drawn in the world pass
     /// after `vertices` and before the filter. Never part of `vertices` (so never part of the
     /// terrain's bake and never smoothed with it). Empty draws nothing, so a scene that never heard

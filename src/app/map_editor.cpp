@@ -182,6 +182,8 @@ game::SceneOptions MapEditor::options() const {
     game::SceneOptions options;
     options.seed = seed_;
     options.climate = parsed_.map.climate;
+    // Still world: the clock does not run in the editor, so what is shown is the preset itself.
+    options.day_time = game::preset_time(look_as_.value_or(parsed_.map.time_of_day));
     options.camera = camera_;
     options.extent = extent_;
     options.radius_tiles = kEditViewRadiusTiles;

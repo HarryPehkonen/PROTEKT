@@ -150,6 +150,8 @@ public:
     /// `seed` (the map's own unless the command line named another). Installs the map's ground as
     /// the world for as long as the editor lives.
     MapEditor(MapParse parsed, std::filesystem::path path, std::uint64_t seed);
+    /// Draw the map lit as `time_of_day` (nothing, the map's own). Looking only: never saved.
+    void look_as(std::optional<game::TimeOfDay> time_of_day) { look_as_ = time_of_day; }
     ~MapEditor();
     MapEditor(const MapEditor&) = delete;
     MapEditor& operator=(const MapEditor&) = delete;
@@ -233,6 +235,9 @@ private:
     std::optional<Stroke> stroke_{};
 
     [[nodiscard]] game::SceneOptions options() const;
+    /// G50: the time of day to DRAW, in place of the map's own (`--time-of-day`). For looking only:
+    /// the document keeps its own value, and so does a save.
+    std::optional<game::TimeOfDay> look_as_{};
     void key(const input::KeyEvent& key, EditRequest& request);
     void fly(const input::InputFrame& hands, float seconds);
     void click(const input::Click& click);
