@@ -102,7 +102,9 @@ struct Rig {
 
 [[nodiscard]] InputFrame trigger() {
     InputFrame frame{};
+    // A click: the press and its release, so the trigger is not left held (G51).
     frame.clicks.push_back(Click{640, 360, MouseButton::Left, true, false});
+    frame.clicks.push_back(Click{640, 360, MouseButton::Left, false, false});
     return frame;
 }
 

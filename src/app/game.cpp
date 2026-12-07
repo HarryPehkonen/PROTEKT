@@ -1053,7 +1053,10 @@ void script_hands(const Options& options, std::uint32_t frame, input::InputFrame
             = static_cast<float>(options.look_up_centirad) / 100.0F / game::kLookRadiansPerPixel;
     }
     if (options.fire_frame > 0 && frame + 1 == options.fire_frame) {
+        // A CLICK, NOT A HOLD (G51): press and release in one frame, as `--click` does, so the
+        // trigger is not left down to fire again the moment the gun is ready.
         hands.clicks.push_back(input::Click{0, 0, input::MouseButton::Left, true, false});
+        hands.clicks.push_back(input::Click{0, 0, input::MouseButton::Left, false, false});
     }
     for (const Options::LookPress& press : options.look_presses) {
         if (press.frame == frame + 1) {
