@@ -128,7 +128,13 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
         placing_.reset();
     }
 
+    bool pulled_this_frame = false;
     for (const input::Click& click : frame.clicks) {
+        if (click.button == input::MouseButton::Left) {
+            // THE TRIGGER IS HELD (G51): the button's own state, kept from its press and release
+            // events. Player intent, held here and never in the sim.
+            trigger_held_ = click.pressed;
+        }
         if (!click.pressed) {
             continue;
         }
@@ -171,61 +177,24 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
             if (has_fired_ && sim.tick() - last_shot_tick_ < kManualShotIntervalTicks) {
                 continue; // the button, not the gun, is what this limits
             }
-            has_fired_ = true;
-            last_shot_tick_ = sim.tick();
-            // The driven tank itself is nothing to name: it cannot shoot itself.
-            const bool named = hit != nullptr && hit->alive && hit->id != driven_;
-            // THE DIRECTION IS THE BARREL, FOR EVERY WEAPON (the owner's ruling, 2026-10-30): the
-            // view's own yaw and pitch, out of the camera's basis (math::basis_from; yaw 0 looks
-            // down +Z), so it is (x, up, z) in world metres, and the map plane is x = world x,
-            // y = world z -- a tile is two metres either way, so only the direction matters. A bolt
-            // takes time to arrive and the target may have left, so NOTHING is aimed: no solving,
-            // no leading, no correction to whatever is under the mark -- that unit is named in the
-            // order for attribution only. tests/test_interaction.cpp checks it against
-            // `math::basis_from` itself.
-            const std::array<float, 3> barrel
-                = math::basis_from(options.camera.yaw, options.camera.pitch).forward;
-            if (weapon_ == Weapon::Mortar || weapon_ == Weapon::Bouncer) {
-                // THE MORTAR'S shell flies the barrel too.
-                pending_.push_back(sim::Order{
-                    driven_,
-                    sim::orders::FireLob{to_fixed(barrel.at(0)), to_fixed(barrel.at(2)),
-                                         named ? hit->id : sim::UnitId{}, to_fixed(barrel.at(1)),
-                                         weapon_ == Weapon::Bouncer ? sim::Round::Bounce
-                                                                    : sim::Round::Contact}});
-            } else if (weapon_ == Weapon::Shotgun) {
-                // THE SCATTER GUN (A): the same aim as the gun's trigger, a different shot -- the
-                // sim reads `kShotgunSpec` for the pellet count, cone and per-pellet damage. It
-                // flies the barrel as the gun does; only the fan about that line differs.
-                pending_.push_back(sim::Order{
-                    driven_,
-                    sim::orders::FireFan{to_fixed(barrel.at(0)), to_fixed(barrel.at(2)),
-                                         named ? hit->id : sim::UnitId{}, to_fixed(barrel.at(1))}});
-            } else if (weapon_ == Weapon::Rocket) {
-                // THE ROCKET (B): its own order because its own numbers -- `kRocketSpec` reaches 18
-                // tiles against the hull gun's 12, for triple damage at a fifth of the rate. Fired
-                // along the barrel, as the gun's is, so the two crosshairs agree; only the
-                // round, its reach and its reload differ. Until this order existed the rocket in
-                // the ring was a tank bolt wearing a rocket crosshair.
-                pending_.push_back(sim::Order{
-                    driven_, sim::orders::FireRocket{to_fixed(barrel.at(0)), to_fixed(barrel.at(2)),
-                                                     named ? hit->id : sim::UnitId{},
-                                                     to_fixed(barrel.at(1))}});
-            } else {
-                pending_.push_back(sim::Order{
-                    driven_, sim::orders::FireTowards{
-                                 to_fixed(barrel.at(0)), to_fixed(barrel.at(2)),
-                                 named ? hit->id : sim::UnitId{}, to_fixed(barrel.at(1))}});
-            }
-            // Every manual shot is one order and one bolt. The sound is NOT played here: pulling
-            // the trigger only raises the flag, and audio_pipeline judges it against the sim's own
-            // Shot record, so a trigger the sim declines (still reloading, turret not mounted) is
-            // silent instead of a lie.
-            shot_voice_ = true;
-            if (named) {
-                message_ = hit_is_hostile ? "engaging the target under the crosshair."
-                                          : "firing on your own unit.";
-            }
+            pull_trigger(sim, options, hit, hit_is_hostile, false);
+            pulled_this_frame = true;
+        }
+    }
+
+    // THE HELD TRIGGER (G51): the button is still down and no press fired this frame, so ask again
+    // when the button's own interval has passed AND the gun is ready -- the sim's cooldown is read,
+    // never bypassed, so a slow weapon's shot leaves the tick its reload ends and nothing is sent
+    // (or refused, or said) in between. With nothing to point at, or no living, mounted driver,
+    // the hold means nothing and stays silent.
+    if (trigger_held_ && !pulled_this_frame && options.aim.has_value()
+        && (!has_fired_ || sim.tick() - last_shot_tick_ >= kManualShotIntervalTicks)) {
+        const sim::Unit* gun = sim.find(driven_);
+        if (gun != nullptr && gun->alive && !trigger_spent(sim, driven_)) {
+            const Pick picked = pick(sim, options, options.aim->x, options.aim->y);
+            const sim::Unit* hit = picked.has_unit() ? sim.find(picked.unit) : nullptr;
+            pull_trigger(sim, options, hit,
+                         hit != nullptr && hit->alive && hit->side != sim::Side::Player, true);
         }
     }
 
@@ -616,6 +585,66 @@ sim::UnitId Interaction::assist_target() const noexcept { return assist_; }
 sim::UnitId Interaction::readout_lock() const noexcept { return readout_lock_; }
 
 Weapon Interaction::weapon() const noexcept { return weapon_; }
+
+void Interaction::release_trigger() noexcept { trigger_held_ = false; }
+
+void Interaction::pull_trigger(const sim::Sim& sim, const SceneOptions& options,
+                               const sim::Unit* hit, bool hit_is_hostile, bool repeat) {
+    has_fired_ = true;
+    last_shot_tick_ = sim.tick();
+    // The driven tank itself is nothing to name: it cannot shoot itself.
+    const bool named = hit != nullptr && hit->alive && hit->id != driven_;
+    // THE DIRECTION IS THE BARREL, FOR EVERY WEAPON (the owner's ruling, 2026-10-30): the
+    // view's own yaw and pitch, out of the camera's basis (math::basis_from; yaw 0 looks
+    // down +Z), so it is (x, up, z) in world metres, and the map plane is x = world x,
+    // y = world z -- a tile is two metres either way, so only the direction matters. A bolt
+    // takes time to arrive and the target may have left, so NOTHING is aimed: no solving,
+    // no leading, no correction to whatever is under the mark -- that unit is named in the
+    // order for attribution only. tests/test_interaction.cpp checks it against
+    // `math::basis_from` itself.
+    const std::array<float, 3> barrel
+        = math::basis_from(options.camera.yaw, options.camera.pitch).forward;
+    if (weapon_ == Weapon::Mortar || weapon_ == Weapon::Bouncer) {
+        // THE MORTAR'S shell flies the barrel too.
+        pending_.push_back(sim::Order{
+            driven_, sim::orders::FireLob{to_fixed(barrel.at(0)), to_fixed(barrel.at(2)),
+                                          named ? hit->id : sim::UnitId{}, to_fixed(barrel.at(1)),
+                                          weapon_ == Weapon::Bouncer ? sim::Round::Bounce
+                                                                     : sim::Round::Contact}});
+    } else if (weapon_ == Weapon::Shotgun) {
+        // THE SCATTER GUN (A): the same aim as the gun's trigger, a different shot -- the
+        // sim reads `kShotgunSpec` for the pellet count, cone and per-pellet damage. It
+        // flies the barrel as the gun does; only the fan about that line differs.
+        pending_.push_back(
+            sim::Order{driven_, sim::orders::FireFan{to_fixed(barrel.at(0)), to_fixed(barrel.at(2)),
+                                                     named ? hit->id : sim::UnitId{},
+                                                     to_fixed(barrel.at(1))}});
+    } else if (weapon_ == Weapon::Rocket) {
+        // THE ROCKET (B): its own order because its own numbers -- `kRocketSpec` reaches 18
+        // tiles against the hull gun's 12, for triple damage at a fifth of the rate. Fired
+        // along the barrel, as the gun's is, so the two crosshairs agree; only the
+        // round, its reach and its reload differ. Until this order existed the rocket in
+        // the ring was a tank bolt wearing a rocket crosshair.
+        pending_.push_back(sim::Order{
+            driven_,
+            sim::orders::FireRocket{to_fixed(barrel.at(0)), to_fixed(barrel.at(2)),
+                                    named ? hit->id : sim::UnitId{}, to_fixed(barrel.at(1))}});
+    } else {
+        pending_.push_back(sim::Order{
+            driven_,
+            sim::orders::FireTowards{to_fixed(barrel.at(0)), to_fixed(barrel.at(2)),
+                                     named ? hit->id : sim::UnitId{}, to_fixed(barrel.at(1))}});
+    }
+    // Every manual shot is one order and one bolt. The sound is NOT played here: pulling
+    // the trigger only raises the flag, and audio_pipeline judges it against the sim's own
+    // Shot record, so a trigger the sim declines (still reloading, turret not mounted) is
+    // silent instead of a lie.
+    shot_voice_ = true;
+    if (named && !repeat) {
+        message_ = hit_is_hostile ? "engaging the target under the crosshair."
+                                  : "firing on your own unit.";
+    }
+}
 
 void Interaction::trigger_refused(const sim::Sim& sim) noexcept {
     const sim::Unit* gun = sim.find(driven_);

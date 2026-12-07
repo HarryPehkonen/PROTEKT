@@ -77,9 +77,11 @@ public:
     /// Consume one frame of input against the world as it is now.
     ///
     ///  * left click: THE TRIGGER, whatever is under the mark, at most once per
-    ///    `kManualShotIntervalTicks`. It is always one FireTowards from the driven tank, along the
-    ///    turret's aim: a unit under the mark is named in `aimed_at` as intent and does not bend
-    ///    the path. The shot is also to be heard (`take_shot_voice`). It never changes the
+    ///    `kManualShotIntervalTicks`. HELD (G51), it asks again each time that interval has passed
+    ///    and the sim's cooldown has run out, until the button is let go; a refused repeat is never
+    ///    sent, so nothing is said per tick. It is always one FireTowards from the driven tank,
+    ///    along the turret's aim: a unit under the mark is named in `aimed_at` as intent and does
+    ///    not bend the path. The shot is also to be heard (`take_shot_voice`). It never changes the
     ///    selection.
     ///  * Space (Shift-Space is the same): the selector. Nothing selected: select the own unit
     ///    under the mark. Something selected: ATTACK the hostile `attack_target` names (the unit
@@ -195,6 +197,11 @@ public:
     /// Fired event for a manual shot, so this is the only sound it makes. Drained by reading, like
     /// the orders.
     [[nodiscard]] bool take_shot_voice() noexcept;
+
+    /// Let go of the trigger without a button event: the pause (a menu) swallows the frames the
+    /// release would arrive in, so the app calls this while paused and the hold does not outlive
+    /// the menu. The next press starts a new hold.
+    void release_trigger() noexcept;
 
     /// The sim launched no shot for the trigger the last frame pulled: say why (`trigger_refusal`).
     /// Called by the app after the step, once the sim has answered; the message then stands until
@@ -401,6 +408,10 @@ private:
     /// The key that settles the armed list: Attack the row it names for every orderable selected
     /// unit, or refuse when no row has that key.
     void attack_row(const std::vector<TargetRow>& rows, int key);
+    /// One manual shot along the barrel for the weapon that is up: queue its order and raise the
+    /// shot voice. `repeat` is the HELD trigger asking again (G51), which says nothing of its own.
+    void pull_trigger(const sim::Sim& sim, const SceneOptions& options, const sim::Unit* hit,
+                      bool hit_is_hostile, bool repeat);
     void select_only(sim::UnitId id) noexcept;
     void toggle(sim::UnitId id) noexcept;
     void refuse(std::string_view why) noexcept;
@@ -454,6 +465,7 @@ private:
     std::array<bool, 2> shift_keys_{};
     std::vector<TargetRow> targets_{};
     std::vector<TargetRow> repairs_{}; ///< the open repair list's rows; empty when it is not open
+    bool trigger_held_{false}; ///< the left button is down (G51): ask again as the gun is ready
     bool has_fired_{false};
     sim::Tick last_shot_tick_{};
     std::string_view message_;

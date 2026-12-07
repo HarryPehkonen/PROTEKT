@@ -95,6 +95,8 @@ void Session::track_keys(const input::InputFrame& frame) noexcept {
 
 bool Session::take_shot_voice() noexcept { return interaction_.take_shot_voice(); }
 
+void Session::release_trigger() noexcept { interaction_.release_trigger(); }
+
 void Session::trigger_refused(const sim::Sim& sim) noexcept { interaction_.trigger_refused(sim); }
 
 sim::UnitId Session::driven() const noexcept { return interaction_.driven(); }

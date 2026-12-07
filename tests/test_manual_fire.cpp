@@ -627,5 +627,128 @@ TEST(ManualFire, TwoSameSeedRunsAreByteIdentical) {
     EXPECT_EQ(run(), run());
 }
 
+/// G51: THE TRIGGER IS HELD. The button goes down on the first tick and (unless `release_at_end`)
+/// is never let go; one `handle` per tick with the sim stepped between. Counts the orders the
+/// player made, the shots the sim launched for them, and the ticks that carried a refusal.
+struct HeldRun {
+    int orders{};
+    int launched{};
+    int refusals{};
+};
+
+[[nodiscard]] HeldRun hold_trigger(Rig& rig, Interaction& player, int ticks, bool release_at_end) {
+    HeldRun run{};
+    for (int tick = 0; tick < ticks; ++tick) {
+        InputFrame frame{};
+        if (tick == 0) {
+            frame = trigger();
+        } else if (release_at_end && tick == ticks - 1) {
+            frame.clicks.push_back(Click{640, 360, MouseButton::Left, false, false});
+        }
+        player.handle(frame, rig.sim, rig.options);
+        for (const Order& order : player.take_orders()) {
+            ++run.orders;
+            rig.sim.enqueue(order);
+        }
+        const std::size_t shots_before = rig.sim.shots().size();
+        rig.sim.step();
+        run.launched += static_cast<int>(rig.sim.shots().size() > shots_before);
+        if (!player.message().empty()
+            && player.message() != "engaging the target under the crosshair.") {
+            ++run.refusals;
+        }
+    }
+    return run;
+}
+
+TEST(HeldTrigger, AHeldGunFiresAsFastAsItsCooldownAllows) {
+    Rig rig = make_rig();
+    Interaction player{rig.tank};
+    look(rig, kHalfPi, 0.0F);
+    const int cooldown = sim::profile(UnitKind::Tank).cooldown_ticks;
+    const HeldRun run = hold_trigger(rig, player, 4 * cooldown + 1, false);
+    // The press fires at once and a shot leaves each time the cooldown has run out: 5 in four
+    // cooldowns and a tick. A click-only trigger makes 1.
+    EXPECT_EQ(run.orders, 5);
+    EXPECT_EQ(run.launched, 5) << "every order the held trigger sent was a shot the sim fired";
+}
+
+TEST(HeldTrigger, AHeldSlowWeaponFiresOncePerReloadWithoutAnotherClick) {
+    Rig rig = make_rig();
+    Interaction player{rig.tank};
+    switch_to(rig, player, Weapon::Mortar);
+    look(rig, kHalfPi, 1.1F);
+    const int reload = sim::spec_of(UnitKind::MortarBike).cooldown;
+    const HeldRun run = hold_trigger(rig, player, 3 * reload + 1, false);
+    EXPECT_EQ(run.orders, 4);
+    EXPECT_EQ(run.launched, 4);
+    EXPECT_EQ(run.refusals, 0) << "waiting out a reload says nothing, tick after tick";
+}
+
+TEST(HeldTrigger, ReleasingTheButtonStopsTheGun) {
+    Rig rig = make_rig();
+    Interaction player{rig.tank};
+    look(rig, kHalfPi, 0.0F);
+    const int cooldown = sim::profile(UnitKind::Tank).cooldown_ticks;
+    const HeldRun run = hold_trigger(rig, player, cooldown + 2, true);
+    EXPECT_EQ(run.orders, 2) << "the press, and the one the cooldown allowed before the release";
+    for (int tick = 0; tick < 4 * cooldown; ++tick) {
+        player.handle(InputFrame{}, rig.sim, rig.options);
+        EXPECT_TRUE(player.take_orders().empty());
+        rig.sim.step();
+    }
+}
+
+TEST(HeldTrigger, AClickIsStillOneShotAndTheFirstIsNotLate) {
+    Rig rig = make_rig();
+    Interaction player{rig.tank};
+    look(rig, kHalfPi, 0.0F);
+    InputFrame click = trigger();
+    click.clicks.push_back(Click{640, 360, MouseButton::Left, false, false});
+    player.handle(click, rig.sim, rig.options);
+    EXPECT_EQ(player.take_orders().size(), 1U) << "the press fires on its own frame";
+    for (int tick = 0; tick < 60; ++tick) {
+        rig.sim.step();
+        player.handle(InputFrame{}, rig.sim, rig.options);
+        EXPECT_TRUE(player.take_orders().empty());
+    }
+}
+
+TEST(HeldTrigger, NothingUnderTheReticleOrAPausedHandAsksNothingMore) {
+    Rig rig = make_rig();
+    Interaction player{rig.tank};
+    look(rig, kHalfPi, 0.0F);
+    player.handle(trigger(), rig.sim, rig.options);
+    ASSERT_EQ(player.take_orders().size(), 1U);
+    for (int tick = 0; tick < 40; ++tick) {
+        rig.sim.step();
+    }
+    // No mark to point at: a held trigger has nothing it could mean, and says nothing.
+    SceneOptions blind = rig.options;
+    blind.aim.reset();
+    player.handle(InputFrame{}, rig.sim, blind);
+    EXPECT_TRUE(player.take_orders().empty());
+    EXPECT_TRUE(player.message().empty());
+    // A menu (the pause) lets go of the trigger: the frame after it asks nothing either.
+    player.release_trigger();
+    player.handle(InputFrame{}, rig.sim, rig.options);
+    EXPECT_TRUE(player.take_orders().empty());
+}
+
+TEST(HeldTrigger, ADriverWhoIsNotThereAsksNothing) {
+    Rig rig = make_rig();
+    look(rig, kHalfPi, 0.0F);
+    // A driver the sim does not know (dead and gone): the press is today's, and the hold adds none.
+    Interaction ghost{sim::UnitId{9999}};
+    ghost.handle(trigger(), rig.sim, rig.options);
+    (void)ghost.take_orders();
+    for (int tick = 0; tick < 40; ++tick) {
+        rig.sim.step();
+        ghost.handle(InputFrame{}, rig.sim, rig.options);
+        EXPECT_TRUE(ghost.take_orders().empty());
+        EXPECT_TRUE(ghost.message().empty());
+    }
+}
+
 } // namespace
 } // namespace protekt::game

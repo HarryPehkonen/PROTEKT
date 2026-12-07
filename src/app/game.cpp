@@ -286,7 +286,7 @@ constexpr std::array<OptionSpec, 38> kGameOptions{{
     {"--map", "FRAME", "press R on that frame: open or close the map view (repeatable)"},
     {"--targets", "FRAME", "press 3 on that frame, the menu's ATTACK (repeatable)"},
     {"--switch", "N", "right-click once on each of the first N frames: switch weapon"},
-    {"--fire", "FRAME", "pull the trigger on that frame"},
+    {"--fire", "FRAME", "click the trigger on that frame (one shot, never held)"},
     {"--look-up", "N", "tilt the view up N hundredths of a radian"},
     {"--look-yaw", "N", "turn the view N hundredths of a radian from the turret (negative: left)"},
     {"--look-level", "FRAME", "on that frame bring the view back down by what --look-up raised"},
@@ -738,6 +738,8 @@ public:
         scene_options.factions = game::factions_for(options_.alien); // --alien swaps the pair
         player_alive_before_ = is_alive(sim_, session_.driven());
         if (paused_) {
+            // A held trigger does not outlive the menu: its release would be swallowed here.
+            session_.release_trigger();
             // Nothing is asked of the sim: not the player's orders, not the enemy's reply. An order
             // enqueued now would sit in the hashed pending list and the battle would depend on
             // when the menu was opened.

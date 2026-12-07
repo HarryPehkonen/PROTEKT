@@ -51,6 +51,8 @@ public:
     /// Drained by reading.
     [[nodiscard]] bool take_shot_voice() noexcept;
 
+    /// The pause lets go of a held trigger (G51); see `Interaction::release_trigger`.
+    void release_trigger() noexcept;
     /// The sim declined the trigger: set the message that says why. See `Interaction`.
     void trigger_refused(const sim::Sim& sim) noexcept;
 

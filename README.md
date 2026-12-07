@@ -74,7 +74,7 @@ under it before you click:
 The unit under the mark is tinted as well, so the warning is on the thing itself and not only on the
 mark: **amber** for one of yours ("do not shoot this"), **salmon** for a hostile.
 
-**The left button is the trigger, always.** It never selects: `Space` (and `Shift`+`Space`) does that.
+**The left button is the trigger, always.** It never selects: `Space` (and `Shift`+`Space`) does that. **Hold it and the gun keeps firing** -- the next shot goes out the moment the weapon is ready (a mortar once per reload), and letting go stops it. A click is still one shot.
 
 **A shot is a real projectile, and it takes time to arrive.** The simulation owns it: it leaves the
 gun as a small bright box, flies in a straight line at **16 tiles a second**, and the damage lands
