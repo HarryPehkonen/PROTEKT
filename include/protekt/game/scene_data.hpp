@@ -74,6 +74,32 @@ struct SceneLight {
     float exposure{};
 };
 
+/// G52a: HOW MANY LAMPS THE FRAGMENT STAGE CAN SEE AT ONCE. Eight: a convoy's worth of headlights
+/// plus a flash or two, at a cost the shader pays per pixel per lamp (docs/FRAMECOST.md). The
+/// shader's `MAX_LIGHTS` is this number, and the uniform block is 16 + 64 x this bytes of the
+/// 16 KiB Vulkan guarantees, so raising it is a one-line change in both places.
+inline constexpr std::size_t kMaxSceneLights = 8;
+
+/// G52a: ONE LAMP, in the world's metres: a point, or a SPOT when `cos_outer` is above -1. The
+/// game lists EVERY lamp it has (a headlight per vehicle, later a flash, a fire, a rocket's
+/// exhaust); the renderer picks the `kMaxSceneLights` nearest the eye (`pick_lamps`, lamps.hpp).
+/// A look and only a look: the sim never sees one, and a lamp casts no shadow (there is no shadow
+/// map), so it lights through a wall.
+struct SceneLamp {
+    std::array<float, 3> position{};
+    std::array<float, 3> axis{0.0F, 0.0F, 1.0F}; ///< unit vector the spot points along
+    /// The cone: full strength inside `cos_inner`, none outside `cos_outer`, a smooth fall between.
+    /// A `cos_outer` of -1 or less is a POINT lamp that shines every way.
+    float cos_outer{-1.0F};
+    float cos_inner{-1.0F};
+    std::array<float, 3> colour{1.0F, 1.0F, 1.0F};
+    float intensity{1.0F}; ///< added to the surface's light (1 is a surface lit as bright as noon)
+    float radius{10.0F};   ///< metres; the light is exactly zero from here out
+    /// Who owns it (a unit's id for a headlight), so the nearest-N pick can stay with the lamps
+    /// it chose last frame rather than flicker between two at nearly the same distance.
+    std::uint32_t id{};
+};
+
 /// A frame's worth of geometry, already in world space, plus whose camera it is.
 struct Scene {
     std::vector<SceneVertex> vertices;       ///< triples: three vertices per triangle
@@ -95,6 +121,11 @@ struct Scene {
     /// terrain's bake and never smoothed with it). Empty draws nothing, so a scene that never heard
     /// of it is byte-identical to what it was.
     std::vector<SceneryBatch> scenery{};
+    /// G52a: the lamps, every one the game has (the renderer keeps the nearest `kMaxSceneLights`),
+    /// and where the eye is, which "nearest" is measured from. Empty draws exactly the frame there
+    /// was before there were lamps.
+    std::vector<SceneLamp> lights{};
+    std::array<float, 3> eye{};
 };
 
 /// The radar's wireframe grid pitch in tiles, for RADAR3D-2: 2 gives a 41x41 grid of tile corners

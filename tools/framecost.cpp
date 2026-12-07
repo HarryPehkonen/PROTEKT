@@ -40,6 +40,7 @@
 #include <iostream>
 #include <memory>
 #include <new>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -115,6 +116,47 @@ constexpr int kRadius = 24; ///< the app's own terrain radius, in tiles
         count = set;
     }
     return count;
+}
+
+/// G52a: `fixed --time-of-day NAME` measures the frame at that time of day (the default is the
+/// scene's own noon). A look; the sim is the same.
+[[nodiscard]] std::optional<protekt::game::TimeOfDay>& time_of_day_wanted() {
+    static std::optional<protekt::game::TimeOfDay> wanted;
+    return wanted;
+}
+
+/// G52a: `fixed --lights N` REPLACES the scene's lamps with exactly N synthetic ones (0 is the
+/// empty list: the shader's loop never runs); absent leaves the game's own (a headlight per vehicle
+/// at night). `--lamp-radius M` is how far each reaches: the default is the headlight's own, and a
+/// radius that covers the whole view is the WORST case, every lamp doing its full sum for every
+/// pixel.
+[[nodiscard]] std::optional<int>& lights_wanted() {
+    static std::optional<int> wanted;
+    return wanted;
+}
+[[nodiscard]] float& lamp_radius_wanted() {
+    static float radius = protekt::game::kHeadlightRadiusMetres;
+    return radius;
+}
+
+/// `count` spots in a row 8 m in front of the camera, all pointing where it looks (+z), a little
+/// down, at the headlight's cone: the lamps a convoy driving at the viewer would give.
+void replace_lamps(protekt::game::Scene& scene, const protekt::game::Camera& camera, int count) {
+    scene.lights.clear();
+    for (int i = 0; i < count; ++i) {
+        protekt::game::SceneLamp lamp;
+        const float across
+            = (static_cast<float>(i) - (static_cast<float>(count - 1) / 2.0F)) * 2.0F;
+        lamp.position = {camera.x + across, 1.5F, camera.z + 8.0F};
+        lamp.axis = {0.0F, -0.12F, 0.9928F};
+        lamp.cos_outer = std::cos(protekt::game::kHeadlightOuterDegrees * 0.0174533F);
+        lamp.cos_inner = std::cos(protekt::game::kHeadlightInnerDegrees * 0.0174533F);
+        lamp.colour = {1.0F, 0.93F, 0.78F};
+        lamp.intensity = protekt::game::kHeadlightIntensity;
+        lamp.radius = lamp_radius_wanted();
+        lamp.id = static_cast<std::uint32_t>(i + 1);
+        scene.lights.push_back(lamp);
+    }
 }
 
 struct Base {
@@ -1193,6 +1235,9 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
     options.buildings = &building_cache;
     options.timings = &timings;
     options.scenery = plants;
+    if (const auto wanted = time_of_day_wanted(); wanted.has_value()) {
+        options.day_time = game::preset_time(wanted.value());
+    }
 
     const render::FrameRequest probe_less{.extent = options.extent,
                                           .seed = kSeed,
@@ -1223,6 +1268,9 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
         const auto t0 = Clock::now();
         scene = game::build_scene(sim, options);
         sample.outside = since_ms(t0);
+        if (const auto lamps = lights_wanted(); lamps.has_value()) {
+            replace_lamps(scene, options.camera, lamps.value());
+        }
         sample.scene = timings;
         sample.scene_news = g_new_calls.load() - n0;
         sample.scene_bytes = g_new_bytes.load() - b0;
@@ -1420,6 +1468,10 @@ void measure_fixed_scenario(const Base& base, int radius, protekt::render::Rende
         terrain_c.in_view + rest_c.in_view + hud_c.in_view, terrain_c.in_view, terrain_c.submitted,
         100.0 * static_cast<double>(terrain_c.in_view) / static_cast<double>(terrain_c.submitted),
         rest_c.in_view, rest_c.submitted, hud_c.in_view, hud_c.submitted);
+
+    std::cout << std::format(
+        "   -- G52a lamps: the scene lists {}, the shader was given {} (of {}) --\n",
+        scene.lights.size(), stats.lamps_lit, game::kMaxSceneLights);
 
     // ---- is the terrain mesh a function of the camera? Two frames, one tile apart: every tile
     // both windows hold must come out the same (fog aside, which IS the camera's distance).
@@ -1673,7 +1725,7 @@ void measure_drift(const Battle& battle, const char* out_dir, std::uint64_t seed
 
 /// The vocabulary (G28): the modes, then the options; `--help` prints it and `main` checks every
 /// word against it, so a mode or option the parser takes is one the help names.
-constexpr std::array<protekt::app::OptionSpec, 10> kOptions{{
+constexpr std::array<protekt::app::OptionSpec, 13> kOptions{{
     {"all", "", "every measurement below (the default mode)"},
     {"bases", "", "the frame, by phase, on bases of growing size"},
     {"battle", "", "the frame, by phase, in a battle"},
@@ -1690,6 +1742,12 @@ constexpr std::array<protekt::app::OptionSpec, 10> kOptions{{
     {"--scenery", "N",
      "fixed: scatter N plants (all six kinds) over the window, drawn instanced "
      "(G49a)"},
+    {"--time-of-day", "NAME",
+     "fixed: measure at dawn|morning|noon|afternoon|dusk|night (G52a; default the scene's noon)"},
+    {"--lights", "N",
+     "fixed: replace the scene's lamps with exactly N synthetic ones; 0 is the empty list (G52a)"},
+    {"--lamp-radius", "M",
+     "fixed: how far each --lights lamp reaches, metres (default the headlight's own, 26)"},
 }};
 
 constexpr protekt::app::HelpPage kHelp{
@@ -1735,6 +1793,30 @@ int main(int argc, char** argv) {
             }
             ++i;
             (void)scenery_wanted(static_cast<int>(count));
+        } else if (arg == "--time-of-day") {
+            if (i + 1 >= args.size()
+                || !protekt::game::time_of_day_from_name(std::string_view{args[i + 1]})) {
+                std::cerr << "protekt-framecost: --time-of-day wants one of dawn, morning, noon, "
+                             "afternoon, dusk, night\n";
+                return 2;
+            }
+            time_of_day_wanted()
+                = protekt::game::time_of_day_from_name(std::string_view{args[i + 1]});
+            ++i;
+        } else if (arg == "--lights" || arg == "--lamp-radius") {
+            std::uint64_t count = 0;
+            if (i + 1 >= args.size()
+                || !protekt::app::parse_number(std::string_view{args[i + 1]}, count)
+                || count > 100000U) {
+                std::cerr << "protekt-framecost: " << arg << " wants a number from 0 to 100000\n";
+                return 2;
+            }
+            ++i;
+            if (arg == "--lights") {
+                lights_wanted() = static_cast<int>(count);
+            } else {
+                lamp_radius_wanted() = static_cast<float>(count);
+            }
         } else if (arg.starts_with("-")) {
             std::cerr << "protekt-framecost: unknown option '" << arg << "' (try --help)\n";
             return 2;

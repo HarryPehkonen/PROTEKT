@@ -246,6 +246,37 @@ inline constexpr int kFogRampExponent = 1;
 /// number).
 [[nodiscard]] float fog_far_metres(int radius_tiles, Climate climate, const DayLook& day) noexcept;
 
+/// G52a: HEADLIGHTS, the first caller of the light list (`SceneLamp`). A look and only a look: the
+/// sim never reads one, the AI is not blinded by the dark, and a lamp hides nothing and casts no
+/// shadow (it lights through a wall).
+/// WHICH KINDS: the vehicles with a driver's seat that stand on the ground -- the tanks (Tank,
+/// HoverTank, AssaultTank, RocketTank), the Scout and MSL Scout, the MortarBike, the APC, the four
+/// support vehicles (Tug, Constructor, ServiceTruck, ServicePod) and the Recycler while it is a
+/// vehicle. NOT: buildings and the deployed forms (no driver's seat, they do not move); the
+/// Scavenger (the brief leaves it out: it is a hauler, not a driven machine); the Walker (legs, no
+/// tracks or wheels to put a lamp on) and the Bomber (it flies; a lamp at ground level under an
+/// aircraft is a torch on the floor); turrets.
+[[nodiscard]] bool has_headlights(sim::UnitKind kind) noexcept;
+/// How much of its light a headlight gives at this time of day, 0 to 1. THE DARKNESS is one minus
+/// the mean of the sun's colour (0 at noon, 1 when the sun has set); the gain is a smoothstep of it
+/// from `kHeadlightDaylightFloor` (below which the day is bright enough that a lamp only bleaches
+/// the ground in front of the vehicle) up to half dark. So: full at night, most of it at dusk, some
+/// at dawn, and EXACTLY zero by morning, noon and afternoon. Zero means no lamp is listed at all,
+/// so a daylit frame is the frame there was before. Continuous, not a switch.
+inline constexpr float kHeadlightDaylightFloor = 0.15F;
+[[nodiscard]] float headlight_gain(const DayLook& day) noexcept;
+/// The lamp for one vehicle: at the nose of its hull, `kHeadlightHeightMetres` above the ground
+/// under it, pointing where the hull points (`heading`, the `Headings` yaw) and a little down, a
+/// cone of `kHeadlightOuterDegrees`. `ground` is the height of the ground under the unit in metres.
+inline constexpr float kHeadlightHeightMetres = 0.7F;
+inline constexpr float kHeadlightRadiusMetres = 26.0F;
+inline constexpr float kHeadlightPitchDegrees = 7.0F;
+inline constexpr float kHeadlightInnerDegrees = 14.0F;
+inline constexpr float kHeadlightOuterDegrees = 34.0F;
+inline constexpr float kHeadlightIntensity = 1.25F;
+[[nodiscard]] SceneLamp headlight_of(const sim::Unit& unit, float ground, float heading,
+                                     float gain) noexcept;
+
 /// How much of the fog covers something `distance` metres from the eye when the fog is complete at
 /// `far`: 0 at or inside `kFogNearMetres`, EXACTLY 1 at or beyond `far`, the ramp in between. The
 /// ramp is defined here and nowhere else: `fogged` reads it, and the scene stores it per vertex for

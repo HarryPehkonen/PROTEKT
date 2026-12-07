@@ -88,6 +88,8 @@ struct FrameStats {
     /// N12: the frame was rendered to completion. With `readback` false the returned vector is
     /// empty and this is the only way to tell that from a failure.
     bool completed{};
+    /// G52a: how many lamps the shader was given (the nearest `kMaxSceneLights` of the scene's).
+    std::uint32_t lamps_lit{};
     FrameTimes times{};
 };
 

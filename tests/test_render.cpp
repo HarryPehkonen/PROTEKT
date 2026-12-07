@@ -1141,6 +1141,88 @@ TEST_F(EdgePassTest, TheFragmentStageLightsAVertexFromItsNormalAndLeavesAnUnlitO
     EXPECT_EQ(unfiltered->validation_errors(), 0U);
 }
 
+// ---------------------------------------------------------------- G52a: the light list
+
+// A dark scene (the sun has set, a little ambient, exposure one) with ONE big flat quad facing the
+// viewer at z = 0.5, and the clip space as the world: a lamp at z = 0 pointing +z shines on it from
+// half a metre. Hand-built scenes have the eye at the origin.
+[[nodiscard]] protekt::game::Scene lamp_scene() {
+    protekt::game::Scene scene = clip_space_scene();
+    scene.light = protekt::game::SceneLight{
+        {0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, 0.0F, 0.1F, 1.0F};
+    const std::array<std::array<float, 2>, 6> corners{
+        {{-0.9F, -0.9F}, {0.9F, -0.9F}, {0.9F, 0.9F}, {-0.9F, -0.9F}, {0.9F, 0.9F}, {-0.9F, 0.9F}}};
+    for (const auto& corner : corners) {
+        protekt::game::SceneVertex v;
+        v.position = {corner.at(0), corner.at(1), 0.5F};
+        v.colour = {0.6F, 0.6F, 0.6F};
+        v.normal = {0.0F, 0.0F, -1.0F}; // faces the lamp, which is nearer the camera
+        scene.vertices.push_back(v);
+    }
+    return scene;
+}
+
+[[nodiscard]] protekt::game::SceneLamp lamp_at_origin(float radius) {
+    protekt::game::SceneLamp lamp;
+    lamp.position = {0.0F, 0.0F, 0.0F};
+    lamp.axis = {0.0F, 0.0F, 1.0F};
+    lamp.colour = {1.0F, 1.0F, 1.0F};
+    lamp.intensity = 1.0F;
+    lamp.radius = radius;
+    lamp.id = 1;
+    return lamp;
+}
+
+/// The red channel of the pixel at a clip-space x on the middle row.
+[[nodiscard]] float red_at_clip(const Frame& frame, float clip_x) {
+    const auto px = static_cast<std::uint32_t>((clip_x + 1.0F) * 0.5F * kWidth);
+    return static_cast<float>((frame.rgb(px, kHeight / 2U) >> 16U) & 0xFFU);
+}
+
+TEST_F(EdgePassTest, ASurfaceLitByOneLampIsBrighterThanTheSameSurfaceWithTheListEmpty) {
+    const auto unfiltered = make(false);
+    ASSERT_NE(unfiltered, nullptr);
+    protekt::game::Scene scene = lamp_scene();
+    const Frame dark = draw(*unfiltered, scene);
+    scene.lights.push_back(lamp_at_origin(5.0F));
+    const Frame lit = draw(*unfiltered, scene);
+    ASSERT_GT(red_at_clip(dark, 0.0F), 0.0F) << "the quad is on screen";
+    EXPECT_GT(red_at_clip(lit, 0.0F), red_at_clip(dark, 0.0F) + 20.0F)
+        << "the lamp half a metre in front of the quad lights it";
+    EXPECT_EQ(unfiltered->validation_errors(), 0U);
+}
+
+TEST_F(EdgePassTest, ALampIsExactlyZeroPastItsRadiusAndFallsOffBeforeIt) {
+    const auto unfiltered = make(false);
+    ASSERT_NE(unfiltered, nullptr);
+    protekt::game::Scene scene = lamp_scene();
+    const Frame dark = draw(*unfiltered, scene);
+    scene.lights.push_back(lamp_at_origin(0.8F)); // reaches the quad at (x, 0.5): |x| < 0.62
+    const Frame lit = draw(*unfiltered, scene);
+    const float near_lit = red_at_clip(lit, 0.0F) - red_at_clip(dark, 0.0F);
+    const float mid_lit = red_at_clip(lit, 0.45F) - red_at_clip(dark, 0.45F);
+    EXPECT_GT(near_lit, 20.0F);
+    EXPECT_GT(mid_lit, 0.0F);
+    EXPECT_LT(mid_lit, near_lit) << "dimmer farther from the lamp";
+    EXPECT_EQ(red_at_clip(lit, 0.8F), red_at_clip(dark, 0.8F))
+        << "past the radius the lamp adds nothing, not almost nothing";
+}
+
+TEST_F(EdgePassTest, ASpotLightsInsideItsConeAndNotOutsideIt) {
+    const auto unfiltered = make(false);
+    ASSERT_NE(unfiltered, nullptr);
+    protekt::game::Scene scene = lamp_scene();
+    const Frame dark = draw(*unfiltered, scene);
+    protekt::game::SceneLamp spot = lamp_at_origin(5.0F);
+    spot.cos_outer = 0.95F; // about 18 degrees: the quad's x = +-0.16 at depth 0.5
+    spot.cos_inner = 0.99F;
+    scene.lights.push_back(spot);
+    const Frame lit = draw(*unfiltered, scene);
+    EXPECT_GT(red_at_clip(lit, 0.0F), red_at_clip(dark, 0.0F) + 20.0F) << "straight ahead of it";
+    EXPECT_EQ(red_at_clip(lit, 0.6F), red_at_clip(dark, 0.6F)) << "well off its axis: dark";
+    EXPECT_EQ(red_at_clip(lit, -0.6F), red_at_clip(dark, -0.6F));
+}
+
 // ---------------------------------------------------------------- N12: the readback is asked for
 
 TEST_F(RenderTest, ARequestedReadbackRecordsExactlyOneCopyAndReturnsTheFrame) {
@@ -1253,5 +1335,84 @@ TEST_F(RenderTest, SceneryFramesAreDeterministicAndLeaveNothingBehind) {
     (void)draw(ring_of_plants(3)); // a smaller set after a bigger one
     EXPECT_EQ(with_a, draw(ring_of_plants(120))) << "and a regrown set still draws the same";
     EXPECT_EQ(bare_before, draw({})) << "no plants after plants: the frame is as it was";
+    EXPECT_EQ(renderer_->validation_errors(), 0U);
+}
+
+// ---------------------------------------------------------------- G52a: the light list, more
+
+// A PLANT IS LIT BY A LAMP. Scenery has its own vertex stage (scenery.vert) and shares the fragment
+// stage; the world position the lamps need has to leave THAT stage too, or a bush would sit in the
+// dark beside a lit tank. The plants' own pixels (where the frame with plants differs from the
+// bare one) must be brighter with a lamp over them than without.
+TEST_F(RenderTest, ALampLightsAPlantAsItLightsTheGround) {
+    namespace game = protekt::game;
+    const auto dark = [](game::Scene scene) {
+        scene.light = game::SceneLight{
+            {0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, 0.0F, 0.08F, 1.0F};
+        return scene;
+    };
+    const auto draw = [&](const game::Scene& scene) {
+        protekt::render::FrameStats stats{};
+        return renderer_->render(
+            protekt::render::FrameRequest{
+                .extent = Extent{kWidth, kHeight}, .seed = 42, .tick = 0, .scene = &scene},
+            stats);
+    };
+    const game::Scene bare = dark(scenery_scene({}));
+    game::Scene planted = dark(scenery_scene(ring_of_plants(120)));
+    game::Scene lit = planted;
+    game::SceneLamp lamp;
+    lamp.position = {60.5F * game::kMetresPerTile, 6.0F, 70.5F * game::kMetresPerTile};
+    lamp.colour = {1.0F, 1.0F, 1.0F};
+    lamp.intensity = 1.5F;
+    lamp.radius = 80.0F;
+    lamp.id = 1;
+    lit.lights.push_back(lamp);
+    const auto bare_pixels = draw(bare);
+    const auto planted_pixels = draw(planted);
+    const auto lit_pixels = draw(lit);
+    ASSERT_EQ(bare_pixels.size(), planted_pixels.size());
+    long plant_before = 0;
+    long plant_after = 0;
+    std::size_t plant_count = 0;
+    for (std::size_t i = 0; i + 3 < bare_pixels.size(); i += 4) {
+        if (bare_pixels.at(i + 1) != planted_pixels.at(i + 1)
+            || bare_pixels.at(i) != planted_pixels.at(i)) {
+            ++plant_count;
+            plant_before
+                += planted_pixels.at(i) + planted_pixels.at(i + 1) + planted_pixels.at(i + 2);
+            plant_after += lit_pixels.at(i) + lit_pixels.at(i + 1) + lit_pixels.at(i + 2);
+        }
+    }
+    ASSERT_GT(plant_count, 50U) << "the plants are on screen";
+    EXPECT_GT(plant_after, plant_before + static_cast<long>(plant_count))
+        << "the plants' own pixels are brighter with the lamp on";
+    EXPECT_EQ(renderer_->validation_errors(), 0U);
+}
+
+TEST_F(RenderTest, TheShaderIsGivenTheNearestEightLampsAndTheExtrasAreDropped) {
+    namespace game = protekt::game;
+    game::Scene scene = scenery_scene({});
+    const auto lamps_lit = [&](std::size_t count) {
+        scene.lights.clear();
+        for (std::size_t i = 0; i < count; ++i) {
+            game::SceneLamp lamp;
+            lamp.position = {static_cast<float>(i) * 3.0F, 2.0F, 5.0F};
+            lamp.id = static_cast<std::uint32_t>(i + 1);
+            scene.lights.push_back(lamp);
+        }
+        protekt::render::FrameStats stats{};
+        (void)renderer_->render(
+            protekt::render::FrameRequest{
+                .extent = Extent{kWidth, kHeight}, .seed = 42, .tick = 0, .scene = &scene},
+            stats);
+        return stats.lamps_lit;
+    };
+    EXPECT_EQ(lamps_lit(0), 0U);
+    EXPECT_EQ(lamps_lit(3), 3U);
+    EXPECT_EQ(lamps_lit(game::kMaxSceneLights), game::kMaxSceneLights);
+    EXPECT_EQ(lamps_lit(game::kMaxSceneLights + 5), game::kMaxSceneLights)
+        << "the extras are dropped, never an overflow";
+    EXPECT_EQ(lamps_lit(0), 0U) << "and a frame with none after a full one has none";
     EXPECT_EQ(renderer_->validation_errors(), 0U);
 }

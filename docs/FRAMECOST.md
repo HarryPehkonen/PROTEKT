@@ -848,3 +848,45 @@ point -- so the triangle row differs for that reason and not because a model got
   plants) put the world pass up 4.4 to 4.8 ms on llvmpipe. That is the mix, not the draws. Run it on the 1060.
 - The world-pass and FXAA rows move by a millisecond or so between runs of an unchanged scene (G49a said the same);
   the "4 kinds" column here is a fresh run and sits up to 1.6 ms over G49a's table (0.4 to 1.6 ms) for that reason.
+
+# G52a: what the light list costs (headlights at night)
+
+`protekt-framecost fixed --time-of-day night`, llvmpipe (a SOFTWARE rasteriser: **NOT the GTX 1060, which is
+unmeasured here**), release build, mean of the tool's 60 frames, wall clock per frame in ms. **"before" is a binary
+built from the commit this slice started on** (plus one option so it can be run at night); the rest is the tree after,
+with the lamps set by `--lights N` (0 is the EMPTY list; `--lamp-radius M` widens each lamp's reach; absent is what the
+game itself lists at night, one headlight per vehicle). The synthetic lamps are headlight cones in a row 8 m ahead of
+the camera, so they light the ground the view is full of. Before and "empty" were each run twice and agree within
+0.8 ms; a world pass moves ~0.1-0.4 ms between runs of an unchanged scene.
+
+| wall ms per frame | bare r24 | base C r24 | bare r40 | base C r40 |
+|---|---:|---:|---:|---:|
+| before this slice (no lamps in the shader) | 29.8 | 39.2 | 35.4 | 45.7 |
+| **empty list (0 lamps)** | 30.1 | 40.0 | 36.4 | 49.2 |
+| the game's own headlights (1 / 6 / 1 / 6 lamps) | 32.9 | 58.4 | 39.8 | 68.9 |
+| **full list (8 lamps)** | 48.1 | 73.3 | 55.0 | 82.7 |
+| 8 lamps reaching every pixel (`--lamp-radius 400`) | 53.2 | 79.1 | 63.3 | 90.8 |
+
+The world pass alone (GPU timestamps), bare r24 / base C r24: before 11.9 / 18.3; empty 12.3 / 19.5; the game's own
+lamps 14.9 / 35.8; full 28.3 / 48.8. The FXAA, HUD and copy passes do not move.
+
+- **Per lamp it is about 2.7 ms on llvmpipe** (1 lamp +2.6 ms, 6 lamps +16.3 ms, 8 lamps +16 to +30 ms depending on
+  how much lit ground is in view), linear in the count. That is **more than a few milliseconds**, so this slice does
+  NOT claim "the frame has not got noticeably slower". On this machine it has, whenever it is dusk or night and a
+  vehicle is in view.
+- **The empty list is not free**: +0.3 to +3.5 ms (the extra interpolated world position and the uniform read; one
+  compare when the count is zero). The brief's "an empty list costs nothing" is true of the loop, not of the pipeline.
+  **Daylight is a different matter**: noon, morning and afternoon list no lamps at all, but the shader that draws them
+  is the new one, so they pay this too.
+- **What did not help**: rejecting a pixel outside a spot's cone before the rest of the lamp's maths (it is in the
+  shader; the numbers above are with it) moved nothing measurable. llvmpipe is paying for the loop, not what is in it.
+- **Why a GPU may not mind**: eight lamps is a few hundred floating point operations a pixel, and a pixel is ~0.9
+  million of them: about 0.2 GFLOP a frame, a few hundredths of a millisecond of a GTX 1060's 4 TFLOP/s. That is
+  arithmetic, not a measurement, and the vertex stage's extra varying costs on a GPU too. **Run
+  `protekt-framecost fixed --time-of-day night --lights 8` and `--lights 0` on the 1060 before believing it.**
+- **THE BUDGET I PROPOSE**: on the GTX 1060 the FULL list (8 lamps) may add at most **1.0 ms** to the world pass at
+  r24 (a tenth of the room a 60 fps frame has), and the EMPTY list at most 0.2 ms. If the 1060 is over, the levers in
+  the order I would pull them: (1) `kMaxSceneLights` to 4 (cost is linear in it; one number in `scene_data.hpp` and
+  one in `scene.frag`); (2) the headlight radius 26 m to ~16 m (fewer pixels do the full sum); (3) light the
+  terrain per vertex, not per pixel (the terrain's triangles are 2 m: coarse for a cone's edge, and it is a larger
+  change than this slice); (4) a screen-space pass that lights only the pixels a lamp reaches. Not done.

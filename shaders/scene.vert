@@ -14,6 +14,8 @@ layout(location = 1) out vec2 v_uv;
 layout(location = 2) out float v_alpha;
 layout(location = 3) out float v_fog;
 layout(location = 4) out vec3 v_normal;
+// G52a: where the surface is, for the lamps (the fragment stage measures its distance to each).
+layout(location = 5) out vec3 v_world;
 
 layout(push_constant) uniform Push {
     mat4 view_proj;
@@ -25,5 +27,6 @@ void main() {
     v_alpha = in_alpha;
     v_fog = in_fog;
     v_normal = in_normal;
+    v_world = in_position;
     gl_Position = push.view_proj * vec4(in_position, 1.0);
 }

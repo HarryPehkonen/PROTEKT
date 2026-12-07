@@ -10,6 +10,7 @@
 // as it did when both were one draw. The boundary is `Scene::world_vertex_count`.
 #include "protekt/render/renderer.hpp"
 
+#include "protekt/game/lamps.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/math/math.hpp"
 #include "protekt/rng.hpp"
@@ -83,6 +84,21 @@ struct FragmentPush {
     float spare; ///< pads the push block to the 128 bytes Vulkan guarantees (64 are the matrix)
 };
 static_assert(sizeof(FragmentPush) == 64, "the fragment push constants fill the rest of 128 bytes");
+
+/// G52a: THE LIGHT LIST'S UNIFORM BLOCK, std140, as the fragment stage declares it (`Lamps` in
+/// scene.frag): the count, then `kMaxSceneLights` lamps of four vec4s. 16 + 8 x 64 = 528 bytes, a
+/// thirtieth of the 16 KiB Vulkan guarantees a uniform block.
+struct LampBlock {
+    struct Lamp {
+        std::array<float, 4> position_radius;
+        std::array<float, 4> axis_cos_outer;
+        std::array<float, 4> colour_intensity;
+        std::array<float, 4> cone;
+    };
+    std::array<std::uint32_t, 4> count;
+    std::array<Lamp, game::kMaxSceneLights> lamps;
+};
+static_assert(sizeof(LampBlock) == 16 + (64 * game::kMaxSceneLights), "std140: vec4 aligned");
 
 constexpr std::uint32_t kUnitVertices = 36;
 constexpr std::uint32_t kGroundVertices = 6;
@@ -720,15 +736,20 @@ private:
             return false;
         }
 
-        VkDescriptorSetLayoutBinding texture_binding{};
-        texture_binding.binding = 0;
-        texture_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        texture_binding.descriptorCount = 1;
-        texture_binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        // Binding 0 the texture; binding 1 (G52a) the light list.
+        std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+        bindings[0].binding = 0;
+        bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindings[0].descriptorCount = 1;
+        bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        bindings[1].binding = 1;
+        bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        bindings[1].descriptorCount = 1;
+        bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         VkDescriptorSetLayoutCreateInfo set_layout{};
         set_layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set_layout.bindingCount = 1;
-        set_layout.pBindings = &texture_binding;
+        set_layout.bindingCount = static_cast<std::uint32_t>(bindings.size());
+        set_layout.pBindings = bindings.data();
         if (vkCreateDescriptorSetLayout(device_, &set_layout, nullptr, &set_layout_)
             != VK_SUCCESS) {
             set_layout_ = VK_NULL_HANDLE;
@@ -1215,12 +1236,14 @@ private:
             return false;
         }
 
-        VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+        const std::array<VkDescriptorPoolSize, 2> pool_sizes{
+            {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1},
+             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}}};
         VkDescriptorPoolCreateInfo pool{};
         pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         pool.maxSets = 1;
-        pool.poolSizeCount = 1;
-        pool.pPoolSizes = &pool_size;
+        pool.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
+        pool.pPoolSizes = pool_sizes.data();
         if (vkCreateDescriptorPool(device_, &pool, nullptr, &descriptor_pool_) != VK_SUCCESS) {
             descriptor_pool_ = VK_NULL_HANDLE;
             error = "vkCreateDescriptorPool failed";
@@ -1245,6 +1268,25 @@ private:
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.pImageInfo = &image_info;
         vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+
+        // G52a: the light list's uniform buffer, host-visible and written every frame (one frame
+        // is in flight: `render` waits on its fence). Zeroed, so a frame that never writes it sees
+        // no lamps.
+        if (!make_buffer(sizeof(LampBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, lamp_buffer_,
+                         lamp_memory_, lamp_mapped_)) {
+            error = "could not allocate the light list on " + device_name_;
+            return false;
+        }
+        std::memset(lamp_mapped_, 0, sizeof(LampBlock));
+        const VkDescriptorBufferInfo lamp_info{lamp_buffer_, 0, sizeof(LampBlock)};
+        VkWriteDescriptorSet lamp_write{};
+        lamp_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        lamp_write.dstSet = descriptor_set_;
+        lamp_write.dstBinding = 1;
+        lamp_write.descriptorCount = 1;
+        lamp_write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        lamp_write.pBufferInfo = &lamp_info;
+        vkUpdateDescriptorSets(device_, 1, &lamp_write, 0, nullptr);
         return true;
     }
 
@@ -1584,6 +1626,30 @@ private:
             mvp = view_projection(extent);
             world_count = vertex_count;
         }
+        // G52a: the light list. The scene's lamps (any number), the nearest `kMaxSceneLights` of
+        // them to the eye (`pick_lamps`: sticky, so a tie does not flicker), into the uniform
+        // block. A scene with no lamps writes a count of zero and the shader's loop never runs.
+        {
+            std::vector<game::SceneLamp> picked;
+            if (request.scene != nullptr && !request.scene->lights.empty()) {
+                picked = game::pick_lamps(request.scene->lights, request.scene->eye, kept_lamps_);
+            }
+            LampBlock block{};
+            block.count[0] = static_cast<std::uint32_t>(picked.size());
+            kept_lamps_.clear();
+            for (std::size_t i = 0; i < picked.size(); ++i) {
+                const game::SceneLamp& lamp = picked[i];
+                LampBlock::Lamp& out = block.lamps.at(i);
+                out = LampBlock::Lamp{
+                    {lamp.position[0], lamp.position[1], lamp.position[2], lamp.radius},
+                    {lamp.axis[0], lamp.axis[1], lamp.axis[2], lamp.cos_outer},
+                    {lamp.colour[0], lamp.colour[1], lamp.colour[2], lamp.intensity},
+                    {lamp.cos_inner, 0.0F, 0.0F, 0.0F}};
+                kept_lamps_.push_back(lamp.id);
+            }
+            std::memcpy(lamp_mapped_, &block, sizeof(LampBlock));
+            stats.lamps_lit = block.count[0];
+        }
         scenery_draws_.clear();
         if (request.scene != nullptr && !request.scene->scenery.empty()) {
             std::string scenery_error;
@@ -1802,6 +1868,11 @@ private:
             vkFreeMemory(device_, vertex_memory_, nullptr);
             free_host_buffer(scenery_meshes_);
             free_host_buffer(scenery_instances_);
+            if (lamp_mapped_ != nullptr) {
+                vkUnmapMemory(device_, lamp_memory_);
+            }
+            vkDestroyBuffer(device_, lamp_buffer_, nullptr);
+            vkFreeMemory(device_, lamp_memory_, nullptr);
             vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
             vkDestroySampler(device_, sampler_, nullptr);
             vkDestroyImageView(device_, texture_view_, nullptr);
@@ -1886,6 +1957,10 @@ private:
     VkSampler sampler_{};
     VkDescriptorPool descriptor_pool_{};
     VkDescriptorSet descriptor_set_{};
+    VkBuffer lamp_buffer_{}; ///< G52a: the light list (`LampBlock`), written every frame
+    VkDeviceMemory lamp_memory_{};
+    void* lamp_mapped_{};
+    std::vector<std::uint32_t> kept_lamps_; ///< ids picked last frame, for `pick_lamps`' stickiness
 
     VkCommandPool pool_{};
     VkCommandBuffer cmd_{};

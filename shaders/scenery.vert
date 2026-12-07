@@ -16,6 +16,7 @@ layout(location = 1) out vec2 v_uv;
 layout(location = 2) out float v_alpha;
 layout(location = 3) out float v_fog;
 layout(location = 4) out vec3 v_normal;
+layout(location = 5) out vec3 v_world; // G52a: for the lamps, as in scene.vert
 
 layout(push_constant) uniform Push {
     mat4 view_proj;
@@ -35,5 +36,6 @@ void main() {
     v_fog = max(in_fog, in_scale_fog.y);
     v_normal = turn(in_normal, c, s);
     vec3 world = turn(in_position * in_scale_fog.x, c, s) + in_pose.xyz;
+    v_world = world;
     gl_Position = push.view_proj * vec4(world, 1.0);
 }

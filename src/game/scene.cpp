@@ -7177,6 +7177,57 @@ math::Vec3 ground_normal(std::uint64_t seed, sim::Fixed x, sim::Fixed y) noexcep
     return normalise(Vec3{-slope_x, 1.0F, -slope_z});
 }
 
+bool has_headlights(sim::UnitKind kind) noexcept {
+    switch (kind) {
+    case sim::UnitKind::Tank:
+    case sim::UnitKind::HoverTank:
+    case sim::UnitKind::MortarBike:
+    case sim::UnitKind::RocketTank:
+    case sim::UnitKind::Recycler:
+    case sim::UnitKind::Scout:
+    case sim::UnitKind::AssaultTank:
+    case sim::UnitKind::Apc:
+    case sim::UnitKind::MslScout:
+    case sim::UnitKind::Tug:
+    case sim::UnitKind::Constructor:
+    case sim::UnitKind::ServiceTruck:
+    case sim::UnitKind::ServicePod:
+        return true;
+    default:
+        return false;
+    }
+}
+
+float headlight_gain(const DayLook& day) noexcept {
+    const float sun = (day.sun_colour[0] + day.sun_colour[1] + day.sun_colour[2]) / 3.0F;
+    const float darkness = std::clamp(1.0F - sun, 0.0F, 1.0F);
+    const float f = std::clamp(
+        (darkness - kHeadlightDaylightFloor) / (0.5F - kHeadlightDaylightFloor), 0.0F, 1.0F);
+    return f * f * (3.0F - (2.0F * f)); // smoothstep: no knee as the sun sets
+}
+
+SceneLamp headlight_of(const sim::Unit& unit, float ground, float heading, float gain) noexcept {
+    constexpr float kOne = static_cast<float>(sim::Fixed::kOne);
+    constexpr float kDegrees = 3.14159265358979F / 180.0F;
+    // The nose: the far end of the drawn hull along its length (a kind with no shape: a metre).
+    const float nose = std::max(shape_extent(unit.kind).along_max, 1.0F);
+    const float forward_x = std::sin(heading);
+    const float forward_z = std::cos(heading);
+    const float pitch = kHeadlightPitchDegrees * kDegrees;
+    SceneLamp lamp;
+    lamp.position = {static_cast<float>(unit.x.raw) / kOne * kMetresPerTile + (forward_x * nose),
+                     ground + kHeadlightHeightMetres,
+                     static_cast<float>(unit.y.raw) / kOne * kMetresPerTile + (forward_z * nose)};
+    lamp.axis = {forward_x * std::cos(pitch), -std::sin(pitch), forward_z * std::cos(pitch)};
+    lamp.cos_outer = std::cos(kHeadlightOuterDegrees * kDegrees);
+    lamp.cos_inner = std::cos(kHeadlightInnerDegrees * kDegrees);
+    lamp.colour = {1.0F, 0.93F, 0.78F}; // a warm white
+    lamp.intensity = kHeadlightIntensity * gain;
+    lamp.radius = kHeadlightRadiusMetres;
+    lamp.id = unit.id.value;
+    return lamp;
+}
+
 math::Vec3 hull_centre(std::uint64_t seed, sim::Fixed x, sim::Fixed y, float hull_z) noexcept {
     constexpr float kOne = static_cast<float>(sim::Fixed::kOne);
     const float tile_x = static_cast<float>(x.raw) / kOne * kMetresPerTile;
@@ -8049,6 +8100,13 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
                                       : Headings::heading_of(unit).value_or(0.0F);
             const float turret
                 = faced ? options.facing->turret : gun_yaw(sim, unit, heading) - heading;
+            if (headlight_gain(day) > 0.0F && has_headlights(unit.kind)) {
+                // G52a: a vehicle that is standing or moving has a lamp at its nose, pointing
+                // where its hull does -- the driven one and every other alike.
+                scene.lights.push_back(headlight_of(
+                    unit, hovering ? lift_z : ground_metres(options.seed, unit.x, unit.y), heading,
+                    headlight_gain(day)));
+            }
             // The barrel's elevation is the driven unit's alone; every other gun is level.
             const float pitch = faced ? options.facing->pitch : 0.0F;
             if (options.buildings != nullptr && mark == Mark::None && !hovering && !faced
@@ -8175,6 +8233,17 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     fog_range(scene.vertices, 0, terrain_end, options.camera, fog_far);
     fog_world(scene.vertices, sky_end, scene.vertices.size(), emissive, options.camera, fog_far);
     scene.fog_colour = fog_colour(options.climate, day);
+    // G52a: the lamps. Past the fog's far edge a surface is all fog, so a lamp that far from the
+    // eye lights nothing the frame shows and must not take one of the eight places from one that
+    // does.
+    scene.eye = {options.camera.x, options.camera.y, options.camera.z};
+    std::erase_if(scene.lights, [&](const SceneLamp& lamp) {
+        const float dx = lamp.position[0] - options.camera.x;
+        const float dy = lamp.position[1] - options.camera.y;
+        const float dz = lamp.position[2] - options.camera.z;
+        const float reach = fog_far + lamp.radius;
+        return (dx * dx) + (dy * dy) + (dz * dz) > reach * reach;
+    });
     scene.light = SceneLight{{day.sun_direction[0], day.sun_direction[1], day.sun_direction[2]},
                              {day.sun_colour[0], day.sun_colour[1], day.sun_colour[2]},
                              {day.moon_direction[0], day.moon_direction[1], day.moon_direction[2]},

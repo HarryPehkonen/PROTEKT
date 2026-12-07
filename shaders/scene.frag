@@ -4,6 +4,7 @@ layout(location = 1) in vec2 v_uv;
 layout(location = 2) in float v_alpha;
 layout(location = 3) in float v_fog;
 layout(location = 4) in vec3 v_normal;
+layout(location = 5) in vec3 v_world;
 layout(location = 0) out vec4 out_colour;
 
 layout(set = 0, binding = 0) uniform sampler2D u_texture;
@@ -15,6 +16,27 @@ layout(set = 0, binding = 0) uniform sampler2D u_texture;
 // white, the moon throws nothing and the exposure is one, so noon is the old expression exactly.
 // G50: the sun's colour (it sets to black at night), the moon's light and direction, and the
 // exposure. All 128 bytes the Vulkan minimum guarantees are in use now (64 of them the matrix).
+// G52a: THE LIGHT LIST. Up to MAX_LIGHTS lamps (points, or spots with a cone), picked per frame by
+// the renderer and read here from a uniform block (the push constants below are full). The count
+// comes first, so an empty list costs one compare per pixel. Each lamp is four vec4s (std140):
+//   position_radius   xyz the lamp in world metres, w the radius -- the light is EXACTLY zero from there out
+//   axis_cos_outer    xyz the unit axis a spot points along, w the cosine of its outer edge (<= -1: a point lamp)
+//   colour_intensity  rgb the colour, w the intensity, added to the surface's light (1 = as bright as noon)
+//   cone              x the cosine of the cone's inner edge (full strength inside it); yzw spare, for a
+//                     flicker or a flash the next callers will want
+// MAX_LIGHTS is kMaxSceneLights (scene_data.hpp); the two move together.
+const int MAX_LIGHTS = 8;
+struct Lamp {
+    vec4 position_radius;
+    vec4 axis_cos_outer;
+    vec4 colour_intensity;
+    vec4 cone;
+};
+layout(set = 0, binding = 1, std140) uniform Lamps {
+    uvec4 u_lamp_count; // x: how many of the lamps below are live
+    Lamp u_lamps[MAX_LIGHTS];
+};
+
 layout(push_constant) uniform Light {
     layout(offset = 64) vec3 u_fog_colour;
     layout(offset = 76) float u_shade_floor;
@@ -41,6 +63,36 @@ layout(push_constant) uniform Light {
 // the lot is scaled by the exposure. At noon the colour is (1,1,1), the moon is 0 and the exposure
 // is 1, and each of those is exact in floating point, so the lit colour is the old one bit for bit.
 // An unlit vertex (no normal) is not exposed either: the sky and the HUD do not dim at night.
+// G52a: what the lamps add to a lit surface. Each lamp: the half-Lambert ramp of the surface to the
+// lamp (the sun's own ramp, so a surface facing away is dark), a window that falls smoothly to
+// exactly zero at the radius (so a lamp cannot reach across the map and never pops at the edge), and
+// for a spot a smooth edge between its inner and outer cone. NO SHADOW: a lamp lights through a wall.
+vec3 lamp_light(vec3 normal) {
+    vec3 sum = vec3(0.0);
+    for (uint i = 0u; i < u_lamp_count.x; ++i) {
+        Lamp lamp = u_lamps[i];
+        vec3 to_lamp = lamp.position_radius.xyz - v_world;
+        float radius = lamp.position_radius.w;
+        float distance_squared = dot(to_lamp, to_lamp);
+        if (distance_squared >= radius * radius) {
+            continue;
+        }
+        vec3 toward = to_lamp * inversesqrt(max(distance_squared, 1.0e-8));
+        float cone = 1.0;
+        if (lamp.axis_cos_outer.w > -1.0) {
+            float off_axis = dot(-toward, lamp.axis_cos_outer.xyz);
+            if (off_axis <= lamp.axis_cos_outer.w) {
+                continue; // outside the cone: nothing, and none of the rest of the sum is spent
+            }
+            cone = smoothstep(lamp.axis_cos_outer.w, lamp.cone.x, off_axis);
+        }
+        float window = 1.0 - (distance_squared / (radius * radius));
+        float facing = 0.5 + (0.5 * dot(normal, toward));
+        sum += lamp.colour_intensity.rgb * (lamp.colour_intensity.w * window * window * cone * facing);
+    }
+    return sum;
+}
+
 vec3 surface_light() {
     float length_squared = dot(v_normal, v_normal);
     if (length_squared <= 0.0) {
@@ -51,7 +103,11 @@ vec3 surface_light() {
     float moon_facing = clamp(dot(normal, u_moon_direction), -1.0, 1.0);
     vec3 sun = ((1.0 - u_shade_floor) * (0.5 + (0.5 * facing))) * u_sun_colour;
     float moon = u_moon_light * (0.5 + (0.5 * moon_facing));
-    return (vec3(u_shade_floor) + sun + vec3(moon)) * u_exposure;
+    vec3 lit = (vec3(u_shade_floor) + sun + vec3(moon)) * u_exposure;
+    if (u_lamp_count.x > 0u) {
+        lit += lamp_light(normal); // after the exposure: a lamp is not dimmed by the night it lights
+    }
+    return lit;
 }
 
 void main() {
