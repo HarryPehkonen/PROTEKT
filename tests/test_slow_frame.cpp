@@ -129,6 +129,20 @@ Played play_game(std::vector<std::string_view> extra, const std::string& frames 
     return run;
 }
 
+/// The slow log's OWN lines out of a run's stderr. Stderr is shared: the atlas loader says "no
+/// usable assets/atlas.png" there whenever the working directory (ctest runs in build/) has no
+/// assets, and that is not the log's to count.
+std::vector<std::string> log_lines_of(const std::string& err) {
+    std::vector<std::string> kept;
+    for (std::string& line : lines_of(err)) {
+        if (line.rfind("protekt-game: slow frame ", 0) == 0
+            || line.rfind("protekt-game: first frame ", 0) == 0) {
+            kept.push_back(std::move(line));
+        }
+    }
+    return kept;
+}
+
 TEST(SlowFrame, ASlowFrameInTheRealLoopIsALineThatNamesTheBakeOfTheFirstFrame) {
     if (kUnderThreadSanitizer) {
         GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
@@ -136,7 +150,7 @@ TEST(SlowFrame, ASlowFrameInTheRealLoopIsALineThatNamesTheBakeOfTheFirstFrame) {
     // 1 ms: every frame the renderer draws is slower than that, so every frame is "slow".
     const Played run = play_game({"--slow-frame-ms", "1"});
     ASSERT_EQ(run.code, 0) << run.err;
-    const std::vector<std::string> lines = lines_of(run.err);
+    const std::vector<std::string> lines = log_lines_of(run.err);
     ASSERT_EQ(lines.size(), 4U) << run.err;
     for (const std::string& line : lines) {
         EXPECT_NE(line.find("slow frame "), std::string::npos) << line;
@@ -151,10 +165,12 @@ TEST(SlowFrame, ARunWithFramesLogsNothingUnlessAskedAndAskingForZeroIsOff) {
     if (kUnderThreadSanitizer) {
         GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
     }
-    EXPECT_TRUE(play_game({}).err.empty()) << "a scripted run adds nothing to what tests read";
+    const Played quiet = play_game({});
+    EXPECT_TRUE(log_lines_of(quiet.err).empty())
+        << "a scripted run logs no frame unless asked: " << quiet.err;
     const Played off = play_game({"--slow-frame-ms", "0"});
     ASSERT_EQ(off.code, 0);
-    EXPECT_TRUE(off.err.empty()) << off.err;
+    EXPECT_TRUE(log_lines_of(off.err).empty()) << off.err;
 }
 
 TEST(SlowFrame, TheFirstTwentyFramesAreLoggedAndNoMoreWhenNothingIsSlow) {
@@ -163,7 +179,7 @@ TEST(SlowFrame, TheFirstTwentyFramesAreLoggedAndNoMoreWhenNothingIsSlow) {
     }
     const Played run = play_game({"--slow-frame-ms", "600000"}, "25");
     ASSERT_EQ(run.code, 0) << run.err;
-    const std::vector<std::string> lines = lines_of(run.err);
+    const std::vector<std::string> lines = log_lines_of(run.err);
     EXPECT_EQ(lines.size(), 20U) << run.err;
     for (const std::string& line : lines) {
         EXPECT_NE(line.find("first frame "), std::string::npos) << line;
