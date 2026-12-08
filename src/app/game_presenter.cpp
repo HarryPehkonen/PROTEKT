@@ -119,7 +119,8 @@ bool GamePresenter::present(const game::Scene& scene, std::uint64_t seed, sim::T
     request.seed = seed;
     request.tick = tick;
     request.scene = &scene;
-    request.readback = readback_;
+    request.readback = readback_ || want_pixels_;
+    want_pixels_ = false;
     last_frame_ = offscreen_->render(request, stats);
     last_stats_ = stats;
     return stats.completed;

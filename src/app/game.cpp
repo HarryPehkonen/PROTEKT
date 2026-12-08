@@ -1155,6 +1155,13 @@ bool edit_door(const input::InputFrame& hands) {
     });
 }
 
+/// G58: a capture is the LAST frame, so only that frame's pixels are copied out of the GPU.
+void ask_for_the_capture(GamePresenter& presenter, const Options& options, std::uint32_t frame) {
+    if (!options.capture.empty() && options.frames != 0 && frame + 1 == options.frames) {
+        presenter.request_pixels();
+    }
+}
+
 /// Plays frames from `frame` (the run's own count, shared by every phase) until the count runs out,
 /// the window closes, the player quits, or F12 asks for the edit mode.
 PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std::uint32_t& frame,
@@ -1224,6 +1231,7 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
         clock.skip();
         const game::Scene scene = game.scene(scene_options);
         record.prep_ms = clock.lap();
+        ask_for_the_capture(presenter, options, frame);
         const bool drawn = presenter.present(scene, options.seed, game.tick());
         record.present_ms = clock.lap();
         if (timed) {
@@ -1292,6 +1300,7 @@ PhaseEnd edit(MapEditor& editor, GamePresenter& presenter, const Options& option
             ++frame;
             return PhaseEnd::Play;
         }
+        ask_for_the_capture(presenter, options, frame);
         if (!presenter.present(editor.scene(), options.seed, 0)) {
             err << "protekt-game: frame " << frame << " could not be rendered\n";
             return PhaseEnd::Failed;
@@ -1382,8 +1391,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     presenter_options.headless = options.headless;
     presenter_options.fullscreen = options.fullscreen;
     presenter_options.fxaa = options.fxaa;
-    // Only a capture reads the frame; without one a headless frame is rendered and not copied out.
-    presenter_options.readback = !options.capture.empty();
+    // G58: no pixels are copied out of the GPU unless asked for. A capture asks on its last frame
+    // (`ask_for_the_capture`), not on every one.
     const std::unique_ptr<GamePresenter> presenter
         = GamePresenter::create(presenter_options, out, err);
     if (presenter == nullptr) {

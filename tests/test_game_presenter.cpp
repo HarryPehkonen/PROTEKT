@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <sstream>
 #include <string>
 
@@ -97,6 +98,7 @@ TEST(GamePresenter, PresentKeepsTheLastFrameForCapture) {
     EXPECT_TRUE(presenter->finish().empty()) << "nothing has been presented yet";
     const protekt::game::Scene scene{};
     EXPECT_TRUE(presenter->present(scene, 7, 0));
+    presenter->request_pixels(); // G58: the pixels are asked for, for the frame that is the last
     EXPECT_TRUE(presenter->present(scene, 7, 1));
     EXPECT_EQ(presenter->finish().size(), std::size_t{64} * 48 * 4);
 }
@@ -132,5 +134,53 @@ TEST(GamePresenter, WithNoReadbackAFrameStillPresentsAndFinishIsEmpty) {
     EXPECT_TRUE(presenter->present(scene, 7, 0)) << "a frame with no readback still presented";
     EXPECT_TRUE(presenter->present(scene, 7, 1));
     EXPECT_TRUE(presenter->finish().empty()) << "nobody asked for pixels, so none were kept";
+}
+} // namespace
+
+// ---------------------------------------------------------------- G58: the copy is asked for
+
+namespace {
+TEST(GamePresenter, ConstructedWithoutAChoiceNothingIsCopiedOutOfTheGpu) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    EXPECT_FALSE(PresenterOptions{}.readback) << "the default is OFF: pixels are asked for";
+    std::ostringstream out;
+    std::ostringstream err;
+    const auto presenter = GamePresenter::create(headless(Extent{64, 48}), out, err);
+    if (presenter == nullptr) {
+        GTEST_SKIP() << "no Vulkan device here";
+    }
+    const protekt::game::Scene scene{};
+    for (std::uint32_t tick = 0; tick < 3; ++tick) {
+        ASSERT_TRUE(presenter->present(scene, 7, tick));
+        EXPECT_EQ(presenter->last_stats().readback_copies, 0U) << "frame " << tick;
+        EXPECT_EQ(presenter->last_stats().times.readback_ms, 0.0) << "frame " << tick;
+    }
+    EXPECT_TRUE(presenter->finish().empty());
+}
+
+TEST(GamePresenter, AskingForPixelsIsOneFrameAndTheCopyStopsAfterwards) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    std::ostringstream out;
+    std::ostringstream err;
+    const auto presenter = GamePresenter::create(headless(Extent{64, 48}), out, err);
+    if (presenter == nullptr) {
+        GTEST_SKIP() << "no Vulkan device here";
+    }
+    const protekt::game::Scene scene{};
+    ASSERT_TRUE(presenter->present(scene, 7, 0));
+    EXPECT_EQ(presenter->last_stats().readback_copies, 0U);
+
+    presenter->request_pixels();
+    ASSERT_TRUE(presenter->present(scene, 7, 1));
+    EXPECT_EQ(presenter->last_stats().readback_copies, 1U) << "the asked-for frame is copied";
+    EXPECT_EQ(presenter->finish().size(), std::size_t{64} * 48 * 4);
+
+    ASSERT_TRUE(presenter->present(scene, 7, 2));
+    EXPECT_EQ(presenter->last_stats().readback_copies, 0U) << "the ask was for ONE frame";
+    EXPECT_EQ(presenter->last_stats().times.readback_ms, 0.0);
 }
 } // namespace

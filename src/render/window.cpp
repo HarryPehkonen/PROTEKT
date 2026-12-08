@@ -919,6 +919,9 @@ void VulkanWindow::present(const game::Scene& scene) {
     request.seed = 0;
     request.tick = 0;
     request.scene = &scene;
+    // Not an ask for a picture: the window's own renderer is a second Vulkan device, and the
+    // frame reaches the swapchain through the host. So THIS readback is the transport, always on.
+    request.readback = true;
     last_frame_ = offscreen_->render(request, last_stats_);
     last_stats_.times.resize_ms = resize_ms;
     if (last_frame_.empty()) {
