@@ -72,6 +72,14 @@ struct FrameTimes {
     /// pass, `hud` the HUD pass, `copy` the image-to-buffer copy (0 with no readback). They sum to
     /// the GPU's busy time on ITS clock. `wait_ms` is the HOST's clock around the fence: the two
     /// are different spans on different clocks and neither bounds the other (G48).
+    /// G54: what the frame did that later frames do not -- `setup_ms` is the (re)build of the
+    /// render target (the first frame, and any frame at a new extent), inside `render` but before
+    /// `upload_ms`; `resize_ms` and `blit_ms` are the WINDOW's, filled by `Window::present` only:
+    /// the swapchain rebuilt after a resize, and the acquire + copy + queue-present (the vsync
+    /// wait is in `blit_ms`). All three are 0 on a frame that did none of it.
+    double setup_ms{};
+    double resize_ms{};
+    double blit_ms{};
     bool gpu_valid{};
     double gpu_world_ms{};
     double gpu_filter_ms{};

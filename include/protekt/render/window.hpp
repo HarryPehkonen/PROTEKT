@@ -64,6 +64,10 @@ public:
     /// Draw one scene and present it. A window whose extent changed is resized here.
     virtual void present(const game::Scene& scene) = 0;
 
+    /// G54: what the last `present` measured (`FrameStats::times`, with the window's own
+    /// `resize_ms` and `blit_ms`). A measurement only; nothing reads it to decide anything.
+    [[nodiscard]] virtual const FrameStats& last_stats() const noexcept = 0;
+
     /// Ask for full screen, or leave it, and report the pixel extent the window has afterwards.
     ///
     /// DESKTOP fullscreen (borderless), never exclusive: `Alt+Tab` and the desktop shortcuts keep

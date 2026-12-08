@@ -60,6 +60,10 @@ public:
     /// Draws one frame. False when an offscreen frame could not be rendered.
     [[nodiscard]] bool present(const game::Scene& scene, std::uint64_t seed, sim::Tick tick);
 
+    /// G54: what the last `present` measured (the renderer's phases; the window adds its resize and
+    /// blit). Zeroes before the first.
+    [[nodiscard]] const render::FrameStats& last_stats() const noexcept { return last_stats_; }
+
     /// The last frame as RGBA, for a capture: the window's own if there is one. Empty if nothing
     /// was presented.
     [[nodiscard]] std::vector<std::uint8_t> finish();
@@ -71,6 +75,7 @@ private:
     std::unique_ptr<render::Renderer> offscreen_;
     std::unique_ptr<render::Window> window_;
     std::vector<std::uint8_t> last_frame_;
+    render::FrameStats last_stats_{};
     bool readback_{true};
 };
 

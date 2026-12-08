@@ -29,6 +29,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -196,6 +197,7 @@ public:
     void present(const game::Scene& scene) override;
     [[nodiscard]] game::Extent toggle_fullscreen() override;
     [[nodiscard]] std::vector<std::uint8_t> capture() const override { return last_frame_; }
+    [[nodiscard]] const FrameStats& last_stats() const noexcept override { return last_stats_; }
     [[nodiscard]] std::uint32_t validation_errors() const noexcept override {
         return validation_counter().load();
     }
@@ -238,6 +240,7 @@ private:
     VkDeviceSize staging_size_{0};
     std::unique_ptr<Renderer> offscreen_{};
     std::vector<std::uint8_t> last_frame_{};
+    FrameStats last_stats_{};
     float wheel_remainder_{};   ///< the part of a smooth scroll that is not yet a whole notch
     input::InputFrame input_{}; ///< what the user did this frame, cleared by pump_events
     std::uint64_t frames_presented_{0};
@@ -891,7 +894,14 @@ game::Extent VulkanWindow::toggle_fullscreen() {
 }
 
 void VulkanWindow::present(const game::Scene& scene) {
+    using Clock = std::chrono::steady_clock;
+    const auto since = [](Clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+    };
+    last_stats_ = FrameStats{};
+    double resize_ms = 0.0;
     if (resize_pending_) {
+        const Clock::time_point resize_start = Clock::now();
         vkDeviceWaitIdle(device_);
         destroy_swapchain();
         std::string error;
@@ -901,6 +911,7 @@ void VulkanWindow::present(const game::Scene& scene) {
         }
         rebuild_offscreen(error);
         resize_pending_ = false;
+        resize_ms = since(resize_start);
     }
 
     FrameRequest request;
@@ -908,16 +919,18 @@ void VulkanWindow::present(const game::Scene& scene) {
     request.seed = 0;
     request.tick = 0;
     request.scene = &scene;
-    FrameStats stats{};
-    last_frame_ = offscreen_->render(request, stats);
+    last_frame_ = offscreen_->render(request, last_stats_);
+    last_stats_.times.resize_ms = resize_ms;
     if (last_frame_.empty()) {
         return;
     }
 
     std::string error;
+    const Clock::time_point blit_start = Clock::now();
     if (!acquire_and_blit(last_frame_, error) && !error.empty()) {
         std::cerr << "protekt: present failed: " << error << '\n';
     }
+    last_stats_.times.blit_ms = since(blit_start);
 }
 
 void VulkanWindow::destroy() {

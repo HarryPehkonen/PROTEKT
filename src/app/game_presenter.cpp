@@ -109,6 +109,7 @@ bool GamePresenter::present(const game::Scene& scene, std::uint64_t seed, sim::T
 #ifdef PROTEKT_HAVE_WINDOW
     if (window_ != nullptr) {
         window_->present(scene);
+        last_stats_ = window_->last_stats();
         return true;
     }
 #endif
@@ -120,6 +121,7 @@ bool GamePresenter::present(const game::Scene& scene, std::uint64_t seed, sim::T
     request.scene = &scene;
     request.readback = readback_;
     last_frame_ = offscreen_->render(request, stats);
+    last_stats_ = stats;
     return stats.completed;
 }
 

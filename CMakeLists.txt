@@ -270,7 +270,7 @@ endif()
 # protekt_render or sees PROTEKT_HAVE_WINDOW. Defined AFTER the render section because
 # PROTEKT_WINDOW is computed there -- wiring it earlier made the condition always false and silently
 # built a binary with no window in it, which `nm` showed.
-set(PROTEKT_APP_SOURCES src/app/cli.cpp src/app/dump.cpp src/app/scenario_toml.cpp src/app/map_file.cpp src/app/map_edit.cpp src/app/map_editor.cpp src/app/map_draw.cpp src/app/audio.cpp src/app/audio_pipeline.cpp src/app/player_view.cpp src/app/game_presenter.cpp src/app/game.cpp)
+set(PROTEKT_APP_SOURCES src/app/cli.cpp src/app/dump.cpp src/app/scenario_toml.cpp src/app/map_file.cpp src/app/map_edit.cpp src/app/map_editor.cpp src/app/map_draw.cpp src/app/audio.cpp src/app/audio_pipeline.cpp src/app/player_view.cpp src/app/game_presenter.cpp src/app/slow_frame.cpp src/app/game.cpp)
 if(PROTEKT_RENDER)
     list(APPEND PROTEKT_APP_SOURCES src/app/render.cpp)
 endif()
@@ -436,7 +436,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
                                         tests/test_pixels.cpp tests/test_atlas.cpp
                                         tests/test_atlas_files.cpp tests/test_ground_look.cpp tests/test_ground_variants.cpp tests/test_site_ground.cpp tests/test_blocked_ground.cpp tests/test_map_shapes.cpp
                                         tests/test_scenery.cpp tests/test_map_cli.cpp tests/test_map_file.cpp tests/test_map_round_trip.cpp tests/test_map_edit.cpp tests/test_map_editor.cpp tests/test_world_ground.cpp
-                                        tests/test_fog.cpp tests/test_climate.cpp tests/test_time_of_day.cpp tests/test_headlights.cpp tests/test_dump.cpp tests/test_trace.cpp tests/test_ledge.cpp tests/test_stall.cpp tests/test_held_move.cpp tests/test_one_seed_one_map.cpp
+                                        tests/test_fog.cpp tests/test_climate.cpp tests/test_time_of_day.cpp tests/test_headlights.cpp tests/test_dump.cpp tests/test_slow_frame.cpp tests/test_trace.cpp tests/test_ledge.cpp tests/test_stall.cpp tests/test_held_move.cpp tests/test_one_seed_one_map.cpp
                                         tests/test_fuzz_dump.cpp fuzz/dump_entry.cpp)
     target_link_libraries(protekt_tests PRIVATE protekt_app)
     if(PROTEKT_RENDER)

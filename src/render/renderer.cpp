@@ -1579,14 +1579,20 @@ private:
                       << '\n';
             return {};
         }
+        double setup_ms = 0.0; // G54: the render target's (re)build, which only some frames do
         if (target_.scene_framebuffer == VK_NULL_HANDLE || target_.extent.width != extent.width
             || target_.extent.height != extent.height) {
+            const auto setup_start = std::chrono::steady_clock::now();
             std::string error;
             if (!create_target(extent, error)) {
                 std::cerr << "protekt render: " << error << '\n';
                 return {};
             }
+            setup_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()
+                                                                 - setup_start)
+                           .count();
         }
+        stats.times.setup_ms = setup_ms;
 
         static_assert(sizeof(Vertex) == sizeof(game::SceneVertex),
                       "a caller-supplied Scene's vertices are uploaded byte-for-byte as Vertex");

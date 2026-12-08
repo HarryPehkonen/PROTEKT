@@ -8,9 +8,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -28,6 +30,7 @@
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/app/scenario_toml.hpp"
+#include "protekt/app/slow_frame.hpp"
 #include "protekt/app/time_accumulator.hpp"
 #include "protekt/game/aim.hpp"
 #include "protekt/game/deploy_aim.hpp"
@@ -200,6 +203,10 @@ struct Options {
     bool log_spawns{false};
     /// `--dump-dir DIR` (G23): where P writes its dump. The current directory by default.
     std::string dump_dir{"."};
+    /// `--slow-frame-ms N` (G54): a frame this slow or slower is logged, one line. 0 is off. ABSENT
+    /// is the default: 50 ms for a window that plays until it is closed, and off for a run with
+    /// `--frames` (unpaced, scripted, captured by tests: no line is added to what they read).
+    std::optional<std::uint32_t> slow_frame_ms{};
 };
 
 /// The scancode `--key` names: `space`, `tab`, `tilde`, `t`, `v`, `f1` to `f10`, in lower case and
@@ -252,7 +259,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 38> kGameOptions{{
+constexpr std::array<OptionSpec, 39> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -297,6 +304,9 @@ constexpr std::array<OptionSpec, 38> kGameOptions{{
      "print what the game reads at that tile before the first frame (repeatable)"},
     {"--log-spawns", "", "print every unit the scenario spawned, once, before the first frame"},
     {"--dump-dir", "DIR", "where P writes its dump (default .)"},
+    {"--slow-frame-ms", "N",
+     "log one line for each frame of N ms or more, and for the first 20 (default 50 playing, off "
+     "with --frames; 0 is off)"},
 }};
 
 constexpr HelpPage kGameHelp{
@@ -515,6 +525,13 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.dump_dir = std::string(value);
+        } else if (arg == "--slow-frame-ms") {
+            std::uint32_t ms = 0;
+            if (!next(value) || !parse_number(value, ms)) {
+                err << "protekt-game: --slow-frame-ms wants a number of milliseconds (0 is off)\n";
+                return 2;
+            }
+            options.slow_frame_ms = ms;
         } else if (arg == "--log-spawns") {
             options.log_spawns = true;
         } else if (arg == "--edit") {
@@ -589,6 +606,15 @@ public:
     }
 
     [[nodiscard]] sim::Tick tick() const { return sim_.tick(); }
+    /// G54: ask `scene` for the build's own phase times (`SceneOptions::timings`); off reads none.
+    void time_the_build(bool on) noexcept { timed_build_ = on; }
+    [[nodiscard]] const game::FrameTimings& build_timings() const noexcept {
+        return build_timings_;
+    }
+    /// G54: what the ground's bake did in the last `scene`.
+    [[nodiscard]] const game::TerrainBake::Report& bake_report() const {
+        return terrain_bake_.report();
+    }
     [[nodiscard]] std::uint64_t state_hash() const { return sim_.state_hash(); }
     void toggle_calibration() { calibration_ = !calibration_; }
     void toggle_world_map() { world_map_ = !world_map_; }
@@ -640,6 +666,12 @@ public:
     /// the sim and changes nothing in it, so a battle that is dumped plays on exactly as one that
     /// is not.
     void dump(std::uint32_t frame, std::ostream& out, std::ostream& err) const {
+        // G54: the dump's own cost is said, so a stutter he presses P in is not blamed on it.
+        using Clock = std::chrono::steady_clock;
+        const auto since = [](Clock::time_point from) {
+            return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+        };
+        const Clock::time_point dump_start = Clock::now();
         DumpContext context;
         context.frame = frame;
         context.driven = session_.driven();
@@ -648,6 +680,7 @@ public:
         context.scenario = scenario_source_;
         context.input = &input_track_;
         const std::string text = write_dump(sim_, context);
+        const double build_ms = since(dump_start);
         std::error_code ignored;
         const std::filesystem::path dir
             = std::filesystem::absolute(options_.dump_dir, ignored).lexically_normal();
@@ -660,6 +693,7 @@ public:
                 << '\n';
             return;
         }
+        const double total_ms = since(dump_start);
         std::size_t living = 0;
         for (const sim::Unit& unit : sim_.units()) {
             living += unit.alive ? 1U : 0U;
@@ -682,6 +716,11 @@ public:
             << living << " units alive, " << sim_.projectiles().size() << " shots in the air, "
             << sim_.command_log().size() << " commands from tick 0\n";
         out << "protekt-game:   replay it: protekt-sim --dump " << path.string() << '\n';
+        std::ostringstream cost; // a local stream: `out`'s precision is nobody else's to change
+        cost << std::fixed << std::setprecision(1) << total_ms << " ms (" << build_ms
+             << " to build the text, " << total_ms - build_ms << " to write " << text.size()
+             << " bytes)";
+        out << "protekt-game:   the dump itself took " << cost.str() << '\n';
     }
 
     /// ESCAPE (AF). A paused game steps nothing, hears nothing and takes no orders; Escape toggles
@@ -867,8 +906,9 @@ public:
         scene_options.strides = &strides_;
         scene_options.terrain = &terrain_cache_;     // the per-seed memo the mesh reads through
         scene_options.terrain_bake = &terrain_bake_; // the ground, built once and copied (G47b)
-        scene_options.scenery = scenery_;            // the map's plants: drawn, nothing else (G49a)
-        scene_options.buildings = &building_cache_;  // standing buildings, built once (N8)
+        scene_options.timings = timed_build_ ? &build_timings_ : nullptr; // G54: measures, no more
+        scene_options.scenery = scenery_;           // the map's plants: drawn, nothing else (G49a)
+        scene_options.buildings = &building_cache_; // standing buildings, built once (N8)
         // The red wash would tint the statistics screen; a frozen tick would hold it forever.
         scene_options.hit_flash = paused_ ? 0.0F : hit_flash_.level(sim_.tick());
         scene_options.statistics = paused_ ? &stats_ : nullptr;
@@ -965,6 +1005,8 @@ private:
     /// game/terrain_bake.hpp): 11 of the 13.5 ms a bare-ground frame spent in `build_scene` at
     /// radius 40. A view; no sim state.
     game::TerrainBake terrain_bake_;
+    bool timed_build_{false};          ///< G54: the slow frame log is on
+    game::FrameTimings build_timings_; ///< G54: the last `scene`'s phases, when `timed_build_`
     std::vector<game::SceneryPlant> scenery_; ///< the map's plants (G49a); a view, no sim state
     /// The standing buildings' meshes (game/building_cache.hpp, N8): built the first frame each is
     /// seen and copied out after, so they are not re-smoothed every frame. A memo; no sim state.
@@ -1117,9 +1159,28 @@ bool edit_door(const input::InputFrame& hands) {
 /// the window closes, the player quits, or F12 asks for the edit mode.
 PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std::uint32_t& frame,
               std::ostream& out, std::ostream& err) {
+    // G54: the slow frame log. Off reads no clock: `FrameLap` is inert and the build is not timed.
+    const SlowFrameLog slow_log(
+        options.slow_frame_ms.value_or(options.frames == 0 ? kDefaultSlowFrameMs : 0U),
+        kLoggedFirstFrames);
+    const bool timed = slow_log.enabled();
+    game.time_the_build(timed);
+    FrameLap clock(timed);
+    FrameLap::Clock::time_point previous_start = clock.mark();
     for (; options.frames == 0 || frame < options.frames; ++frame) {
+        FrameRecord record{};
+        FrameLap::Clock::time_point frame_start{};
+        if (timed) {
+            frame_start = FrameLap::Clock::now();
+            record.since_last_ms
+                = std::chrono::duration<double, std::milli>(frame_start - previous_start).count();
+            previous_start = frame_start;
+        }
+        clock.skip();
         input::InputFrame hands{};
-        if (!presenter.poll(hands, options.autodrive)) {
+        const bool open = presenter.poll(hands, options.autodrive);
+        record.poll_ms = clock.lap();
+        if (!open) {
             out << "protekt-game: window closed after " << frame << " frames, tick " << game.tick()
                 << '\n';
             return PhaseEnd::Done;
@@ -1135,8 +1196,10 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
             out << "protekt-game: F12 edits a map file, and this battle is on none (start it with "
                    "--mapfile FILE)\n";
         }
+        clock.skip();
         if (take_dump_key(hands)) {
             game.dump(frame + 1, out, err); // the instant he saw: before this frame steps anything
+            record.dump_ms = clock.lap();
         }
         game.take_pause_key(hands);
         const game::Extent extent = presenter.follow(hands);
@@ -1151,11 +1214,31 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
                 << game.tick() << '\n';
             return PhaseEnd::Done;
         }
+        clock.skip();
         game::SceneOptions scene_options = game.command(hands, extent, out);
         game.record_hands(hands, frame + 1);
+        record.command_ms = clock.lap();
         game.advance(scene_options);
+        record.step_ms = clock.lap();
         game.announce(out);
-        if (!presenter.present(game.scene(scene_options), options.seed, game.tick())) {
+        clock.skip();
+        const game::Scene scene = game.scene(scene_options);
+        record.prep_ms = clock.lap();
+        const bool drawn = presenter.present(scene, options.seed, game.tick());
+        record.present_ms = clock.lap();
+        if (timed) {
+            record.frame = frame;
+            record.tick = game.tick();
+            record.total_ms
+                = std::chrono::duration<double, std::milli>(clock.mark() - frame_start).count();
+            record.build = game.build_timings();
+            record.prep_ms = std::max(0.0, record.prep_ms - record.build.total_ms);
+            record.render = presenter.last_stats().times;
+            record.tiles_built = static_cast<std::uint32_t>(game.bake_report().tiles_built);
+            record.overlay_changes = static_cast<std::uint32_t>(game.bake_report().overlay_changes);
+            slow_log.note(record, err);
+        }
+        if (!drawn) {
             err << "protekt-game: frame " << frame << " could not be rendered\n";
             return PhaseEnd::Failed;
         }
