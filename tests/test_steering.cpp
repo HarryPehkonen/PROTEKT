@@ -4,12 +4,17 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace protekt::sim {
 namespace {
+
+constexpr std::int64_t kPressBeatsChecksum = 307339; // what the tree before G59 answered
+constexpr double kPressBeatsBudgetSeconds
+    = 0.5; // Debug build: 0.97-1.46 s before G59, 0.20 s after
 
 /// A drawn map: '#' is a crater, '.' is open ground. A hand-drawn map is the point: the corner this
 /// rule exists for can be DRAWN, so the test says what it means and does not depend on what seed 42
@@ -236,6 +241,102 @@ TEST(Steering, TerrainHasItsSayOnHowFarTheStepGoes) {
     const auto plan = plan_step(request_at(2, 2, kSpeed, 0), HalfSpeed{});
     EXPECT_TRUE(plan.moved);
     EXPECT_EQ(plan.step.dx, kSpeed / 2) << "the terrain gets its say on how far";
+}
+
+// G59: THE EIGHT-SECOND STEP. Every plan_route expansion asks `drivable_cone` of up to a dozen
+// faces, each of which asks `press_beats` twice, each of which took an `isqrt_floor` of 32
+// divide-and-compare steps: ~190 square roots an expansion, ~55 us, and 26 000 expansions for each
+// of six units ordered across his big map on the first tick (7.95 s). The root must stay EXACT --
+// every route, every wall and so every hash hangs on it -- and be cheap.
+
+/// floor(sqrt(n)) by the definition, for the guard below: no cleverness to share a bug with.
+std::int64_t reference_isqrt(std::int64_t n) {
+    std::int64_t r = 0;
+    while ((r + 1) * (r + 1) <= n) {
+        ++r;
+    }
+    return r;
+}
+
+/// The root as it was before G59, kept here only to be the oracle: bisection, 32 steps.
+std::int64_t bisected_isqrt(std::int64_t n) {
+    if (n <= 0) {
+        return 0;
+    }
+    std::int64_t lo = 0;
+    std::int64_t hi = std::int64_t{1} << 32;
+    while (hi - lo > 1) {
+        const std::int64_t mid = lo + ((hi - lo) / 2);
+        if (mid <= n / mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+TEST(IsqrtFloor, GivesTheOldRootsAnswerAtEveryMagnitude) {
+    // Passes before the change too (it compares the root with itself): it is what lets the fix
+    // claim "no wall, route or hash moves". Two million values from a fixed LCG, each cut to a
+    // random width so every bit-length from 1 to 63 is hit thousands of times.
+    std::uint64_t state = 0x9E3779B97F4A7C15ULL;
+    for (int i = 0; i < 2'000'000; ++i) {
+        state = (state * 6364136223846793005ULL) + 1442695040888963407ULL;
+        const int width = 1 + static_cast<int>((state >> 58) % 63);
+        const auto n = static_cast<std::int64_t>((state >> 1) >> (63 - width));
+        ASSERT_EQ(isqrt_floor(n), bisected_isqrt(n)) << n;
+    }
+}
+
+TEST(IsqrtFloor, IsExactAtEveryPerfectSquareAndItsNeighbours) {
+    // This passes on the tree before G59's change: it GUARDS the fix (a faster root that is
+    // off by one at a square is a moved wall), it is not the red test. See the cost test below.
+    for (std::int64_t r = 0; r < 20000; ++r) {
+        const std::int64_t sq = r * r;
+        EXPECT_EQ(isqrt_floor(sq), r) << r;
+        if (r > 0) {
+            EXPECT_EQ(isqrt_floor(sq - 1), r - 1) << r;
+        }
+        EXPECT_EQ(isqrt_floor(sq + 1), r == 0 ? 1 : r) << r;
+    }
+    EXPECT_EQ(isqrt_floor(-5), 0);
+    EXPECT_EQ(isqrt_floor(0), 0);
+    // Against the definition on a spread, and at the top of the range (the wall asks for numbers
+    // near 2^50) -- squares, one either side, by the same identity, in the large.
+    for (std::int64_t n = 1; n < 100000; n += 7) {
+        EXPECT_EQ(isqrt_floor(n), reference_isqrt(n)) << n;
+    }
+    for (const std::int64_t r : {std::int64_t{1} << 20, (std::int64_t{1} << 25) + 3,
+                                 std::int64_t{3037000499}, std::int64_t{2999999999}}) {
+        EXPECT_EQ(isqrt_floor(r * r), r);
+        EXPECT_EQ(isqrt_floor((r * r) - 1), r - 1);
+        if (r < 3000000000) { // (r+1)^2 - 1 is still r; past that it would overflow the test itself
+            EXPECT_EQ(isqrt_floor((r * r) + (2 * r)), r);
+        }
+    }
+    EXPECT_EQ(isqrt_floor(INT64_MAX), 3037000499) << "floor(sqrt(2^63 - 1))";
+}
+
+TEST(IsqrtFloor, TheWallIsAskedAtTheRateARouteNeedsIt) {
+    // THE RED: two million walls (press_beats) -- ten thousand route expansions' worth -- over a
+    // spread of gradients and headings, timed. On the tree before the change this took 1.9 s
+    // in the Debug build (see the slice's report); after it, a fraction of that. The bound is the
+    // MIDDLE of the two, because a timing test on a shared machine is a lie unless it is generous
+    // and this one lets a loaded machine run the fast code at several times its cost.
+    // The checksum keeps the loop from being thrown away, and pins the answers: they must not move.
+    const auto start = std::chrono::steady_clock::now();
+    std::int64_t checksum = 0;
+    for (std::int64_t i = 0; i < 2'000'000; ++i) {
+        const Gradient g{((i * 37) % 301) - 150, ((i * 53) % 241) - 120};
+        const std::int64_t hx = (i % 5) - 2;
+        const std::int64_t hy = ((i / 5) % 5) - 2;
+        checksum += press_beats(g, hx, hy) ? 1 : 0;
+    }
+    const double seconds
+        = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_EQ(checksum, kPressBeatsChecksum);
+    EXPECT_LT(seconds, kPressBeatsBudgetSeconds);
 }
 
 } // namespace

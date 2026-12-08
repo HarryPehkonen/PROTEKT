@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -174,21 +175,27 @@ template <class Height>
 }
 
 /// floor(sqrt(n)) for n >= 0, in a constexpr the wall can be derived with.
+///
+/// EXACT, and the same answer for every n the bisection it replaced gave (G59: that was 32
+/// divide-and-compare steps a root, and a route asks the press ~190 roots a tile it expands: the
+/// first tick of his big map spent 7.95 s there). Integer Newton from above: the start is a power
+/// of two no smaller than the root (n < 2^b, so sqrt(n) < 2^ceil(b/2)), and each step
+/// (x + n / x) / 2 stays at or above floor(sqrt(n)) and falls strictly while it is above it -- so
+/// the first step that does not fall IS the floor. About five divisions, not thirty-two.
 [[nodiscard]] constexpr std::int64_t isqrt_floor(std::int64_t n) noexcept {
     if (n <= 0) {
         return 0;
     }
-    std::int64_t lo = 0;
-    std::int64_t hi = std::int64_t{1} << 32;
-    while (hi - lo > 1) {
-        const std::int64_t mid = lo + ((hi - lo) / 2);
-        if (mid <= n / mid) {
-            lo = mid;
-        } else {
-            hi = mid;
+    const auto value = static_cast<std::uint64_t>(n);
+    std::uint64_t x = std::uint64_t{1}
+                      << ((static_cast<unsigned>(std::bit_width(value)) + 1U) / 2U);
+    for (;;) {
+        const std::uint64_t next = (x + (value / x)) / 2;
+        if (next >= x) {
+            return static_cast<std::int64_t>(x);
         }
+        x = next;
     }
-    return lo;
 }
 
 /// A doubled gradient's "one tile": the run the doubled rise is measured over, in height units.
