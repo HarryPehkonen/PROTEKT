@@ -342,7 +342,7 @@ TEST(IsqrtFloor, TheWallIsAskedAtTheRateARouteNeedsIt) {
     // every build, because a wrong answer is a wrong answer under any sanitiser.
     // The idiom is the one the rest of the suite already uses for tsan (see test_dump.cpp).
 #if defined(__SANITIZE_THREAD__)
-    GTEST_SKIP() << "a rate assertion under tsan measures tsan, not the code";
+    GTEST_SKIP() << "a rate assertion under tsan measures tsan, not the code (took " << seconds << " s)";
 #else
     EXPECT_LT(seconds, kPressBeatsBudgetSeconds);
 #endif
