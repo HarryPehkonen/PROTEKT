@@ -350,8 +350,9 @@ TEST(IsqrtFloor, TheWallIsAskedAtTheRateARouteNeedsIt) {
     // fails where the clock is dishonest. What this test is FOR is the checksum above: the answers
     // must not move, in any build, under any compiler.  The time is printed below so a human
     // reading the log can see whether the fix is holding; it is not a gate.
-    std::cout << "[   INFO   ] press_beats x2,000,000 in " << seconds
-              << " s (reported, not asserted)\n"
+    const double s_elapsed = seconds;
+    std::cout << "[   INFO   ] press_beats x2,000,000 in " << s_elapsed << " s (budget "
+              << kPressBeatsBudgetSeconds << " s, reported not asserted)\n"
               << std::flush;
 }
 
