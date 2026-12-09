@@ -344,6 +344,12 @@ TEST(IsqrtFloor, TheWallIsAskedAtTheRateARouteNeedsIt) {
 #if defined(__SANITIZE_THREAD__)
     GTEST_SKIP() << "a rate assertion under tsan measures tsan, not the code (took " << seconds
                  << " s)";
+#elif defined(__SANITIZE_ADDRESS__)
+    // asan is not merely slower, it is NOISIER: this same test read 346 ms and 594 ms in the same
+    // asan build, and the budget sits inside that spread.  A rate the instrument can move by a
+    // factor of two is not a rate.
+    GTEST_SKIP() << "a rate assertion under asan measures asan, not the code (took " << seconds
+                 << " s)";
 #else
     EXPECT_LT(seconds, kPressBeatsBudgetSeconds);
 #endif
