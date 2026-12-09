@@ -336,7 +336,16 @@ TEST(IsqrtFloor, TheWallIsAskedAtTheRateARouteNeedsIt) {
     const double seconds
         = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     EXPECT_EQ(checksum, kPressBeatsChecksum);
+    // THE RATE IS ONLY A RATE WHERE THE CLOCK IS HONEST.  TSan makes this loop ten to twenty times
+    // slower, so the budget below fails in a build that is measuring the instrument rather than the
+    // code -- the same fault as an assertion across two clocks.  The ANSWERS above are pinned in
+    // every build, because a wrong answer is a wrong answer under any sanitiser.
+    // The idiom is the one the rest of the suite already uses for tsan (see test_dump.cpp).
+#if defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "a rate assertion under tsan measures tsan, not the code";
+#else
     EXPECT_LT(seconds, kPressBeatsBudgetSeconds);
+#endif
 }
 
 } // namespace
