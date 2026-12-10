@@ -638,7 +638,10 @@ bool VulkanWindow::create_staging(std::string& error) {
         error = "vkAllocateMemory failed for the staging buffer";
         return false;
     }
-    vkBindBufferMemory(device_, staging_, staging_memory_, 0);
+    if (vkBindBufferMemory(device_, staging_, staging_memory_, 0) != VK_SUCCESS) {
+        error = "vkBindBufferMemory failed for the staging buffer";
+        return false;
+    }
     if (vkMapMemory(device_, staging_memory_, 0, staging_size_, 0, &staging_mapped_)
         != VK_SUCCESS) {
         error = "vkMapMemory failed for the staging buffer";

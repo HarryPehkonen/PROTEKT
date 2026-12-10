@@ -471,9 +471,6 @@ private:
         VkBuffer readback{};
         VkDeviceMemory readback_memory{};
         void* mapped{};
-        /// G58: false when the readback buffer is host-cached but not coherent, so the host must
-        /// invalidate its cache before it reads what the GPU wrote.
-        bool readback_coherent{true};
     };
 
     static constexpr VkFormat kColourFormat = VK_FORMAT_R8G8B8A8_UNORM;
@@ -1051,8 +1048,7 @@ private:
 
     /// Allocates memory for `requirements`, trying `preferred` first and then `required`.
     VkDeviceMemory allocate(const VkMemoryRequirements& requirements,
-                            VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred,
-                            VkMemoryPropertyFlags* got = nullptr) const {
+                            VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred) const {
         std::uint32_t type = find_memory_type(requirements.memoryTypeBits, required | preferred);
         if (type == UINT32_MAX) {
             type = find_memory_type(requirements.memoryTypeBits, required);
@@ -1068,20 +1064,11 @@ private:
         if (vkAllocateMemory(device_, &info, nullptr, &memory) != VK_SUCCESS) {
             return VK_NULL_HANDLE;
         }
-        if (got != nullptr) {
-            const std::span<const VkMemoryType> types{
-                static_cast<const VkMemoryType*>(memory_.memoryTypes), memory_.memoryTypeCount};
-            *got = types.subspan(type).front().propertyFlags;
-        }
         return memory;
     }
 
-    /// `coherent`, when given, marks a buffer the HOST READS (the readback): such a buffer asks
-    /// for host-CACHED memory first, because a CPU read of uncached (write-combined) memory runs
-    /// at a fraction of memcpy speed -- on a discrete GPU the difference between ~1 ms and tens
-    /// of ms for a frame. Not coherent then: the caller invalidates after the fence (G58).
     bool make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer,
-                     VkDeviceMemory& memory, void*& mapped, bool* coherent = nullptr) {
+                     VkDeviceMemory& memory, void*& mapped) {
         VkBufferCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         info.size = size;
@@ -1093,22 +1080,10 @@ private:
         }
         VkMemoryRequirements req{};
         vkGetBufferMemoryRequirements(device_, buffer, &req);
-        constexpr VkMemoryPropertyFlags kMapped
-            = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        memory = VK_NULL_HANDLE;
-        if (coherent != nullptr) {
-            VkMemoryPropertyFlags got = 0;
-            memory = allocate(
-                req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
-                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &got);
-            *coherent = (got & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0U;
-        }
-        if (memory == VK_NULL_HANDLE) {
-            memory = allocate(req, kMapped, 0);
-            if (coherent != nullptr) {
-                *coherent = true;
-            }
-        }
+        // G60: host-visible AND host-coherent, as it was before G58. A host-cached readback was
+        // never measured on the windowed path, so it is not kept there on trust.
+        memory = allocate(
+            req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
         if (memory == VK_NULL_HANDLE || vkBindBufferMemory(device_, buffer, memory, 0) != VK_SUCCESS
             || vkMapMemory(device_, memory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
             return false;
@@ -1549,7 +1524,7 @@ private:
             || !make_image(extent, depth_format_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                            depth_aspect, target_.depth, target_.depth_memory, target_.depth_view)
             || !make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, target_.readback,
-                            target_.readback_memory, target_.mapped, &target_.readback_coherent)) {
+                            target_.readback_memory, target_.mapped)) {
             error = "could not allocate a " + std::to_string(extent.width) + "x"
                     + std::to_string(extent.height) + " render target on " + device_name_;
             destroy_target();
@@ -1884,13 +1859,6 @@ private:
         }
 
         const std::size_t size = static_cast<std::size_t>(extent.width) * extent.height * 4U;
-        if (!target_.readback_coherent) {
-            VkMappedMemoryRange range{};
-            range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-            range.memory = target_.readback_memory;
-            range.size = VK_WHOLE_SIZE;
-            vkInvalidateMappedMemoryRanges(device_, 1, &range);
-        }
         std::vector<std::uint8_t> pixels(size);
         std::memcpy(pixels.data(), target_.mapped, size);
         stats.times.readback_ms = since(readback_start, Clock::now());
