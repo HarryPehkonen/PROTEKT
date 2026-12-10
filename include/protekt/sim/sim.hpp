@@ -299,6 +299,11 @@ struct DetourTally {
     std::array<std::uint32_t, kDetourTiers.size()> found_at{};
     std::uint32_t no_way{};
     std::uint32_t over_budget{};
+    /// G62: what the climbs COST -- the searches they ran and the tiles those closed. Output, as
+    /// the rest of the meter is: a climb that finds its way at the top tier has paid for every
+    /// search of the tier below it, and this is the number that says how much that was.
+    std::uint64_t searches{};
+    std::uint64_t expanded{};
 };
 
 /// The planner's cost meters, carried through a step: output, never state.

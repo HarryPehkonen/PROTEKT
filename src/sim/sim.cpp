@@ -917,7 +917,9 @@ inline constexpr int kFriendPlanTiles = 3;
 /// One rung of `plan_round_friends`: the plan from the unit's tile, then -- when that fails -- the
 /// way out, each search closing no more than `budget` tiles. `None` with `route` laid when there
 /// is a way; else `Budget` when ANY of the searches ran out of budget (a bigger one may find it),
-/// and `NoRoute` only when every one of them ran out of ground.
+/// and `NoRoute` only when every one of them ran out of ground. The way out is tried only when the
+/// unit's own search ran out of ground (G62): a search that ran out of budget is not a unit boxed
+/// in.
 ///
 /// THE WAY OUT: a unit whose own tile the bodies of friends crowd round -- pressed into the mouth
 /// of a gap between two of them, where every tile beside its own is a friend's or is reached only
@@ -937,6 +939,14 @@ inline constexpr int kFriendPlanTiles = 3;
         return RouteFailure::None;
     }
     RouteFailure verdict = first.failure;
+    // THE BOUND (G62): the way out is for a unit HEMMED IN -- its own search ran out of GROUND. One
+    // that ran out of BUDGET reached `budget` tiles and is not hemmed in: the tiles beside it
+    // search the same ground and run out the same way (seven searches of 2048 tiles on his tick
+    // 7005, for a route the next tier found in 8399). It climbs to the next tier instead, and
+    // at the top tier it drives on its unbounded plan, as it always has.
+    if (verdict == RouteFailure::Budget) {
+        return verdict;
+    }
     constexpr std::array<std::array<int, 2>, 8> kRing{{
         {0, -1},
         {-1, 0},
@@ -992,6 +1002,8 @@ inline constexpr int kFriendPlanTiles = 3;
     const DetourClimb climb = climb_detour_tiers([&](int budget) {
         return plan_round_friends_within(ground, unit, friends, goal, route, budget, cache);
     });
+    tally.searches += cache.searches;
+    tally.expanded += cache.expanded;
     if (climb.found()) {
         ++tally.found_at.at(static_cast<std::size_t>(climb.tiers - 1));
         return true;

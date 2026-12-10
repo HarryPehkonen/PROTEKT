@@ -15,8 +15,14 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <iostream>
 #include <string>
 #include <vector>
+
+#include "protekt/app/map_file.hpp"
+#include "protekt/sim/scenario.hpp"
+#include "protekt/sim/sim.hpp"
+#include "protekt/world/ground.hpp"
 
 namespace protekt::sim {
 namespace {
@@ -97,6 +103,68 @@ TEST(PlanCache, TheRouteIsTheSameWithOrWithoutTheCache) {
                       cached.points.at(static_cast<std::size_t>(i)).y);
         }
     }
+}
+
+// ------------------------------------------------------------------ what a long order costs (G62)
+//
+// HIS STALLS IN BATTLE. Tick 7005 of his dump took 1426 ms (254 ms replayed, in the same build): a
+// scavenger beside a standing crowd was ordered across the map. The step planned it EIGHT times --
+// the way round its friends from its own tile at the building's budget (2048 tiles), then from each
+// of the seven open tiles beside it at the same budget, each running out the same way, and then the
+// mountain range's budget (16384) from its own tile, which found the route in 8399 tiles. 22 735
+// tiles closed for a route that 8399 found. The seven searches in the middle are THE WAY OUT: for a
+// unit hemmed in by friends, where the plan from its tile has no way at all. A unit whose own
+// search ran out of BUDGET has not been hemmed in -- it reached 2048 tiles -- and the tiles beside
+// it search the same ground. So the way out is tried only after a search that ran out of GROUND,
+// and what is pinned here is the COUNT: how many searches a long order's plan runs, and how many
+// tiles they close.
+
+/// His map, a scavenger on the base's side of the range with a friend parked beside it (so the
+/// plan goes round friends, and climbs the tiers), ordered to the far side. Returns what the
+/// first step's plans cost.
+[[nodiscard]] DetourTally cost_of_a_long_order(int sx, int sy, int gx, int gy) {
+    const app::MapParse map
+        = app::load_map_file(std::string{PROTEKT_SOURCE_DIR} + "/tests/data/g24/his-map.map");
+    EXPECT_TRUE(map.ok) << map.error;
+    const world::ScopedGround ground(app::map_ground(map.map));
+    Scenario scenario{};
+    scenario.seed = map.map.seed;
+    Spawn scavenger{};
+    scavenger.side = Side::Player;
+    scavenger.kind = UnitKind::Scavenger;
+    scavenger.tile_x = sx;
+    scavenger.tile_y = sy;
+    scenario.spawns.push_back(scavenger);
+    Spawn friend_tank{};
+    friend_tank.side = Side::Player;
+    friend_tank.kind = UnitKind::Tank;
+    friend_tank.tile_x = sx + 2;
+    friend_tank.tile_y = sy;
+    scenario.spawns.push_back(friend_tank);
+    Spawn base{};
+    base.side = Side::Enemy;
+    base.kind = UnitKind::Factory;
+    base.tile_x = 2;
+    base.tile_y = 60;
+    scenario.spawns.push_back(base);
+    Sim sim = Sim::create(scenario);
+    const UnitId id = sim.units().front().id;
+    sim.enqueue(Order{id, orders::MoveTo{Fixed::from_raw((gx * Fixed::kOne) + (Fixed::kOne / 2)),
+                                         Fixed::from_raw((gy * Fixed::kOne) + (Fixed::kOne / 2))}});
+    sim.step();
+    return sim.detour_tally();
+}
+
+TEST(LadderCost, ALongOrderPlansOnceATierNotOnceATierAndOnceBesideEachTile) {
+    const DetourTally tally = cost_of_a_long_order(58, 50, 14, 4);
+    std::cout << "[ ladder ] searches " << tally.searches << ", tiles closed " << tally.expanded
+              << ", found at tier 1 " << tally.found_at[0] << ", at tier 2 " << tally.found_at[1]
+              << ", no way " << tally.no_way << ", over budget " << tally.over_budget << '\n';
+    ASSERT_EQ(tally.found_at[1], 1U) << "this order is the one the building's budget gives up on";
+    EXPECT_EQ(tally.searches, 2U) << "one search a tier it climbed; none from the tiles beside";
+    // The two searches close the building's budget (2048) and what the range's finds (about 2100
+    // here); before the fix eight searches closed 16 404.
+    EXPECT_LE(tally.expanded, 4300U);
 }
 
 } // namespace

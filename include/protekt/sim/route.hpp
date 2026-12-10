@@ -417,6 +417,10 @@ struct PlanCache {
     /// (`free_exit`), which are the one answer that depends on where a plan starts.
     std::vector<std::uint16_t> edge_known;
     std::vector<std::uint16_t> edge_walled;
+    /// What the plans given this cache COST, in the unit a search is bounded in (G62): how many
+    /// searches ran and how many tiles they closed between them. Output only; no plan reads them.
+    std::uint64_t searches{};
+    std::uint64_t expanded{};
 };
 
 namespace route_detail {
@@ -511,6 +515,7 @@ template <class Ground>
             cache.edge_walled.assign(kCells, 0);
         }
     }
+    ++cache.searches;
     std::vector<std::int16_t>& heights = cache.heights;
     std::vector<std::uint8_t>& height_known = cache.height_known;
     std::vector<std::uint8_t>& slide_known = cache.slide_known;
@@ -723,6 +728,7 @@ template <class Ground>
             }
             closed[here] = 1;
             ++expanded;
+            ++cache.expanded;
             if (in_goal_set(x, y)) {
                 found = true;
                 goal_reached = TileXY{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)};
