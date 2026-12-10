@@ -396,6 +396,38 @@ template <class Ground, class Cliff, class Avoid>
 
 } // namespace route_detail
 
+/// WHAT A PLAN HAS WORKED OUT ABOUT THE GROUND (G61), kept so that it is worked out once. Every
+/// answer here is a function of the ground and the tile alone -- never of where a plan starts or
+/// how far it may search -- so plans over THE SAME GROUND may share one and ask the ground each
+/// question once between them. A round of plans round a friend (`plan_round_friends`: the way
+/// round from the unit's tile, from each of the eight beside it, at each budget tier) is ten
+/// searches over one ground; on his map each of the ten asked `ground.factor` (a scan of every
+/// unit for a building on the tile) about 24 times a closed tile and worked every slope and press
+/// out afresh, which was 78% of a 4.6 s first step. A cache must never outlive its ground, nor be
+/// shared between two (the friends a route goes round are part of the ground).
+struct PlanCache {
+    std::vector<std::int64_t> factor;       ///< -1 unknown, else `ground.factor` (never negative)
+    std::vector<std::int16_t> heights;      ///< the tile's height, when `height_known`
+    std::vector<std::uint8_t> height_known; ///< 0 unknown, 1 known
+    std::vector<std::uint8_t> slide_known;  ///< 0 unknown, else 1 + (way_x + 1) * 3 + (way_y + 1)
+    std::vector<std::uint8_t> near_known;   ///< 0 unknown, 1 clear, 2 beside a holding tile
+    std::vector<std::int16_t> press_known; ///< -1 unknown, else what the press costs a step onto it
+    /// The edges (`route_detail::edge_blocked`) out of a tile, one bit each by direction
+    /// ((dy + 1) * 3 + dx + 1): asked once, and what it said. Never the unit's own tile's exits
+    /// (`free_exit`), which are the one answer that depends on where a plan starts.
+    std::vector<std::uint16_t> edge_known;
+    std::vector<std::uint16_t> edge_walled;
+};
+
+namespace route_detail {
+/// A ground asked through a memo: `factor` answers from the function it holds. What `line_clear`
+/// is handed so the smoothing of a path asks the cache and not the ground again.
+template <class Factor> struct FactorOf {
+    Factor ask; // a lambda of references: cheap to hold, and no reference member
+    [[nodiscard]] std::int64_t factor(int x, int y) const noexcept { return ask(x, y); }
+};
+} // namespace route_detail
+
 /// Deterministic integer A* over the tiles, using THE mover's passability: `ground.factor(x, y)`
 /// is zero for a tile that cannot be entered. Eight-connected, no corner cutting (a diagonal needs
 /// both orthogonal neighbours open), cost 10 per straight step and 14 per diagonal, and the open
@@ -427,9 +459,14 @@ template <class Ground, class Cliff, class Avoid>
 /// default -- every plan a unit makes for an order searches the whole grid, as it always has; the
 /// bound is for a plan made in passing (G13's way round a friend, `kDetourTiers`), which must not
 /// cost a search of the whole map each time a crowd hems a unit in.
+///
+/// `shared` (G61, `PlanCache`) is where the plan keeps what it learns of the ground: null, the plan
+/// keeps it to itself; a cache handed in is filled, and used, by every plan given it -- which must
+/// all be over the same ground. It changes what the plan COSTS (each tile asked of the ground once)
+/// and never what it finds.
 template <class Ground>
 [[nodiscard]] bool plan_route(const Ground& ground, TileXY start, TileXY goal, Route& route,
-                              int max_expanded = 0x7FFFFFFF) {
+                              int max_expanded = 0x7FFFFFFF, PlanCache* shared = nullptr) {
     using route_detail::in_map;
     constexpr int kCells = kRouteTiles * kRouteTiles;
     constexpr int kStraight = 10;
@@ -460,18 +497,36 @@ template <class Ground>
     // not part of the ramp. And a route keeps a tile's
     // clearance from such ground (`near_hold`): a unit follows a line to within half a tile, and
     // one that clips a rim is thrown off it.
-    std::vector<std::int16_t> heights;
-    std::vector<std::uint8_t> height_known;
-    std::vector<std::uint8_t> slide_known; // 0 unknown, else 1 + (way_x + 1) * 3 + (way_y + 1)
-    std::vector<std::uint8_t> near_known;  // 0 unknown, 1 clear, 2 beside a holding tile
-    std::vector<std::int16_t> press_known; // -1 unknown, else what the press costs a step onto it
-    if constexpr (HasHeights<Ground>) {
-        heights.assign(kCells, 0);
-        height_known.assign(kCells, 0);
-        slide_known.assign(kCells, 0);
-        near_known.assign(kCells, 0);
-        press_known.assign(kCells, -1);
+    PlanCache local;
+    PlanCache& cache = shared != nullptr ? *shared : local;
+    if (cache.factor.empty()) {
+        cache.factor.assign(kCells, -1);
+        if constexpr (HasHeights<Ground>) {
+            cache.heights.assign(kCells, 0);
+            cache.height_known.assign(kCells, 0);
+            cache.slide_known.assign(kCells, 0);
+            cache.near_known.assign(kCells, 0);
+            cache.press_known.assign(kCells, -1);
+            cache.edge_known.assign(kCells, 0);
+            cache.edge_walled.assign(kCells, 0);
+        }
     }
+    std::vector<std::int16_t>& heights = cache.heights;
+    std::vector<std::uint8_t>& height_known = cache.height_known;
+    std::vector<std::uint8_t>& slide_known = cache.slide_known;
+    std::vector<std::uint8_t>& near_known = cache.near_known;
+    std::vector<std::int16_t>& press_known = cache.press_known;
+    // What the ground says of a tile's passability, asked once a tile (G61).
+    const auto factor_at = [&](int x, int y) -> std::int64_t {
+        if (!in_map(x, y)) {
+            return ground.factor(x, y);
+        }
+        std::int64_t& known = cache.factor[static_cast<std::size_t>(index(x, y))];
+        if (known < 0) {
+            known = ground.factor(x, y);
+        }
+        return known;
+    };
     const auto height_at = [&](int x, int y) -> int {
         if constexpr (HasHeights<Ground>) {
             if (!in_map(x, y)) {
@@ -540,8 +595,21 @@ template <class Ground>
     // True when the edge (x, y) -> (nx, ny) is NOT open to this unit.
     const auto cliff = [&](int x, int y, int nx, int ny) -> bool {
         if constexpr (HasHeights<Ground>) {
-            return route_detail::edge_blocked(height_at, slide_way, x, y, nx, ny,
-                                              x == start.x && y == start.y);
+            if (x == start.x && y == start.y) {
+                return route_detail::edge_blocked(height_at, slide_way, x, y, nx, ny, true);
+            }
+            if (!in_map(x, y) || std::abs(nx - x) > 1 || std::abs(ny - y) > 1) {
+                return route_detail::edge_blocked(height_at, slide_way, x, y, nx, ny, false);
+            }
+            const auto at = static_cast<std::size_t>(index(x, y));
+            const auto bit = static_cast<std::uint16_t>(1U << ((ny - y + 1) * 3 + (nx - x + 1)));
+            if ((cache.edge_known[at] & bit) == 0) {
+                if (route_detail::edge_blocked(height_at, slide_way, x, y, nx, ny, false)) {
+                    cache.edge_walled[at] = static_cast<std::uint16_t>(cache.edge_walled[at] | bit);
+                }
+                cache.edge_known[at] = static_cast<std::uint16_t>(cache.edge_known[at] | bit);
+            }
+            return (cache.edge_walled[at] & bit) != 0;
         } else {
             return false;
         }
@@ -552,7 +620,7 @@ template <class Ground>
     // arrive, be thrown off, and plan the long way back for ever.
     const auto standable = [&](int x, int y) {
         const std::array<int, 2> way = slide_way(x, y);
-        return ground.factor(x, y) != 0 && way[0] == 0 && way[1] == 0;
+        return factor_at(x, y) != 0 && way[0] == 0 && way[1] == 0;
     };
     // ...and on the goal's own level: ground a cliff's height away is no nearer in any way that
     // matters, whatever its distance on the grid.
@@ -567,7 +635,7 @@ template <class Ground>
     route.hold_goal = false;
     route.ring_goal = false;
     if (!standable(goal.x, goal.y)) {
-        route.hold_goal = ground.factor(goal.x, goal.y) != 0;
+        route.hold_goal = factor_at(goal.x, goal.y) != 0;
         route.ring_goal = !route.hold_goal;
         int nearest = 0;
         for (int pass = 0; pass < 2 && nearest == 0; ++pass) {
@@ -663,12 +731,11 @@ template <class Ground>
             for (const auto& d : kRing) {
                 const int nx = x + d[0];
                 const int ny = y + d[1];
-                if (!in_map(nx, ny) || ground.factor(nx, ny) == 0 || cliff(x, y, nx, ny)) {
+                if (!in_map(nx, ny) || factor_at(nx, ny) == 0 || cliff(x, y, nx, ny)) {
                     continue;
                 }
                 const bool diagonal = d[0] != 0 && d[1] != 0;
-                if (diagonal
-                    && (ground.factor(x + d[0], y) == 0 || ground.factor(x, y + d[1]) == 0)) {
+                if (diagonal && (factor_at(x + d[0], y) == 0 || factor_at(x, y + d[1]) == 0)) {
                     continue;
                 }
                 // Nor may a diagonal graze a tile the slope throws a unit off: it is followed to
@@ -716,9 +783,9 @@ template <class Ground>
     std::size_t anchor = 0;
     while (anchor + 1 < path.size()) {
         std::size_t reach = anchor + 1;
-        while (
-            reach + 1 < path.size()
-            && route_detail::line_clear(ground, path[anchor], path[reach + 1], cliff, near_hold)) {
+        while (reach + 1 < path.size()
+               && route_detail::line_clear(route_detail::FactorOf{factor_at}, path[anchor],
+                                           path[reach + 1], cliff, near_hold)) {
             ++reach;
         }
         corners.push_back(path[reach]);

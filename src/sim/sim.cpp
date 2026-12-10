@@ -928,11 +928,11 @@ inline constexpr int kFriendPlanTiles = 3;
 /// waypoint.
 [[nodiscard]] RouteFailure plan_round_friends_within(const WorldGround& ground, const Unit& unit,
                                                      std::span<const TileXY> friends, TileXY goal,
-                                                     Route& route, int budget) {
+                                                     Route& route, int budget, PlanCache& cache) {
     const AroundFriends around{ground, friends};
     const TileXY start = tile_of(unit.x, unit.y);
     Route first = route;
-    if (plan_route(around, start, goal, first, budget)) {
+    if (plan_route(around, start, goal, first, budget, &cache)) {
         route = first;
         return RouteFailure::None;
     }
@@ -956,7 +956,7 @@ inline constexpr int kFriendPlanTiles = 3;
         }
         const TileXY out{static_cast<std::uint8_t>(nx), static_cast<std::uint8_t>(ny)};
         Route from = route;
-        if (!plan_route(around, out, goal, from, budget)) {
+        if (!plan_route(around, out, goal, from, budget, &cache)) {
             if (from.failure == RouteFailure::Budget) {
                 verdict = RouteFailure::Budget;
             }
@@ -987,8 +987,10 @@ inline constexpr int kFriendPlanTiles = 3;
 [[nodiscard]] bool plan_round_friends(const WorldGround& ground, const Unit& unit,
                                       std::span<const TileXY> friends, TileXY goal, Route& route,
                                       DetourTally& tally) {
+    // One ground, so one cache for every search of the climb (G61): ten searches ask it once.
+    PlanCache cache;
     const DetourClimb climb = climb_detour_tiers([&](int budget) {
-        return plan_round_friends_within(ground, unit, friends, goal, route, budget);
+        return plan_round_friends_within(ground, unit, friends, goal, route, budget, cache);
     });
     if (climb.found()) {
         ++tally.found_at.at(static_cast<std::size_t>(climb.tiers - 1));
