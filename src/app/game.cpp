@@ -172,6 +172,11 @@ struct Options {
     /// `--time-of-day NAME`: look at the map as this time of day instead. It changes the PICTURE
     /// and nothing else, and is NEVER written back: the map file's own value is what a save writes.
     std::optional<game::TimeOfDay> time_of_day_override{};
+    /// `--day-length MINUTES` (G66): run the day at this length instead of the map's own
+    /// `day_length_minutes` (which is 0, a clock that never runs, unless the map says otherwise).
+    /// Look only, never written back; the starting point is the map's time of day or
+    /// `--time-of-day`, this is only the rate.
+    std::optional<int> day_length_override{};
     /// Whether `--seed` was given. A map records its own seed, and that is the one played unless
     /// the command line names another.
     bool seed_given{false};
@@ -259,11 +264,14 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 39> kGameOptions{{
+constexpr std::array<OptionSpec, 40> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
      "look at the map at dawn|morning|noon|afternoon|dusk|night instead of its own (never saved)"},
+    {"--day-length", "MINUTES",
+     "let the day pass: MINUTES of play (1..1440) for midnight to midnight, starting from the "
+     "map's time of day or --time-of-day (default: the map's day_length_minutes, 0 = fixed)"},
     {"--scenario", "FILE", "play the composition in this TOML file instead of the built-in one"},
     {"--alien", "", "play the alien side: names, build lists and kit follow"},
     {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
@@ -455,6 +463,20 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                     << value << "'\n";
                 return 2;
             }
+        } else if (arg == "--day-length") {
+            if (!next(value)) {
+                return 2;
+            }
+            int minutes = 0;
+            if (!parse_number(value, minutes) || minutes < 1
+                || minutes > game::kMaxDayLengthMinutes) {
+                err << "protekt-game: --day-length wants whole minutes from 1 to "
+                    << game::kMaxDayLengthMinutes
+                    << " for one full day (midnight to midnight), got '" << value
+                    << "'; leave the flag out for a day that stands still\n";
+                return 2;
+            }
+            options.day_length_override = minutes;
         } else if (arg == "--seed") {
             if (!next(value)) {
                 return 2;
@@ -680,6 +702,7 @@ public:
         context.map = map_source_;
         context.scenario = scenario_source_;
         context.input = &input_track_;
+        context.day_time = day_time_now();
         const std::string text = write_dump(sim_, context);
         const double build_ms = since(dump_start);
         std::error_code ignored;
@@ -751,6 +774,14 @@ public:
     }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
 
+    /// THE CLOCK NOW (G66): the one place the current time of day is worked out, so the picture and
+    /// the dump cannot disagree. Game time is the sim's tick: a paused frame does not move it.
+    [[nodiscard]] float day_time_now() const {
+        return game::clock_time(options_.time_of_day, options_.day_length_minutes,
+                                static_cast<double>(sim_.tick())
+                                    / static_cast<double>(sim::kTicksPerSecond));
+    }
+
     /// What the player does with this frame's hands: the orders, the enemy's reply, and the
     /// message to say. Returns the scene options as of the end of the last frame -- the picking
     /// needs the camera, and one frame of staleness is invisible: the tank does not teleport.
@@ -761,9 +792,7 @@ public:
         scene_options.climate = options_.climate; // the map's ground and air: paint only
         // G50: the map's time of day, on the one clock. Game time is the sim's tick, so a recorded
         // battle replays under the same sky. A day length of 0 never moves it.
-        scene_options.day_time = game::clock_time(options_.time_of_day, options_.day_length_minutes,
-                                                  static_cast<double>(sim_.tick())
-                                                      / static_cast<double>(sim::kTicksPerSecond));
+        scene_options.day_time = day_time_now();
         scene_options.camera = camera_yawed(camera_for(sim_, session_, options_.seed, hover_.z()),
                                             options_.look_yaw_centirad);
         scene_options.extent = extent;
@@ -1390,6 +1419,12 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             options.seed = parsed.map.seed;
         }
         map = std::move(parsed);
+    }
+
+    // G66: `--day-length` is the rate, over the map's own (or none, with no map); the starting
+    // point is the time of day above. Look only: the sim never reads either.
+    if (options.day_length_override.has_value()) {
+        options.day_length_minutes = *options.day_length_override;
     }
 
     PresenterOptions presenter_options;

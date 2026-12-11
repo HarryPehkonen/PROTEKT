@@ -96,6 +96,9 @@ struct DumpContext {
     DumpSource map{};      ///< `--mapfile`; empty path when the battle is on the seed's world
     DumpSource scenario{}; ///< `--scenario`; empty path when the composition is the built-in one
     const InputTrack* input{nullptr};
+    /// G66: the time on the day's clock when the dump was taken (0..1, `time_of_day.hpp`), so a
+    /// dump taken at night says night. A LOOK: the replay never reads it. Negative: not said.
+    float day_time{-1.0F};
 };
 
 /// THE STATE AS TEXT: one line for the sim's own counters, then a line per unit with every field
@@ -120,6 +123,9 @@ struct Dump {
     sim::UnitId driven{};
     bool alien{};
     std::string version{};
+    /// G66: the day's clock when it was written; negative when the dump does not say (written
+    /// before this key existed, or by a writer with no clock). Never replayed or checked.
+    float day_time{-1.0F};
     /// G40: the build that WROTE the dump, as `a1b2c3d, clean` (the commit and whether tracked
     /// files were modified). Empty for a dump written before the stamp existed. Not replayed or
     /// checked: it says what the dump is a report about, so a mismatch can be named rather than

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -353,6 +354,13 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
     out += "version " + std::string(protekt::version()) + '\n';
     out += "build " + protekt::build_stamp() + '\n'; // G40: which build wrote this
     out += "driven " + std::to_string(context.driven.value) + '\n';
+    if (context.day_time >= 0.0F) {
+        std::array<char, 32> buffer{};
+        const auto written
+            = std::to_chars(buffer.data(), buffer.data() + buffer.size(),
+                            static_cast<double>(context.day_time), std::chars_format::fixed, 6);
+        out += "day-time " + std::string(buffer.data(), written.ptr) + '\n'; // G66: a look
+    }
     out += "alien " + std::string(context.alien ? "1" : "0") + '\n';
     // G43: how big the world was, said rather than inferred -- the map's own size, read from the
     // very bytes the dump carries, or the whole world when there is no map.
@@ -499,6 +507,12 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
         } else if (key == "alien") {
             ok = value == "0" || value == "1";
             dump.alien = value == "1";
+        } else if (key == "day-time") {
+            double parsed = -1.0;
+            const auto read = std::from_chars(value.data(), value.data() + value.size(), parsed);
+            ok = read.ec == std::errc{} && read.ptr == value.data() + value.size() && parsed >= 0.0
+                 && parsed < 1.0;
+            dump.day_time = static_cast<float>(parsed);
         } else if (key == "version") {
             dump.version = std::string(value);
         } else if (key == "build") {

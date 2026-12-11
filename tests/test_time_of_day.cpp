@@ -239,6 +239,32 @@ TEST(TimeOfDay, ADayLengthOfNMinutesIsAFullTurnOfTheClockInNMinutes) {
     }
 }
 
+// G66: the sun's bearing is a function of the clock alone. A day of N minutes advances the clock by
+// elapsed / (N * 60), so the sun's direction after a known delta is the direction at that time,
+// and it comes back to where it started after exactly one day, through midnight.
+TEST(TimeOfDay, TheSunMovesByTheAmountTheDayLengthSaysAndWrapsAtMidnight) {
+    const float start = game::preset_time(TimeOfDay::Morning);
+    // A twenty minute day: 5 minutes is a quarter of the day.
+    const float quarter = game::clock_time(TimeOfDay::Morning, 20, 300.0);
+    EXPECT_NEAR(quarter, std::fmod(start + 0.25F, 1.0F), 1e-6F);
+    const math::Vec3 a = game::day_look(start).sun_direction;
+    const math::Vec3 b = game::day_look(quarter).sun_direction;
+    EXPECT_NE(a, b) << "the sun moved";
+    EXPECT_EQ(b, game::day_look(std::fmod(start + 0.25F, 1.0F)).sun_direction);
+
+    // A whole day (and two) later the picture is the starting picture; half a day on, the sun is
+    // where the other side of the day puts it.
+    for (const double days : {1.0, 2.0}) {
+        EXPECT_NEAR(game::clock_time(TimeOfDay::Morning, 20, days * 1200.0), start, 1e-5F);
+    }
+    // Through midnight: dusk plus a little more than the rest of the day lands just past 0.
+    const float past = game::clock_time(TimeOfDay::Dusk, 10,
+                                        600.0 * (1.0F - game::preset_time(TimeOfDay::Dusk)) + 6.0);
+    EXPECT_NEAR(past, 0.01F, 1e-4F);
+    EXPECT_GE(past, 0.0F);
+    EXPECT_LT(past, 1.0F);
+}
+
 // The scene -------------------------------------------------------------------------------------
 
 /// The sky is laid out right after the terrain, as `build_scene` lists it: the dome, then the sun

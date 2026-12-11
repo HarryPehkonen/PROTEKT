@@ -77,7 +77,7 @@ struct Recorded {
     std::size_t pending{};
 };
 
-Recorded record_battle(sim::Tick ticks) {
+Recorded record_battle(sim::Tick ticks, float day_time = -1.0F) {
     const std::string map_text = slurp(proving_ground());
     const protekt::app::MapParse map = protekt::app::parse_map(map_text);
     EXPECT_TRUE(map.ok) << map.error;
@@ -140,6 +140,7 @@ Recorded record_battle(sim::Tick ticks) {
     context.driven = driven;
     context.map = protekt::app::DumpSource{proving_ground().string(), map_text};
     context.input = &track;
+    context.day_time = day_time;
     return Recorded{protekt::app::write_dump(battle, context), battle.state_hash(), battle.tick(),
                     driven, pending};
 }
@@ -166,6 +167,30 @@ TEST(Dump, ARecordedBattleDumpedAtTickNReplaysToTheSameHashAtN) {
     EXPECT_EQ(replay.tick, dump.tick);
     EXPECT_EQ(replay.hash, dump.hash) << "the replay is a different battle at the dumped tick";
     EXPECT_EQ(replay.state, dump.state) << protekt::app::first_difference(dump.state, replay.state);
+}
+
+// G66: a dump taken at night says night. The time is a look: it is read back, and the replay is the
+// same battle with or without it.
+TEST(Dump, TheDayTimeTheDumpWasTakenAtIsInTheHeaderAndIsNotReplayed) {
+    const Recorded plain = record_battle(300);
+    EXPECT_EQ(plain.dump_text.find("\nday-time "), std::string::npos)
+        << "no clock, no line: a dump with no day is the dump it always was";
+    EXPECT_LT(parsed(plain.dump_text).day_time, 0.0F);
+
+    const Recorded night = record_battle(300, 0.015625F);
+    EXPECT_NE(night.dump_text.find("\nday-time 0.015625\n"), std::string::npos);
+    const Dump dump = parsed(night.dump_text);
+    EXPECT_FLOAT_EQ(dump.day_time, 0.015625F);
+    EXPECT_EQ(dump.hash, plain.hash) << "the time of day is outside the hash";
+    const DumpReplay replay = protekt::app::replay_dump(dump);
+    ASSERT_TRUE(replay.ok) << replay.error;
+    EXPECT_EQ(replay.hash, dump.hash);
+
+    std::string bad = night.dump_text;
+    bad.replace(bad.find("day-time 0.015625"), 17, "day-time 1.5");
+    std::string error;
+    EXPECT_FALSE(protekt::app::parse_dump(bad, &error).has_value())
+        << "a time outside [0, 1) is refused, not clamped";
 }
 
 TEST(Dump, ItIsNotTheSameHashByAccidentTheBattleMovedAndTheStateSaysSo) {

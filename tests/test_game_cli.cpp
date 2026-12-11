@@ -772,6 +772,32 @@ TEST_F(GameCliTest, LogSpawnsPrintsTheSameCompositionTwiceForTheSameSeed) {
     EXPECT_EQ(first, second) << "the spawn log is a pure function of the seed and the scenario";
 }
 
+TEST_F(GameCliTest, ADayLengthIsWholeMinutesOfADayAndNonsenseIsRefusedNotClamped) {
+    // G66: `--day-length` is real minutes for midnight to midnight. Zero, negative, fractional,
+    // non-numeric, too long and a missing value are each a message and exit 2, before any frame.
+    for (const char* bad : {"0", "-5", "2.5", "ten", "", "1441", "99999999999"}) {
+        std::string err;
+        EXPECT_EQ(run({"--headless", "--frames", "1", "--day-length", bad}, err), 2)
+            << "'" << bad << "' " << err;
+        EXPECT_NE(err.find("--day-length wants whole minutes from 1 to 1440"), std::string::npos)
+            << "'" << bad << "' " << err;
+    }
+    std::string err;
+    EXPECT_EQ(run({"--headless", "--day-length"}, err), 2);
+    EXPECT_NE(err.find("--day-length needs a value"), std::string::npos) << err;
+}
+
+TEST_F(GameCliTest, ADayLengthThatIsSensibleIsAccepted) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    for (const char* good : {"1", "20", "1440"}) {
+        std::string err;
+        EXPECT_EQ(run({"--headless", "--frames", "1", "--day-length", good}, err), 0)
+            << good << ": " << err;
+    }
+}
+
 TEST_F(GameCliTest, TheFullScreenAndHeadlessRefusalDoesNotDependOnArgumentOrder) {
     // `--fullscreen` used to be refused only when `--headless` had ALREADY been parsed, so the same
     // two flags were legal in one order and refused in the other. Neither order can have a window,
