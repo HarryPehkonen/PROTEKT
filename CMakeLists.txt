@@ -241,6 +241,7 @@ if(PROTEKT_RENDER)
 
     set(PROTEKT_RENDER_SOURCES
         src/render/renderer.cpp
+        src/render/vulkan_report.cpp
     )
     if(PROTEKT_WINDOW)
         list(APPEND PROTEKT_RENDER_SOURCES src/render/window.cpp)
@@ -440,7 +441,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
                                         tests/test_fuzz_dump.cpp fuzz/dump_entry.cpp)
     target_link_libraries(protekt_tests PRIVATE protekt_app)
     if(PROTEKT_RENDER)
-        target_sources(protekt_tests PRIVATE tests/test_render.cpp)
+        target_sources(protekt_tests PRIVATE tests/test_render.cpp tests/test_vulkan_refusal.cpp)
         target_link_libraries(protekt_tests PRIVATE protekt_render)
         target_compile_definitions(protekt_tests PRIVATE PROTEKT_HAVE_VULKAN=1)
         add_dependencies(protekt_tests protekt_shaders)

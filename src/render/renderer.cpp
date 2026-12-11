@@ -9,6 +9,7 @@
 // glyph, dot or reticle is never softened and depth between the HUD and the world behaves exactly
 // as it did when both were one draw. The boundary is `Scene::world_vertex_count`.
 #include "protekt/render/renderer.hpp"
+#include "protekt/render/vulkan_report.hpp"
 
 #include "protekt/game/lamps.hpp"
 #include "protekt/game/scene.hpp"
@@ -218,13 +219,15 @@ std::vector<Candidate> enumerate_candidates(VkInstance instance, std::string& er
     std::uint32_t count = 0;
     VkResult r = vkEnumeratePhysicalDevices(instance, &count, nullptr);
     if (r != VK_SUCCESS) {
-        error = "vkEnumeratePhysicalDevices failed (" + std::to_string(r) + ")";
+        error
+            = vk_refusal("vkEnumeratePhysicalDevices", r, "the driver would not list its devices");
         return {};
     }
     std::vector<VkPhysicalDevice> handles(count);
     r = vkEnumeratePhysicalDevices(instance, &count, handles.data());
     if (r != VK_SUCCESS && r != VK_INCOMPLETE) {
-        error = "vkEnumeratePhysicalDevices failed (" + std::to_string(r) + ")";
+        error
+            = vk_refusal("vkEnumeratePhysicalDevices", r, "the driver would not list its devices");
         return {};
     }
     handles.resize(count);
@@ -267,7 +270,7 @@ std::vector<Candidate> enumerate_candidates(VkInstance instance, std::string& er
     std::stable_sort(found.begin(), found.end(),
                      [&rank](const Candidate& a, const Candidate& b) { return rank(a) < rank(b); });
     if (found.empty()) {
-        error = "no Vulkan device with a graphics queue";
+        error = "no Vulkan device with a graphics queue (" + std::string(vk_device_hint()) + ")";
     }
     return found;
 }
@@ -297,8 +300,7 @@ VkInstance make_plain_instance(std::string& error) {
     VkInstance instance = VK_NULL_HANDLE;
     const VkResult r = vkCreateInstance(&info, nullptr, &instance);
     if (r != VK_SUCCESS) {
-        error = "vkCreateInstance failed (" + std::to_string(r)
-                + "): no Vulkan loader or driver is usable";
+        error = vk_refusal("vkCreateInstance", r, "no Vulkan loader or usable driver was found");
         return VK_NULL_HANDLE;
     }
     return instance;
@@ -535,8 +537,8 @@ private:
         const VkResult r = vkCreateInstance(&info, nullptr, &instance_);
         if (r != VK_SUCCESS) {
             instance_ = VK_NULL_HANDLE;
-            error = "vkCreateInstance failed (" + std::to_string(r)
-                    + "): no Vulkan loader or driver is usable";
+            error
+                = vk_refusal("vkCreateInstance", r, "no Vulkan loader or usable driver was found");
             return false;
         }
         if (validate) {
@@ -569,7 +571,8 @@ private:
         if (const VkResult r = vkCreateDevice(physical_, &info, nullptr, &device_);
             r != VK_SUCCESS) {
             device_ = VK_NULL_HANDLE;
-            error = "vkCreateDevice failed (" + std::to_string(r) + ") for " + device_name_;
+            error = vk_refusal("vkCreateDevice", r,
+                               "the driver refused the device '" + device_name_ + "'");
             return false;
         }
         vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
@@ -1308,7 +1311,9 @@ private:
         VkCommandBufferBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(cmd_, &begin);
+        if (vkBeginCommandBuffer(cmd_, &begin) != VK_SUCCESS) {
+            return false;
+        }
 
         VkImageMemoryBarrier barrier{};
         barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1344,9 +1349,13 @@ private:
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &cmd_;
-        vkResetFences(device_, 1, &fence_);
-        return vkQueueSubmit(queue_, 1, &submit, fence_) == VK_SUCCESS
-               && vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+        // The upload happens once, at startup, where a hang is a silent one: bound the wait. A
+        // healthy device finishes a texture copy in milliseconds; ten seconds is "it is not going
+        // to".
+        constexpr std::uint64_t kStartupWaitNs = 10ULL * 1000ULL * 1000ULL * 1000ULL;
+        return vkResetFences(device_, 1, &fence_) == VK_SUCCESS
+               && vkQueueSubmit(queue_, 1, &submit, fence_) == VK_SUCCESS
+               && vkWaitForFences(device_, 1, &fence_, VK_TRUE, kStartupWaitNs) == VK_SUCCESS;
     }
 
     /// A host-visible, persistently mapped buffer that only ever grows (G49a: the scenery's two).
@@ -2006,6 +2015,7 @@ std::vector<DeviceInfo> devices(std::string& error) {
 }
 
 std::unique_ptr<Renderer> create(const CreateOptions& options, std::string& error) {
+    const StartupCrashReport crash_report("creating the Vulkan renderer");
     try {
         auto renderer = std::make_unique<VulkanRenderer>();
         if (!renderer->init(options, error)) {

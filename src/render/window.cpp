@@ -18,6 +18,7 @@
 // exercise the shaders directly. Rendering into the swapchain images with their own pipeline is
 // the follow-up (docs/PLAN.md, M3b) -- an optimisation, not a correctness fix.
 #include "protekt/render/window.hpp"
+#include "protekt/render/vulkan_report.hpp"
 
 #include "protekt/render/pixels.hpp"
 
@@ -118,15 +119,28 @@ struct PresentDevice {
     bool discrete{false};
 };
 
-std::vector<PresentDevice> present_devices(VkInstance instance, VkSurfaceKHR surface) {
+/// `error` is set when the enumeration itself is refused or finds nothing: an empty answer with no
+/// reason attached was once reported as "no device can present", which is not what happened.
+std::vector<PresentDevice> present_devices(VkInstance instance, VkSurfaceKHR surface,
+                                           std::string& error) {
     std::vector<PresentDevice> found;
     std::uint32_t count = 0;
-    if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS || count == 0) {
+    VkResult r = vkEnumeratePhysicalDevices(instance, &count, nullptr);
+    if (r != VK_SUCCESS) {
+        error
+            = vk_refusal("vkEnumeratePhysicalDevices", r, "the driver would not list its devices");
+        return found;
+    }
+    if (count == 0) {
+        error = "vkEnumeratePhysicalDevices found no Vulkan device at all ("
+                + std::string(vk_device_hint()) + ")";
         return found;
     }
     std::vector<VkPhysicalDevice> handles(count);
-    const VkResult r = vkEnumeratePhysicalDevices(instance, &count, handles.data());
+    r = vkEnumeratePhysicalDevices(instance, &count, handles.data());
     if (r != VK_SUCCESS && r != VK_INCOMPLETE) {
+        error
+            = vk_refusal("vkEnumeratePhysicalDevices", r, "the driver would not list its devices");
         return found;
     }
     handles.resize(count);
@@ -290,10 +304,29 @@ bool VulkanWindow::init(const WindowOptions& options, std::string& error) {
     // reports only movement. It is released before the window goes (see the teardown), so the user
     // gets their cursor back.
     SDL_SetWindowRelativeMouseMode(window_, true);
-    if (!create_instance(options, error) || !create_surface(error) || !create_device(options, error)
-        || !create_swapchain(error) || !create_staging(error)) {
+    // A driver that dies (rather than answers) in any of these leaves no VkResult to read; the
+    // guard turns the silence into a sentence naming the stage, and the core dump is kept.
+    const StartupCrashReport crash_report("vkCreateInstance");
+    if (!create_instance(options, error)) {
         return false;
     }
+    StartupCrashReport::stage("SDL_Vulkan_CreateSurface");
+    if (!create_surface(error)) {
+        return false;
+    }
+    StartupCrashReport::stage("vkEnumeratePhysicalDevices/vkCreateDevice");
+    if (!create_device(options, error)) {
+        return false;
+    }
+    StartupCrashReport::stage("vkCreateSwapchainKHR");
+    if (!create_swapchain(error)) {
+        return false;
+    }
+    StartupCrashReport::stage("the staging buffer");
+    if (!create_staging(error)) {
+        return false;
+    }
+    StartupCrashReport::stage("the renderer's first frame");
     rebuild_offscreen(error);
     if (offscreen_ == nullptr) {
         return false;
@@ -339,8 +372,7 @@ bool VulkanWindow::create_instance(const WindowOptions& options, std::string& er
 
     const VkResult r = vkCreateInstance(&info, nullptr, &instance_);
     if (r != VK_SUCCESS) {
-        error = "vkCreateInstance failed (" + std::to_string(r)
-                + "): no Vulkan loader or driver is usable";
+        error = vk_refusal("vkCreateInstance", r, "no Vulkan loader or usable driver was found");
         return false;
     }
 
@@ -370,17 +402,21 @@ bool VulkanWindow::create_instance(const WindowOptions& options, std::string& er
 
 bool VulkanWindow::create_surface(std::string& error) {
     if (!SDL_Vulkan_CreateSurface(window_, instance_, nullptr, &surface_)) {
-        error = std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError();
+        error = std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError() + " ("
+                + std::string(vk_device_hint()) + ")";
         return false;
     }
     return true;
 }
 
 bool VulkanWindow::create_device(const WindowOptions& options, std::string& error) {
-    const std::vector<PresentDevice> devices = present_devices(instance_, surface_);
+    std::string why;
+    const std::vector<PresentDevice> devices = present_devices(instance_, surface_, why);
     if (devices.empty()) {
-        error = "no Vulkan device can present to this window (none has a graphics queue with "
-                "surface support)";
+        error = why.empty() ? "no Vulkan device can present to this window (none has a graphics "
+                              "queue with surface support; "
+                                  + std::string(vk_device_hint()) + ")"
+                            : why;
         return false;
     }
     const PresentDevice* chosen = &devices.front();
@@ -420,7 +456,8 @@ bool VulkanWindow::create_device(const WindowOptions& options, std::string& erro
 
     const VkResult r = vkCreateDevice(physical_, &info, nullptr, &device_);
     if (r != VK_SUCCESS) {
-        error = "vkCreateDevice failed (" + std::to_string(r) + ") on " + device_name_;
+        error = vk_refusal("vkCreateDevice", r,
+                           "the driver refused the device '" + device_name_ + "'");
         return false;
     }
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
@@ -429,20 +466,32 @@ bool VulkanWindow::create_device(const WindowOptions& options, std::string& erro
 
 bool VulkanWindow::create_swapchain(std::string& error) {
     VkSurfaceCapabilitiesKHR caps{};
-    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps) != VK_SUCCESS) {
-        error = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed";
+    if (const VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps);
+        r != VK_SUCCESS) {
+        error = vk_refusal("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r,
+                           "the driver will not describe the window's surface");
         return false;
     }
 
     std::uint32_t format_count = 0;
-    if (vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &format_count, nullptr)
-            != VK_SUCCESS
-        || format_count == 0) {
-        error = "the surface offers no formats";
+    if (const VkResult r
+        = vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &format_count, nullptr);
+        r != VK_SUCCESS || format_count == 0) {
+        error = r != VK_SUCCESS
+                    ? vk_refusal("vkGetPhysicalDeviceSurfaceFormatsKHR", r,
+                                 "the driver will not list the surface's formats")
+                    : "the surface offers no formats (" + std::string(vk_device_hint()) + ")";
         return false;
     }
     std::vector<VkSurfaceFormatKHR> formats(format_count);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &format_count, formats.data());
+    if (const VkResult r
+        = vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &format_count, formats.data());
+        r != VK_SUCCESS && r != VK_INCOMPLETE) {
+        error = vk_refusal("vkGetPhysicalDeviceSurfaceFormatsKHR", r,
+                           "the driver will not list the surface's formats");
+        return false;
+    }
+    formats.resize(format_count);
     VkSurfaceFormatKHR chosen_format = formats.front();
     for (const VkSurfaceFormatKHR& candidate : formats) {
         if ((candidate.format == VK_FORMAT_B8G8R8A8_UNORM
@@ -499,7 +548,7 @@ bool VulkanWindow::create_swapchain(std::string& error) {
 
     const VkResult r = vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_);
     if (r != VK_SUCCESS) {
-        error = "vkCreateSwapchainKHR failed (" + std::to_string(r) + ")";
+        error = vk_refusal("vkCreateSwapchainKHR", r, "the driver would not make a swapchain");
         return false;
     }
 
