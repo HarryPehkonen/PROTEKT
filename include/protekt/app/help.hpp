@@ -34,7 +34,7 @@ struct HelpPage {
     return arg == "--help" || arg == "-h";
 }
 
-/// `--version` as the FIRST argument (G40): prints `PROTEKT 0.4.0 -- a1b2c3d, clean` to `out` and
+/// `--version` as the FIRST argument (G40): prints `PROTEKT 0.1.0 -- a1b2c3d, clean` to `out` and
 /// returns true, and the caller exits 0. Every binary's `main` asks this before anything else, so
 /// a person (or the gate) can learn which build they are holding without a tool-specific flag.
 [[nodiscard]] inline bool answer_version(int argc, char** argv, std::ostream& out) {

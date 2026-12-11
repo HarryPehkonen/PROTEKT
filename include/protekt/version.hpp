@@ -23,7 +23,7 @@ namespace protekt {
 /// wording is tested without a build.
 [[nodiscard]] std::string format_stamp(std::string_view commit, int modified_files);
 
-/// This build's stamp, and the line `--version` prints: `PROTEKT 0.4.0 -- a1b2c3d, clean`. The
+/// This build's stamp, and the line `--version` prints: `PROTEKT 0.1.0 -- a1b2c3d, clean`. The
 /// stamp is provenance, not a cache key: two builds of one commit may differ, so compare the
 /// NUMBER (`version()`), never the whole line.
 [[nodiscard]] std::string build_stamp();
