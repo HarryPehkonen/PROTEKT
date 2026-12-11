@@ -60,7 +60,8 @@ std::unique_ptr<GamePresenter> GamePresenter::create(const PresenterOptions& opt
             err << "protekt-game: " << error << "\n";
             return nullptr;
         }
-        out << "protekt-game: headless on " << presenter->offscreen_->device_name() << "\n";
+        out << "protekt-game: headless on " << presenter->offscreen_->device_name() << "\n"
+            << std::flush;
     }
     if (presenter->offscreen_ == nullptr && presenter->window_ == nullptr) {
         err << "protekt-game: no presenter was created; refusing to run\n";

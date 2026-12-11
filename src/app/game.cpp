@@ -1465,7 +1465,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                           + std::to_string(sim::kMapTiles)
                           + " the seed plays, beyond its edge is crater"
                     : std::string{})
-            << '\n';
+            << '\n'
+            << std::flush; // flushed: a killed piped run must still have said this
         const sim::UnitId player_id = player_tank(sim);
         if (!player_id.valid()) {
             err << "protekt-game: the scenario has no player tank to drive\n";
