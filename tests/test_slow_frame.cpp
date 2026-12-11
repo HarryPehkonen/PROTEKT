@@ -161,13 +161,16 @@ TEST(SlowFrame, ASlowFrameInTheRealLoopIsALineThatNamesTheBakeOfTheFirstFrame) {
     EXPECT_NE(lines[1].find("bake 0 tiles 0 ovl"), std::string::npos) << lines[1];
 }
 
-TEST(SlowFrame, ARunWithFramesLogsNothingUnlessAskedAndAskingForZeroIsOff) {
+TEST(SlowFrame, AHeadlessRunLogsItsFirstFramesWithNoFlagAndAskingForZeroIsOff) {
     if (kUnderThreadSanitizer) {
         GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
     }
-    const Played quiet = play_game({});
-    EXPECT_TRUE(log_lines_of(quiet.err).empty())
-        << "a scripted run logs no frame unless asked: " << quiet.err;
+    // G64: no display, no flag -- the log is the same instrument it is with a window. Only the
+    // count is asserted (never the time): the first twenty frames always log.
+    const Played plain = play_game({});
+    ASSERT_EQ(plain.code, 0) << plain.err;
+    EXPECT_GE(log_lines_of(plain.err).size(), 1U) << "headless printed no frame log: " << plain.err;
+    EXPECT_EQ(log_lines_of(plain.err).size(), 4U) << plain.err;
     const Played off = play_game({"--slow-frame-ms", "0"});
     ASSERT_EQ(off.code, 0);
     EXPECT_TRUE(log_lines_of(off.err).empty()) << off.err;

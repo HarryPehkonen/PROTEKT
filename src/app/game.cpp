@@ -305,8 +305,9 @@ constexpr std::array<OptionSpec, 39> kGameOptions{{
     {"--log-spawns", "", "print every unit the scenario spawned, once, before the first frame"},
     {"--dump-dir", "DIR", "where P writes its dump (default .)"},
     {"--slow-frame-ms", "N",
-     "log one line for each frame of N ms or more, and for the first 20 (default 50 playing, off "
-     "with --frames; 0 is off)"},
+     "log one line for each frame of N ms or more, and for the first 20 (default 50 playing or "
+     "headless, "
+     "off with --frames in a window; 0 is off)"},
 }};
 
 constexpr HelpPage kGameHelp{
@@ -1167,8 +1168,14 @@ void ask_for_the_capture(GamePresenter& presenter, const Options& options, std::
 PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std::uint32_t& frame,
               std::ostream& out, std::ostream& err) {
     // G54: the slow frame log. Off reads no clock: `FrameLap` is inert and the build is not timed.
+    // G64: a headless run is read by eye through this log, so it is on there by default too -- a
+    // scripted WINDOWED run (--frames N, a capture) stays quiet unless asked, as before. In
+    // headless `present` is the offscreen render (record, submit, wait, readback if asked) and
+    // there is no swapchain: its blit/resize columns are honestly zero, and `present` is NOT a
+    // presentation.
+    const bool logs_by_default = options.frames == 0 || options.headless;
     const SlowFrameLog slow_log(
-        options.slow_frame_ms.value_or(options.frames == 0 ? kDefaultSlowFrameMs : 0U),
+        options.slow_frame_ms.value_or(logs_by_default ? kDefaultSlowFrameMs : 0U),
         kLoggedFirstFrames);
     const bool timed = slow_log.enabled();
     game.time_the_build(timed);

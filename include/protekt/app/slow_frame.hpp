@@ -28,9 +28,12 @@ struct FrameRecord {
     double poll_ms{};       ///< the window's events pumped
     double command_ms{};    ///< the hands read into orders and the enemy's reply
     double dump_ms{};       ///< P's dump, when pressed this frame (inside no other phase)
-    double step_ms{};    ///< `AudioPipeline::advance`: `Sim::step` for each tick due, and the ear
-    double prep_ms{};    ///< `Game::scene` less the build: the menus, the aim, the camera
-    double present_ms{}; ///< the whole `present` call
+    double step_ms{}; ///< `AudioPipeline::advance`: `Sim::step` for each tick due, and the ear
+    double prep_ms{}; ///< `Game::scene` less the build: the menus, the aim, the camera
+    /// The whole `present` call. HEADLESS (G64): there is no swapchain, so this is the OFFSCREEN
+    /// RESOLVE -- `Renderer::render` (record, submit, wait, and the readback when asked) -- not a
+    /// presentation; `blit` and `resize` stay 0 because that work does not exist there.
+    double present_ms{};
     /// What `build_scene` measured, which has to be asked for: `SceneOptions::timings`.
     game::FrameTimings build{};
     /// What the renderer (and the window) measured.
