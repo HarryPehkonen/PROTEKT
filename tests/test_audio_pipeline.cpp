@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -287,4 +288,98 @@ TEST(AudioPipeline, TheBouncerBangsAndTheMortarKeepsTheShot) {
     EXPECT_EQ(bang, protekt::audio::duration_frames(SoundKind::BouncerBang) * 2U);
     EXPECT_EQ(shot, protekt::audio::duration_frames(SoundKind::YourShot) * 2U);
     EXPECT_GT(bang, shot) << "the bang is a heavier, longer report than the shot it is modelled on";
+}
+
+/// Keeps what each lane was given, so a buffer can be held against the mix it should be.
+class KeepSink final : public SampleSink {
+public:
+    std::vector<std::vector<float>> own;
+    [[nodiscard]] bool ok() const noexcept override { return true; }
+    void play(std::span<const float> /*samples*/, int /*rate*/) noexcept override {}
+    void play_own(std::span<const float> samples, int /*rate*/) noexcept override {
+        own.emplace_back(samples.begin(), samples.end());
+    }
+};
+
+std::vector<float> shots_mixed(std::size_t count) {
+    using protekt::audio::SoundKind;
+    const std::vector<protekt::audio::Voice> voices(count,
+                                                    protekt::audio::Voice{SoundKind::YourShot});
+    return protekt::audio::mix(voices, protekt::audio::frames_to_play(voices));
+}
+
+// G71: a shot at a HOSTILE was silent (only a shot with no target was queued as a voice). A manual
+// FireTowards is recorded with NO target whatever it aimed at (the bolt flies a line), so the
+// targeted shot is the driven unit's own auto-fire at an enemy in reach. (A first draft of this
+// test fired a manual shot "at" a hostile: that passed on the old tree, so it pinned nothing.)
+TEST(AudioPipeline, AShotAtAHostileIsHeard) {
+    protekt::sim::Sim sim = protekt::sim::Sim::create(protekt::sim::Scenario{
+        1,
+        {{protekt::sim::UnitKind::Tank, protekt::sim::Side::Player, 40, 40},
+         {protekt::sim::UnitKind::Tank, protekt::sim::Side::Enemy, 44, 40}}});
+    protekt::game::HitFlash flash;
+    protekt::game::HitMark mark;
+    protekt::game::RadarActivity radar;
+    KeepSink sink;
+    AudioPipeline pipeline{&sink};
+    const protekt::sim::UnitId player = sim.units().front().id;
+    const AudioFrame frame{protekt::game::Listener{}, false, true, true, player};
+    protekt::app::AdvanceResult result;
+    for (int i = 0; i < 90 && result.fired.empty(); ++i) {
+        result = pipeline.advance(sim, 1, frame, flash, mark, radar);
+    }
+    ASSERT_EQ(result.fired.size(), 1U) << "the tank shot at the enemy in reach";
+    ASSERT_TRUE(sim.shots().front().target.valid()) << "and it was a TARGETED shot";
+    ASSERT_EQ(sink.own.size(), 1U) << "a shot at a hostile made no sound";
+    EXPECT_EQ(sink.own.front(), shots_mixed(1));
+}
+
+// G71: every shot of the driven unit is a voice of its own: a tank that auto-fires at an enemy in
+// reach shoots several times over one call, and the call hands the mixer that many voices.
+TEST(AudioPipeline, EveryShotInAFrameIsAVoiceOfItsOwn) {
+    protekt::sim::Sim sim = protekt::sim::Sim::create(protekt::sim::Scenario{
+        1,
+        {{protekt::sim::UnitKind::Tank, protekt::sim::Side::Player, 40, 40},
+         {protekt::sim::UnitKind::Tank, protekt::sim::Side::Enemy, 44, 40}}});
+    protekt::game::HitFlash flash;
+    protekt::game::HitMark mark;
+    protekt::game::RadarActivity radar;
+    KeepSink sink;
+    AudioPipeline pipeline{&sink};
+    const protekt::sim::UnitId player = sim.units().front().id;
+    const AudioFrame frame{protekt::game::Listener{}, false, true, true, player};
+    const protekt::app::AdvanceResult result = pipeline.advance(sim, 90, frame, flash, mark, radar);
+    ASSERT_GE(result.fired.size(), 2U) << "the tank must have shot twice for this to mean anything";
+    ASSERT_EQ(sink.own.size(), 1U) << "one buffer, every shot's voice in it";
+    EXPECT_EQ(sink.own.front(), shots_mixed(result.fired.size()));
+}
+
+// G71: the drop log is only worth having if it CAN print. A firefight run faster than the device
+// plays (no wall clock here, so the lane fills) must be refused at the cap, counted, and said.
+TEST(AudioPipeline, AFirefightThatOutrunsTheDeviceIsCountedAndLogged) {
+    ::setenv("SDL_AUDIODRIVER", "dummy", 1);
+    std::string error;
+    const std::unique_ptr<protekt::app::AudioOut> out = protekt::app::AudioOut::open(error);
+    if (out == nullptr) {
+        GTEST_SKIP() << "no audio device here: " << error;
+    }
+    protekt::sim::Sim sim = protekt::sim::Sim::create(protekt::sim::Scenario{
+        1,
+        {{protekt::sim::UnitKind::Tank, protekt::sim::Side::Player, 40, 40},
+         {protekt::sim::UnitKind::Tank, protekt::sim::Side::Enemy, 43, 40}}});
+    protekt::game::HitFlash flash;
+    protekt::game::HitMark mark;
+    protekt::game::RadarActivity radar;
+    std::ostringstream log;
+    protekt::app::AudioOutSink sink{*out, &log};
+    AudioPipeline pipeline{&sink};
+    const protekt::sim::UnitId player = sim.units().front().id;
+    const AudioFrame frame{protekt::game::Listener{}, false, true, true, player};
+    std::size_t shots = 0;
+    for (int i = 0; i < 600; ++i) {
+        shots += pipeline.advance(sim, 1, frame, flash, mark, radar).fired.size();
+    }
+    ASSERT_GT(shots, 10U) << "the unit must fire fast for this to mean anything";
+    EXPECT_GT(out->dropped(), 0U) << "the lane was filled past its cap and refused nothing";
+    EXPECT_NE(log.str().find("audio dropped"), std::string::npos) << "and the log said nothing";
 }

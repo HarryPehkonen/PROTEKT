@@ -48,7 +48,7 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
                                      game::RadarActivity& radar_activity) const {
     AdvanceResult result;
     std::vector<audio::Voice> voices;
-    std::vector<audio::Voice> own; ///< the player's own shot: its own lane, never queued behind
+    std::vector<audio::Voice> own; ///< every shot the player's unit made: its own lane
     // The trigger is judged on the first step: that is the one that applies the order it queued.
     bool judged = !frame.trigger_pulled;
     const bool listening = sink_ != nullptr && sink_->ok() && frame.player_alive_now;
@@ -70,33 +70,32 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         // Presentation only: who moved or fired this step, for the radar's tail. Read from the sim,
         // never written to it.
         radar_activity.observe(sim.units(), sim.shots(), sim.tick());
-        // The sim's own word on it: a shot of the driven unit's, aimed at nothing, is the trigger.
-        // No such shot means the sim declined it, and nothing is heard.
         // A3: every shot of the driven unit's goes back to the app as its cue, for the view's kick.
-        // The trigger's own shot is heard by the sound ITS cue carries -- the weapon's, from
-        // `game::kFireSounds` -- so what is heard and what fired cannot be told apart.
-        std::optional<game::FireCue> trigger_shot;
+        // G71: and every one of them is heard, by the sound ITS cue carries -- the weapon's, from
+        // `game::kFireSounds` -- whether or not it had a target and however many came this frame.
+        // What is refused is the mixer's say (its cap), not an `if` here. The bouncer's bang is
+        // which BANG a mortar shot makes, so it is chosen here, per shot.
+        bool player_shot_now = false;
         for (const sim::Sim::Shot& shot : sim.shots()) {
             result.muzzles.push_back(AdvanceResult::Muzzle{sim.tick(), shot.shooter,
                                                            sim::weapon_spec(shot.weapon).kick});
             if (shot.shooter != frame.player) {
                 continue;
             }
-            result.fired.push_back(game::cue_of(shot));
-            if (!shot.target.valid() && !trigger_shot.has_value()) {
-                trigger_shot = result.fired.back();
+            player_shot_now = true;
+            const game::FireCue& cue = result.fired.emplace_back(game::cue_of(shot));
+            if (cue.sound.has_value()) {
+                const bool bounced = frame.bouncer_up && cue.weapon == sim::WeaponId::Mortar;
+                own.push_back(
+                    audio::Voice{bounced ? audio::SoundKind::BouncerBang : *cue.sound, 1.0F, 0.0F});
             }
         }
+        // The trigger is judged on the first step, the one that applies the order it queued: the
+        // sim launched nothing for the driven unit then, and the gun was reloading or unmounted.
+        // This says nothing about WHAT was shot at; the view's kick reads `fired`, not this.
         if (!judged) {
             judged = true;
-            if (!trigger_shot.has_value()) {
-                result.trigger_refused = true;
-            } else if (trigger_shot->sound.has_value()) {
-                const bool bounced
-                    = frame.bouncer_up && trigger_shot->weapon == sim::WeaponId::Mortar;
-                own.push_back(audio::Voice{
-                    bounced ? audio::SoundKind::BouncerBang : *trigger_shot->sound, 1.0F, 0.0F});
-            }
+            result.trigger_refused = !player_shot_now;
         }
         std::vector<sim::Landing> bangs; ///< G69: every lob that came down, to be heard below
         for (const sim::Landing& landing : sim.landings()) {
