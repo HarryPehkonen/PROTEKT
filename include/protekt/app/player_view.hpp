@@ -143,11 +143,10 @@ inline constexpr float kEyeGroundClearanceMetres = 0.5F;
 [[nodiscard]] sim::UnitId repair_offer(const sim::Sim& sim, const game::Session& session,
                                        const game::SceneOptions& options);
 
-/// The pool the white deploy line points at this frame, or nothing: the tile of the pool `SPACE
-/// Deploy` would send the selected scavenger to. It is present exactly when the menu's state row
-/// reads `SPACE Deploy` AND the deploy is onto a pool -- the same offer, withheld by the same armed
-/// commands and attack offer -- so the line appears and disappears with the prompt. Turrets'
-/// `SPACE Deploy` is onto bare ground, which has no pool to point at.
+/// The tile the white deploy line points at this frame, or nothing: the tile `SPACE Deploy` would
+/// send the selection to -- a pool's tile for the scavenger, the bare-ground spot for turrets (G79:
+/// that spot is the turret's go-to order, and had no line). Present exactly when the menu's state
+/// row reads `SPACE Deploy`: the same offer, withheld by the same armed commands and attack offer.
 [[nodiscard]] std::optional<game::DeployLineTarget>
 deploy_line_target(const sim::Sim& sim, const game::Session& session,
                    const game::SceneOptions& options);

@@ -726,14 +726,24 @@ TEST(DeployLine, TheAppNamesThePoolExactlyWhenTheDeployPromptShows) {
         << "out of the cone the prompt goes, and the line with it";
 }
 
-TEST(DeployLine, TurretsDeployingOnBareGroundGetNoPoolLine) {
+TEST(DeployLine, TurretsDeployingOnBareGroundGetTheLineToTheSpot) {
+    // G79: Harri, "when I tell a turret to go to a spot there is no white line". SPACE Deploy over
+    // bare ground IS the turret's go-to order, so its white line runs to the tile it would crawl
+    // to.
     Field f = make_field();
     look_at_ground(f);
     game::Session session = session_selecting(f, f.turret_a);
     ASSERT_EQ(session.selection().size(), 1U);
     EXPECT_EQ(app::menu_for(f.sim, session, f.options, false).front().verb, "Deploy");
-    EXPECT_FALSE(app::deploy_line_target(f.sim, session, f.options).has_value())
-        << "the line is to a POOL's centre; a turret's spot has none";
+    const std::optional<DeployOffer> offer
+        = deploy_offer(f.sim, f.options, session.selection().units(), f.driven);
+    ASSERT_TRUE(offer.has_value());
+    ASSERT_EQ(offer.value_or(DeployOffer{}).site, DeploySite::Spot);
+    const std::optional<DeployLineTarget> line = app::deploy_line_target(f.sim, session, f.options);
+    ASSERT_TRUE(line.has_value()) << "the prompt shows, so the line does";
+    EXPECT_EQ(line.value_or(DeployLineTarget{}).tile_x, offer.value_or(DeployOffer{}).tile_x)
+        << "the tile SPACE would send it to, and no other";
+    EXPECT_EQ(line.value_or(DeployLineTarget{}).tile_y, offer.value_or(DeployOffer{}).tile_y);
 }
 
 TEST(DeployLine, ALoneScavengerPointingAtAPoolIsOfferedDeployNeverGoHere) {

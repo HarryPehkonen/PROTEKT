@@ -182,7 +182,7 @@ std::optional<game::DeployLineTarget> deploy_line_target(const sim::Sim& sim,
                                                          const game::Session& session,
                                                          const game::SceneOptions& options) {
     const std::optional<game::DeployOffer> offer = deploy_offer_now(sim, session, options);
-    if (!offer.has_value() || offer->site != game::DeploySite::Pool) {
+    if (!offer.has_value()) {
         return std::nullopt;
     }
     return game::DeployLineTarget{offer->tile_x, offer->tile_y};
