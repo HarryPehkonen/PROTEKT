@@ -637,6 +637,12 @@ public:
     }
 
     [[nodiscard]] sim::Tick tick() const { return sim_.tick(); }
+    /// G73: the eye as the battle draws it now, before the view-kick's heave -- where the edit
+    /// mode starts when F12 leaves the battle.
+    [[nodiscard]] game::Camera eye() const {
+        return camera_yawed(camera_for(sim_, session_, options_.seed, hover_.z()),
+                            options_.look_yaw_centirad);
+    }
     /// G54: ask `scene` for the build's own phase times (`SceneOptions::timings`); off reads none.
     void time_the_build(bool on) noexcept { timed_build_ = on; }
     [[nodiscard]] const game::FrameTimings& build_timings() const noexcept {
@@ -1308,6 +1314,14 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
     return PhaseEnd::Done;
 }
 
+/// G73: an eye in words, the one format the battle's leaving and the editor's start both print.
+std::string describe_eye(const game::Camera& eye) {
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(3) << "x " << eye.x << " y " << eye.y << " z " << eye.z
+         << " yaw " << eye.yaw << " pitch " << eye.pitch;
+    return text.str();
+}
+
 /// A scripted edit-mode frame's length: the sim's tick, so a capture flies the same way every run.
 constexpr float kScriptedEditSeconds = 1.0F / static_cast<float>(sim::kTicksPerSecond);
 /// The longest wall-clock frame the free camera flies by, so a stall does not throw it off the map.
@@ -1321,6 +1335,7 @@ PhaseEnd edit(MapEditor& editor, GamePresenter& presenter, const Options& option
     Clock::time_point last = Clock::now();
     std::string said;
     out << "protekt-game: edit mode on " << options.mapfile << " -- no battle, nothing simulated\n";
+    out << "protekt-game: edit mode starts at " << describe_eye(editor.camera()) << '\n';
     for (; options.frames == 0 || frame < options.frames; ++frame) {
         input::InputFrame hands{};
         if (!presenter.poll(hands, options.autodrive)) {
@@ -1509,7 +1524,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
 
     // ONE BATTLE: the map's ground installed for exactly as long as it is played, and the battle
     // built on it from scratch -- so a battle after the edit mode is the file as it was saved.
-    std::string capture_note; // what the capture line says about the frame it wrote
+    std::optional<game::Camera> eye_to_edit; // G73: the battle's eye as F12 left it
+    std::string capture_note;                // what the capture line says about the frame it wrote
     const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
         std::optional<world::ScopedGround> map_ground_guard;
         sim::ScenarioData scenario_data = base_data;
@@ -1587,6 +1603,12 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                 : DumpSource{},
             scenario_source);
         end = play(game, *presenter, options, frame, out, err);
+        if (end == PhaseEnd::Edit) {
+            // G73: the edit mode starts where he was, not over the south edge.
+            eye_to_edit = game.eye();
+            out << "protekt-game: the eye leaves the battle at " << describe_eye(*eye_to_edit)
+                << '\n';
+        }
         capture_note = ", tick " + std::to_string(game.tick()) + ", hash "
                        + std::to_string(game.state_hash());
         return end == PhaseEnd::Failed ? 1 : 0;
@@ -1600,6 +1622,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         }
         MapEditor editor{*map, options.mapfile, options.seed};
         editor.look_as(options.time_of_day_override);
+        if (eye_to_edit.has_value()) {
+            editor.place_camera(*eye_to_edit); // else: the fresh start's view of the whole map
+            eye_to_edit.reset();
+        }
         end = edit(editor, *presenter, options, frame, out, err);
         capture_note = ", edit mode";
         return end == PhaseEnd::Failed ? 1 : 0;

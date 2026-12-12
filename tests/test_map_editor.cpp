@@ -140,6 +140,27 @@ TEST(MapEditor, NoBattleUnitExistsAndNoTickIsEverStepped) {
     EXPECT_EQ(editor.world().state_hash(), hash);
 }
 
+// G73: the eye he brings in from the battle sits half a metre over the ground, lower than the
+// editor's own flight floor; the first frame must not lift it ("do not snap").
+TEST(MapEditor, AnEyeBroughtInFromTheBattleStaysWhereItWasOnTheFirstFrame) {
+    const ScratchMap scratch{"protekt_g73_eye.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    game::Camera eye;
+    eye.x = 30.0F * game::kMetresPerTile;
+    eye.z = 34.0F * game::kMetresPerTile;
+    eye.y
+        = game::ground_metres(0, eye.x / game::kMetresPerTile, eye.z / game::kMetresPerTile) + 0.5F;
+    eye.yaw = 1.25F;
+    eye.pitch = -0.2F;
+    editor.place_camera(eye);
+    (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+    EXPECT_FLOAT_EQ(editor.camera().x, eye.x);
+    EXPECT_FLOAT_EQ(editor.camera().y, eye.y);
+    EXPECT_FLOAT_EQ(editor.camera().z, eye.z);
+    EXPECT_FLOAT_EQ(editor.camera().yaw, eye.yaw);
+    EXPECT_FLOAT_EQ(editor.camera().pitch, eye.pitch);
+}
+
 TEST(MapEditor, LeavingWithoutASaveWritesNothingAndTakesItsGroundDown) {
     const std::string text = proving_ground_text();
     const ScratchMap scratch{"protekt_g21_leave.map", text};

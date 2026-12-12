@@ -142,6 +142,15 @@ MapEditor::MapEditor(MapParse parsed, std::filesystem::path path, std::uint64_t 
     world_changed();
 }
 
+void MapEditor::place_camera(const game::Camera& camera) {
+    camera_ = camera;
+    camera_.up = math::Vec3{0.0F, 1.0F, 0.0F};
+    const float over = camera_.y
+                       - game::ground_metres(seed_, camera_.x / game::kMetresPerTile,
+                                             camera_.z / game::kMetresPerTile);
+    eye_clearance_ = std::clamp(over, 0.0F, kEditEyeClearanceMetres);
+}
+
 MapEditor::~MapEditor() { world::clear_ground(); }
 
 void MapEditor::ground_changed() {
@@ -344,7 +353,7 @@ void MapEditor::fly(const input::InputFrame& hands, float seconds) {
                      (static_cast<float>(parsed_.map.height) * game::kMetresPerTile) + margin);
     const float floor = game::ground_metres(seed_, camera_.x / game::kMetresPerTile,
                                             camera_.z / game::kMetresPerTile)
-                        + kEditEyeClearanceMetres;
+                        + eye_clearance_;
     camera_.y = std::max(camera_.y, floor);
 }
 

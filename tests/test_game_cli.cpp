@@ -1305,6 +1305,39 @@ TEST_F(GameCliTest, F12InABattleOnNoMapFileSaysSoAndTheBattleGoesOn) {
     EXPECT_EQ(out.find("edit mode on"), std::string::npos) << out;
 }
 
+/// The text after `label` to the end of its line, or "" when the label is not in `out`.
+std::string line_after(const std::string& out, const std::string& label) {
+    const std::size_t at = out.find(label);
+    if (at == std::string::npos) {
+        return {};
+    }
+    const std::size_t from = at + label.size();
+    return out.substr(from, out.find('\n', from) - from);
+}
+
+TEST_F(GameCliTest, TheEditModeStartsWhereTheBattleEyeWasWhenF12WasPressed) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    const std::string path = temp_path("where.map");
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << proving_ground_text();
+    }
+    std::string err;
+    std::string out;
+    // Drive and turn for a few frames so the eye is not the spawn's; F12 at frame 6.
+    ASSERT_EQ(run({"--headless", "--no-sound", "--mapfile", path, "--frames", "8", "--width", "64",
+                   "--height", "48", "--look", "2", "40", "0", "--key", "6", "f12"},
+                  err, &out),
+              0)
+        << err;
+    const std::string left = line_after(out, "the eye leaves the battle at ");
+    const std::string began = line_after(out, "edit mode starts at ");
+    ASSERT_FALSE(left.empty()) << out;
+    EXPECT_EQ(began, left) << out;
+}
+
 TEST_F(GameCliTest, F12IsTheDoorFromTheBattleIntoTheEditModeAndBackOntoTheSavedFile) {
     if (kUnderThreadSanitizer) {
         GTEST_SKIP() << kTsanReason;

@@ -183,8 +183,11 @@ public:
     /// What the last action said ("saved ...", a refusal); empty when it said nothing.
     [[nodiscard]] std::string_view message() const noexcept { return message_; }
 
-    /// Puts the camera somewhere, for a test or a capture that must look at a given patch.
-    void place_camera(const game::Camera& camera) noexcept { camera_ = camera; }
+    /// Puts the camera somewhere: a test or a capture that must look at a given patch, and (G73)
+    /// the eye he leaves the battle with. The view is the free camera's -- world up, whatever the
+    /// hull's was -- and the flight floor is the lower of `kEditEyeClearanceMetres` and the
+    /// clearance the eye comes in with, so the first frame does not lift it.
+    void place_camera(const game::Camera& camera);
 
 private:
     MapParse parsed_;
@@ -201,6 +204,8 @@ private:
     std::vector<game::SceneryPlant> plants_{};
     game::SceneryKind plant_kind_{game::SceneryKind::Bush};
     game::Camera camera_{};
+    /// The least height of the eye over the ground under it, now (G73).
+    float eye_clearance_{kEditEyeClearanceMetres};
     game::Extent extent_{1280, 720};
     std::optional<game::Aim> crosshair_{};
     EditTool tool_{EditTool::Ground};
