@@ -194,8 +194,14 @@ game::SceneOptions MapEditor::options() const {
     game::SceneOptions options;
     options.seed = seed_;
     options.climate = parsed_.map.climate;
+    // G75: THE EDITOR IS A WORKING VIEW, NOT A PREVIEW. It shows noon whatever the map's own
+    // time of day says (a dusk or night map hides the heights and edges he is here to see), and
+    // no fog (it melts the far ones into the horizon). Both are what is DRAWN: the document keeps
+    // its `time_of_day`, which is how the map plays and what a save writes. Only an explicit
+    // `--time-of-day` on the command line (`look_as`) asks for another light.
     // Still world: the clock does not run in the editor, so what is shown is the preset itself.
-    options.day_time = game::preset_time(look_as_.value_or(parsed_.map.time_of_day));
+    options.day_time = game::preset_time(look_as_.value_or(game::TimeOfDay::Noon));
+    options.fog = false;
     options.camera = camera_;
     options.extent = extent_;
     options.radius_tiles = kEditViewRadiusTiles;

@@ -7167,7 +7167,9 @@ void append_scenery(Scene& scene, const SceneOptions& options, float fog_far) {
         const float dx = instance.x - options.camera.x;
         const float dy = instance.y - options.camera.y;
         const float dz = instance.z - options.camera.z;
-        instance.fog = fog_amount(std::sqrt((dx * dx) + (dy * dy) + (dz * dz)), fog_far);
+        instance.fog = options.fog
+                           ? fog_amount(std::sqrt((dx * dx) + (dy * dy) + (dz * dz)), fog_far)
+                           : 0.0F;
         lists.at(static_cast<std::size_t>(plant.kind)).push_back(instance);
     }
     for (std::size_t kind = 0; kind < kSceneryKindCount; ++kind) {
@@ -8272,9 +8274,15 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     }
     lap(&FrameTimings::smooth_ms);
     // WHERE the fog is total is the CLIMATE's: a hazy place closes in sooner than a clear one.
-    const float fog_far = fog_far_metres(options.radius_tiles, options.climate, day);
-    fog_range(scene.vertices, 0, terrain_end, options.camera, fog_far);
-    fog_world(scene.vertices, sky_end, scene.vertices.size(), emissive, options.camera, fog_far);
+    // G75: a view that turns the fog off (the editor's) leaves every amount at the zero it was
+    // built with, and no lamp is "past the fog" -- there is no far edge to be past.
+    const float fog_far = options.fog ? fog_far_metres(options.radius_tiles, options.climate, day)
+                                      : std::numeric_limits<float>::infinity();
+    if (options.fog) {
+        fog_range(scene.vertices, 0, terrain_end, options.camera, fog_far);
+        fog_world(scene.vertices, sky_end, scene.vertices.size(), emissive, options.camera,
+                  fog_far);
+    }
     scene.fog_colour = fog_colour(options.climate, day);
     // G52a: the lamps. Past the fog's far edge a surface is all fog, so a lamp that far from the
     // eye lights nothing the frame shows and must not take one of the eight places from one that

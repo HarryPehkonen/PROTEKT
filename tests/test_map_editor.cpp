@@ -21,6 +21,7 @@
 #include "protekt/app/map_file.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/game/scenery.hpp"
+#include "protekt/game/time_of_day.hpp"
 #include "protekt/input/bindings.hpp"
 #include "protekt/input/input.hpp"
 #include "protekt/sim/pool.hpp"
@@ -887,6 +888,77 @@ TEST(MapEditorPlants, TheDocumentOperationsRefuseWhatIsPointlessAndEraseWholeTil
     EXPECT_EQ(app::remove_scenery(map, 10, 10), 2) << "everything on the tile goes";
     EXPECT_TRUE(map.scenery.empty());
     EXPECT_EQ(plants_of(map, game::SceneryKind::Bush), 0U);
+}
+
+// ---- G75. THE EDITOR IS A WORKING VIEW: NO FOG, AND NOON ----------------------------------------
+// Harri: "Maybe there should be no fog when I'm editing." "And maybe it should be noon." The map
+// keeps its own time of day (that is how it plays, and how it is saved); only what the editor
+// SHOWS is forced.
+
+/// The Proving Ground, said to be a dusk map.
+std::string dusk_map_text() {
+    std::string text = proving_ground_text();
+    const std::string marker = "climate = \"temperate\"\n";
+    const std::size_t at = text.find(marker);
+    EXPECT_NE(at, std::string::npos);
+    text.insert(at + marker.size(), "time_of_day = \"dusk\"\n");
+    return text;
+}
+
+/// The largest fog amount anywhere in the WORLD of a frame (the sky and the HUD never carry any).
+float most_fog(const game::Scene& scene) {
+    float most = 0.0F;
+    for (const game::SceneVertex& v : scene.vertices) {
+        most = std::max(most, v.fog);
+    }
+    for (const game::SceneryBatch& batch : scene.scenery) {
+        for (const game::SceneryInstance& i : batch.instances) {
+            most = std::max(most, i.fog);
+        }
+    }
+    return most;
+}
+
+TEST(MapEditorLook, TheEditorsFrameHasNoFogWhereTheGamesOwnHasSome) {
+    const ScratchMap scratch{"protekt_g75_fog.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+    const game::Scene edited = editor.scene();
+    EXPECT_EQ(most_fog(edited), 0.0F) << "the editor's frame is built without fog";
+    // The same view as a game builds it: the options' default, over the editor's own world.
+    game::SceneOptions play;
+    play.seed = 0;
+    play.radius_tiles = app::kEditViewRadiusTiles;
+    play.camera = editor.camera();
+    play.extent = kExtent;
+    const game::Scene played = game::build_scene(editor.world(), play);
+    EXPECT_GT(most_fog(played), 0.9F) << "the game's frame is built with it, total at the rim";
+}
+
+TEST(MapEditorLook, TheEditorIsNoonWhateverTheMapSaysAndTheSaveKeepsTheMapsOwn) {
+    const ScratchMap scratch{"protekt_g75_noon.map", dusk_map_text()};
+    app::MapParse parsed = scratch.load();
+    ASSERT_TRUE(parsed.ok) << "the dusk map parses";
+    ASSERT_EQ(parsed.map.time_of_day, game::TimeOfDay::Dusk);
+    {
+        app::MapEditor editor{std::move(parsed), scratch.path(), 0};
+        editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+        const game::Scene frame = editor.scene();
+        const game::DayLook noon = game::day_look(game::preset_time(game::TimeOfDay::Noon));
+        ASSERT_TRUE(frame.light.has_value());
+        const game::SceneLight light = frame.light.value_or(game::SceneLight{});
+        EXPECT_EQ(light.ambient, noon.ambient) << "lit as noon, though the map says dusk";
+        EXPECT_EQ(light.exposure, noon.exposure);
+        EXPECT_EQ(light.sun_direction[1], noon.sun_direction[1]);
+        // Edit and save: the file must still say dusk.
+        editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        editor.frame(keys(input::kKeyS, true), kExtent, kFrameSeconds);
+    }
+    const app::MapParse again = scratch.load();
+    ASSERT_TRUE(again.ok);
+    EXPECT_EQ(again.map.time_of_day, game::TimeOfDay::Dusk)
+        << "the map still plays as dusk: the editor only looked at it as noon";
+    EXPECT_NE(slurp(scratch.path()).find("time_of_day = \"dusk\""), std::string::npos);
 }
 
 } // namespace

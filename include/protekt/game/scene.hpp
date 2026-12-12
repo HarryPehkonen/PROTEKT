@@ -1522,6 +1522,10 @@ struct SceneOptions {
     /// sky's colour and the fog's. A LOOK; the sim never sees it. The default is noon, which is
     /// the picture every scene had before there was a time of day, byte for byte.
     float day_time{0.5F};
+    /// G75: whether the DISTANCE FOG is laid over the world. A PLAY look: the editor turns it off,
+    /// because a working view must show the far heights and edges, not melt them into the horizon.
+    /// True (the default) is every frame there has ever been, byte for byte.
+    bool fog{true};
     Camera camera{};
     /// The frame this scene will be drawn into: the projection needs its aspect ratio.
     Extent extent{1280, 720};
