@@ -587,9 +587,27 @@ EditRequest MapEditor::frame(const input::InputFrame& hands, game::Extent extent
         }
     }
     if (hands.wheel != 0) {
-        flatten_height_
-            = std::clamp(flatten_height_ + (hands.wheel * step(held_.shift, held_.ctrl)),
-                         world::kMinHeight, world::kMaxHeight);
+        // G78: the wheel turns whatever the brush in hand paints. Wheel up is the next kind (as TAB
+        // is), wheel down the one before, both wrapping; the tools that paint no kind keep the
+        // flatten height, as ever.
+        const auto turn = [&](std::size_t now, std::size_t count) {
+            const long long moved
+                = (static_cast<long long>(now) + hands.wheel) % static_cast<long long>(count);
+            return static_cast<std::size_t>(moved < 0 ? moved + static_cast<long long>(count)
+                                                      : moved);
+        };
+        if (tool_ == EditTool::Scenery) {
+            plant_kind_ = static_cast<game::SceneryKind>(
+                turn(static_cast<std::size_t>(plant_kind_), game::kSceneryKindCount));
+        } else if (tool_ == EditTool::Terrain) {
+            terrain_kind_
+                = static_cast<world::Terrain>(turn(static_cast<std::size_t>(terrain_kind_),
+                                                   static_cast<std::size_t>(world::kTerrainCount)));
+        } else {
+            flatten_height_
+                = std::clamp(flatten_height_ + (hands.wheel * step(held_.shift, held_.ctrl)),
+                             world::kMinHeight, world::kMaxHeight);
+        }
     }
     fly(hands, seconds);
     crosshair_ = game::aim_from(hands, extent);

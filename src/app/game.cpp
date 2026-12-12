@@ -205,6 +205,13 @@ struct Options {
         int dy{};
     };
     std::vector<LookPress> look_presses{};
+    /// `--wheel FRAME N` (repeatable, G78): N wheel notches (positive up) on that frame (1-based),
+    /// so a capture can turn the edit mode's kind with nobody at the wheel.
+    struct WheelTurn {
+        std::uint32_t frame{};
+        int notches{};
+    };
+    std::vector<WheelTurn> wheel_turns{};
     /// `--log-spawns`: print every unit the scenario spawned, once, after the world is built and
     /// before the first frame. A verification flag: it changes nothing in the simulation, only
     /// what the run prints.
@@ -275,7 +282,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 40> kGameOptions{{
+constexpr std::array<OptionSpec, 41> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -321,6 +328,7 @@ constexpr std::array<OptionSpec, 40> kGameOptions{{
     {"--click", "FRAME left|right", "click that mouse button on that frame (repeatable)"},
     {"--look", "FRAME DX DY",
      "move the mouse DX right and DY down pixels on that frame (repeatable)"},
+    {"--wheel", "FRAME N", "turn the wheel N notches (negative: down) on that frame (repeatable)"},
     {"--log-tile", "X Y",
      "print what the game reads at that tile before the first frame (repeatable)"},
     {"--log-spawns", "", "print every unit the scenario spawned, once, before the first frame"},
@@ -594,6 +602,16 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.look_presses.push_back(press);
+        } else if (arg == "--wheel") {
+            std::string_view notches_text;
+            Options::WheelTurn turn;
+            if (!next(value) || !next(notches_text) || !parse_number(value, turn.frame)
+                || turn.frame == 0 || !parse_number(notches_text, turn.notches)) {
+                err << "protekt-game: --wheel wants a frame number (1-based) and the notches "
+                       "(negative: down)\n";
+                return 2;
+            }
+            options.wheel_turns.push_back(turn);
         } else if (arg == "--capture") {
             if (!next(value)) {
                 return 2;
@@ -1162,6 +1180,11 @@ void script_hands(const Options& options, std::uint32_t frame, input::InputFrame
     for (const Options::LookPress& press : options.look_presses) {
         if (press.frame == frame + 1) {
             hands.add_motion(static_cast<float>(press.dx), static_cast<float>(press.dy));
+        }
+    }
+    for (const Options::WheelTurn& turn : options.wheel_turns) {
+        if (turn.frame == frame + 1) {
+            hands.wheel += turn.notches;
         }
     }
     for (const Options::ClickPress& press : options.click_presses) {

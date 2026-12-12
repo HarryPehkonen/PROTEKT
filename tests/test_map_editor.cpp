@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -994,3 +995,151 @@ TEST(MapEditorLook, TheEditorIsNoonWhateverTheMapSaysAndTheSaveKeepsTheMapsOwn) 
 }
 
 } // namespace
+
+// ---- G78: THE WHEEL PICKS WHAT YOU PAINT --------------------------------------------------------
+// Harri: "I think it would work well if I could also use the mouse wheel to select the type of
+// vegetation or rocks that are planted. Same with the type of ground."
+
+namespace {
+
+input::InputFrame wheel_by(int notches) {
+    input::InputFrame frame;
+    frame.wheel = notches;
+    return frame;
+}
+
+/// The camera over a tile column `dx` tiles east of the middle, so a second click lands elsewhere.
+game::Camera over_the_middle_east(float dx) {
+    game::Camera camera = over_the_middle();
+    camera.x += dx * game::kMetresPerTile;
+    return camera;
+}
+
+} // namespace
+
+TEST(MapEditorWheel, TheWheelCyclesTheGroundKindBothWaysAndWrapsAndLeavesTheHeightAlone) {
+    const ScratchMap scratch{"protekt_g78_terrain.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    (void)editor.frame(keys(input::kKey0), kExtent, kFrameSeconds); // `0`: CRATER, paint brush
+    ASSERT_EQ(editor.tool(), app::EditTool::Terrain);
+    ASSERT_EQ(editor.terrain_kind(), world::Terrain::Crater);
+    const int height = editor.flatten_height();
+    // Up goes on (and wraps past the last back to the first); down goes back (and wraps the other
+    // way).
+    (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.terrain_kind(), world::Terrain::Flat) << "wheel up wraps crater -> flat";
+    (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.terrain_kind(), world::Terrain::Rough);
+    (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.terrain_kind(), world::Terrain::Flat);
+    (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.terrain_kind(), world::Terrain::Crater) << "wheel down wraps flat -> crater";
+    (void)editor.frame(wheel_by(3), kExtent, kFrameSeconds); // three notches in one frame
+    EXPECT_EQ(editor.terrain_kind(), world::Terrain::Ridge);
+    EXPECT_EQ(editor.flatten_height(), height) << "in this tool the wheel is not the height";
+    // The kind survives a tool switch, and the menu names it.
+    (void)editor.frame(keys(input::kKey1), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.terrain_kind(), world::Terrain::Ridge);
+}
+
+TEST(MapEditorWheel, TheWheelCyclesThePlantKindBothWaysAndWraps) {
+    const ScratchMap scratch{"protekt_g78_plant.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
+    const int first = static_cast<int>(editor.plant_kind());
+    const int height = editor.flatten_height();
+    (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds);
+    EXPECT_EQ(static_cast<int>(editor.plant_kind()), (first + 1) % 6);
+    (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds);
+    EXPECT_EQ(static_cast<int>(editor.plant_kind()), first);
+    (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds);
+    EXPECT_EQ(static_cast<int>(editor.plant_kind()), (first + 5) % 6);
+    std::set<std::string> seen;
+    for (int i = 0; i < 6; ++i) {
+        (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds);
+        seen.insert(app::plant_name(editor.plant_kind()));
+    }
+    EXPECT_EQ(seen.size(), 6U) << "six notches reach all six kinds";
+    EXPECT_EQ(static_cast<int>(editor.plant_kind()), (first + 5) % 6) << "six notches come round";
+    EXPECT_EQ(editor.flatten_height(), height);
+}
+
+TEST(MapEditorWheel, EveryOtherToolKeepsTheWheelAsTheFlattenHeight) {
+    const ScratchMap scratch{"protekt_g78_others.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    const world::Terrain kind = editor.terrain_kind();
+    const game::SceneryKind plant = editor.plant_kind();
+    const std::array<std::int32_t, 6> tools{input::kKey1,     input::kKey1 + 1, input::kKey1 + 2,
+                                            input::kKey1 + 3, input::kKey1 + 4, input::kKeyM};
+    for (const std::int32_t tool : tools) {
+        (void)editor.frame(keys(tool), kExtent, kFrameSeconds);
+        const int before = editor.flatten_height();
+        (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds);
+        EXPECT_EQ(editor.flatten_height(), before + 8) << "tool key " << tool;
+    }
+    EXPECT_EQ(editor.terrain_kind(), kind);
+    EXPECT_EQ(editor.plant_kind(), plant);
+}
+
+TEST(MapEditorWheel, TheBrushPaintsTheKindTheWheelChoseAndTheSaveReadsItBack) {
+    const ScratchMap scratch{"protekt_g78_paint.map", proving_ground_text()};
+    const app::MapDoc before = scratch.load().map;
+    app::EditAim ridge_at;
+    app::EditAim crater_at;
+    app::EditAim tree_at;
+    app::EditAim thicket_at;
+    {
+        app::MapEditor editor{scratch.load(), scratch.path(), 0};
+        (void)editor.frame(keys(input::kKey1 + 5), kExtent, kFrameSeconds); // `6`: GROUND TYPE
+        (void)editor.frame(keys(input::kKeyLeftBracket), kExtent, kFrameSeconds);
+        (void)editor.frame(keys(input::kKeyLeftBracket), kExtent, kFrameSeconds);
+        (void)editor.frame(keys(input::kKeyLeftBracket), kExtent, kFrameSeconds); // radius 0
+        // Rough in hand; one notch up is Ridge.
+        editor.place_camera(over_the_middle());
+        (void)editor.frame(input::InputFrame{}, kExtent,
+                           kFrameSeconds); // the crosshair is read per frame
+        (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds);
+        ridge_at = editor.aim().value_or(app::EditAim{});
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds); // Crater
+        editor.place_camera(over_the_middle_east(8.0F));
+        (void)editor.frame(input::InputFrame{}, kExtent,
+                           kFrameSeconds); // the crosshair is read per frame
+        crater_at = editor.aim().value_or(app::EditAim{});
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        // The plant brush: two notches from Bush, two places.
+        (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
+        while (editor.plant_kind() != game::SceneryKind::Tree) {
+            (void)editor.frame(keys(input::kKeyTab), kExtent, kFrameSeconds);
+        }
+        editor.place_camera(over_the_middle_east(-8.0F));
+        (void)editor.frame(input::InputFrame{}, kExtent,
+                           kFrameSeconds); // the crosshair is read per frame
+        tree_at = editor.aim().value_or(app::EditAim{});
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds); // Tree back one: Thicket
+        ASSERT_EQ(editor.plant_kind(), game::SceneryKind::Thicket);
+        editor.place_camera(over_the_middle_east(-16.0F));
+        (void)editor.frame(input::InputFrame{}, kExtent,
+                           kFrameSeconds); // the crosshair is read per frame
+        thicket_at = editor.aim().value_or(app::EditAim{});
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        ASSERT_TRUE(editor.save().ok);
+    }
+    const app::MapParse back = scratch.load();
+    ASSERT_TRUE(back.ok) << back.error;
+    const auto at = [&](const app::EditAim& a) {
+        return back.map.terrain[back.map.index(a.tile_x, a.tile_y)];
+    };
+    EXPECT_EQ(at(ridge_at), world::Terrain::Ridge);
+    EXPECT_EQ(at(crater_at), world::Terrain::Crater);
+    const auto plant_on = [&](const app::EditAim& a, game::SceneryKind kind) {
+        return std::any_of(back.map.scenery.begin(), back.map.scenery.end(),
+                           [&](const app::MapScenery& p) {
+                               return p.x == a.tile_x && p.y == a.tile_y && p.kind == kind;
+                           });
+    };
+    EXPECT_TRUE(plant_on(tree_at, game::SceneryKind::Tree));
+    EXPECT_TRUE(plant_on(thicket_at, game::SceneryKind::Thicket));
+    EXPECT_EQ(back.map.scenery.size(), before.scenery.size() + 2U);
+}

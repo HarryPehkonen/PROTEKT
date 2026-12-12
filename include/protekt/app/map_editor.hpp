@@ -42,7 +42,9 @@ namespace protekt::app {
 ///   2 FLATTEN  left click SETS every corner under the brush to the chosen height
 ///              (`flatten_ground`), and held paints a pad as GROUND does; right click PICKS UP the
 ///              height of the corner under the crosshair as the chosen height. The wheel nudges the
-///              chosen height by 8 a notch (Shift 32, Ctrl 1) in any tool.
+///              chosen height by 8 a notch (Shift 32, Ctrl 1) in every tool that paints no kind;
+///              with 6 or P in hand (G78) the wheel turns the kind instead: up is the next, down
+///              the one before, wrapping, as TAB does for plants.
 ///   3 PLAYER SPAWN, 4 ENEMY SPAWN  left click moves that side's spawn to the tile (`place_spawn`).
 ///   5 POOL     left click puts a pool on the tile, right click takes one off (`add_pool`,
 ///              `remove_pool`).
