@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -47,6 +48,14 @@ inline constexpr float kExplosionEarshotTiles = 90.0F;
                                                    const Listener& listener,
                                                    std::span<const sim::Unit> units,
                                                    std::span<const Health> health_before) noexcept;
+
+/// G69: THE BANG OF A SHELL THAT CAME DOWN at the middle of tile (`tile_x`, `tile_y`): an
+/// `Explosion`, attenuated and panned from that point like a wreck's (`kExplosionEarshotTiles`),
+/// absent beyond earshot. A shell on bare ground makes no event, so nothing else would sound it.
+/// It is the WORLD's voice, mixed with the rest -- never the player's own lane, which belongs to
+/// his own shot alone.
+[[nodiscard]] std::optional<audio::Voice>
+impact_voice(const Listener& listener, std::int32_t tile_x, std::int32_t tile_y) noexcept;
 
 /// The radar's sweep: one soft ping, dead centre -- it is your own instrument, with no place in
 /// the world to come from. Made on the tick the radar sweeps (`radar_sweeping`), by the pipeline.

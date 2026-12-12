@@ -98,6 +98,9 @@ struct SceneLamp {
     /// Who owns it (a unit's id for a headlight), so the nearest-N pick can stay with the lamps
     /// it chose last frame rather than flicker between two at nearly the same distance.
     std::uint32_t id{};
+    /// G69: a flash (a muzzle's, an impact's) rather than a lamp that stays. The pick gives these
+    /// their own few places (`kMaxFlashLamps`, lamps.hpp) and never lets them crowd out the rest.
+    bool transient{false};
 };
 
 /// A frame's worth of geometry, already in world space, plus whose camera it is.

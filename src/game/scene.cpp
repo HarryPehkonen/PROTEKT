@@ -4,6 +4,7 @@
 #include "protekt/game/atlas.hpp"
 #include "protekt/game/attack_aim.hpp"
 #include "protekt/game/blocked_ground.hpp"
+#include "protekt/game/flashes.hpp"
 #include "protekt/game/kick.hpp"
 #include "protekt/game/kind_icon.hpp"
 #include "protekt/game/lamps.hpp"
@@ -8073,6 +8074,9 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     }
     std::size_t cached_buildings = 0;
     std::size_t cached_vehicles = 0;
+    const std::vector<LightFlashes::Muzzle> muzzle_flashes
+        = options.flashes != nullptr ? options.flashes->muzzles(sim.tick())
+                                     : std::vector<LightFlashes::Muzzle>{};
     for (const sim::Unit& unit : sim.units()) {
         // Only draw units the player could pick: inside the terrain that was actually meshed (a
         // unit far outside the rendered radius has no ground to stand on in this scene) and not
@@ -8137,6 +8141,17 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
             }
             // The barrel's elevation is the driven unit's alone; every other gun is level.
             const float pitch = faced ? options.facing->pitch : 0.0F;
+            // G69: a shot lights the area round its BARREL's end, not the unit: one lamp for each
+            // of this unit's muzzle flashes still alight, where the drawn gun points now.
+            for (const LightFlashes::Muzzle& flash : muzzle_flashes) {
+                if (flash.shooter == unit.id) {
+                    scene.lights.push_back(muzzle_lamp(
+                        muzzle_position(
+                            unit, hovering ? lift_z : ground_metres(options.seed, unit.x, unit.y),
+                            heading + turret, pitch),
+                        flash.kick, flash.level));
+                }
+            }
             if (options.buildings != nullptr && mark == Mark::None && !hovering && !faced
                 && vehicle_is_cacheable(unit)) {
                 // N10: a vehicle, unmarked and not driven: its mesh is the live path's own output
@@ -8265,6 +8280,18 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     // eye lights nothing the frame shows and must not take one of the eight places from one that
     // does.
     scene.eye = {options.camera.x, options.camera.y, options.camera.z};
+    // G69: an impact lights the area round where it came down: the tile's centre, the very point
+    // its burst is drawn at, a metre over the ground.
+    if (options.flashes != nullptr) {
+        for (const LightFlashes::Blast& blast : options.flashes->blasts(sim.tick())) {
+            const float tx = static_cast<float>(blast.tile_x) + 0.5F;
+            const float ty = static_cast<float>(blast.tile_y) + 0.5F;
+            scene.lights.push_back(blast_lamp(
+                {tx * kMetresPerTile, ground_metres(options.seed, tx, ty) + kBlastFlashHeightMetres,
+                 ty * kMetresPerTile},
+                blast.level));
+        }
+    }
     std::erase_if(scene.lights, [&](const SceneLamp& lamp) {
         const float dx = lamp.position[0] - options.camera.x;
         const float dy = lamp.position[1] - options.camera.y;

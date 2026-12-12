@@ -38,6 +38,17 @@ private:
 /// The 10% of rule 2, as the factor on distance squared.
 inline constexpr float kKeptLampScore = 0.81F;
 
+/// G69: HOW MANY OF THE PLACES A FLASH MAY TAKE. A muzzle's or an impact's light (`transient`) is
+/// listed beside the lamps and would, being close to the camera, always win the nearest-N: a shot
+/// would put out a headlight for its four ticks, and a battle would flicker them all. So flashes
+/// have places of their own. THE RULE: at most `kMaxFlashLamps` of the `capacity` go to flashes
+/// (the nearest to the eye; ties to the earlier place), and the lamps that stay take every other
+/// place by the rules below -- so a transient CAN evict a headlight, but only the farthest of the
+/// pick, only while a flash is alight, and never more than three of eight: five headlights are
+/// there whatever the guns do. Five shots in one frame light the three nearest barrels. Places a
+/// flash leaves empty go back to the lamps, so a frame with no flash is the frame there was.
+inline constexpr std::size_t kMaxFlashLamps = 3;
+
 /// G52a: HOW A FRAME CHOOSES ITS LAMPS. The game may list any number; the shader reads at most
 /// `capacity` (`kMaxSceneLights`). The rule, all of it:
 ///   1. "Nearest" is the straight-line distance from `eye` to the lamp's POSITION, in metres.
@@ -63,6 +74,7 @@ inline constexpr float kKeptLampScore = 0.81F;
     };
     std::vector<Ranked> ranked;
     ranked.reserve(lamps.size());
+    std::vector<Ranked> flashes;
     for (std::size_t i = 0; i < lamps.size(); ++i) {
         const SceneLamp& lamp = lamps[i];
         const float dx = lamp.position[0] - eye[0];
@@ -72,7 +84,7 @@ inline constexpr float kKeptLampScore = 0.81F;
         if (lamp.id != 0 && std::find(kept.begin(), kept.end(), lamp.id) != kept.end()) {
             score *= kKeptLampScore;
         }
-        ranked.push_back({score, lamp.id, i});
+        (lamp.transient ? flashes : ranked).push_back({score, lamp.id, i});
     }
     const auto before = [](const Ranked& a, const Ranked& b) {
         if (a.score != b.score) {
@@ -83,11 +95,20 @@ inline constexpr float kKeptLampScore = 0.81F;
         }
         return a.place < b.place;
     };
-    if (ranked.size() > capacity) {
-        std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(capacity),
-                          ranked.end(), before);
-        ranked.resize(capacity);
+    const std::size_t flash_places = std::min({flashes.size(), kMaxFlashLamps, capacity});
+    if (flashes.size() > flash_places) {
+        std::partial_sort(flashes.begin(),
+                          flashes.begin() + static_cast<std::ptrdiff_t>(flash_places),
+                          flashes.end(), before);
+        flashes.resize(flash_places);
     }
+    const std::size_t places = capacity - flash_places;
+    if (ranked.size() > places) {
+        std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(places),
+                          ranked.end(), before);
+        ranked.resize(places);
+    }
+    ranked.insert(ranked.end(), flashes.begin(), flashes.end());
     std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
         return a.id != b.id ? a.id < b.id : a.place < b.place;
     });

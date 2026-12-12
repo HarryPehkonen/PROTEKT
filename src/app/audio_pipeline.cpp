@@ -77,6 +77,8 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         // `game::kFireSounds` -- so what is heard and what fired cannot be told apart.
         std::optional<game::FireCue> trigger_shot;
         for (const sim::Sim::Shot& shot : sim.shots()) {
+            result.muzzles.push_back(AdvanceResult::Muzzle{sim.tick(), shot.shooter,
+                                                           sim::weapon_spec(shot.weapon).kick});
             if (shot.shooter != frame.player) {
                 continue;
             }
@@ -96,7 +98,12 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
                     bounced ? audio::SoundKind::BouncerBang : *trigger_shot->sound, 1.0F, 0.0F});
             }
         }
+        std::vector<sim::Landing> bangs; ///< G69: every lob that came down, to be heard below
         for (const sim::Landing& landing : sim.landings()) {
+            if (landing.lob) {
+                result.blasts.push_back(AdvanceResult::Touchdown{sim.tick(), landing});
+                bangs.push_back(landing);
+            }
             if (landing.shooter == frame.player && landing.lob) {
                 result.touchdowns.push_back(AdvanceResult::Touchdown{sim.tick(), landing});
             }
@@ -116,6 +123,12 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         }
         if (game::radar_sweeping(sim.tick())) {
             voices.push_back(game::radar_blip_voice());
+        }
+        for (const sim::Landing& landing : bangs) {
+            if (const std::optional<audio::Voice> bang
+                = game::impact_voice(frame.listener, landing.tile_x, landing.tile_y)) {
+                voices.push_back(*bang);
+            }
         }
         const std::vector<game::Health> health = health_of(before);
         const std::vector<audio::Voice> heard

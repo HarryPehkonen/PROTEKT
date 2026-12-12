@@ -34,6 +34,7 @@
 #include "protekt/app/time_accumulator.hpp"
 #include "protekt/game/aim.hpp"
 #include "protekt/game/deploy_aim.hpp"
+#include "protekt/game/flashes.hpp"
 #include "protekt/game/kick.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/nav_marks.hpp"
@@ -892,6 +893,12 @@ public:
         for (const AdvanceResult::Touchdown& down : result.touchdowns) {
             shell_bursts_.land(down.tick, down.landing.tile_x, down.landing.tile_y);
         }
+        for (const AdvanceResult::Muzzle& shot : result.muzzles) {
+            light_flashes_.muzzle(shot.tick, shot.shooter, shot.kick);
+        }
+        for (const AdvanceResult::Touchdown& down : result.blasts) {
+            light_flashes_.blast(down.tick, down.landing.tile_x, down.landing.tile_y);
+        }
         // A3: the driven gun's kick, by its weapon's class, from the cue the shot carried. A later
         // shot re-arms it, so the frame's last shot is the one the view shows.
         for (const game::FireCue& cue : result.fired) {
@@ -927,7 +934,9 @@ public:
             camera_yawed(camera_for(sim_, session_, options_.seed, hover_.z()),
                          options_.look_yaw_centirad),
             heave);
-        scene_options.muzzle_flash = paused_ ? 0.0F : view_kick_.flash(sim_.tick());
+        // G69: the muzzle's light is a lamp at the barrel (`light_flashes_`), not a wash over the
+        // whole world: `muzzle_flash` stays zero here. Paused, nothing is alight.
+        scene_options.flashes = paused_ ? nullptr : &light_flashes_;
         // The turret's angle relative to the hull: `Session` exposes the hull's heading and the
         // turret's world yaw (`view_yaw`), but not `PlayerCommander::turret_yaw` itself, so it is
         // their wrapped difference -- the same number, without adding an accessor.
@@ -1026,6 +1035,7 @@ private:
     game::HitMark hit_mark_;
     game::ViewKick view_kick_; ///< A3: the view's heave and the muzzle's flash; never the sim's
     game::RadarActivity radar_activity_; ///< who moved or fired lately: the radar's tail
+    game::LightFlashes light_flashes_;   ///< G69: the muzzle and impact lamps alight
     game::ShellBursts shell_bursts_;     ///< G11: where the player's shells are bursting
     game::NavMarks nav_marks_;
     game::NavMenu nav_menu_; ///< `top menu -> n` and `top menu -> ~`: app-side, like the marks

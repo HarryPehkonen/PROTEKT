@@ -100,6 +100,15 @@ struct AdvanceResult {
     /// its kickback class and its sound (`game::cue_of`). The app kicks the view with these; the
     /// trigger's own shot is heard by the sound its cue names.
     std::vector<game::FireCue> fired{};
+    /// G69: EVERY shot of anybody's during the call, with the tick it was made on, and every shell
+    /// that came down (any shooter's lob), for the flashes the scene lights. Presentation only.
+    struct Muzzle {
+        sim::Tick tick{};
+        sim::UnitId shooter{};
+        sim::Kick kick{};
+    };
+    std::vector<Muzzle> muzzles{};
+    std::vector<Touchdown> blasts{};
 };
 
 /// Advances the sim and derives sound from it.

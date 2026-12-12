@@ -889,6 +889,7 @@ inline constexpr float kShellSparkHalfMetres = 0.08F;
 inline constexpr float kShellSparkSpeedMetres = 0.20F;
 inline constexpr float kShellSparkLiftMetres = 0.18F;
 
+class LightFlashes;
 class NavMarks;
 class RadarActivity;
 struct RowState;
@@ -1571,6 +1572,10 @@ struct SceneOptions {
     /// G68: whose headlights are switched off (`L`, `DarkLamps`). ABSENT (null) leaves every lamp
     /// on, so a frame that never heard of it is byte-identical. A LOOK; not owned.
     const DarkLamps* dark_lamps{nullptr};
+    /// G69: the muzzle and impact flashes still alight (`LightFlashes`): each one a lamp in the
+    /// list, at the barrel's end or the touchdown. ABSENT (null) lists none, so a frame that never
+    /// heard of it is byte-identical. A LOOK; not owned.
+    const LightFlashes* flashes{nullptr};
     /// The walk phases the Harvester's and the Walker's legs read (`Strides`). ABSENT (null) draws
     /// every leg at its static place, byte-identical to a frame that never heard of it. Not owned.
     const Strides* strides{nullptr};
