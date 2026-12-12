@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "protekt/game/interaction.hpp"
+#include "protekt/game/lamps.hpp"
 #include "protekt/game/player.hpp"
 #include "protekt/game/weapon.hpp"
 #include "protekt/input/bindings.hpp"
@@ -24,6 +25,13 @@ inline constexpr std::size_t kCameraPositionCount = 3;
 
 /// The position after `position`, round to the first after the last.
 [[nodiscard]] CameraPosition next_camera_position(CameraPosition position) noexcept;
+
+/// G68: `L`. The units asked are the selection's if there is one, else `driven` alone. Of those
+/// only the living ones with a lamp (`has_headlights`) count; none of them means nothing happens
+/// and `false` comes back -- a selection of buildings does NOT fall back to the driven unit. If any
+/// asked lamp is lit they all go dark, otherwise they all light. Says nothing and sends no order.
+bool toggle_headlights(const sim::Sim& sim, std::span<const sim::UnitId> selection,
+                       sim::UnitId driven, DarkLamps& dark);
 
 /// The player's whole side of one frame: the tank he is sitting in, and the units he is commanding.
 ///
@@ -67,6 +75,8 @@ public:
     /// Where the eye sits (V rotates it). It moves the eye and nothing else: the view's yaw and
     /// pitch, the shot and the sim are the same in all three.
     [[nodiscard]] CameraPosition camera_position() const noexcept;
+    /// Whose headlights `L` has switched off (G68); the scene reads it.
+    [[nodiscard]] const DarkLamps& dark_lamps() const noexcept;
     /// The weapon the driven craft has up (Q cycles it): the reticle and the HUD label read it.
     [[nodiscard]] Weapon weapon() const noexcept;
     [[nodiscard]] const cmd::Selection& selection() const noexcept;
@@ -115,6 +125,7 @@ private:
     Interaction interaction_;
     input::HeldKeys keys_{};
     CameraPosition camera_position_{CameraPosition::Barrel};
+    DarkLamps dark_lamps_;
     bool headed_{false}; ///< the spawn heading is chosen once, from the terrain, on the first frame
     bool destroyed_{false};
     sim::UnitId helm_{}; ///< the hull the sim was last told the player drives (TakeControl)

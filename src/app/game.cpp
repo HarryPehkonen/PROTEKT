@@ -214,8 +214,8 @@ struct Options {
     std::optional<std::uint32_t> slow_frame_ms{};
 };
 
-/// The scancode `--key` names: `space`, `tab`, `tilde`, `t`, `v`, `f1` to `f10`, in lower case and
-/// nothing else.
+/// The scancode `--key` names: `space`, `tab`, `tilde`, `t`, `v`, `l`, `f1` to `f10`, in lower case
+/// and nothing else.
 bool parse_key_name(std::string_view name, std::int32_t& scancode) {
     if (name == "space") {
         scancode = input::kKeySpace;
@@ -239,6 +239,10 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
     }
     if (name == "t") {
         scancode = input::kKeyT;
+        return true;
+    }
+    if (name == "l") {
+        scancode = input::kKeyL; // the headlights (G68)
         return true;
     }
     if (name == "p") {
@@ -933,6 +937,7 @@ public:
             session_.view_pitch()};
         headings_.observe(sim_);
         scene_options.headings = &headings_;
+        scene_options.dark_lamps = &session_.dark_lamps(); // G68: L; a look
         scene_options.strides = &strides_;
         scene_options.terrain = &terrain_cache_;     // the per-seed memo the mesh reads through
         scene_options.terrain_bake = &terrain_bake_; // the ground, built once and copied (G47b)

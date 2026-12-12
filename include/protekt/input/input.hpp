@@ -22,6 +22,8 @@ enum class MouseButton : std::uint8_t { Left, Right, Middle };
 inline constexpr std::int32_t kKey1 = 30; ///< "1"; "2".."9" follow, 31-38
 inline constexpr std::int32_t kKey0 = 39; ///< "0"; it follows "9" in the HID table
 inline constexpr std::int32_t kKeyG = 10;
+/// L: THE HEADLIGHTS' SWITCH (G68). His own lamps with nothing selected, the selection's with one.
+inline constexpr std::int32_t kKeyL = 15;
 inline constexpr std::int32_t kKeyM = 16;
 inline constexpr std::int32_t kKeyN = 17;
 /// P: THE DUMP (G23) -- the whole situation written to a file that replays, at any moment of a

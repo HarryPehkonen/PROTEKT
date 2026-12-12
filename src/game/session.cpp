@@ -1,6 +1,9 @@
 #include "protekt/game/session.hpp"
 
 #include <algorithm>
+#include <array>
+#include <span>
+#include <vector>
 
 #include "protekt/game/navigate.hpp"
 #include "protekt/sim/commander.hpp"
@@ -10,6 +13,29 @@ namespace protekt::game {
 CameraPosition next_camera_position(CameraPosition position) noexcept {
     return static_cast<CameraPosition>((static_cast<std::size_t>(position) + 1U)
                                        % kCameraPositionCount);
+}
+
+bool toggle_headlights(const sim::Sim& sim, std::span<const sim::UnitId> selection,
+                       sim::UnitId driven, DarkLamps& dark) {
+    const std::array<sim::UnitId, 1> alone{driven};
+    const std::span<const sim::UnitId> asked
+        = selection.empty() ? std::span<const sim::UnitId>{alone} : selection;
+    std::vector<sim::UnitId> lamps;
+    for (const sim::UnitId id : asked) {
+        const sim::Unit* unit = sim.find(id);
+        if (unit != nullptr && unit->alive && has_headlights(unit->kind)) {
+            lamps.push_back(id);
+        }
+    }
+    if (lamps.empty()) {
+        return false;
+    }
+    const bool any_lit = std::any_of(lamps.begin(), lamps.end(),
+                                     [&](sim::UnitId id) { return !dark.is_dark(id); });
+    for (const sim::UnitId id : lamps) {
+        dark.set(id, any_lit);
+    }
+    return true;
 }
 
 Session::Session(sim::UnitId driven) noexcept : interaction_(driven) {}
@@ -71,6 +97,14 @@ void Session::frame(const input::InputFrame& frame, const sim::Sim& sim,
             player_.reset_helm(); // a new tank starts from a standstill; the view is kept
         }
     }
+    // G68: L, after the clicks and keys above so that it reads the selection they left. A look: no
+    // order, no message, no sound. Spent on nothing when nothing in reach has a lamp.
+    for (const input::KeyEvent& key : frame.keys) {
+        if (input::bare_press(key, input::kKeyL)) {
+            toggle_headlights(sim, interaction_.selection().units(), interaction_.driven(),
+                              dark_lamps_);
+        }
+    }
     // THE HELM: the sim does not fire a hull on its own once told the player drives it, so it must
     // be told on the first frame and again whenever the swap moves the player to another hull.
     // Compared against what was last SENT, so the first frame and every swap share one path.
@@ -108,6 +142,8 @@ float Session::view_yaw() const noexcept { return player_.view_yaw(); }
 float Session::view_pitch() const noexcept { return player_.view_pitch(); }
 
 CameraPosition Session::camera_position() const noexcept { return camera_position_; }
+
+const DarkLamps& Session::dark_lamps() const noexcept { return dark_lamps_; }
 
 Weapon Session::weapon() const noexcept { return interaction_.weapon(); }
 

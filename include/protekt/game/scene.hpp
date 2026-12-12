@@ -1510,6 +1510,8 @@ struct TileBeacon {
     math::Vec3 colour{};
 };
 
+class DarkLamps; // lamps.hpp
+
 struct SceneOptions {
     std::uint64_t seed{};
     /// The map's climate (`climate.hpp`): its ground paint, its sky and its fog. A LOOK; the sim
@@ -1566,6 +1568,9 @@ struct SceneOptions {
     /// Remembered headings, so a stopped tank keeps its facing. ABSENT (null) faces a stopped tank
     /// along +Y; a moving one still faces its velocity. Not owned.
     const Headings* headings{nullptr};
+    /// G68: whose headlights are switched off (`L`, `DarkLamps`). ABSENT (null) leaves every lamp
+    /// on, so a frame that never heard of it is byte-identical. A LOOK; not owned.
+    const DarkLamps* dark_lamps{nullptr};
     /// The walk phases the Harvester's and the Walker's legs read (`Strides`). ABSENT (null) draws
     /// every leg at its static place, byte-identical to a frame that never heard of it. Not owned.
     const Strides* strides{nullptr};

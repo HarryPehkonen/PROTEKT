@@ -6,6 +6,7 @@
 #include "protekt/game/blocked_ground.hpp"
 #include "protekt/game/kick.hpp"
 #include "protekt/game/kind_icon.hpp"
+#include "protekt/game/lamps.hpp"
 #include "protekt/game/nav_marks.hpp"
 #include "protekt/game/pick.hpp"
 #include "protekt/game/radar.hpp"
@@ -8126,7 +8127,8 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
                                       : Headings::heading_of(unit).value_or(0.0F);
             const float turret
                 = faced ? options.facing->turret : gun_yaw(sim, unit, heading) - heading;
-            if (headlight_gain(day) > 0.0F && has_headlights(unit.kind)) {
+            if (headlight_gain(day) > 0.0F && has_headlights(unit.kind)
+                && (options.dark_lamps == nullptr || !options.dark_lamps->is_dark(unit.id))) {
                 // G52a: a vehicle that is standing or moving has a lamp at its nose, pointing
                 // where its hull does -- the driven one and every other alike.
                 scene.lights.push_back(headlight_of(

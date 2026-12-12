@@ -13,13 +13,16 @@
 
 #include "protekt/game/lamps.hpp"
 #include "protekt/game/scene.hpp"
+#include "protekt/game/session.hpp"
 #include "protekt/game/time_of_day.hpp"
+#include "protekt/input/input.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
 
 namespace {
 
 namespace game = protekt::game;
+namespace input = protekt::input;
 namespace sim = protekt::sim;
 
 game::SceneLamp lamp_at(float x, float z, std::uint32_t id) {
@@ -262,6 +265,135 @@ TEST(Headlights, TheDrivenVehicleHasOneLikeAnyOtherAndItsOwnHeading) {
                 1e-3F)
         << "pointing along the driven hull's own heading";
     EXPECT_GT(scene.lights.size(), 1U) << "and the other vehicles' are there too";
+}
+
+// G68: L, the switch. A look and only a look: the flag is the session's, read by the scene, and the
+// sim never hears of it. Nothing is drawn to say so; the only evidence is a lamp that is not there.
+
+const sim::Unit* first_of(const sim::Sim& world, sim::UnitKind kind, sim::Side side) {
+    for (const sim::Unit& unit : world.units()) {
+        if (unit.alive && unit.kind == kind && unit.side == side) {
+            return &unit;
+        }
+    }
+    return nullptr;
+}
+
+/// Another player's vehicle with a lamp, not `not_this`.
+const sim::Unit* another_vehicle(const sim::Sim& world, sim::UnitId not_this) {
+    for (const sim::Unit& unit : world.units()) {
+        if (unit.alive && unit.side == sim::Side::Player && unit.id != not_this
+            && game::has_headlights(unit.kind)) {
+            return &unit;
+        }
+    }
+    return nullptr;
+}
+
+/// The ids the night scene over the army lists a lamp for, with `dark` switched off.
+std::set<std::uint32_t> lamps_listed(const sim::Sim& world, const game::DarkLamps& dark) {
+    game::SceneOptions o = rig_over_the_army(world, game::preset_time(game::TimeOfDay::Night));
+    o.dark_lamps = &dark;
+    return ids_of(game::build_scene(world, o, {}).lights);
+}
+
+TEST(HeadlightSwitch, ADarkUnitHasNoLampInTheSceneAndEveryOtherKeepsItsOwn) {
+    const sim::Sim world = battle();
+    const sim::Unit* tank = first_of(world, sim::UnitKind::Tank, sim::Side::Player);
+    ASSERT_NE(tank, nullptr);
+    const std::set<std::uint32_t> before = lamps_listed(world, game::DarkLamps{});
+    ASSERT_TRUE(before.contains(tank->id.value)) << "lit unless somebody switched it";
+    game::DarkLamps dark;
+    dark.set(tank->id, true);
+    std::set<std::uint32_t> expected = before;
+    expected.erase(tank->id.value);
+    EXPECT_EQ(lamps_listed(world, dark), expected);
+    dark.set(tank->id, false);
+    EXPECT_EQ(lamps_listed(world, dark), before) << "and back on, as it was";
+}
+
+TEST(HeadlightSwitch, NothingSelectedSwitchesTheDrivenUnitLikeAnyOther) {
+    const sim::Sim world = battle();
+    const sim::Unit* tank = first_of(world, sim::UnitKind::Tank, sim::Side::Player);
+    ASSERT_NE(tank, nullptr);
+    game::DarkLamps dark;
+    EXPECT_TRUE(game::toggle_headlights(world, {}, tank->id, dark));
+    EXPECT_TRUE(dark.is_dark(tank->id));
+    EXPECT_TRUE(game::toggle_headlights(world, {}, tank->id, dark));
+    EXPECT_FALSE(dark.is_dark(tank->id));
+}
+
+TEST(HeadlightSwitch, ASelectionIsWhatSwitchesAndTheDrivenUnitIsLeftAlone) {
+    const sim::Sim world = battle();
+    const sim::Unit* mine = first_of(world, sim::UnitKind::Tank, sim::Side::Player);
+    ASSERT_NE(mine, nullptr);
+    const sim::Unit* other = another_vehicle(world, mine->id);
+    ASSERT_NE(other, nullptr);
+    game::DarkLamps dark;
+    const std::array<sim::UnitId, 1> chosen{other->id};
+    EXPECT_TRUE(game::toggle_headlights(world, chosen, mine->id, dark));
+    EXPECT_TRUE(dark.is_dark(other->id));
+    EXPECT_FALSE(dark.is_dark(mine->id));
+}
+
+TEST(HeadlightSwitch, ABuildingOrAUnitWithNoLampIsRefusedAndTouchesNothing) {
+    const sim::Sim world = battle();
+    const sim::Unit* mine = first_of(world, sim::UnitKind::Tank, sim::Side::Player);
+    const sim::Unit* factory = first_of(world, sim::UnitKind::Factory, sim::Side::Player);
+    ASSERT_NE(mine, nullptr);
+    ASSERT_NE(factory, nullptr);
+    game::DarkLamps dark;
+    const std::array<sim::UnitId, 1> chosen{factory->id};
+    EXPECT_FALSE(game::toggle_headlights(world, chosen, mine->id, dark))
+        << "a selection that has no lamp does not fall back to the driven unit";
+    EXPECT_FALSE(dark.is_dark(mine->id));
+    EXPECT_FALSE(dark.is_dark(factory->id));
+    const std::array<sim::UnitId, 1> nobody{sim::UnitId{987654}};
+    EXPECT_FALSE(game::toggle_headlights(world, nobody, mine->id, dark));
+}
+
+TEST(HeadlightSwitch, AMixedSelectionGoesDarkTogetherThenLightTogether) {
+    const sim::Sim world = battle();
+    const sim::Unit* a = first_of(world, sim::UnitKind::Tank, sim::Side::Player);
+    ASSERT_NE(a, nullptr);
+    const sim::Unit* b = another_vehicle(world, a->id);
+    ASSERT_NE(b, nullptr);
+    game::DarkLamps dark;
+    dark.set(a->id, true); // one already dark, one lit
+    const std::array<sim::UnitId, 2> chosen{a->id, b->id};
+    ASSERT_TRUE(game::toggle_headlights(world, chosen, a->id, dark));
+    EXPECT_TRUE(dark.is_dark(a->id));
+    EXPECT_TRUE(dark.is_dark(b->id)) << "any lit lamp in the group: all go dark";
+    ASSERT_TRUE(game::toggle_headlights(world, chosen, a->id, dark));
+    EXPECT_FALSE(dark.is_dark(a->id));
+    EXPECT_FALSE(dark.is_dark(b->id));
+}
+
+TEST(HeadlightSwitch, TheKeyLInASessionSwitchesTheDrivenUnitAndNothingElseHearsOfIt) {
+    const sim::Sim world = battle();
+    const sim::Unit* tank = first_of(world, sim::UnitKind::Tank, sim::Side::Player);
+    ASSERT_NE(tank, nullptr);
+    game::Session session{tank->id};
+    const game::SceneOptions options = rig(0.5F);
+    const auto press = [&](input::KeyEvent key) {
+        input::InputFrame frame;
+        frame.keys.push_back(key);
+        std::vector<sim::Order> orders;
+        session.frame(frame, world, options, orders);
+        return orders.size();
+    };
+    press(input::KeyEvent{input::kKeyA, false, false}); // the first frame sends TakeControl
+    const std::size_t baseline = press(input::KeyEvent{input::kKeyA, false, false}); // a release
+    EXPECT_FALSE(session.dark_lamps().is_dark(tank->id));
+    press(input::KeyEvent{input::kKeyL, false, false}); // a release: not a press
+    EXPECT_FALSE(session.dark_lamps().is_dark(tank->id));
+    press(input::KeyEvent{input::kKeyL, true, false, true}); // Ctrl+L is not L
+    EXPECT_FALSE(session.dark_lamps().is_dark(tank->id));
+    EXPECT_EQ(press(input::KeyEvent{input::kKeyL, true, false}), baseline) << "no order is sent";
+    EXPECT_TRUE(session.dark_lamps().is_dark(tank->id));
+    EXPECT_TRUE(session.message().empty()) << "nothing is said";
+    press(input::KeyEvent{input::kKeyL, true, false});
+    EXPECT_FALSE(session.dark_lamps().is_dark(tank->id));
 }
 
 } // namespace

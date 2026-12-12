@@ -8,8 +8,32 @@
 #include <vector>
 
 #include "protekt/game/scene_data.hpp"
+#include "protekt/sim/units.hpp"
 
 namespace protekt::game {
+
+/// G68: WHICH UNITS' HEADLIGHTS ARE SWITCHED OFF. Every lamp is on by default (G52a); a unit in
+/// this set has had its lamp switched off by `L`. It is keyed by the unit's id and belongs to the
+/// player's session, not to `sim::Unit`: a lamp is a look, so the sim, its hash and its dumps never
+/// hear of it, and the flag survives selecting and deselecting because it was never the
+/// selection's. Nothing draws it; the only sign is a lamp the scene does not list.
+class DarkLamps {
+public:
+    [[nodiscard]] bool is_dark(sim::UnitId id) const noexcept {
+        return std::find(dark_.begin(), dark_.end(), id.value) != dark_.end();
+    }
+    void set(sim::UnitId id, bool dark) {
+        const auto at = std::find(dark_.begin(), dark_.end(), id.value);
+        if (dark && at == dark_.end()) {
+            dark_.push_back(id.value);
+        } else if (!dark && at != dark_.end()) {
+            dark_.erase(at);
+        }
+    }
+
+private:
+    std::vector<std::uint32_t> dark_;
+};
 
 /// The 10% of rule 2, as the factor on distance squared.
 inline constexpr float kKeptLampScore = 0.81F;
