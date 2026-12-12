@@ -1,6 +1,7 @@
 #include "protekt/app/audio_pipeline.hpp"
 
 #include <optional>
+#include <ostream>
 #include <vector>
 
 #include "protekt/audio/mixer.hpp"
@@ -11,6 +12,19 @@
 #include "protekt/sim/observer.hpp"
 
 namespace protekt::app {
+
+void AudioOutSink::note_drops(const char* lane) {
+    const std::uint32_t now = out_->dropped();
+    if (now == seen_) {
+        return;
+    }
+    seen_ = now;
+    if (log_ != nullptr && (now <= 10U || now % 100U == 0U)) {
+        *log_ << "protekt-game: audio dropped a " << lane << " buffer (" << now
+              << " so far): the device already held " << out_->queued_seconds() << " s, over its "
+              << AudioOut::kMaxQueuedSeconds << " s cap\n";
+    }
+}
 
 namespace {
 
@@ -34,6 +48,7 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
                                      game::RadarActivity& radar_activity) const {
     AdvanceResult result;
     std::vector<audio::Voice> voices;
+    std::vector<audio::Voice> own; ///< the player's own shot: its own lane, never queued behind
     // The trigger is judged on the first step: that is the one that applies the order it queued.
     bool judged = !frame.trigger_pulled;
     const bool listening = sink_ != nullptr && sink_->ok() && frame.player_alive_now;
@@ -75,7 +90,10 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
             if (!trigger_shot.has_value()) {
                 result.trigger_refused = true;
             } else if (trigger_shot->sound.has_value()) {
-                voices.push_back(audio::Voice{*trigger_shot->sound, 1.0F, 0.0F});
+                const bool bounced
+                    = frame.bouncer_up && trigger_shot->weapon == sim::WeaponId::Mortar;
+                own.push_back(audio::Voice{
+                    bounced ? audio::SoundKind::BouncerBang : *trigger_shot->sound, 1.0F, 0.0F});
             }
         }
         for (const sim::Landing& landing : sim.landings()) {
@@ -103,6 +121,10 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         const std::vector<audio::Voice> heard
             = game::sounds_for(events, frame.listener, before, health);
         voices.insert(voices.end(), heard.begin(), heard.end());
+    }
+    if (!own.empty() && sink_ != nullptr && sink_->ok()) {
+        sink_->play_own(audio::mix(own, audio::frames_to_play(own), audio::kSampleRate),
+                        audio::kSampleRate);
     }
     if (!voices.empty() && sink_ != nullptr && sink_->ok()) {
         const std::vector<float> samples

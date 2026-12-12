@@ -1454,7 +1454,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     }
     std::optional<AudioOutSink> audio_sink;
     if (audio_out != nullptr) {
-        audio_sink.emplace(*audio_out);
+        audio_sink.emplace(*audio_out, &err);
     }
 
     // Checked once, before the first frame, rather than at parse time so that a SPECIFIC request

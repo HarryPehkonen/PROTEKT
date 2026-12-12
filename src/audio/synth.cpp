@@ -29,6 +29,8 @@ Spec spec_of(SoundKind kind) noexcept {
         return Spec{0.60F, 0.9F, 0x6C078965U};
     case SoundKind::RadarBlip:
         return Spec{0.18F, 0.35F, 0x1B873593U};
+    case SoundKind::BouncerBang:
+        return Spec{0.35F, 0.8F, 0x3C6EF372U};
     }
     return Spec{0.25F, 0.8F, 1U};
 }
@@ -110,6 +112,27 @@ void shot(std::vector<float>& out, int rate, Noise& noise) noexcept {
         phase = advance(phase, std::max(hz, 60.0F), rate);
         const float body = 1.0F * thump * sine_turns(phase);
         out[i] = attack(i, rate) * ((0.8F * crack * noise.next()) + body);
+        crack *= crack_decay;
+        thump *= thump_decay;
+        hz *= sag;
+    }
+}
+
+/// The bouncer's bang: `shot`'s own recipe (a noise crack over a thump that sags), with the crack
+/// held a little longer and the thump started lower, slower to sag and slower to die -- the same
+/// gun, one calibre up, so it is plainly a report and not a new kind of noise. Peak 0.8 like the
+/// shot's, so it is no louder than the sound it is modelled on.
+void bang(std::vector<float>& out, int rate, Noise& noise) noexcept {
+    const float crack_decay = decay_factor(0.035F, rate);
+    const float thump_decay = decay_factor(0.14F, rate);
+    const float sag = decay_factor(0.16F, rate);
+    float crack = 1.0F;
+    float thump = 1.0F;
+    float hz = 85.0F;
+    float phase = 0.0F;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        phase = advance(phase, std::max(hz, 40.0F), rate);
+        out[i] = attack(i, rate) * ((0.8F * crack * noise.next()) + (thump * sine_turns(phase)));
         crack *= crack_decay;
         thump *= thump_decay;
         hz *= sag;
@@ -219,6 +242,9 @@ std::vector<float> synthesise(SoundKind kind, int sample_rate) noexcept {
         break;
     case SoundKind::RadarBlip:
         radar_blip(samples, sample_rate);
+        break;
+    case SoundKind::BouncerBang:
+        bang(samples, sample_rate, noise);
         break;
     }
     finish(samples, spec.target_peak, sample_rate);

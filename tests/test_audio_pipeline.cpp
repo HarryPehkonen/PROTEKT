@@ -5,10 +5,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
+#include "protekt/app/audio.hpp"
 #include "protekt/app/audio_pipeline.hpp"
+#include "protekt/audio/mixer.hpp"
 #include "protekt/game/radar.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/sim/orders.hpp"
@@ -200,3 +205,86 @@ TEST(AudioPipeline, AnEnemyTurretThatFiresIsRememberedByTheRadarAndTheSimIsUntou
 }
 
 } // namespace
+
+// G67: "firing a weapon quite often makes no sound". The device refuses a buffer once it holds
+// 0.75 s, and every sound shared that one queue: a 0.6 s explosion and a radar blip put it over,
+// and the player's own shot, offered next, was dropped without a word. This builds exactly that
+// state on the real device (SDL's dummy driver) and fires through the real pipeline.
+TEST(AudioPipeline, AShotIsHeardWhileTheDeviceIsFullOfOtherSounds) {
+    ::setenv("SDL_AUDIODRIVER", "dummy", 1);
+    std::string error;
+    const std::unique_ptr<protekt::app::AudioOut> out = protekt::app::AudioOut::open(error);
+    if (out == nullptr) {
+        GTEST_SKIP() << "no audio device here: " << error;
+    }
+    const std::vector<float> explosion = protekt::audio::mix(
+        std::vector<protekt::audio::Voice>{{protekt::audio::SoundKind::Explosion, 1.0F, 0.0F}},
+        protekt::audio::duration_frames(protekt::audio::SoundKind::Explosion));
+    for (int i = 0; i < 3; ++i) {
+        out->play(explosion, protekt::audio::kSampleRate); // 1.2 s accepted, then the cap holds
+    }
+    ASSERT_GT(out->queued_seconds(), protekt::app::AudioOut::kMaxQueuedSeconds)
+        << "the device must be over its cap for this to mean anything";
+
+    protekt::sim::Sim sim = make_sim();
+    const protekt::sim::UnitId tank = loaded_tank(sim);
+    protekt::game::HitFlash flash;
+    protekt::game::HitMark mark;
+    protekt::game::RadarActivity radar;
+    protekt::app::AudioOutSink sink{*out};
+    AudioPipeline pipeline{&sink};
+    sim.enqueue(protekt::sim::Order{
+        tank, protekt::sim::orders::FireTowards{protekt::sim::Fixed::from_int(1),
+                                                protekt::sim::Fixed::zero(), protekt::sim::UnitId{},
+                                                protekt::sim::Fixed::zero()}});
+    const float before = out->queued_seconds();
+    const protekt::app::AdvanceResult result
+        = pipeline.advance(sim, 1, trigger_for(tank), flash, mark, radar);
+    ASSERT_FALSE(result.trigger_refused);
+    EXPECT_GT(out->queued_seconds(), before + 0.1F)
+        << "the shot the player fired was refused by a device full of other sounds";
+}
+
+/// Records which lane each buffer went to, and how long it was.
+class LaneSink final : public SampleSink {
+public:
+    std::vector<std::size_t> effects;
+    std::vector<std::size_t> own;
+    [[nodiscard]] bool ok() const noexcept override { return true; }
+    void play(std::span<const float> samples, int /*rate*/) noexcept override {
+        effects.push_back(samples.size());
+    }
+    void play_own(std::span<const float> samples, int /*rate*/) noexcept override {
+        own.push_back(samples.size());
+    }
+};
+
+std::size_t fire_one_lob(bool bouncer_up) {
+    protekt::sim::Sim sim = make_sim();
+    const protekt::sim::UnitId tank = loaded_tank(sim);
+    protekt::game::HitFlash flash;
+    protekt::game::HitMark mark;
+    protekt::game::RadarActivity radar;
+    LaneSink sink;
+    AudioPipeline pipeline{&sink};
+    sim.enqueue(protekt::sim::Order{
+        tank, protekt::sim::orders::FireLob{
+                  protekt::sim::Fixed::from_int(1), protekt::sim::Fixed::zero(),
+                  protekt::sim::UnitId{}, protekt::sim::Fixed::zero(),
+                  bouncer_up ? protekt::sim::Round::Bounce : protekt::sim::Round::Contact}});
+    AudioFrame frame = trigger_for(tank);
+    frame.bouncer_up = bouncer_up;
+    const protekt::app::AdvanceResult result = pipeline.advance(sim, 1, frame, flash, mark, radar);
+    EXPECT_FALSE(result.trigger_refused);
+    EXPECT_TRUE(sink.effects.empty() || sink.effects.size() == 1);
+    return sink.own.size() == 1 ? sink.own.front() : 0U;
+}
+
+TEST(AudioPipeline, TheBouncerBangsAndTheMortarKeepsTheShot) {
+    using protekt::audio::SoundKind;
+    const std::size_t bang = fire_one_lob(true);
+    const std::size_t shot = fire_one_lob(false);
+    EXPECT_EQ(bang, protekt::audio::duration_frames(SoundKind::BouncerBang) * 2U);
+    EXPECT_EQ(shot, protekt::audio::duration_frames(SoundKind::YourShot) * 2U);
+    EXPECT_GT(bang, shot) << "the bang is a heavier, longer report than the shot it is modelled on";
+}

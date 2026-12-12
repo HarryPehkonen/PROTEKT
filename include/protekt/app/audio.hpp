@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -24,7 +25,17 @@ public:
     /// and an unbounded queue would turn one slow frame into seconds of stale gunfire.
     void play(std::span<const float> interleaved_stereo, int sample_rate) noexcept;
 
-    /// Seconds of audio waiting in the device. 0 when it has failed.
+    /// The same, on the PLAYER'S OWN LANE: a second stream on the same device, which the device
+    /// mixes with the first. A buffer here neither waits behind the first lane's queue nor is
+    /// refused because of it, so the shot the player just made is heard now whatever else is
+    /// playing.
+    void play_own(std::span<const float> interleaved_stereo, int sample_rate) noexcept;
+
+    /// How many buffers `play`/`play_own` have refused at the cap since the device opened. A
+    /// silent drop is how "it's quiet again" went unexplained; this is the count the log reads.
+    [[nodiscard]] std::uint32_t dropped() const noexcept;
+
+    /// Seconds of audio waiting in the device, both lanes. 0 when it has failed.
     [[nodiscard]] float queued_seconds() const noexcept;
 
     /// How much the device may be holding before `play` starts dropping.

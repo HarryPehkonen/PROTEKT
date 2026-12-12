@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <iosfwd>
 #include <span>
 #include <vector>
 
@@ -26,19 +27,35 @@ public:
     virtual ~SampleSink() = default;
     [[nodiscard]] virtual bool ok() const noexcept = 0;
     virtual void play(std::span<const float> interleaved_stereo, int sample_rate) noexcept = 0;
+    /// The player's own shot: it must not wait behind, or be refused because of, what else is
+    /// playing. A sink with one lane just plays it.
+    virtual void play_own(std::span<const float> interleaved_stereo, int sample_rate) noexcept {
+        play(interleaved_stereo, sample_rate);
+    }
 };
 
 /// A `SampleSink` that is an `AudioOut`. Does not own it; `out` must outlive the sink.
 class AudioOutSink final : public SampleSink {
 public:
-    explicit AudioOutSink(AudioOut& out) noexcept : out_(&out) {}
+    /// `log`, when given, hears one line per refused buffer (the first ten, then every hundredth):
+    /// "it's quiet again" is then answered by the log rather than guessed at.
+    explicit AudioOutSink(AudioOut& out, std::ostream* log = nullptr) noexcept
+        : out_(&out), log_(log) {}
     [[nodiscard]] bool ok() const noexcept override { return out_->ok(); }
     void play(std::span<const float> interleaved_stereo, int sample_rate) noexcept override {
         out_->play(interleaved_stereo, sample_rate);
+        note_drops("effects");
+    }
+    void play_own(std::span<const float> interleaved_stereo, int sample_rate) noexcept override {
+        out_->play_own(interleaved_stereo, sample_rate);
+        note_drops("your shot");
     }
 
 private:
+    void note_drops(const char* lane);
     AudioOut* out_;
+    std::ostream* log_;
+    std::uint32_t seen_{0};
 };
 
 /// What the pipeline needs to know about the frame it is stepping.
@@ -63,6 +80,9 @@ struct AudioFrame {
     /// Where to count each stepped tick for the statistics screen (AF), or null to count nothing.
     /// Not owned.
     game::BattleStats* stats{nullptr};
+    /// The bouncer is the weapon up. The sim records a bouncer's shot as the mortar's (same
+    /// weapon row), so the weapon the player holds is what says which bang to make.
+    bool bouncer_up{false};
 };
 
 /// What a call to `advance` learned that the caller must act on.

@@ -105,9 +105,11 @@ sim::UnitId radar_viewer(const game::Session& session, bool no_radar) {
 AudioFrame audio_frame_for(const sim::Sim& sim, const game::Session& session,
                            const game::Camera& camera, bool trigger_pulled,
                            bool player_alive_before) {
-    return AudioFrame{game::Listener{camera.x, camera.z, camera.yaw, sim::Side::Player},
-                      trigger_pulled, player_alive_before, is_alive(sim, session.driven()),
-                      session.driven()};
+    AudioFrame frame{game::Listener{camera.x, camera.z, camera.yaw, sim::Side::Player},
+                     trigger_pulled, player_alive_before, is_alive(sim, session.driven()),
+                     session.driven()};
+    frame.bouncer_up = session.weapon() == game::Weapon::Bouncer;
+    return frame;
 }
 
 game::MenuTarget menu_target_of(const sim::Sim& sim, const game::SceneOptions& options) {

@@ -1,6 +1,8 @@
 #include "protekt/app/audio.hpp"
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 
 #ifdef PROTEKT_HAVE_SDL_AUDIO
@@ -17,10 +19,13 @@ namespace protekt::app {
 
 struct AudioOut::Impl {
 #ifdef PROTEKT_HAVE_SDL_AUDIO
+    SDL_AudioDeviceID device{0};
     SDL_AudioStream* stream{nullptr};
+    SDL_AudioStream* own{nullptr}; ///< the player's lane, bound to the same device;
     int rate{0};
 #endif
     bool healthy{true};
+    std::uint32_t dropped{0};
 };
 
 AudioOut::AudioOut(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
@@ -43,10 +48,12 @@ constexpr int kCloseBudgetMs = 2000;
 /// with PipeWire's data loop waiting for the same mutex, so a quit blocked here for ever. The game
 /// cannot repair the driver, so it bounds the wait: the close runs on a helper thread and the
 /// process leaves if it does not return.
-void close_stream_bounded(SDL_AudioStream* stream) {
+void close_stream_bounded(SDL_AudioDeviceID device, SDL_AudioStream* stream, SDL_AudioStream* own) {
     std::atomic<bool> closed{false};
-    std::thread closer([stream, &closed] {
+    std::thread closer([device, stream, own, &closed] {
+        SDL_DestroyAudioStream(own);
         SDL_DestroyAudioStream(stream);
+        SDL_CloseAudioDevice(device);
         closed.store(true, std::memory_order_release);
     });
     const auto deadline
@@ -80,27 +87,60 @@ std::unique_ptr<AudioOut> AudioOut::open(std::string& error) {
     spec.format = SDL_AUDIO_F32;
     spec.channels = 2;
     spec.freq = 48000;
-    // No callback: SDL pulls from the stream's own queue, and the game thread is the only mixer.
-    SDL_AudioStream* stream
-        = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    if (stream == nullptr) {
+    // No callback: SDL pulls from the streams' own queues, and the game thread is the only mixer.
+    // A device opened with SDL_OpenAudioDeviceStream cannot take a second stream (SDL refuses the
+    // bind), so the device is opened plainly and both lanes are bound to it: the effects lane and
+    // the player's own, which SDL mixes.
+    const SDL_AudioDeviceID device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
+    if (device == 0) {
         error = std::string("no audio device: ") + SDL_GetError();
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return nullptr;
     }
-    if (!SDL_ResumeAudioStreamDevice(stream)) {
+    SDL_AudioStream* stream = SDL_CreateAudioStream(&spec, &spec);
+    SDL_AudioStream* own = SDL_CreateAudioStream(&spec, &spec);
+    if (stream == nullptr || own == nullptr || !SDL_BindAudioStream(device, stream)
+        || !SDL_BindAudioStream(device, own) || !SDL_ResumeAudioDevice(device)) {
         error = std::string("audio device would not start: ") + SDL_GetError();
+        SDL_DestroyAudioStream(own); // null-safe, and unbinds
         SDL_DestroyAudioStream(stream);
+        SDL_CloseAudioDevice(device);
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return nullptr;
     }
     auto impl = std::make_unique<Impl>();
+    impl->device = device;
     impl->stream = stream;
+    impl->own = own;
     impl->rate = spec.freq;
     return std::unique_ptr<AudioOut>(new AudioOut(std::move(impl)));
 }
 
 bool AudioOut::ok() const noexcept { return impl_ != nullptr && impl_->healthy; }
+
+namespace {
+
+/// Queues onto one stream unless it already holds more than the cap. Returns false when the buffer
+/// was refused (the cap) and marks the device unhealthy when SDL itself failed.
+bool queue_on(SDL_AudioStream* stream, int rate, std::span<const float> samples, bool& healthy) {
+    const int queued = SDL_GetAudioStreamQueued(stream);
+    const int cap = static_cast<int>(AudioOut::kMaxQueuedSeconds * static_cast<float>(rate)) * 2
+                    * static_cast<int>(sizeof(float));
+    if (queued < 0) {
+        healthy = false;
+        return true;
+    }
+    if (queued > cap) {
+        return false;
+    }
+    const int bytes = static_cast<int>(samples.size() * sizeof(float));
+    if (!SDL_PutAudioStreamData(stream, samples.data(), bytes)) {
+        healthy = false;
+    }
+    return true;
+}
+
+} // namespace
 
 void AudioOut::play(std::span<const float> interleaved_stereo, int sample_rate) noexcept {
     if (!ok() || interleaved_stereo.empty()) {
@@ -111,27 +151,31 @@ void AudioOut::play(std::span<const float> interleaved_stereo, int sample_rate) 
     if (sample_rate != impl_->rate) {
         return;
     }
-    const int queued = SDL_GetAudioStreamQueued(impl_->stream);
-    const int cap = static_cast<int>(kMaxQueuedSeconds * static_cast<float>(impl_->rate)) * 2
-                    * static_cast<int>(sizeof(float));
-    if (queued < 0) {
-        impl_->healthy = false;
-        return;
-    }
-    if (queued > cap) {
-        return;
-    }
-    const int bytes = static_cast<int>(interleaved_stereo.size() * sizeof(float));
-    if (!SDL_PutAudioStreamData(impl_->stream, interleaved_stereo.data(), bytes)) {
-        impl_->healthy = false;
+    if (!queue_on(impl_->stream, impl_->rate, interleaved_stereo, impl_->healthy)) {
+        ++impl_->dropped;
     }
 }
+
+void AudioOut::play_own(std::span<const float> interleaved_stereo, int sample_rate) noexcept {
+    if (!ok() || interleaved_stereo.empty() || sample_rate != impl_->rate) {
+        return;
+    }
+    SDL_AudioStream* lane = impl_->own;
+    if (!queue_on(lane, impl_->rate, interleaved_stereo, impl_->healthy)) {
+        ++impl_->dropped;
+    }
+}
+
+std::uint32_t AudioOut::dropped() const noexcept { return impl_ != nullptr ? impl_->dropped : 0U; }
 
 float AudioOut::queued_seconds() const noexcept {
     if (!ok()) {
         return 0.0F;
     }
-    const int queued = SDL_GetAudioStreamQueued(impl_->stream);
+    int queued = SDL_GetAudioStreamQueued(impl_->stream);
+    if (queued >= 0) {
+        queued += std::max(0, SDL_GetAudioStreamQueued(impl_->own));
+    }
     return queued < 0 ? 0.0F
                       : static_cast<float>(queued)
                             / static_cast<float>(impl_->rate * 2 * static_cast<int>(sizeof(float)));
@@ -140,7 +184,8 @@ float AudioOut::queued_seconds() const noexcept {
 AudioOut::~AudioOut() {
     if (impl_ != nullptr && impl_->stream != nullptr) {
         close_stream_bounded(
-            impl_->stream); // closes the device it opened, or leaves rather than hangs
+            impl_->device, impl_->stream,
+            impl_->own); // closes the device it opened, or leaves rather than hangs
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
 }
@@ -157,6 +202,11 @@ bool AudioOut::ok() const noexcept { return false; }
 float AudioOut::queued_seconds() const noexcept { return 0.0F; }
 
 void AudioOut::play(std::span<const float> /*interleaved_stereo*/, int /*sample_rate*/) noexcept {}
+
+void AudioOut::play_own(std::span<const float> /*interleaved_stereo*/,
+                        int /*sample_rate*/) noexcept {}
+
+std::uint32_t AudioOut::dropped() const noexcept { return 0U; }
 
 AudioOut::~AudioOut() = default;
 
