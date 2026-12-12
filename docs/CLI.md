@@ -152,7 +152,7 @@ the `wants` line (the refusal for a bad value). All refusals are exit 2 unless n
 | `--no-radar` | none | no radar (34102 pixels differ from the default at seed 42, 3 frames) | none |
 | `--no-radar-mesh` | none | keep the radar but drop its terrain wireframe (14945 pixels differ) | none |
 | `--pulse` | `PCT` (0 to 100) | hold the reticle's pulse at that percentage (190 pixels differ at 50) | `protekt-game: --pulse wants a percentage from 0 to 100` |
-| `--gpu` | `NAME` | use the Vulkan device whose name matches; a part of the name works (`llvm` matched `llvmpipe (LLVM 19.1.7, 256 bits)`) | `protekt-game: no Vulkan device matches 'NAME'; available: '...'` (exit 4) |
+| `--gpu` | `NAME` or `list` | G72: NAME picks the DRIVER first, before the Vulkan instance and so before the window's surface, then the device among that driver's devices (case-insensitive part of the name: `intel`, `llvm`). Every ICD manifest is loaded alone and asked what it exposes; the first that has a match and can enable the window's extensions is given to the loader (never chosen by file name). `list` prints every device, its driver and manifest, marks the one that would be chosen, and needs no window. A `VK_ICD_FILENAMES` / `VK_DRIVER_FILES` you set WINS: the driver choice is skipped and the name only selects among that set's devices | `protekt-game: no Vulkan driver exposes a device matching 'NAME'; available: '...'` (exit 4); never a fallback |
 | `--cursor` | `X Y` (integers) | **accepted and validated, and has no effect**: see [Discrepancies](#discrepancies-between-a-flags-name-or-comment-and-what-it-does) | `protekt-game: --cursor wants two numbers: pixels from the left and the top` |
 
 ### Scenario and replay
@@ -255,7 +255,7 @@ no `--look-yaw`, no `--look-up`.** To aim at the sky, use `protekt-game`.
 | `--width` | `N` (positive) | frame width | `protekt-render: --width wants a positive integer, got '0'` |
 | `--height` | `N` (positive) | frame height | `protekt-render: --height wants a positive integer, got '0'` |
 | `--out` | `FILE` | where to write the PPM | `protekt-render: could not write 'FILE'` (exit 1) |
-| `--gpu` | `NAME` | the Vulkan device to use | `protekt-render: cannot create a renderer: no Vulkan device matches 'NAME'; available: '...'` (exit 4) |
+| `--gpu` | `NAME` or `list` | the Vulkan device to use (chosen as in `protekt-game`: driver, then device; `list` = `--list-gpus` with drivers) | `protekt-render: cannot create a renderer: no Vulkan device matches 'NAME'; available: '...'` (exit 4) |
 | `--list-gpus` | none | print the devices (`NAME (discrete\|integrated\|cpu)`) and exit | `protekt-render: no Vulkan device: <reason>` (exit 4) |
 
 Missing value: `protekt-render: --seed needs a value`. Unknown: `protekt-render: unknown option '-x'`.

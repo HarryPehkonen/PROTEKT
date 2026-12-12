@@ -47,6 +47,7 @@
 #include "protekt/game/terrain_bake.hpp"
 #include "protekt/input/bindings.hpp"
 #include "protekt/input/input.hpp"
+#include "protekt/render/icd.hpp"
 #include "protekt/render/renderer.hpp"
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/observer.hpp"
@@ -286,7 +287,9 @@ constexpr std::array<OptionSpec, 40> kGameOptions{{
     {"--height", "N", "window or frame height in pixels (default 720)"},
     {"--fullscreen", "", "start in full screen"},
     {"--ticks-per-frame", "N", "sim ticks per frame (default 1)"},
-    {"--gpu", "NAME", "the Vulkan device to use, by name"},
+    {"--gpu", "NAME|list",
+     "the Vulkan device, by name: its driver is chosen first (list shows them; your "
+     "VK_ICD_FILENAMES wins; no such device is an error)"},
     {"--capture", "FILE", "write the last frame as a binary PPM"},
     {"--no-fxaa", "", "edge smoothing off"},
     {"--no-radar", "", "no radar"},
@@ -1385,6 +1388,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     if (options.help) {
         print_help(out, kGameHelp);
         return 0;
+    }
+    // G72: `--gpu list` needs no window and no surface -- it is for the machine where they fail.
+    if (options.gpu == "list") {
+        return render::list_gpus("protekt-game", "", out, err);
     }
 
     // A named scenario that cannot be read or parsed refuses to start, before any window opens: a

@@ -11,6 +11,7 @@
 #include "protekt/app/args.hpp"
 #include "protekt/app/help.hpp"
 #include "protekt/game/atlas.hpp"
+#include "protekt/render/icd.hpp"
 #include "protekt/render/renderer.hpp"
 
 namespace protekt::app {
@@ -23,7 +24,9 @@ constexpr std::array<OptionSpec, 6> kRenderOptions{{
     {"--width", "N", "frame width in pixels (default 640)"},
     {"--height", "N", "frame height in pixels (default 400)"},
     {"--out", "FILE", "where to write the PPM (default frame.ppm)"},
-    {"--gpu", "NAME", "the Vulkan device to use, by name"},
+    {"--gpu", "NAME|list",
+     "the Vulkan device, by name: its driver is chosen first (list shows them; your "
+     "VK_ICD_FILENAMES wins; no such device is an error)"},
     {"--list-gpus", "", "list the Vulkan devices and exit"},
 }};
 
@@ -103,6 +106,9 @@ int run_render_cli(std::span<const std::string_view> args, std::ostream& out, st
     }
 
     std::string error;
+    if (opt.gpu == "list") {
+        return render::list_gpus("protekt-render", "", out, err);
+    }
     if (opt.list_gpus) {
         const auto list = render::devices(error);
         if (list.empty()) {

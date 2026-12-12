@@ -18,6 +18,7 @@
 // exercise the shaders directly. Rendering into the swapchain images with their own pipeline is
 // the follow-up (docs/PLAN.md, M3b) -- an optimisation, not a correctness fix.
 #include "protekt/render/window.hpp"
+#include "protekt/render/icd.hpp"
 #include "protekt/render/vulkan_report.hpp"
 
 #include "protekt/render/pixels.hpp"
@@ -306,7 +307,21 @@ bool VulkanWindow::init(const WindowOptions& options, std::string& error) {
     SDL_SetWindowRelativeMouseMode(window_, true);
     // A driver that dies (rather than answers) in any of these leaves no VkResult to read; the
     // guard turns the silence into a sentence naming the stage, and the core dump is kept.
-    const StartupCrashReport crash_report("vkCreateInstance");
+    const StartupCrashReport crash_report("choosing the driver for --gpu");
+    // G72: the driver is chosen BEFORE the instance, and so before the surface. A name read only in
+    // create_device is read after the surface has already been refused by the wrong driver.
+    {
+        std::uint32_t sdl_count = 0;
+        char const* const* sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_count);
+        if (sdl_extensions == nullptr || sdl_count == 0) {
+            error = std::string("SDL_Vulkan_GetInstanceExtensions failed: ") + SDL_GetError();
+            return false;
+        }
+        if (!select_icd(options.device_name, {sdl_extensions, sdl_count}, error)) {
+            return false;
+        }
+    }
+    StartupCrashReport::stage("vkCreateInstance");
     if (!create_instance(options, error)) {
         return false;
     }

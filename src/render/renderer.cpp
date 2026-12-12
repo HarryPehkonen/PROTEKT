@@ -9,6 +9,7 @@
 // glyph, dot or reticle is never softened and depth between the HUD and the world behaves exactly
 // as it did when both were one draw. The boundary is `Scene::world_vertex_count`.
 #include "protekt/render/renderer.hpp"
+#include "protekt/render/icd.hpp"
 #include "protekt/render/vulkan_report.hpp"
 
 #include "protekt/game/lamps.hpp"
@@ -386,6 +387,10 @@ public:
             error = "refusing to create a renderer with an empty extent ("
                     + std::to_string(options.extent.width) + "x"
                     + std::to_string(options.extent.height) + ")";
+            return false;
+        }
+        // G72: the name chooses the driver first, then (below) the device among its devices.
+        if (!select_icd(options.device_name, {}, error)) {
             return false;
         }
         if (!create_instance(options.validation, error)) {

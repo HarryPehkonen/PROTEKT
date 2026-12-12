@@ -14,7 +14,8 @@ namespace protekt::render {
 namespace {
 
 constexpr const char* kHintText
-    = "on Nouveau/NVK try VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/intel_icd.x86_64.json "
+    = "on Nouveau/NVK try --gpu intel (or --gpu list to see the devices), or "
+      "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/intel_icd.x86_64.json "
       "(or radeon_icd / lvp_icd), and see `vulkaninfo --summary`";
 const std::string_view kHint{kHintText};
 
