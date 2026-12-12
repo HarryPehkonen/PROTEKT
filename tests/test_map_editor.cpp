@@ -162,6 +162,38 @@ TEST(MapEditor, AnEyeBroughtInFromTheBattleStaysWhereItWasOnTheFirstFrame) {
     EXPECT_FLOAT_EQ(editor.camera().pitch, eye.pitch);
 }
 
+// G77: the battle's eye gives the editor its PLACE and heading, never its height or pitch: the
+// eye is a tank-height view looking forward, the editor's own start is high and looking down.
+TEST(MapEditor, AStartFromTheBattleEyeKeepsThePlaceButTheEditorsHeightAndPitch) {
+    const ScratchMap scratch{"protekt_g77_start.map", proving_ground_text()};
+    app::MapEditor fresh{scratch.load(), scratch.path(), 0};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    game::Camera eye;
+    eye.x = 30.0F * game::kMetresPerTile;
+    eye.z = 34.0F * game::kMetresPerTile;
+    eye.y
+        = game::ground_metres(0, eye.x / game::kMetresPerTile, eye.z / game::kMetresPerTile) + 0.5F;
+    eye.yaw = 1.25F;
+    eye.pitch = -0.02F;
+    eye.up = protekt::math::Vec3{0.3F, 0.9F, 0.1F};
+    editor.start_over(eye);
+    const game::Camera& got = editor.camera();
+    EXPECT_FLOAT_EQ(got.x, eye.x);
+    EXPECT_FLOAT_EQ(got.z, eye.z);
+    EXPECT_FLOAT_EQ(got.yaw, eye.yaw);
+    EXPECT_FLOAT_EQ(got.pitch, app::kEditStartPitch);
+    // Never lower than the editor's own start, and so over every hill on the map.
+    EXPECT_FLOAT_EQ(got.y, fresh.camera().y);
+    EXPECT_GE(got.y,
+              game::ground_metres(0, got.x / game::kMetresPerTile, got.z / game::kMetresPerTile)
+                  + app::kEditStartAboveMetres);
+    EXPECT_FLOAT_EQ(got.up[1], 1.0F);
+    EXPECT_FLOAT_EQ(got.up[0], 0.0F);
+    // The free camera still flies down and up: the first frame does not move it by itself.
+    (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+    EXPECT_FLOAT_EQ(editor.camera().y, fresh.camera().y);
+}
+
 TEST(MapEditor, LeavingWithoutASaveWritesNothingAndTakesItsGroundDown) {
     const std::string text = proving_ground_text();
     const ScratchMap scratch{"protekt_g21_leave.map", text};

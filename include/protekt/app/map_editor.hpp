@@ -196,6 +196,14 @@ public:
     /// clearance the eye comes in with, so the first frame does not lift it.
     void place_camera(const game::Camera& camera);
 
+    /// G77: the start the battle's eye gives the editor. It keeps the eye's PLACE on the map (x, z)
+    /// and its HEADING (yaw); the HEIGHT and the PITCH are the editor's own start (the highest
+    /// corner of the map plus `kEditStartAboveMetres`, looking down at `kEditStartPitch`), so the
+    /// camera is over the highest ground anywhere -- never below the terrain under it -- and a hill
+    /// never hides what is behind it. Roll is the free camera's (none), and the flight floor stays
+    /// `kEditEyeClearanceMetres`.
+    void start_over(const game::Camera& battle_eye);
+
 private:
     MapParse parsed_;
     std::filesystem::path path_;

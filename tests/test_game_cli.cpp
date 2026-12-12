@@ -1335,7 +1335,24 @@ TEST_F(GameCliTest, TheEditModeStartsWhereTheBattleEyeWasWhenF12WasPressed) {
     const std::string left = line_after(out, "the eye leaves the battle at ");
     const std::string began = line_after(out, "edit mode starts at ");
     ASSERT_FALSE(left.empty()) << out;
-    EXPECT_EQ(began, left) << out;
+    // G77: the PLACE and heading are the battle's; the height and pitch are the editor's own.
+    const auto field = [](const std::string& line, const std::string& key) {
+        std::istringstream words(line);
+        std::string word;
+        while (words >> word) {
+            if (word == key) {
+                double value = 0;
+                words >> value;
+                return value;
+            }
+        }
+        return 1.0e9;
+    };
+    for (const char* key : {"x", "z", "yaw"}) {
+        EXPECT_EQ(field(began, key), field(left, key)) << key << ": " << out;
+    }
+    EXPECT_NEAR(field(began, "pitch"), -0.75, 1.0e-3) << out;
+    EXPECT_GT(field(began, "y"), field(left, "y") + 20.0) << out;
 }
 
 TEST_F(GameCliTest, F12IsTheDoorFromTheBattleIntoTheEditModeAndBackOntoTheSavedFile) {

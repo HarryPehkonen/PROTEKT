@@ -1629,7 +1629,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         MapEditor editor{*map, options.mapfile, options.seed};
         editor.look_as(options.time_of_day_override);
         if (eye_to_edit.has_value()) {
-            editor.place_camera(*eye_to_edit); // else: the fresh start's view of the whole map
+            editor.start_over(*eye_to_edit); // else: the fresh start's view of the whole map
             eye_to_edit.reset();
         }
         end = edit(editor, *presenter, options, frame, out, err);

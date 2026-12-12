@@ -154,6 +154,18 @@ void MapEditor::place_camera(const game::Camera& camera) {
     eye_clearance_ = std::clamp(over, 0.0F, kEditEyeClearanceMetres);
 }
 
+void MapEditor::start_over(const game::Camera& battle_eye) {
+    // KEPT from the battle: x, z, yaw. RESTORED to the editor's own start: y, pitch, up.
+    camera_.x = battle_eye.x;
+    camera_.z = battle_eye.z;
+    camera_.yaw = battle_eye.yaw;
+    camera_.y = (static_cast<float>(highest_corner(parsed_.map)) * game::kMetresPerHeightUnit)
+                + kEditStartAboveMetres;
+    camera_.pitch = kEditStartPitch;
+    camera_.up = math::Vec3{0.0F, 1.0F, 0.0F};
+    eye_clearance_ = kEditEyeClearanceMetres;
+}
+
 MapEditor::~MapEditor() { world::clear_ground(); }
 
 void MapEditor::ground_changed() {
