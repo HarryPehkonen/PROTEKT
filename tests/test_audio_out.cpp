@@ -29,15 +29,16 @@ TEST(AudioOut, OpenEitherGivesADeviceOrAReasonForSilence) {
     EXPECT_TRUE(out->ok());
 }
 
-TEST(AudioOut, PlayingMoreThanTheQueueHoldsNeverBlocks) {
+TEST(AudioOut, PlayingMoreThanTheDeviceHoldsNeverBlocksAndNeverQueuesPastTheLead) {
     ::setenv("SDL_AUDIODRIVER", "dummy", 1);
     std::string error;
     const std::unique_ptr<AudioOut> out = AudioOut::open(error);
     if (out == nullptr) {
         GTEST_SKIP() << "no audio device here: " << error;
     }
-    // A minute of audio offered at once. The device drains in real time, so a blocking or
-    // unbounded play() would take a minute or a gigabyte; a capped one drops and returns.
+    // A minute of audio offered at once. The sounds are laid over each other, so what the device is
+    // ever given is the lead and no more: a blocking play() would take a minute, and a queueing one
+    // would hold gigabytes.
     const std::vector<float> second(static_cast<std::size_t>(protekt::audio::kSampleRate) * 2,
                                     0.1F);
     const auto start = std::chrono::steady_clock::now();
@@ -46,10 +47,8 @@ TEST(AudioOut, PlayingMoreThanTheQueueHoldsNeverBlocks) {
     }
     const auto elapsed = std::chrono::steady_clock::now() - start;
     EXPECT_LT(elapsed, std::chrono::seconds(2));
-    // The bound that matters: what is waiting is the cap plus at most the one buffer that crossed
-    // it, not the minute that was offered.
-    EXPECT_LE(out->queued_seconds(), AudioOut::kMaxQueuedSeconds + 2.0F + 0.1F);
-    EXPECT_GT(out->queued_seconds(), 0.0F) << "the first buffers must have been accepted";
+    EXPECT_LE(out->queued_seconds(), AudioOut::kLeadSeconds + 0.01F);
+    EXPECT_GT(out->queued_seconds(), 0.0F) << "the sound must have been accepted";
     EXPECT_TRUE(out->ok());
 }
 

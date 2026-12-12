@@ -32,6 +32,34 @@ struct Voice {
 [[nodiscard]] std::vector<float> mix(std::span<const Voice> voices, std::size_t frames,
                                      int sample_rate = kSampleRate) noexcept;
 
+/// Makes every sound once, now, so that the first shot of a battle costs the same as the hundredth.
+/// `mix` at the default rate reads these tables and never synthesises: they are 1.68 s of mono at
+/// 48 kHz, about 320 KB for all five kinds. Safe to call again and from any thread.
+void prepare_sounds();
+
+/// THE SOUNDS THAT ARE PLAYING, as one stretch of stereo that the device is fed from.
+///
+/// A device queue plays what it is given one buffer AFTER another, so handing it every shot as a
+/// buffer of its own queues a rapid gun behind itself: a shot every 5 ticks is 0.25 s of sound
+/// every 0.17 s, and the sound of the gun falls ever further behind it until a cap refuses it. The
+/// cure is not a larger or a smaller cap but not to queue sounds at all: `add` lays a new buffer
+/// over what is still playing, starting NOW, and `take` hands the device only the next few
+/// milliseconds. What is waiting here is never longer than the longest sound, however many are
+/// added.
+class Timeline {
+public:
+    /// Lays `stereo` (interleaved) over the sound still waiting, from its first frame.
+    void add(std::span<const float> stereo);
+    /// The next `frames` frames (fewer if less is waiting), removed. Where overlapping sounds sum
+    /// past 0.8 they are rounded off smoothly toward 1; nothing below 0.8 is touched, and nothing
+    /// ever leaves [-1, 1].
+    [[nodiscard]] std::vector<float> take(std::size_t frames);
+    [[nodiscard]] std::size_t pending_frames() const noexcept { return pending_.size() / 2; }
+
+private:
+    std::vector<float> pending_;
+};
+
 /// The frames needed to hear every voice to its end: the longest of them, 0 for none.
 [[nodiscard]] std::size_t frames_to_play(std::span<const Voice> voices,
                                          int sample_rate = kSampleRate) noexcept;

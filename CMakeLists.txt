@@ -435,7 +435,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
                                         tests/test_layering.cpp
                                         tests/test_navigation.cpp tests/test_routing.cpp tests/test_go_around.cpp tests/test_step_aside.cpp tests/test_scavenger_stuck.cpp tests/test_detour_budget.cpp tests/test_plan_cache.cpp
                                         tests/test_synth.cpp tests/test_mixer.cpp
-                                        tests/test_sounds.cpp tests/test_audio_out.cpp
+                                        tests/test_sounds.cpp tests/test_audio_out.cpp tests/test_audio_burst.cpp
                                         tests/test_pixels.cpp tests/test_atlas.cpp
                                         tests/test_atlas_files.cpp tests/test_ground_look.cpp tests/test_ground_variants.cpp tests/test_site_ground.cpp tests/test_blocked_ground.cpp tests/test_map_shapes.cpp
                                         tests/test_scenery.cpp tests/test_map_cli.cpp tests/test_map_file.cpp tests/test_map_round_trip.cpp tests/test_map_edit.cpp tests/test_map_editor.cpp tests/test_world_ground.cpp

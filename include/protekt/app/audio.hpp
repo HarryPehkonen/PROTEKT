@@ -9,9 +9,15 @@ namespace protekt::app {
 
 /// An audio output that can always fail and never blocks the game loop.
 ///
-/// There is no mixing in here and no callback: the game thread hands over finished stereo samples
-/// and the device drains them. A machine with no sound hardware, no SDL, or a driver that falls
-/// over yields no AudioOut at all, and the game runs silent.
+/// There is no callback and the game thread is the only mixer, but the device is NOT handed whole
+/// sounds to queue (G76): a queue plays one buffer after another, so a gun that fires faster than
+/// its sound is long, or any firefight, put seconds of audio between the shot and the ear until a
+/// cap refused the rest -- "sometimes it works". Sounds are instead laid over each other in a
+/// timeline here, and `pump` feeds the device only the next `kLeadSeconds`. A new sound is
+/// therefore heard within the lead, whatever else is playing, and nothing is ever refused.
+///
+/// A machine with no sound hardware, no SDL, or a driver that falls over yields no AudioOut at all,
+/// and the game runs silent.
 class AudioOut {
 public:
     /// Opens the default output. nullptr means silence, and `error` says why.
@@ -20,26 +26,29 @@ public:
     /// False once the device has failed; after that `play` does nothing.
     [[nodiscard]] bool ok() const noexcept;
 
-    /// Queues interleaved stereo float samples. Never blocks. If the device already has about
-    /// `kMaxQueuedSeconds` waiting the buffer is DROPPED: a late sound is worse than a missing one,
-    /// and an unbounded queue would turn one slow frame into seconds of stale gunfire.
+    /// Starts a sound now, over whatever is playing. Interleaved stereo float. Never blocks and
+    /// never refuses: what it costs is the lead, not a drop.
     void play(std::span<const float> interleaved_stereo, int sample_rate) noexcept;
 
-    /// The same, on the PLAYER'S OWN LANE: a second stream on the same device, which the device
-    /// mixes with the first. A buffer here neither waits behind the first lane's queue nor is
-    /// refused because of it, so the shot the player just made is heard now whatever else is
-    /// playing.
-    void play_own(std::span<const float> interleaved_stereo, int sample_rate) noexcept;
+    /// Tops the device up to `kLeadSeconds` from what is playing. Called by `play` and once per
+    /// frame by the pipeline: the tail of a sound only reaches the device if somebody calls this.
+    void pump() noexcept;
 
-    /// How many buffers `play`/`play_own` have refused at the cap since the device opened. A
-    /// silent drop is how "it's quiet again" went unexplained; this is the count the log reads.
-    [[nodiscard]] std::uint32_t dropped() const noexcept;
+    /// How many times the device ran DRY while a sound was still waiting: the game loop went longer
+    /// between calls than the lead covers, and the sound broke up. This, not a refusal, is the one
+    /// way left for a sound to be wrong, so it is the count the log reads.
+    [[nodiscard]] std::uint32_t starved() const noexcept;
 
-    /// Seconds of audio waiting in the device, both lanes. 0 when it has failed.
+    /// How long the game loop had gone between `pump`s when the device last ran dry.
+    [[nodiscard]] float last_stall_seconds() const noexcept;
+
+    /// Seconds of audio waiting in the device. 0 when it has failed.
     [[nodiscard]] float queued_seconds() const noexcept;
 
-    /// How much the device may be holding before `play` starts dropping.
-    static constexpr float kMaxQueuedSeconds = 0.75F;
+    /// How far ahead the device is fed: the longest a sound can wait behind another (the latency),
+    /// and the longest the game loop may stall before the device runs dry. Ten frames of a slow
+    /// 100 fps, six of a 60 fps, three of a 30.
+    static constexpr float kLeadSeconds = 0.1F;
 
     AudioOut(const AudioOut&) = delete;
     AudioOut& operator=(const AudioOut&) = delete;

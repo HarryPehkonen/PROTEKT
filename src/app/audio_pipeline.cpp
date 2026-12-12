@@ -13,16 +13,17 @@
 
 namespace protekt::app {
 
-void AudioOutSink::note_drops(const char* lane) {
-    const std::uint32_t now = out_->dropped();
+void AudioOutSink::note_starved() {
+    const std::uint32_t now = out_->starved();
     if (now == seen_) {
         return;
     }
     seen_ = now;
     if (log_ != nullptr && (now <= 10U || now % 100U == 0U)) {
-        *log_ << "protekt-game: audio dropped a " << lane << " buffer (" << now
-              << " so far): the device already held " << out_->queued_seconds() << " s, over its "
-              << AudioOut::kMaxQueuedSeconds << " s cap\n";
+        *log_ << "protekt-game: audio ran dry (" << now << " so far): the game loop went "
+              << static_cast<int>(out_->last_stall_seconds() * 1000.0F)
+              << " ms between audio updates, and the device is fed only "
+              << static_cast<int>(AudioOut::kLeadSeconds * 1000.0F) << " ms ahead\n";
     }
 }
 
@@ -142,6 +143,9 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         const std::vector<float> samples
             = audio::mix(voices, audio::frames_to_play(voices), audio::kSampleRate);
         sink_->play(samples, audio::kSampleRate);
+    }
+    if (sink_ != nullptr && sink_->ok()) {
+        sink_->pump(); // the tail of what is playing reaches the device on every frame
     }
     return result;
 }

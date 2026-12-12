@@ -176,3 +176,56 @@ TEST(Mixer, FramesToPlayIsTheLongestVoice) {
 }
 
 } // namespace
+
+// G76: the device is fed from a timeline, not a queue of whole sounds.
+namespace {
+
+std::vector<float> constant_stereo(std::size_t frames, float value) {
+    return std::vector<float>(frames * 2, value);
+}
+
+TEST(Timeline, ASoundAddedWhileAnotherPlaysStartsNowOverTheTail) {
+    protekt::audio::Timeline timeline;
+    timeline.add(constant_stereo(1000, 0.25F));
+    (void)timeline.take(400); // 600 frames of the first still to come
+    timeline.add(constant_stereo(100, 0.5F));
+    const std::vector<float> next = timeline.take(1000);
+    ASSERT_EQ(next.size(), 1200U);
+    EXPECT_FLOAT_EQ(next.front(), 0.75F) << "the new sound begins at once, over the tail";
+    EXPECT_FLOAT_EQ(next[199], 0.75F);
+    EXPECT_FLOAT_EQ(next[200], 0.25F) << "and the tail goes on alone";
+}
+
+TEST(Timeline, WhatWaitsIsNeverLongerThanTheLongestSoundHoweverManyAreAdded) {
+    protekt::audio::Timeline timeline;
+    for (int i = 0; i < 1000; ++i) {
+        timeline.add(constant_stereo(14400, 0.001F));
+        (void)timeline.take(800);
+    }
+    EXPECT_LE(timeline.pending_frames(), 14400U);
+}
+
+TEST(Timeline, TakingMoreThanWaitsGivesWhatWaits) {
+    protekt::audio::Timeline timeline;
+    EXPECT_TRUE(timeline.take(100).empty());
+    timeline.add(constant_stereo(10, 0.1F));
+    EXPECT_EQ(timeline.take(100).size(), 20U);
+    EXPECT_EQ(timeline.pending_frames(), 0U);
+}
+
+TEST(Timeline, NothingBelowTheKneeIsTouchedAndNothingLeavesOne) {
+    protekt::audio::Timeline timeline;
+    timeline.add(std::vector<float>{0.5F, -0.8F, 0.9F, -3.0F, 40.0F, 0.0F});
+    const std::vector<float> out = timeline.take(3);
+    ASSERT_EQ(out.size(), 6U);
+    EXPECT_FLOAT_EQ(out[0], 0.5F);
+    EXPECT_FLOAT_EQ(out[1], -0.8F);
+    EXPECT_GT(out[2], 0.8F);
+    EXPECT_LT(out[2], 1.0F);
+    EXPECT_LT(out[3], -0.8F);
+    EXPECT_GT(out[3], -1.0F);
+    EXPECT_LT(out[4], 1.0F);
+    EXPECT_GT(out[4], out[2]) << "a louder sum stays louder";
+}
+
+} // namespace

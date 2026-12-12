@@ -32,6 +32,7 @@
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/app/slow_frame.hpp"
 #include "protekt/app/time_accumulator.hpp"
+#include "protekt/audio/mixer.hpp"
 #include "protekt/game/aim.hpp"
 #include "protekt/game/deploy_aim.hpp"
 #include "protekt/game/flashes.hpp"
@@ -1495,6 +1496,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     }
     std::optional<AudioOutSink> audio_sink;
     if (audio_out != nullptr) {
+        audio::prepare_sounds(); // every sound made now, not on the first shot of the battle
         audio_sink.emplace(*audio_out, &err);
     }
 

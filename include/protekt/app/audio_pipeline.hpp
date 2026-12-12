@@ -27,32 +27,34 @@ public:
     virtual ~SampleSink() = default;
     [[nodiscard]] virtual bool ok() const noexcept = 0;
     virtual void play(std::span<const float> interleaved_stereo, int sample_rate) noexcept = 0;
-    /// The player's own shot: it must not wait behind, or be refused because of, what else is
-    /// playing. A sink with one lane just plays it.
+    /// The player's own shot. It is heard as soon as any sound is (a sink that lays sounds over
+    /// each other has no lane to put it in), so the default is to play it.
     virtual void play_own(std::span<const float> interleaved_stereo, int sample_rate) noexcept {
         play(interleaved_stereo, sample_rate);
     }
+    /// Once per frame, whether or not anything was played: feeds the tail of the sounds playing.
+    virtual void pump() noexcept {}
 };
 
 /// A `SampleSink` that is an `AudioOut`. Does not own it; `out` must outlive the sink.
 class AudioOutSink final : public SampleSink {
 public:
-    /// `log`, when given, hears one line per refused buffer (the first ten, then every hundredth):
-    /// "it's quiet again" is then answered by the log rather than guessed at.
+    /// `log`, when given, hears one line each time the device ran dry with a sound still waiting
+    /// (the first ten, then every hundredth), saying how long the game loop had been away.
     explicit AudioOutSink(AudioOut& out, std::ostream* log = nullptr) noexcept
         : out_(&out), log_(log) {}
     [[nodiscard]] bool ok() const noexcept override { return out_->ok(); }
     void play(std::span<const float> interleaved_stereo, int sample_rate) noexcept override {
         out_->play(interleaved_stereo, sample_rate);
-        note_drops("effects");
+        note_starved();
     }
-    void play_own(std::span<const float> interleaved_stereo, int sample_rate) noexcept override {
-        out_->play_own(interleaved_stereo, sample_rate);
-        note_drops("your shot");
+    void pump() noexcept override {
+        out_->pump();
+        note_starved();
     }
 
 private:
-    void note_drops(const char* lane);
+    void note_starved();
     AudioOut* out_;
     std::ostream* log_;
     std::uint32_t seen_{0};

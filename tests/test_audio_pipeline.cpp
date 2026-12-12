@@ -207,10 +207,10 @@ TEST(AudioPipeline, AnEnemyTurretThatFiresIsRememberedByTheRadarAndTheSimIsUntou
 
 } // namespace
 
-// G67: "firing a weapon quite often makes no sound". The device refuses a buffer once it holds
-// 0.75 s, and every sound shared that one queue: a 0.6 s explosion and a radar blip put it over,
-// and the player's own shot, offered next, was dropped without a word. This builds exactly that
-// state on the real device (SDL's dummy driver) and fires through the real pipeline.
+// G67 / G76: "firing a weapon quite often makes no sound". The device used to queue every sound
+// after the last, so one full of other sounds heard the player's shot a second late or not at all.
+// This fills the device with explosions on the real device (SDL's dummy driver) and fires through
+// the real pipeline: the shot must reach the device within the lead, however much else is playing.
 TEST(AudioPipeline, AShotIsHeardWhileTheDeviceIsFullOfOtherSounds) {
     ::setenv("SDL_AUDIODRIVER", "dummy", 1);
     std::string error;
@@ -222,10 +222,9 @@ TEST(AudioPipeline, AShotIsHeardWhileTheDeviceIsFullOfOtherSounds) {
         std::vector<protekt::audio::Voice>{{protekt::audio::SoundKind::Explosion, 1.0F, 0.0F}},
         protekt::audio::duration_frames(protekt::audio::SoundKind::Explosion));
     for (int i = 0; i < 3; ++i) {
-        out->play(explosion, protekt::audio::kSampleRate); // 1.2 s accepted, then the cap holds
+        out->play(explosion, protekt::audio::kSampleRate);
     }
-    ASSERT_GT(out->queued_seconds(), protekt::app::AudioOut::kMaxQueuedSeconds)
-        << "the device must be over its cap for this to mean anything";
+    ASSERT_GT(out->queued_seconds(), 0.05F) << "the device must be busy for this to mean anything";
 
     protekt::sim::Sim sim = make_sim();
     const protekt::sim::UnitId tank = loaded_tank(sim);
@@ -238,12 +237,11 @@ TEST(AudioPipeline, AShotIsHeardWhileTheDeviceIsFullOfOtherSounds) {
         tank, protekt::sim::orders::FireTowards{protekt::sim::Fixed::from_int(1),
                                                 protekt::sim::Fixed::zero(), protekt::sim::UnitId{},
                                                 protekt::sim::Fixed::zero()}});
-    const float before = out->queued_seconds();
     const protekt::app::AdvanceResult result
         = pipeline.advance(sim, 1, trigger_for(tank), flash, mark, radar);
     ASSERT_FALSE(result.trigger_refused);
-    EXPECT_GT(out->queued_seconds(), before + 0.1F)
-        << "the shot the player fired was refused by a device full of other sounds";
+    EXPECT_LE(out->queued_seconds(), protekt::app::AudioOut::kLeadSeconds + 0.01F)
+        << "the shot waits behind a queue of other sounds";
 }
 
 /// Records which lane each buffer went to, and how long it was.
@@ -352,34 +350,4 @@ TEST(AudioPipeline, EveryShotInAFrameIsAVoiceOfItsOwn) {
     ASSERT_GE(result.fired.size(), 2U) << "the tank must have shot twice for this to mean anything";
     ASSERT_EQ(sink.own.size(), 1U) << "one buffer, every shot's voice in it";
     EXPECT_EQ(sink.own.front(), shots_mixed(result.fired.size()));
-}
-
-// G71: the drop log is only worth having if it CAN print. A firefight run faster than the device
-// plays (no wall clock here, so the lane fills) must be refused at the cap, counted, and said.
-TEST(AudioPipeline, AFirefightThatOutrunsTheDeviceIsCountedAndLogged) {
-    ::setenv("SDL_AUDIODRIVER", "dummy", 1);
-    std::string error;
-    const std::unique_ptr<protekt::app::AudioOut> out = protekt::app::AudioOut::open(error);
-    if (out == nullptr) {
-        GTEST_SKIP() << "no audio device here: " << error;
-    }
-    protekt::sim::Sim sim = protekt::sim::Sim::create(protekt::sim::Scenario{
-        1,
-        {{protekt::sim::UnitKind::Tank, protekt::sim::Side::Player, 40, 40},
-         {protekt::sim::UnitKind::Tank, protekt::sim::Side::Enemy, 43, 40}}});
-    protekt::game::HitFlash flash;
-    protekt::game::HitMark mark;
-    protekt::game::RadarActivity radar;
-    std::ostringstream log;
-    protekt::app::AudioOutSink sink{*out, &log};
-    AudioPipeline pipeline{&sink};
-    const protekt::sim::UnitId player = sim.units().front().id;
-    const AudioFrame frame{protekt::game::Listener{}, false, true, true, player};
-    std::size_t shots = 0;
-    for (int i = 0; i < 600; ++i) {
-        shots += pipeline.advance(sim, 1, frame, flash, mark, radar).fired.size();
-    }
-    ASSERT_GT(shots, 10U) << "the unit must fire fast for this to mean anything";
-    EXPECT_GT(out->dropped(), 0U) << "the lane was filled past its cap and refused nothing";
-    EXPECT_NE(log.str().find("audio dropped"), std::string::npos) << "and the log said nothing";
 }
