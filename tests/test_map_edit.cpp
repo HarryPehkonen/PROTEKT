@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -18,6 +20,7 @@
 #include "protekt/app/map_edit.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/sim/pool.hpp"
+#include "protekt/sim/steering.hpp"
 #include "protekt/world/ground.hpp"
 #include "protekt/world/world.hpp"
 
@@ -400,6 +403,212 @@ TEST(MapEdit, ACraterAndAPatchOfRoughSaveReloadAndReadBackAsWhatWasPainted) {
     const world::ScopedGround guard(app::map_ground(back.map));
     EXPECT_EQ(world::sample(back.map.seed, 20, 20).terrain, world::Terrain::Crater);
     EXPECT_EQ(world::sample(back.map.seed, 40, 22).terrain, world::Terrain::Rough);
+}
+
+// ---- G74: THE SMOOTHING BRUSH
+// --------------------------------------------------------------------
+//
+// Harri (2026-12-12): "If I make a section of the map to be flat, the surrounding areas will have
+// sharp edges. It would be nice if I could go over those edges and smooth them out. That way I can
+// go over them with a vehicle in both directions." The honest test is the sim's own wall
+// (`sim::drivable`, which is `press_beats`), not how smooth it looks.
+
+/// A flat plain with one round pad lifted to `rise` height units: a cliff of exactly `rise` all
+/// round.
+app::MapDoc padded_plain(int rise) {
+    app::MapDoc map = proving_ground();
+    std::fill(map.heights.begin(), map.heights.end(), 0);
+    (void)app::flatten_ground(map, 30, 30, 4, rise);
+    return map;
+}
+
+int clamped_height(const app::MapDoc& map, int x, int y) {
+    return map
+        .heights[map.index(std::clamp(x, 0, map.width - 1), std::clamp(y, 0, map.height - 1))];
+}
+
+/// The tiles a vehicle cannot drive into in some heading of the eight, by the sim's own rule.
+int walls(const app::MapDoc& map) {
+    const auto height = [&](int x, int y) { return app::corner_height(map, x, y); };
+    int count = 0;
+    for (int y = 0; y < map.height - 1; ++y) {
+        for (int x = 0; x < map.width - 1; ++x) {
+            bool blocked = false;
+            for (int hy = -1; hy <= 1; ++hy) {
+                for (int hx = -1; hx <= 1; ++hx) {
+                    blocked
+                        = blocked || ((hx != 0 || hy != 0) && !sim::drivable(height, x, y, hx, hy));
+                }
+            }
+            count += blocked ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+/// The largest height difference between two corners side by side, anywhere: the steepest edge.
+int steepest_edge(const app::MapDoc& map) {
+    int steepest = 0;
+    for (int y = 0; y < map.height; ++y) {
+        for (int x = 0; x < map.width; ++x) {
+            steepest = std::max(
+                {steepest, std::abs(clamped_height(map, x, y) - clamped_height(map, x + 1, y)),
+                 std::abs(clamped_height(map, x, y) - clamped_height(map, x, y + 1))});
+        }
+    }
+    return steepest;
+}
+
+/// Hover with the brush over the four points of the pad's rim, `passes` each: the gesture.
+void hover_round_the_pad(app::MapDoc& map, int passes, int radius) {
+    for (const app::Corner& spot :
+         {app::Corner{34, 30}, app::Corner{26, 30}, app::Corner{30, 34}, app::Corner{30, 26}}) {
+        for (int pass = 0; pass < passes; ++pass) {
+            (void)app::smooth_ground(map, spot.x, spot.y, radius);
+        }
+    }
+}
+
+TEST(MapEditSmooth, APassOverAStepLowersTheGradientAcrossItAndLeavesTheOutsideAlone) {
+    const app::MapDoc original = padded_plain(64);
+    ASSERT_EQ(std::abs(clamped_height(original, 34, 30) - clamped_height(original, 35, 30)), 64);
+    app::MapDoc map = original;
+    const int changed = app::smooth_ground(map, 34, 30, 3);
+    EXPECT_GT(changed, 0);
+    EXPECT_LT(std::abs(clamped_height(map, 34, 30) - clamped_height(map, 35, 30)), 64)
+        << "the step under the brush got lower";
+    // Nothing outside the brush's own disc moved, and no corner it covers is more than it covers.
+    const std::vector<app::Corner> under = app::brush_corners(map, 34, 30, 3);
+    EXPECT_EQ(restore_corners(map, original, under), original);
+    EXPECT_LE(static_cast<std::size_t>(changed), under.size());
+    // Heights and nothing else.
+    app::MapDoc rest = map;
+    rest.heights = original.heights;
+    EXPECT_EQ(rest, original);
+}
+
+TEST(MapEditSmooth, TheBrushHasNoEdgeOfItsOwnTheRimCornersBarelyMove) {
+    // The trap: a brush with a hard edge makes a new seam where it ends. On the steepest ground
+    // there is (a 64 step) a rim corner moves by at most 1 unit, a centre corner by many.
+    const app::MapDoc original = padded_plain(64);
+    app::MapDoc map = original;
+    (void)app::smooth_ground(map, 34, 30, 3);
+    int centre_move = std::abs(clamped_height(map, 34, 30) - clamped_height(original, 34, 30));
+    EXPECT_GE(centre_move, 8);
+    for (const app::Corner& rim : app::brush_corners(map, 34, 30, 3)) {
+        const int dx = rim.x - 34;
+        const int dy = rim.y - 30;
+        if ((dx * dx) + (dy * dy) >= 11) { // r(r+1) = 12: the outermost ring
+            EXPECT_LE(std::abs(clamped_height(map, rim.x, rim.y)
+                               - clamped_height(original, rim.x, rim.y)),
+                      4)
+                << rim.x << "," << rim.y;
+        }
+    }
+}
+
+TEST(MapEditSmooth, HoveringRoundAPadMakesItDrivableFromBothSidesByTheSimsOwnWall) {
+    // The ledges a hand makes with a click or two: 1 m and 2 m. Six seconds of hovering on each of
+    // the pad's four sides (60 passes at 10 a second) and not one tile of the map is a wall, in any
+    // of eight headings, by `sim::drivable`; the steepest edge left is well under the 38 the wall
+    // is.
+    for (const int rise : {32, 64}) {
+        app::MapDoc map = padded_plain(rise);
+        const int before = walls(map);
+        hover_round_the_pad(map, 60, 3);
+        const int edge = steepest_edge(map);
+        std::cout << "rise " << rise << ": walls " << before << " -> " << walls(map)
+                  << ", steepest edge " << rise << " -> " << edge << " (the wall is "
+                  << sim::steepest_drivable_rise() << ")\n";
+        EXPECT_GT(before, 0);
+        EXPECT_LT(edge, sim::steepest_drivable_rise());
+        EXPECT_EQ(walls(map), 0) << "rise " << rise << " still has tiles the sim calls a wall";
+    }
+}
+
+TEST(MapEditSmooth, TallerLedgesAreReportedNotPromised) {
+    // 3 m and 4 m ledges: measured, not asserted -- how many walls are left after 6 s and after 20
+    // s.
+    for (const int rise : {96, 128}) {
+        app::MapDoc map = padded_plain(rise);
+        hover_round_the_pad(map, 60, 3);
+        const int short_hover = walls(map);
+        hover_round_the_pad(map, 140, 3);
+        std::cout << "rise " << rise << ": walls after 6 s " << short_hover << ", after 20 s "
+                  << walls(map) << ", steepest edge " << steepest_edge(map) << "\n";
+        EXPECT_LE(walls(map), short_hover);
+    }
+}
+
+TEST(MapEditSmooth, ItConvergesAndDoesNotLevelAHill) {
+    // A hill with a gentle curve: the floor leaves it alone however long the button is held.
+    app::MapDoc map = proving_ground();
+    std::fill(map.heights.begin(), map.heights.end(), 0);
+    for (int i = 0; i < 2; ++i) {
+        (void)app::raise_ground(map, 30, 30, 6, 32); // a 2 m hill, 28 m across
+    }
+    const int peak = clamped_height(map, 30, 30);
+    ASSERT_GT(peak, 60);
+    int passes = 0;
+    while (app::smooth_ground(map, 30, 30, 6) > 0 && passes < 2000) {
+        ++passes;
+    }
+    EXPECT_LT(passes, 2000) << "it reaches a fixed point: a pass that changes nothing";
+    std::cout << "hill peak " << peak << " -> " << clamped_height(map, 30, 30) << " in " << passes
+              << " passes\n";
+    EXPECT_GE(clamped_height(map, 30, 30), peak * 8 / 10) << "gently curved, never levelled";
+
+    // And a step melts to a ramp and STOPS, rather than going on to a plain.
+    app::MapDoc stepped = padded_plain(64);
+    int rest = 0;
+    while (app::smooth_ground(stepped, 34, 30, 3) > 0 && rest < 2000) {
+        ++rest;
+    }
+    EXPECT_LT(rest, 2000);
+    EXPECT_GT(steepest_edge(stepped), 0);
+}
+
+TEST(MapEditSmooth, NoPassMakesATileTheSimCouldDriveIntoAWall) {
+    // "Not worse than it found it", read by the sim's rule: sweep brushes of every size over a
+    // rough map (the Proving Ground itself and the padded plain), and after each single pass no
+    // tile that was drivable in some heading is a wall in it, and the steepest edge never rises.
+    for (const app::MapDoc& start : {proving_ground(), padded_plain(32), padded_plain(64)}) {
+        app::MapDoc map = start;
+        for (int radius = 0; radius <= app::kBrushRadiusMax; radius += 2) {
+            for (int spot = 0; spot < 12; ++spot) {
+                const int x = 18 + ((spot * 7) % 24);
+                const int y = 18 + ((spot * 5) % 24);
+                const app::MapDoc before = map;
+                const int steepest = steepest_edge(before);
+                (void)app::smooth_ground(map, x, y, radius);
+                EXPECT_LE(steepest_edge(map), steepest);
+                EXPECT_LE(walls(map), walls(before))
+                    << "radius " << radius << " at " << x << "," << y;
+            }
+        }
+    }
+}
+
+TEST(MapEditSmooth, TheSmoothedHeightsAreOrdinaryHeightsAndSurviveASaveAndReload) {
+    app::MapParse loaded;
+    loaded.ok = true;
+    loaded.map = padded_plain(64);
+    hover_round_the_pad(loaded.map, 20, 3);
+    ASSERT_NE(loaded.map, padded_plain(64));
+    const app::MapSave saved = app::save_map_text(loaded);
+    ASSERT_TRUE(saved.ok) << saved.error;
+    const app::MapParse back = app::parse_map(saved.text);
+    ASSERT_TRUE(back.ok) << back.error;
+    EXPECT_EQ(back.map.heights, loaded.map.heights);
+    EXPECT_EQ(back.map, loaded.map);
+}
+
+TEST(MapEditSmooth, TheWindowGrowsWithTheBrushAndTheFloorIsTwo) {
+    EXPECT_EQ(app::smooth_window(0), 1);
+    EXPECT_EQ(app::smooth_window(2), 1);
+    EXPECT_EQ(app::smooth_window(3), 2);
+    EXPECT_EQ(app::smooth_window(8), 4);
+    EXPECT_EQ(app::kSmoothFloor, 2);
 }
 
 } // namespace

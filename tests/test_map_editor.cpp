@@ -306,6 +306,76 @@ TEST(MapEditor, ASpawnClickMovesThatSidesSpawnToTheTileUnderTheCrosshair) {
     EXPECT_EQ(editor.doc(), expected) << editor.message();
 }
 
+// ---- G74: THE SMOOTHING BRUSH IN THE MODE -------------------------------------------------------
+
+/// The Proving Ground flattened to nothing with a pad of 64 under the aim of `over_the_middle`.
+std::string padded_text(const app::Corner& pad) {
+    app::MapDoc map = app::parse_map(proving_ground_text()).map;
+    std::fill(map.heights.begin(), map.heights.end(), 0);
+    (void)app::flatten_ground(map, pad.x, pad.y, 4, 64);
+    return app::write_map(map);
+}
+
+TEST(MapEditorSmooth, MSelectsItAndAClickIsOnePassAtTheCornerUnderTheCrosshair) {
+    // Where the crosshair lands on a flat plain, then the pad one tile beyond it.
+    const ScratchMap probe{"protekt_g74_probe.map", padded_text({0, 0})};
+    app::MapEditor where{probe.load(), probe.path(), 0};
+    where.place_camera(over_the_middle());
+    (void)where.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+    const app::Corner aimed = where.aim().value_or(app::EditAim{}).corner;
+
+    const ScratchMap scratch{"protekt_g74_click.map", padded_text({aimed.x - 4, aimed.y})};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKeyM), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.tool(), app::EditTool::Smooth);
+    const auto rows
+        = app::edit_menu_rows(editor.tool(), 2, 0, world::Terrain::Flat, game::SceneryKind::Tree);
+    const auto lit = std::count_if(rows.begin(), rows.end(), [](const game::MenuRow& row) {
+        return row.enabled && row.key == "M";
+    });
+    EXPECT_EQ(lit, 1) << "M is a row of the palette, lit while the brush is in hand";
+
+    const app::MapDoc before = editor.doc();
+    const app::Corner centre = editor.aim().value_or(app::EditAim{}).corner;
+    (void)editor.frame(click(input::MouseButton::Right), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.doc(), before) << "the right button does nothing";
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    app::MapDoc expected = before;
+    (void)app::smooth_ground(expected, centre.x, centre.y, app::kBrushRadiusDefault);
+    EXPECT_NE(expected, before);
+    EXPECT_EQ(editor.doc(), expected);
+    EXPECT_TRUE(editor.unsaved());
+}
+
+TEST(MapEditorSmooth, HeldItPassesOnTheClockNotPerFrame) {
+    // The same 0.95 s of holding, at 20 frames a second and at 60: the same passes, so the same
+    // heights -- a fast machine does not smooth more than a slow one.
+    const ScratchMap probe{"protekt_g74_probe2.map", padded_text({0, 0})};
+    app::MapEditor where{probe.load(), probe.path(), 0};
+    where.place_camera(over_the_middle());
+    (void)where.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+    const app::Corner aimed = where.aim().value_or(app::EditAim{}).corner;
+    const std::string text = padded_text({aimed.x - 3, aimed.y});
+
+    const auto held_for = [&](float frame_seconds, int frames, const std::string& name) {
+        const ScratchMap scratch{name, text};
+        app::MapEditor editor{scratch.load(), scratch.path(), 0};
+        editor.place_camera(over_the_middle());
+        (void)editor.frame(keys(input::kKeyM), kExtent, frame_seconds);
+        (void)editor.frame(press(input::MouseButton::Left), kExtent, frame_seconds);
+        for (int i = 0; i < frames; ++i) {
+            (void)editor.frame(input::InputFrame{}, kExtent, frame_seconds);
+        }
+        return editor.doc();
+    };
+    const app::MapDoc slow
+        = held_for(0.05F, 19, "protekt_g74_slow.map"); // 0.95 s: clear of a repeat boundary
+    const app::MapDoc fast = held_for(1.0F / 60.0F, 57, "protekt_g74_fast.map"); // 0.95 s
+    EXPECT_NE(slow, app::parse_map(text).map);
+    EXPECT_EQ(slow, fast);
+}
+
 // ---- THE SAVE IS THE ROUND TRIP'S ---------------------------------------------------------------
 
 TEST(MapEditor, ASaveTheRoundTripRefusesIsRefusedHereAndF12StaysInTheMode) {

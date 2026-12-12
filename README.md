@@ -125,6 +125,7 @@ reach. The line along the top says the tool, the brush, the step, and the corner
 |---|---|---|---|
 | `1` | **RAISE OR LOWER** | raises the corners under the brush | lowers them |
 | `2` | **FLATTEN** | sets every corner under the brush to the chosen height: a pad, a road or a plateau in one click | picks up the height of the corner under the crosshair as the chosen height |
+| `M` | **SMOOTH** | takes the edge off the ground under the brush; hold it over a pad's rim until a vehicle can drive up (G74) | -- |
 | `3` | **PLAYER SPAWN** | moves your base to the tile | -- |
 | `4` | **ENEMY SPAWN** | moves the enemy's base to the tile | -- |
 | `5` | **POOL** | puts a biometal pool on the tile | takes the pool off the tile |

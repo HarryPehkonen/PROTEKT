@@ -50,6 +50,8 @@ namespace {
         return "GROUND TYPE";
     case EditTool::Scenery:
         return "PLANT";
+    case EditTool::Smooth:
+        return "SMOOTH";
     }
     return {};
 }
@@ -115,6 +117,7 @@ std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten
     };
     return {tool_row("1", EditTool::Ground, "RAISE OR LOWER"),
             tool_row("2", EditTool::Flatten, "FLATTEN TO " + std::to_string(flatten_height)),
+            tool_row("M", EditTool::Smooth, "SMOOTH"),
             tool_row("3", EditTool::PlayerSpawn, "PLAYER SPAWN"),
             tool_row("4", EditTool::EnemySpawn, "ENEMY SPAWN"),
             tool_row("5", EditTool::Pool, "POOL"),
@@ -291,6 +294,10 @@ void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
         }
         return;
     }
+    if (key.scancode == input::kKeyM && !key.ctrl) {
+        tool_ = EditTool::Smooth;
+        return;
+    }
     if (key.scancode == input::kKeyP && !key.ctrl) {
         tool_ = EditTool::Scenery;
         return;
@@ -375,6 +382,9 @@ bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
     if (tool_ == EditTool::Ground) {
         return raise_ground(parsed_.map, corner.x, corner.y, radius_, (left ? 1 : -1) * step) > 0;
     }
+    if (tool_ == EditTool::Smooth) {
+        return left && smooth_ground(parsed_.map, corner.x, corner.y, radius_) > 0;
+    }
     return left && tool_ == EditTool::Flatten
            && flatten_ground(parsed_.map, corner.x, corner.y, radius_, flatten_height_) > 0;
 }
@@ -427,6 +437,11 @@ void MapEditor::click(const input::Click& click) {
             return;
         }
         [[fallthrough]];
+    case EditTool::Smooth:
+        if (!left) {
+            return; // nothing for the right button to do
+        }
+        [[fallthrough]];
     case EditTool::Ground:
     case EditTool::Flatten:
         if (tool_ == EditTool::Flatten && !left) {
@@ -477,7 +492,7 @@ void MapEditor::click(const input::Click& click) {
     }
     message_ = said;
     if (changed) {
-        edited(tool_ == EditTool::Ground || tool_ == EditTool::Flatten
+        edited(tool_ == EditTool::Ground || tool_ == EditTool::Flatten || tool_ == EditTool::Smooth
                || tool_ == EditTool::Terrain);
     }
 }
@@ -489,7 +504,8 @@ void MapEditor::stroke() {
     Stroke& held = *stroke_;
     const bool left = held.button == input::MouseButton::Left;
     if (tool_ != EditTool::Ground && tool_ != EditTool::Scenery
-        && !((tool_ == EditTool::Flatten || tool_ == EditTool::Terrain) && left)) {
+        && !((tool_ == EditTool::Flatten || tool_ == EditTool::Terrain || tool_ == EditTool::Smooth)
+             && left)) {
         stroke_.reset(); // the tool changed under the button: the stroke is over
         return;
     }
@@ -589,7 +605,8 @@ game::Scene MapEditor::scene() {
     // A placement tool shows the one tile it would place on, red where it would be refused.
     std::vector<game::SceneryPlant> shown;
     if (at.has_value()) {
-        const bool brush = tool_ == EditTool::Ground || tool_ == EditTool::Flatten;
+        const bool brush
+            = tool_ == EditTool::Ground || tool_ == EditTool::Flatten || tool_ == EditTool::Smooth;
         if (tool_ == EditTool::Scenery) {
             // THE PREVIEW: the plant itself, in the pose the click will give it (`scenery_pose` is
             // a pure function of the tile), inside the tile's outline -- red where that kind
@@ -627,7 +644,7 @@ game::Scene MapEditor::scene() {
         status += "  PAINT " + terrain_name(terrain_kind_);
     } else if (tool_ == EditTool::Scenery) {
         status += "  " + plant_name(plant_kind_) + "  PLANTS " + std::to_string(plants_.size());
-    } else {
+    } else if (tool_ != EditTool::Smooth) {
         status += "  STEP " + std::to_string(step(held_.shift, held_.ctrl));
     }
     if (at.has_value()) {

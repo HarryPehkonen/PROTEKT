@@ -251,6 +251,10 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
         scancode = input::kKeyP; // the dump (G23)
         return true;
     }
+    if (name == "m") {
+        scancode = input::kKeyM; // the edit mode's smoothing brush (G74)
+        return true;
+    }
     if (name == "f12") {
         scancode = input::kKeyF12; // the edit mode's door (G21)
         return true;
@@ -301,7 +305,7 @@ constexpr std::array<OptionSpec, 40> kGameOptions{{
     {"--pulse", "PERCENT", "hold the reticle's pulse at 0-100"},
     {"--press", "f11|ctrl+q|alt+enter", "press this key (on every frame, not only the first)"},
     {"--key", "FRAME NAME",
-     "press a key on that frame: space, tab, tilde, f1-f10, t, v, escape, f12, minus, equals, p "
+     "press a key on that frame: space, tab, tilde, f1-f10, t, v, escape, f12, minus, equals, p, m "
      "(repeatable)"},
     {"--digit", "FRAME N", "press number key 0-9 on that frame (repeatable)"},
     {"--nav", "FRAME", "press N on that frame, arming a nav mark (repeatable)"},
@@ -446,7 +450,7 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 || !parse_key_name(name, press.scancode)) {
                 err << "protekt-game: --key wants a frame number (1-based) and one of space, tab, "
                        "tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, "
-                       "equals, p\n";
+                       "equals, p, m\n";
                 return 2;
             }
             options.key_presses.push_back(press);

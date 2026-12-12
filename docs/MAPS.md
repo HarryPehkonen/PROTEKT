@@ -464,12 +464,13 @@ Press a number key to pick a tool.
 | `4` | **ENEMY SPAWN** | moves the enemy's base to the tile | nothing |
 | `5` | **POOL** | puts a pool on the tile | takes the pool off the tile |
 | `6` | **GROUND TYPE** | paints the tiles under the brush with the chosen kind | picks up the kind of the tile under the crosshair |
+| `M` | **SMOOTH** (G74) | takes the edge off the ground under the brush | nothing |
 
 `7` FLAT, `8` ROUGH, `9` RIDGE and `0` CRATER choose the kind to paint (and take the paint tool in hand). The menu row reads `PAINT <kind>`, the top line says `PAINT <kind>` and `GROUND <kind of the tile under the crosshair>`, and the preview is the brush's square of tiles drawn in the kind's colour: white flat, orange rough, blue ridge, magenta crater -- so you see what the click will lay before you click. Painting changes only the `[terrain]` letters (never a height), and the game plays the letters the file says: a crater is a crater to the tank and to the picture.
 
 Clicking with the crosshair off the map does nothing and says `the crosshair is not on the map`.
 
-**Hold the button to keep going (the ground brushes only).** With RAISE OR LOWER (either button), FLATTEN or GROUND TYPE (left
+**Hold the button to keep going (the ground brushes only).** With RAISE OR LOWER (either button), FLATTEN, SMOOTH or GROUND TYPE (left
 button), the press acts at once; keep the button down and, **after 0.3 s, it repeats ten times a second** --
 the same tool, the same brush and the same step the press chose (`Shift`/`Ctrl` at the press). **Move the mouse
 while it repeats and it paints**: it acts wherever the crosshair now is, and a brush moved faster than the
@@ -516,8 +517,28 @@ centre.) Heights stop at -512 and 512.
 - The menu row reads `FLATTEN TO <height>`.
 
 **Remember the cliff rule:** a pad set far above or below the ground round it has cliff edges. To make a pad you
-can drive onto, flatten it, then use RAISE OR LOWER with a small brush on its rim, or flatten a ring round it at a
-height in between.
+can drive onto, flatten it, then SMOOTH its rim (below), or use RAISE OR LOWER with a small brush on it, or flatten a
+ring round it at a height in between.
+
+#### SMOOTH (`M`) -- take the edge off
+
+Hover the brush over the rim of a pad with the left button down: the longer you hold, the more of the sharp edge is
+taken out, until the shoulder is a slope a vehicle can drive up from either side.
+
+- **One pass at the press, then one every 0.1 s after the first 0.3 s** -- on the clock, not per frame, so a fast
+  machine smooths no more than a slow one. Moving the mouse while it repeats smooths along the way, as the other
+  brushes do.
+- **Strongest at the centre, easing to nothing at the rim** (`((r+1)^2 - d^2)^2 / (r+1)^2 ^2`, zero in value and
+  slope at distance `r+1`), so the brush does not leave a new edge where it ends. The footprint never grows; no
+  corner outside the brush's disc is touched. A bigger brush averages over a wider neighbourhood
+  (`max(1, (r+1)/2)` corners either way), so it is stronger.
+- **It converges to a gentle curve, never to flat.** Ground that bends less than 2 height units a tile^2 is left
+  alone, so a hill keeps its shape and a step melts to a ramp and then stops changing.
+- **It never makes a drivable tile a wall.** A tile a vehicle could drive into (in any of eight headings, by the
+  game's own climb rule) keeps its old corners if a pass would make it a wall.
+- Measured on a flat plain with a pad of radius 4: a 1 m or 2 m ledge (32 or 64 units, a wall of 38) has no wall
+  tile left after 6 s on each of the pad's four sides (steepest edge 23 and 27); a 3 m or 4 m ledge takes about 20 s.
+- The right button does nothing. Heights written are ordinary heights: no new syntax in the file.
 
 #### PLAYER SPAWN and ENEMY SPAWN (`3`, `4`)
 

@@ -66,6 +66,12 @@ namespace protekt::app {
 ///              STILL lays one plant and then nothing, since a second of the same kind on a tile
 ///              would be drawn on the first. A plant is drawn and nothing else: it may go on any
 ///              tile, solid or not.
+///   M SMOOTH  (G74) left click takes the edge off the ground under the brush (`smooth_ground`);
+///              HELD, it keeps going: one pass at the press, then one a `kEditRepeatSeconds` (10 a
+///              second) after `kEditRepeatDelaySeconds` -- on the clock, never per frame -- so
+///              hovering longer takes out more of the sharp edges, strongest at the brush's centre
+///              and easing to nothing at its rim, which never grows. Right click does nothing. The
+///              preview is the brush's square, as GROUND's.
 ///   [ and ], or - and =   the brush radius, 0..8 corners (`kBrushRadiusMin`..`kBrushRadiusMax`),
 ///              2 to start.
 ///
@@ -88,7 +94,8 @@ enum class EditTool : std::uint8_t {
     EnemySpawn,
     Pool,
     Terrain,
-    Scenery ///< G49b: the plant brush (P)
+    Scenery, ///< G49b: the plant brush (P)
+    Smooth   ///< G74: the smoothing brush (M)
 };
 
 /// What a frame of the edit mode asks of the loop that runs it.

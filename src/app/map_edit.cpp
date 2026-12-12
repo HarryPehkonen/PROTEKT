@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 
 #include "protekt/sim/pool.hpp"
+#include "protekt/sim/steering.hpp"
 #include "protekt/world/world.hpp"
 
 namespace protekt::app {
@@ -85,6 +87,118 @@ int flatten_ground(MapDoc& map, int cx, int cy, int radius, int height) {
         }
     }
     return changed;
+}
+
+int smooth_window(int radius) noexcept {
+    return std::max(1, (std::clamp(radius, kBrushRadiusMin, kBrushRadiusMax) + 1) / 2);
+}
+
+namespace {
+
+/// Whether a vehicle cannot drive INTO tile (x, y) in some heading of the eight, by the sim's own
+/// rule (`sim::drivable`, which is `press_beats`). Off the map reads 0, the world's edge.
+[[nodiscard]] bool is_wall(const MapDoc& map, int x, int y) {
+    const auto height = [&](int hx, int hy) { return corner_height(map, hx, hy); };
+    for (int hy = -1; hy <= 1; ++hy) {
+        for (int hx = -1; hx <= 1; ++hx) {
+            if ((hx != 0 || hy != 0) && !sim::drivable(height, x, y, hx, hy)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+int smooth_ground(MapDoc& map, int cx, int cy, int radius) {
+    const int r = std::clamp(radius, kBrushRadiusMin, kBrushRadiusMax);
+    const int span = (r + 1) * (r + 1);
+    const int reach = smooth_window(r);
+    const std::int64_t samples = static_cast<std::int64_t>((2 * reach) + 1) * ((2 * reach) + 1);
+    // THE FLOOR IS A CURVATURE. A box of `reach` either way sees a surface of second difference k
+    // (per tile^2, both axes together) at a mean distance of about k * reach * (reach + 1) / 6 from
+    // its own centre, so the deviation the floor tolerates grows with the box:
+    // kSmoothFloor * reach * (reach + 1) / 3 (a fixed deviation would level a wide brush's hill).
+    const std::int64_t floor3 = samples * kSmoothFloor * reach * (reach + 1);
+    // The weight is ((span - d2) / span)^2 and the rate half: a corner moves by
+    // excess * (span - d2)^2 / (2 * span^2), `excess` being how far it is from the box mean past
+    // the floor. All in units of 1 / (3 * samples), so the whole is integers.
+    const std::int64_t whole = 6 * samples * span * span;
+    struct Move {
+        Corner at;
+        int from;
+        int to;
+    };
+    std::vector<Move> moves;
+    for (const Corner& corner : brush_corners(map, cx, cy, r)) {
+        const int dx = corner.x - cx;
+        const int dy = corner.y - cy;
+        std::int64_t sum = 0;
+        for (int y = corner.y - reach; y <= corner.y + reach; ++y) {
+            for (int x = corner.x - reach; x <= corner.x + reach; ++x) {
+                sum += map.heights[map.index(std::clamp(x, 0, map.width - 1),
+                                             std::clamp(y, 0, map.height - 1))];
+            }
+        }
+        const int own = map.heights[map.index(corner.x, corner.y)];
+        const std::int64_t away = sum - (samples * own); // the box mean less its own, times samples
+        const std::int64_t excess = (3 * (away < 0 ? -away : away)) - floor3;
+        if (excess <= 0) {
+            continue; // inside the floor: gently curved enough, left as it is
+        }
+        const std::int64_t weight = span - ((dx * dx) + (dy * dy));
+        // To the nearest height unit, a tie toward zero: a corner that would move by under half a
+        // unit stays, so the rim of the brush, whose weight is tiny, does not move at all.
+        const std::int64_t moved = ((2 * excess * weight * weight) + whole - 1) / (2 * whole);
+        const int to = clamp_height(own + static_cast<int>(away < 0 ? -moved : moved));
+        if (moved != 0 && to != own) {
+            moves.push_back(Move{corner, own, to});
+        }
+    }
+    // NOT WORSE THAN IT FOUND IT: a blur can pull the foot of a slope toward the cliff beside it,
+    // so any tile that was drivable and would become a wall by the sim's rule keeps the heights it
+    // had (its moved corners go back), until no such tile is left. A tile that was a wall may
+    // change.
+    std::vector<Corner> tiles;
+    for (const Move& move : moves) {
+        for (int ty = move.at.y - 1; ty <= move.at.y; ++ty) {
+            for (int tx = move.at.x - 1; tx <= move.at.x; ++tx) {
+                if (on_map(map, tx, ty)
+                    && std::find(tiles.begin(), tiles.end(), Corner{tx, ty}) == tiles.end()) {
+                    tiles.push_back(Corner{tx, ty});
+                }
+            }
+        }
+    }
+    std::vector<Corner> sound;
+    for (const Corner& tile : tiles) {
+        if (!is_wall(map, tile.x, tile.y)) {
+            sound.push_back(tile);
+        }
+    }
+    for (const Move& move : moves) {
+        map.heights[map.index(move.at.x, move.at.y)] = move.to;
+    }
+    for (bool again = true; again;) {
+        again = false;
+        for (const Corner& tile : sound) {
+            if (!is_wall(map, tile.x, tile.y)) {
+                continue;
+            }
+            for (Move& move : moves) {
+                const bool corner_of = move.at.x >= tile.x && move.at.x <= tile.x + 1
+                                       && move.at.y >= tile.y && move.at.y <= tile.y + 1;
+                if (corner_of && move.to != move.from) {
+                    move.to = move.from;
+                    map.heights[map.index(move.at.x, move.at.y)] = move.from;
+                    again = true;
+                }
+            }
+        }
+    }
+    return static_cast<int>(std::count_if(moves.begin(), moves.end(),
+                                          [](const Move& move) { return move.to != move.from; }));
 }
 
 int paint_terrain(MapDoc& map, int cx, int cy, int radius, world::Terrain kind) {

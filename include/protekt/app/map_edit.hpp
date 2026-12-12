@@ -59,6 +59,34 @@ int raise_ground(MapDoc& map, int cx, int cy, int radius, int step);
 /// crisp edge. Returns how many corners changed. Nothing outside the brush is touched.
 int flatten_ground(MapDoc& map, int cx, int cy, int radius, int height);
 
+/// THE SMOOTHING BRUSH (G74): takes the edge off ground, so the shoulder of a flat pad is a slope a
+/// vehicle can drive up from either side. ONE PASS moves each corner under the brush part of the
+/// way toward the mean of its neighbourhood (a (2m+1)^2 box, m = `smooth_window(radius)`, read from
+/// the heights as they were before the pass; off the map reads the edge), and:
+///   - A FALLOFF, so the brush leaves no new edge where it ends: the weight is the raise brush's
+///     own, ((r+1)^2 - d2) over (r+1)^2, SQUARED -- 1 at the centre, 0 in value AND slope at
+///     distance r+1 -- and a corner of the disc's rim moves by a rounding error. A hard-edged blur
+///     would trade one seam for another at its rim.
+///   - A FLOOR, so repeated passes converge and do not level: where the ground's curvature (second
+///     difference, per tile^2) is under `kSmoothFloor` the corner is left alone, and above it the
+///     corner moves only by the part beyond. A gentle hill is never touched; a step melts to the
+///     steepest ramp the floor allows and then STOPS (a pass returns 0).
+///   - Half the way to the mean at the centre, per pass.
+///   - NOT WORSE: a tile that was drivable (`sim::drivable`, every one of eight headings) and would
+///     become a wall keeps its corners' old heights. A tile that was already a wall may change.
+/// The footprint is the disc `brush_corners` gives and never grows. Returns how many corners
+/// changed. Nothing outside the brush, and nothing but `heights`, is touched.
+int smooth_ground(MapDoc& map, int cx, int cy, int radius);
+
+/// How far a pass looks for its mean, in corners either way: a wider brush averages over a wider
+/// box, so strength scales with the brush -- `max(1, (radius + 1) / 2)`.
+[[nodiscard]] int smooth_window(int radius) noexcept;
+
+/// The curvature (second difference, height units per tile^2) the brush leaves alone: ground that
+/// bends less than this is "gently curved" and is never levelled. A step melts to a ramp whose peak
+/// slope is about sqrt(2 * floor * rise) a tile.
+inline constexpr int kSmoothFloor = 2;
+
 /// THE GROUND-TYPE BRUSH (G44): every TILE under the brush is SET to `kind` (flat, rough, ridge or
 /// crater -- the letters `[terrain]` already holds), no falloff and no touch of any height. The
 /// terrain raster has one letter per tile and the tile's index is the corner's, so the brush is the
