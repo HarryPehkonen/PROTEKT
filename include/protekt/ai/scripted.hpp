@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "protekt/sim/commander.hpp"
@@ -33,8 +34,29 @@ public:
     /// the order the waves are written. An empty script leaves the commander unscripted.
     void set_script(const sim::Script& script, const sim::Observation& opening);
 
+    /// G81: A NEW SCRIPT, MID-BATTLE. Called between ticks (before `think` of tick `now.tick`),
+    /// and the new script governs that very think. The rules, all frozen:
+    ///   - a wave already SENT stays as it was: its units keep the orders they have, and its name
+    ///     stays resolvable, so the new script's `after` may name it (the sent tick is real);
+    ///   - a wave NOT yet sent is dropped, and its living units are HELD again; the new script's
+    ///     waves take their units from those, in the order written, each unit asked for by KIND
+    ///     (a wave of "tank, scout" takes the first held tank and the first held scout). A reload
+    ///     creates no unit: a wave asking for more than is held is sent short, and the shortfall
+    ///     is returned. Held units no new wave wants defend where they stand;
+    ///   - an `at` that is already past is sent at this very think, not skipped;
+    ///   - an `after` names a wave written earlier in the NEW script, else a wave already sent; a
+    ///     name that is neither refuses the reload (nothing changes) and says which.
+    /// Returns an empty string and sets `unfilled` on success; otherwise the reason, the commander
+    /// untouched.
+    [[nodiscard]] std::string reload(const sim::Script& script, const sim::Observation& now,
+                                     int* unfilled = nullptr);
+
+    /// G81: the names of the waves already sent, which a reloaded script may come `after`.
+    [[nodiscard]] std::vector<std::string> sent_wave_names() const;
+
 private:
     struct WaveState {
+        std::string name{};
         std::vector<sim::UnitId> ids{};
         sim::Tick at{};
         int after{-1}; ///< index of the wave this one follows, -1 for an absolute `at`

@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "protekt/sim/scenario.hpp"
 
@@ -48,7 +49,12 @@ struct ScenarioParse {
 /// their reason, not as misspellings: a weapon is a property of the kind (a per-unit loadout is not
 /// built), and the function key follows the order of the groups. Nothing is skipped, guessed or
 /// defaulted.
-[[nodiscard]] ScenarioParse load_scenario_data(std::string_view text);
+///
+/// G81, A RELOADED SCRIPT: `known_waves` are the names of waves an earlier version of the script
+/// already SENT; a wave of this file may come `after` one of them. Empty (the default) is the
+/// parser exactly as it was: `after` must name a wave written before it in the file.
+[[nodiscard]] ScenarioParse load_scenario_data(std::string_view text,
+                                               const std::vector<std::string>& known_waves = {});
 
 /// load_scenario_data over the contents of the file at `path`. A file that cannot be read is an
 /// error like any other.

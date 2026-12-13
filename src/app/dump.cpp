@@ -12,9 +12,11 @@
 #include <utility>
 #include <variant>
 
+#include "protekt/ai/scripted.hpp"
 #include "protekt/app/args.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/scenario_toml.hpp"
+#include "protekt/app/script_reload.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/version.hpp"
@@ -396,9 +398,59 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
         }
     }
     write_block(out, "input", input);
+    if (context.script_versions != nullptr && !context.script_versions->empty()) {
+        std::string versions;
+        for (const ScriptVersion& version : *context.script_versions) {
+            versions += "version " + std::to_string(version.tick) + ' '
+                        + std::to_string(version.text.size()) + '\n' + version.text + '\n';
+        }
+        write_block(out, "script-versions", versions);
+    }
     write_block(out, "commands", sim::to_text(sim::Replay{sim.seed(), sim.command_log()}));
     return out;
 }
+
+/// The `script-versions` body: `version <tick> <bytes>`, a newline, exactly that many bytes, a
+/// newline -- repeated. Never reads out of bounds; ticks must not decrease and stay within
+/// `kMaxDumpTick`.
+namespace {
+bool parse_script_versions(std::string_view body, std::vector<ScriptVersion>& out,
+                           std::string& reason) {
+    std::size_t at = 0;
+    sim::Tick last = 0;
+    while (at < body.size()) {
+        const std::size_t nl = body.find('\n', at);
+        if (nl == std::string_view::npos) {
+            reason = "a version line has no end";
+            return false;
+        }
+        std::string_view rest;
+        const std::string_view head = body.substr(at, nl - at);
+        if (!after(head, "version ", rest)) {
+            reason = "expected 'version <tick> <bytes>'";
+            return false;
+        }
+        const std::size_t space = rest.find(' ');
+        sim::Tick tick = 0;
+        std::size_t bytes = 0;
+        if (space == std::string_view::npos || !parse_number(rest.substr(0, space), tick)
+            || !parse_number(rest.substr(space + 1), bytes) || tick > kMaxDumpTick || tick < last) {
+            reason = "bad tick or byte count in '" + std::string(head) + "'";
+            return false;
+        }
+        const std::size_t start = nl + 1;
+        if (bytes > body.size() - start || body.size() - start - bytes < 1
+            || body[start + bytes] != '\n') {
+            reason = "a version's bytes run past the block";
+            return false;
+        }
+        out.push_back(ScriptVersion{tick, std::string(body.substr(start, bytes))});
+        last = tick;
+        at = start + bytes + 1;
+    }
+    return true;
+}
+} // namespace
 
 std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
     Dump dump;
@@ -476,6 +528,11 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
                 have_state = true;
             } else if (name == "input") {
                 dump.input = std::string(body);
+            } else if (name == "script-versions") {
+                std::string reason;
+                if (!parse_script_versions(body, dump.script_versions, reason)) {
+                    return refuse(error, line_no, "the script-versions block: " + reason);
+                }
             } else if (name == "commands") {
                 commands_text = body;
                 have_commands = true;
@@ -639,6 +696,77 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
         }
     }
     for (sim::Tick t = 0; t < extra_ticks; ++t) {
+        battle.step();
+    }
+    result.ok = true;
+    result.tick = battle.tick();
+    result.hash = battle.state_hash();
+    result.state = describe_state(battle);
+    return result;
+}
+
+DumpReplay rederive_dump(const Dump& dump) {
+    DumpReplay result;
+    sim::ScenarioData data = sim::default_data();
+    if (!dump.scenario.path.empty()) {
+        ScenarioParse parsed = load_scenario_data(dump.scenario.text);
+        if (!parsed.ok) {
+            result.error = "the dump's scenario does not read: " + parsed.error;
+            return result;
+        }
+        data = std::move(parsed.data);
+    }
+    std::optional<world::ScopedGround> ground;
+    int width = sim::kMapTiles;
+    int height = sim::kMapTiles;
+    if (!dump.map.path.empty()) {
+        const MapParse map = parse_map(dump.map.text);
+        if (!map.ok) {
+            result.error = "the dump's map does not read: " + map.error;
+            return result;
+        }
+        width = map.map.width;
+        height = map.map.height;
+        ground.emplace(map_ground(map.map));
+        data = map_scenario_data(map.map, std::move(data));
+    }
+    sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
+    ai::ScriptedCommander enemy;
+    enemy.set_script(data.script, sim::observe(battle, sim::Side::Enemy));
+    const std::vector<sim::Command>& commands = dump.commands.commands;
+    std::size_t next_command = 0;
+    std::size_t next_version = 0;
+    for (sim::Tick t = 0; t <= dump.tick; ++t) {
+        while (next_command < commands.size() && commands[next_command].tick <= t) {
+            const sim::UnitId unit = commands[next_command].order.unit;
+            const auto found = std::find_if(battle.units().begin(), battle.units().end(),
+                                            [&](const sim::Unit& u) { return u.id == unit; });
+            if (found == battle.units().end() || found->side != sim::Side::Enemy) {
+                battle.enqueue(commands[next_command].order);
+            }
+            ++next_command;
+        }
+        if (t == dump.tick) {
+            break;
+        }
+        const sim::Observation view = sim::observe(battle, sim::Side::Enemy);
+        while (next_version < dump.script_versions.size()
+               && dump.script_versions[next_version].tick <= t) {
+            const ScriptApply applied = apply_script_version(
+                dump.script_versions[next_version].text, enemy, view, dump.seed, width, height);
+            if (!applied.ok) {
+                result.error = "script version " + std::to_string(next_version + 2) + " at tick "
+                               + std::to_string(dump.script_versions[next_version].tick)
+                               + " does not apply: " + applied.error;
+                return result;
+            }
+            ++next_version;
+        }
+        std::vector<sim::Order> orders;
+        enemy.think(view, orders);
+        for (const sim::Order& order : orders) {
+            battle.enqueue(order);
+        }
         battle.step();
     }
     result.ok = true;

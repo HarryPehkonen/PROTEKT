@@ -161,6 +161,10 @@ struct Options {
     /// `--scenario FILE`: the composition to play, in place of the built-in one. Empty means the
     /// built-in; there is no search path, so a named file is the only way another one is read.
     std::string scenario{};
+    /// G81 `--watch-script`: while the battle runs, look at the `--scenario` file once a second of
+    /// game time, and when it changes apply its script between two ticks (`script_reload.hpp`).
+    /// Off, the battle is bit-identical to one with no such flag.
+    bool watch_script{false};
     /// `--mapfile FILE`: a MAP to play on (`protekt-map` makes and draws them): its heights and
     /// terrain are the ground, its solid mask stops units, its spawns are the two bases, its
     /// volumes stand. (`--map FRAME` is a scripted key press and has nothing to do with this.)
@@ -282,7 +286,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 41> kGameOptions{{
+constexpr std::array<OptionSpec, 42> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -291,6 +295,8 @@ constexpr std::array<OptionSpec, 41> kGameOptions{{
      "let the day pass: MINUTES of play (1..1440) for midnight to midnight, starting from the "
      "map's time of day or --time-of-day (default: the map's day_length_minutes, 0 = fixed)"},
     {"--scenario", "FILE", "play the composition in this TOML file instead of the built-in one"},
+    {"--watch-script", "",
+     "G81: while playing, apply the --scenario file's script when it changes"},
     {"--alien", "", "play the alien side: names, build lists and kit follow"},
     {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
     {"--headless", "", "render offscreen, no window"},
@@ -549,6 +555,8 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.scenario = std::string(value);
+        } else if (arg == "--watch-script") {
+            options.watch_script = true;
         } else if (arg == "--mapfile") {
             if (!next(value)) {
                 return 2;
@@ -688,6 +696,12 @@ public:
     void script_enemy(const sim::Script& script) {
         enemy_.set_script(script, sim::observe(sim_, sim::Side::Enemy));
     }
+    /// G81: watch the scenario file for a newer script, for a world of `width` x `height` tiles.
+    void watch_script(std::string path, std::string live_text, int width, int height) {
+        script_watch_.emplace(std::move(path), std::move(live_text));
+        world_width_ = width;
+        world_height_ = height;
+    }
     void set_sources(DumpSource map, DumpSource scenario) {
         map_source_ = std::move(map);
         scenario_source_ = std::move(scenario);
@@ -743,6 +757,9 @@ public:
         context.map = map_source_;
         context.scenario = scenario_source_;
         context.input = &input_track_;
+        if (script_watch_.has_value()) {
+            context.script_versions = &script_watch_->versions();
+        }
         context.day_time = day_time_now();
         const std::string text = write_dump(sim_, context);
         const double build_ms = since(dump_start);
@@ -827,7 +844,7 @@ public:
     /// message to say. Returns the scene options as of the end of the last frame -- the picking
     /// needs the camera, and one frame of staleness is invisible: the tank does not teleport.
     game::SceneOptions command(const input::InputFrame& hands, const game::Extent& extent,
-                               std::ostream& out) {
+                               std::ostream& out, std::ostream& err) {
         game::SceneOptions scene_options;
         scene_options.seed = options_.seed;
         scene_options.climate = options_.climate; // the map's ground and air: paint only
@@ -871,7 +888,14 @@ public:
         }
         std::vector<sim::Order> orders;
         session_.frame(rest, sim_, scene_options, orders);
-        enemy_.think(sim::observe(sim_, sim::Side::Enemy), orders);
+        // G81: a newer script is applied HERE, between two ticks -- after the last step and before
+        // this tick's think -- and its tick and bytes are kept for the dump.
+        const sim::Observation enemy_view = sim::observe(sim_, sim::Side::Enemy);
+        if (script_watch_.has_value()) {
+            script_watch_->poll(enemy_view, enemy_, options_.seed, world_width_, world_height_, out,
+                                err);
+        }
+        enemy_.think(enemy_view, orders);
         for (const sim::Order& order : orders) {
             sim_.enqueue(order);
         }
@@ -1101,6 +1125,9 @@ private:
     /// The statistics screen's counts, read off the sim a step at a time (game/stats.hpp).
     game::BattleStats stats_;
     ai::ScriptedCommander enemy_;
+    std::optional<ScriptWatch> script_watch_{};
+    int world_width_{sim::kMapTiles};
+    int world_height_{sim::kMapTiles};
     AudioPipeline pipeline_;
     TimeAccumulator play_clock_;
     std::string last_message_;
@@ -1314,7 +1341,7 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
             return PhaseEnd::Done;
         }
         clock.skip();
-        game::SceneOptions scene_options = game.command(hands, extent, out);
+        game::SceneOptions scene_options = game.command(hands, extent, out, err);
         game.record_hands(hands, frame + 1);
         record.command_ms = clock.lap();
         game.advance(scene_options);
@@ -1445,6 +1472,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     // bad data file must never quietly play a different game.
     sim::ScenarioData base_data = sim::default_data();
     DumpSource scenario_source;
+    if (options.watch_script && options.scenario.empty()) {
+        err << "protekt-game: --watch-script watches the --scenario file, and none was given\n";
+        return 2;
+    }
     if (!options.scenario.empty()) {
         // Read once, as the map is (`read_map`): the bytes played are the bytes a dump carries.
         std::string text;
@@ -1641,6 +1672,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             game.set_scenery(scenery_plants(map->map));
         }
         game.script_enemy(scenario_data.script);
+        if (options.watch_script) {
+            game.watch_script(scenario_source.path, scenario_source.text, world_width,
+                              world_height);
+        }
         game.set_sources(
             map.has_value()
                 ? DumpSource{std::filesystem::absolute(options.mapfile).lexically_normal().string(),

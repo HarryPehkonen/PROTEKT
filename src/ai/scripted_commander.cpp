@@ -48,6 +48,7 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
         WaveState state;
+        state.name = wave.name;
         state.at = wave.at.value_or(0);
         state.delay = wave.delay;
         for (std::size_t i = 0; i < w && !wave.at.has_value(); ++i) {
@@ -72,6 +73,86 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
         homes_.push_back(Home{unit.id, unit.x, unit.y});
     }
     scripted_ = true;
+}
+
+std::vector<std::string> ScriptedCommander::sent_wave_names() const {
+    std::vector<std::string> names;
+    for (const WaveState& wave : waves_) {
+        if (wave.sent) {
+            names.push_back(wave.name);
+        }
+    }
+    return names;
+}
+
+std::string ScriptedCommander::reload(const sim::Script& script, const sim::Observation& now,
+                                      int* unfilled) {
+    // Everything is decided on local copies, so a refusal leaves the commander as it was.
+    std::vector<WaveState> next;
+    std::vector<sim::UnitId> held;
+    for (const WaveState& wave : waves_) {
+        if (wave.sent) {
+            next.push_back(wave); // as it was: units, orders and tick
+            continue;
+        }
+        for (const sim::UnitId id : wave.ids) {
+            const bool alive = std::any_of(now.own.begin(), now.own.end(),
+                                           [&](const sim::UnitView& u) { return u.id == id; });
+            if (alive) {
+                held.push_back(id);
+            }
+        }
+    }
+    const std::size_t retired = next.size();
+    int missing = 0;
+    for (std::size_t w = 0; w < script.waves.size(); ++w) {
+        const sim::ScriptWave& wave = script.waves.at(w);
+        WaveState state;
+        state.name = wave.name;
+        state.at = wave.at.value_or(0);
+        state.delay = wave.delay;
+        if (!wave.at.has_value()) {
+            // The new script's own earlier waves first, then a wave already sent.
+            for (std::size_t i = 0; i < next.size() && state.after < 0; ++i) {
+                const std::size_t j = next.size() - 1 - i; // latest first
+                const bool in_new = j >= retired;
+                if (next.at(j).name == wave.after && (in_new ? true : next.at(j).sent)) {
+                    state.after = static_cast<int>(j);
+                }
+            }
+            if (state.after < 0) {
+                return "wave \"" + wave.name + "\" comes after \"" + wave.after
+                       + "\", which is no earlier wave of this script and has not been sent";
+            }
+        }
+        state.to_enemy = wave.to == sim::kScriptEnemy;
+        for (const sim::ScriptPoint& point : script.points) {
+            if (point.name == wave.to) {
+                state.x = sim::Fixed::from_int(point.x);
+                state.y = sim::Fixed::from_int(point.y);
+            }
+        }
+        for (const sim::UnitKind kind : wave.units) {
+            const auto found = std::find_if(held.begin(), held.end(), [&](sim::UnitId id) {
+                const auto it = std::find_if(now.own.begin(), now.own.end(),
+                                             [&](const sim::UnitView& u) { return u.id == id; });
+                return it != now.own.end() && it->kind == kind;
+            });
+            if (found == held.end()) {
+                ++missing;
+            } else {
+                state.ids.push_back(*found);
+                held.erase(found);
+            }
+        }
+        next.push_back(std::move(state));
+    }
+    waves_ = std::move(next);
+    scripted_ = true;
+    if (unfilled != nullptr) {
+        *unfilled = missing;
+    }
+    return {};
 }
 
 bool ScriptedCommander::already_ordered(sim::UnitId unit) const {

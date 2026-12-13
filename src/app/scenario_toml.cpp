@@ -230,6 +230,10 @@ struct PendingWave {
 /// the whole error, line number included.
 class Reader {
 public:
+    Reader() = default;
+    /// G81: the names of waves an EARLIER version of the script already sent, which `after` may
+    /// still name.
+    explicit Reader(std::vector<std::string> known_waves) : known_waves_(std::move(known_waves)) {}
     std::string line(int number, std::string_view text);
     std::string finish();
     /// The groups read so far; call once, after finish().
@@ -250,6 +254,7 @@ private:
     /// Which table the lines being read belong to.
     enum class Open : std::uint8_t { Nothing, Group, Player, Enemy, Script, Points, Wave };
 
+    std::vector<std::string> known_waves_{};
     sim::ScenarioData data_{};
     Pending pending_{};
     Open open_{Open::Nothing};
@@ -563,13 +568,17 @@ std::string Reader::check_script_names() {
                                        "\"enemy\"");
         }
         if (!wave.at.has_value()) {
-            bool earlier = false;
+            bool earlier = std::find(known_waves_.begin(), known_waves_.end(), wave.after)
+                           != known_waves_.end();
             for (std::size_t j = 0; j < i; ++j) {
                 earlier = earlier || script.waves.at(j).name == wave.after;
             }
             if (!earlier) {
                 return at_line(line, "wave \"" + wave.name + "\" comes 'after' \"" + wave.after
-                                         + "\", which is no wave written before it");
+                                         + "\", which is no wave written before it"
+                                         + (known_waves_.empty()
+                                                ? std::string()
+                                                : " and none an earlier script version has sent"));
             }
         }
     }
@@ -770,9 +779,9 @@ std::string Reader::finish() {
 
 } // namespace
 
-ScenarioParse load_scenario_data(std::string_view text) {
+ScenarioParse load_scenario_data(std::string_view text, const std::vector<std::string>& known) {
     ScenarioParse parse;
-    Reader reader;
+    Reader reader(known);
     int number = 0;
     while (!text.empty()) {
         const std::size_t newline = text.find('\n');

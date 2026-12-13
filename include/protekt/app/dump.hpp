@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "protekt/app/script_reload.hpp"
 #include "protekt/sim/replay.hpp"
 #include "protekt/sim/sim.hpp"
 
@@ -96,6 +97,10 @@ struct DumpContext {
     DumpSource map{};      ///< `--mapfile`; empty path when the battle is on the seed's world
     DumpSource scenario{}; ///< `--scenario`; empty path when the composition is the built-in one
     const InputTrack* input{nullptr};
+    /// G81: the script versions that went live mid-battle (2, 3, ...), or null for none. Written
+    /// as the `script-versions` block only when there is one, so a battle that never reloaded
+    /// writes exactly the dump it wrote before.
+    const std::vector<ScriptVersion>* script_versions{nullptr};
     /// G66: the time on the day's clock when the dump was taken (0..1, `time_of_day.hpp`), so a
     /// dump taken at night says night. A LOOK: the replay never reads it. Negative: not said.
     float day_time{-1.0F};
@@ -140,6 +145,9 @@ struct Dump {
     std::string state{};  ///< the `state` block, verbatim
     std::string input{};  ///< the `input` block, verbatim: for a reader, not replayed
     sim::Replay commands; ///< the `commands` block, parsed
+    /// G81: the `script-versions` block, parsed; empty for a dump written before it existed or for
+    /// a battle that never reloaded. Ticks are non-decreasing.
+    std::vector<ScriptVersion> script_versions{};
 };
 
 /// Reads a dump. Returns nothing, and fills `error` with a one-line reason, on anything it does not
@@ -171,6 +179,15 @@ struct DumpReplay {
 [[nodiscard]] DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace = {},
                                      sim::UnitId only = {}, sim::Tick from = 0,
                                      sim::Tick extra_ticks = 0);
+
+/// G81: THE ENEMY RE-DERIVED. Rebuilds the battle as `replay_dump` does, but feeds in only the
+/// commands given to units that are NOT the enemy's; the enemy's orders come from a
+/// `ScriptedCommander` bound to the dump's scenario, thinking at the top of every tick, with each
+/// recorded script version applied at its recorded tick -- no model, no file, no clock. The hash
+/// equals `Dump::hash` for a battle whose enemy thought on every tick (a scripted run); a battle
+/// played at several ticks a frame lets the live commander skip ticks, and only the command log
+/// (`replay_dump`) is exact for it. Refuses a version that does not apply, naming its tick.
+[[nodiscard]] DumpReplay rederive_dump(const Dump& dump);
 
 /// `extra_ticks` (G37) runs the battle on past the dump's tick, with nobody commanding: what a
 /// test asks of a moment the dump froze ("does the turret fire next?"). The state and the hash
