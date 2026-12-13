@@ -12,7 +12,7 @@ namespace protekt::app {
 
 ScriptApply apply_script_version(std::string_view text, ai::ScriptedCommander& commander,
                                  const sim::Observation& now, std::uint64_t seed, int width,
-                                 int height) {
+                                 int height, std::string_view layout) {
     ScriptApply result;
     const ScenarioParse parse = load_scenario_data(text, commander.sent_wave_names());
     if (!parse.ok) {
@@ -24,7 +24,12 @@ ScriptApply apply_script_version(std::string_view text, ai::ScriptedCommander& c
         result.error = std::move(refusal);
         return result;
     }
-    result.error = commander.reload(parse.data.script, now, &result.unfilled);
+    sim::ResolvedScript resolved = sim::resolve_layout(parse.data.script, seed, layout);
+    if (!resolved.error.empty()) {
+        result.error = std::move(resolved.error);
+        return result;
+    }
+    result.error = commander.reload(resolved.script, now, &result.unfilled);
     result.ok = result.error.empty();
     return result;
 }
@@ -45,7 +50,7 @@ std::optional<ScriptWatch::Stamp> ScriptWatch::stamp() const {
 
 bool ScriptWatch::poll(const sim::Observation& now, ai::ScriptedCommander& commander,
                        std::uint64_t seed, int width, int height, std::ostream& out,
-                       std::ostream& err) {
+                       std::ostream& err, std::string_view layout) {
     if (now.tick < next_poll_) {
         return false;
     }
@@ -59,7 +64,8 @@ bool ScriptWatch::poll(const sim::Observation& now, ai::ScriptedCommander& comma
     if (!read_file(path_, text) || text == live_text_) {
         return false; // a touch with the same bytes is not a new version
     }
-    const ScriptApply applied = apply_script_version(text, commander, now, seed, width, height);
+    const ScriptApply applied
+        = apply_script_version(text, commander, now, seed, width, height, layout);
     if (!applied.ok) {
         // Said once: `seen_` already holds this stamp, so the next poll is silent until the file
         // changes again. The live version is untouched.

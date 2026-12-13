@@ -384,6 +384,9 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
     if (!context.scenario.path.empty()) {
         out += "scenario-fnv1a64 " + hex16(fnv1a64(context.scenario.text)) + '\n';
     }
+    if (!context.layout.empty()) {
+        out += "layout " + context.layout + '\n';
+    }
     if (!context.map.path.empty()) {
         write_block(out, "map-text", context.map.text);
     }
@@ -585,6 +588,9 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
             dump.map.path = value == "none" ? std::string() : std::string(value);
         } else if (key == "scenario") {
             dump.scenario.path = value == "none" ? std::string() : std::string(value);
+        } else if (key == "layout") {
+            dump.layout = std::string(value);
+            ok = !dump.layout.empty();
         } else if (key == "map-fnv1a64" || key == "scenario-fnv1a64") {
             std::uint64_t fnv = 0;
             ok = parse_hex(value, fnv);
@@ -732,7 +738,13 @@ DumpReplay rederive_dump(const Dump& dump) {
     }
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
     ai::ScriptedCommander enemy;
-    enemy.set_script(data.script, sim::observe(battle, sim::Side::Enemy));
+    // G85: the layout the battle played -- the seed's pick, or the one `--layout` forced.
+    sim::ResolvedScript resolved = sim::resolve_layout(data.script, dump.seed, dump.layout);
+    if (!resolved.error.empty()) {
+        result.error = "the dump's scenario: " + resolved.error;
+        return result;
+    }
+    enemy.set_script(resolved.script, sim::observe(battle, sim::Side::Enemy));
     const std::vector<sim::Command>& commands = dump.commands.commands;
     std::size_t next_command = 0;
     std::size_t next_version = 0;
@@ -752,8 +764,9 @@ DumpReplay rederive_dump(const Dump& dump) {
         const sim::Observation view = sim::observe(battle, sim::Side::Enemy);
         while (next_version < dump.script_versions.size()
                && dump.script_versions[next_version].tick <= t) {
-            const ScriptApply applied = apply_script_version(
-                dump.script_versions[next_version].text, enemy, view, dump.seed, width, height);
+            const ScriptApply applied
+                = apply_script_version(dump.script_versions[next_version].text, enemy, view,
+                                       dump.seed, width, height, dump.layout);
             if (!applied.ok) {
                 result.error = "script version " + std::to_string(next_version + 2) + " at tick "
                                + std::to_string(dump.script_versions[next_version].tick)

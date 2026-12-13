@@ -263,6 +263,8 @@ private:
     std::string hold_assignment(int number, std::string_view key, std::string_view raw);
     std::string close_hold();
     std::string economy_assignment(int number, std::string_view key, std::string_view raw);
+    std::string layout_header(int number, std::string_view name);
+    std::string layout_assignment(int number, std::string_view key, std::string_view raw);
     std::string check_script_names();
 
     /// Which table the lines being read belong to.
@@ -275,7 +277,8 @@ private:
         Points,
         Wave,
         Economy,
-        Hold
+        Hold,
+        Layout ///< G85: the last of `data_.script.layouts` is the one being read
     };
 
     std::vector<std::string> known_waves_{};
@@ -291,6 +294,8 @@ private:
     std::vector<int> hold_lines_{}; ///< the line each finished hold opened on
     std::vector<int> wave_lines_{}; ///< the line each finished wave opened on
     std::vector<int> point_lines_{};
+    std::vector<int> layout_lines_{};                ///< the line each layout opened on
+    std::vector<std::array<bool, 3>> layout_seen_{}; ///< recycler, turrets, tanks said
     int script_line_{0};
     int points_line_{0};
     int economy_line_{0};
@@ -320,12 +325,24 @@ std::string Reader::header(int number, std::string_view text) {
     const bool wave = name == "[[script.waves]]";
     const bool economy = name == "[script.economy]";
     const bool hold = name == "[[script.holds]]";
+    if (name.starts_with("[script.layouts.")) {
+        if (std::string error = close_wave(); !error.empty()) {
+            return error;
+        }
+        if (std::string error = close_hold(); !error.empty()) {
+            return error;
+        }
+        if (std::string error = close_group(); !error.empty()) {
+            return error;
+        }
+        return layout_header(number, name);
+    }
     if (!group && !player && !script && !points && !wave && !economy && !hold
         && name != "[enemy]") {
         return at_line(number, "unknown table '" + std::string(name)
                                    + "': the tables are [[group]], [player], [enemy], [script], "
-                                     "[script.points], [script.economy], [[script.waves]] and "
-                                     "[[script.holds]]");
+                                     "[script.points], [script.economy], [[script.waves]], "
+                                     "[[script.holds]] and [script.layouts.NAME]");
     }
     if (std::string error = close_wave(); !error.empty()) {
         return error;
@@ -387,6 +404,9 @@ std::string Reader::assignment(int number, std::string_view text) {
         return at_line(number, "'[script]' has no keys of its own: the points go under "
                                "[script.points], the economy under [script.economy] and each "
                                "wave under [[script.waves]]");
+    }
+    if (open_ == Open::Layout) {
+        return layout_assignment(number, key, text.substr(equals + 1));
     }
     if (open_ == Open::Economy) {
         return economy_assignment(number, key, text.substr(equals + 1));
@@ -694,6 +714,76 @@ std::string Reader::close_wave() {
     return {};
 }
 
+/// `[script.layouts.NAME]` (G85): opens a layout.
+std::string Reader::layout_header(int number, std::string_view name) {
+    constexpr std::string_view prefix = "[script.layouts.";
+    if (name.back() != ']') {
+        return at_line(number, "unknown table '" + std::string(name) + "': it needs a closing ']'");
+    }
+    const std::string_view layout = name.substr(prefix.size(), name.size() - prefix.size() - 1);
+    const bool bare = !layout.empty() && std::all_of(layout.begin(), layout.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+               || c == '_' || c == '-';
+    });
+    if (!bare) {
+        return at_line(number, "a layout's name is letters, digits, '_' and '-', got '"
+                                   + std::string(layout) + "'");
+    }
+    for (std::size_t i = 0; i < data_.script.layouts.size(); ++i) {
+        if (data_.script.layouts.at(i).name == layout) {
+            return at_line(number, "layout '" + std::string(layout)
+                                       + "' is given twice (first on line "
+                                       + std::to_string(layout_lines_.at(i)) + ")");
+        }
+    }
+    data_.script.layouts.push_back(sim::ScriptLayout{std::string(layout), {}, {}, {}});
+    layout_lines_.push_back(number);
+    layout_seen_.push_back({});
+    open_ = Open::Layout;
+    return {};
+}
+
+/// A key of a layout (G85): recycler, turrets, tanks -- each names POINTS, never tiles.
+std::string Reader::layout_assignment(int number, std::string_view key, std::string_view raw) {
+    sim::ScriptLayout& layout = data_.script.layouts.back();
+    const std::string who = "'" + std::string(key) + "'";
+    const std::string in = " in layout '" + layout.name + "'";
+    const std::size_t index
+        = key == "recycler" ? 0 : (key == "turrets" ? 1 : (key == "tanks" ? 2 : 3));
+    if (index == 3) {
+        return at_line(number, "unknown key " + who + in
+                                   + ": a layout has recycler, turrets and "
+                                     "tanks");
+    }
+    if (layout_seen_.back().at(index)) {
+        return at_line(number, who + " is given twice" + in);
+    }
+    layout_seen_.back().at(index) = true;
+    if (index == 0) {
+        Value value;
+        if (const std::string error = read_value(raw, value); !error.empty()) {
+            return at_line(number, who + in + ": " + error);
+        }
+        if (!value.quoted) {
+            return at_line(number,
+                           who + in + " wants a double-quoted point name, got " + describe(value));
+        }
+        layout.recycler = std::string(value.text);
+        return {};
+    }
+    std::vector<Value> items;
+    if (const std::string error = read_array(raw, items); !error.empty()) {
+        return at_line(number, who + in + ": " + error);
+    }
+    for (const Value& item : items) {
+        if (!item.quoted) {
+            return at_line(number, who + in + " wants quoted point names, got " + describe(item));
+        }
+        (index == 1 ? layout.turrets : layout.tanks).push_back(std::string(item.text));
+    }
+    return {};
+}
+
 /// A key of a hold (G84): at, units (or kinds), from.
 std::string Reader::hold_assignment(int number, std::string_view key, std::string_view raw) {
     const std::string who = "'" + std::string(key) + "'";
@@ -811,6 +901,26 @@ std::string Reader::check_script_names() {
                                          + (known_waves_.empty()
                                                 ? std::string()
                                                 : " and none an earlier script version has sent"));
+            }
+        }
+    }
+    for (std::size_t i = 0; i < script.layouts.size(); ++i) {
+        const sim::ScriptLayout& layout = script.layouts.at(i);
+        const int line = layout_lines_.at(i);
+        if (layout.recycler.empty() && layout.turrets.empty() && layout.tanks.empty()) {
+            return at_line(line, "layout '" + layout.name
+                                     + "' places nothing: it needs a recycler, turrets or tanks");
+        }
+        std::vector<std::string> named = layout.turrets;
+        named.insert(named.end(), layout.tanks.begin(), layout.tanks.end());
+        if (!layout.recycler.empty()) {
+            named.push_back(layout.recycler);
+        }
+        for (const std::string& point : named) {
+            if (!std::any_of(script.points.begin(), script.points.end(),
+                             [&](const sim::ScriptPoint& p) { return p.name == point; })) {
+                return at_line(line, "layout '" + layout.name + "' names point '" + point
+                                         + "', which is no point in [script.points]");
             }
         }
     }

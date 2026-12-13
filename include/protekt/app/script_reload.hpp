@@ -44,11 +44,13 @@ struct ScriptApply {
 
 /// Reads `text` as a scenario and gives its script to `commander`, the reload rules of
 /// `ScriptedCommander::reload`. The points are checked against the ground of `seed` and a world
-/// `width` x `height` tiles. On any refusal the commander is untouched. Pure: no file, no clock.
+/// `width` x `height` tiles. G85: a script with layouts is folded the way a battle's opening was
+/// (`resolve_layout`, `layout` being the forced name or empty for the seed's pick). On any refusal
+/// the commander is untouched. Pure: no file, no clock.
 [[nodiscard]] ScriptApply apply_script_version(std::string_view text,
                                                ai::ScriptedCommander& commander,
                                                const sim::Observation& now, std::uint64_t seed,
-                                               int width, int height);
+                                               int width, int height, std::string_view layout = {});
 
 /// Watches ONE file for a newer script. THE COST: one `last_write_time` and one `file_size`
 /// (two stat calls, no read) every `kScriptPollTicks` ticks -- about two syscalls a second, and
@@ -67,7 +69,8 @@ public:
     /// true when a new version went live. A refusal is said once on `err`, naming the file and the
     /// parser's message, and the previous version stays live; the battle goes on either way.
     bool poll(const sim::Observation& now, ai::ScriptedCommander& commander, std::uint64_t seed,
-              int width, int height, std::ostream& out, std::ostream& err);
+              int width, int height, std::ostream& out, std::ostream& err,
+              std::string_view layout = {});
 
     [[nodiscard]] const std::vector<ScriptVersion>& versions() const noexcept { return versions_; }
 

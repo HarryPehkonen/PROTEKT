@@ -125,12 +125,32 @@ inline constexpr Tick kMaxScriptTick = 216000;            ///< two hours at 30 t
 inline constexpr int kWaveDx = -7; ///< where wave units are wished: behind the base cluster
 inline constexpr int kWaveDy = -7;
 
+/// G85: A LAYOUT -- one coherent arrangement of the enemy's base, by the NAMES of points (never raw
+/// tiles): where its recycler deploys, where its turrets stand and where its tanks hold. The seed
+/// picks ONE layout; waves, holds and the economy refer to points by name and are untouched, so one
+/// script works with whichever came up. Chosen as a whole because placing each thing at random
+/// separately is what leaves turrets defending a place the recycler has nothing to do with.
+///   recycler: a point (empty: the script's own `economy.deploy` stands);
+///   turrets:  one point per turret; each becomes a hold of one turret there;
+///   tanks:    one point per tank; each becomes a hold of one tank there.
+struct ScriptLayout {
+    std::string name{};
+    std::string recycler{};
+    std::vector<std::string> turrets{};
+    std::vector<std::string> tanks{};
+};
+
 /// G80: THE SCRIPT -- what the enemy commander does and when. Empty is today's enemy, exactly.
 struct Script {
     std::vector<ScriptPoint> points{};
     std::vector<ScriptWave> waves{};
     ScriptEconomy economy{};
     std::vector<ScriptHold> holds{}; ///< G84
+    /// G85: the layouts the script offers, in file order. Empty is no choice: the script stands as
+    /// written. `resolve_layout` turns this into the one script the battle plays.
+    std::vector<ScriptLayout> layouts{};
+    /// G85: the layout `resolve_layout` chose (set only on its result, whose `layouts` is empty).
+    std::string layout{};
     [[nodiscard]] bool empty() const noexcept {
         return points.empty() && waves.empty() && economy.empty() && holds.empty();
     }
@@ -165,6 +185,40 @@ struct Script {
 [[nodiscard]] std::string check_script_holds(const Script& script, std::uint64_t seed,
                                              std::span<const Unit> units,
                                              std::span<const PlacedVolume> volumes);
+
+/// G85: the salt and the multiplier of the layout draw. The salt is the ASCII of "layout85", so the
+/// layout's number is not the map's generation seed; the multiplier is the 64-bit golden-ratio odd
+/// constant (Knuth), odd so the product loses nothing.
+inline constexpr std::uint64_t kLayoutSalt = 0x6C61796F75743835ULL;
+inline constexpr std::uint64_t kLayoutMul = 0x9E3779B97F4A7C15ULL;
+
+/// G85: WHICH layout a seed picks out of `count` (> 0): `h = (seed ^ kLayoutSalt) * kLayoutMul;
+/// h ^= h >> 32; h % count`. Integers only. The multiply alone would not do: a product's low bits
+/// depend only on the seed's low bits, and `% count` reads exactly those, so the xor-fold carries
+/// the high half down. One layout: always index 0.
+[[nodiscard]] std::size_t layout_index(std::uint64_t seed, std::size_t count) noexcept;
+
+/// G85: the script a battle plays. With no layouts it is `script` unchanged, byte for byte. With
+/// layouts it is `script` with the chosen layout folded in -- the layout the seed picks, or the one
+/// named by `forced` (`--layout`; empty is the seed's choice): `economy.deploy` becomes its
+/// recycler point (when it names one) and a hold is appended per turret point and per tank point
+/// (after the script's own holds); `layouts` is then empty and `layout` names the choice. `error`
+/// is empty on success; otherwise it names the LAYOUT and the POINT (or the unknown `forced`
+/// name and the names that exist).
+struct ResolvedScript {
+    Script script{};
+    std::string error{};
+};
+[[nodiscard]] ResolvedScript resolve_layout(const Script& script, std::uint64_t seed,
+                                            std::string_view forced = {});
+
+/// G85: every layout, not just the chosen one, asked what `check_script_sites` and
+/// `check_script_holds` ask of a script (a recycler spot a building cannot occupy, a turret point
+/// no unit can hold). Empty when all pass; otherwise `layout 'NAME': ` and the reason, which names
+/// the point -- so a typo in a layout the seed did not pick still reads as the typo it is.
+[[nodiscard]] std::string check_layouts(const Script& script, std::uint64_t seed,
+                                        std::span<const Unit> units,
+                                        std::span<const PlacedVolume> volumes);
 
 /// A base centre, in whole tiles.
 struct BaseTile {

@@ -212,6 +212,96 @@ std::vector<Tick> wave_ticks(const Script& script) {
     return ticks;
 }
 
+std::size_t layout_index(std::uint64_t seed, std::size_t count) noexcept {
+    if (count <= 1) {
+        return 0;
+    }
+    std::uint64_t h = (seed ^ kLayoutSalt) * kLayoutMul;
+    h ^= h >> 32;
+    return static_cast<std::size_t>(h % count);
+}
+
+ResolvedScript resolve_layout(const Script& script, std::uint64_t seed, std::string_view forced) {
+    ResolvedScript result;
+    result.script = script;
+    if (script.layouts.empty()) {
+        if (!forced.empty()) {
+            result.error = "--layout '" + std::string(forced) + "', but the script has no layouts";
+        }
+        return result;
+    }
+    std::size_t chosen = layout_index(seed, script.layouts.size());
+    if (!forced.empty()) {
+        const auto found = std::find_if(script.layouts.begin(), script.layouts.end(),
+                                        [&](const ScriptLayout& l) { return l.name == forced; });
+        if (found == script.layouts.end()) {
+            std::string names;
+            for (const ScriptLayout& layout : script.layouts) {
+                names += (names.empty() ? "'" : ", '") + layout.name + "'";
+            }
+            result.error = "--layout '" + std::string(forced)
+                           + "' is no layout of the script: it has " + names;
+            return result;
+        }
+        chosen = static_cast<std::size_t>(found - script.layouts.begin());
+    }
+    const ScriptLayout& layout = script.layouts.at(chosen);
+    const auto known = [&](const std::string& point) {
+        return std::any_of(script.points.begin(), script.points.end(),
+                           [&](const ScriptPoint& p) { return p.name == point; });
+    };
+    const auto refuse = [&](const std::string& point) {
+        result.error = "layout '" + layout.name + "' names point '" + point
+                       + "', which is no point in [script.points]";
+    };
+    if (!layout.recycler.empty() && !known(layout.recycler)) {
+        refuse(layout.recycler);
+        return result;
+    }
+    for (const std::string& point : layout.turrets) {
+        if (!known(point)) {
+            refuse(point);
+            return result;
+        }
+    }
+    for (const std::string& point : layout.tanks) {
+        if (!known(point)) {
+            refuse(point);
+            return result;
+        }
+    }
+    if (!layout.recycler.empty()) {
+        result.script.economy.deploy = layout.recycler;
+    }
+    for (const std::string& point : layout.turrets) {
+        result.script.holds.push_back(ScriptHold{point, {UnitKind::Turret}, {}});
+    }
+    for (const std::string& point : layout.tanks) {
+        result.script.holds.push_back(ScriptHold{point, {UnitKind::Tank}, {}});
+    }
+    result.script.layout = layout.name;
+    result.script.layouts.clear();
+    return result;
+}
+
+std::string check_layouts(const Script& script, std::uint64_t seed, std::span<const Unit> units,
+                          std::span<const PlacedVolume> volumes) {
+    for (const ScriptLayout& layout : script.layouts) {
+        const ResolvedScript resolved = resolve_layout(script, seed, layout.name);
+        std::string reason = resolved.error;
+        if (reason.empty()) {
+            reason = check_script_sites(resolved.script, seed, units);
+        }
+        if (reason.empty()) {
+            reason = check_script_holds(resolved.script, seed, units, volumes);
+        }
+        if (!reason.empty()) {
+            return resolved.error.empty() ? "layout '" + layout.name + "': " + reason : reason;
+        }
+    }
+    return {};
+}
+
 std::string check_script(const Script& script, std::uint64_t seed, int width, int height) {
     for (const ScriptPoint& point : script.points) {
         const std::string where

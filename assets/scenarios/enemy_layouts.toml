@@ -1,0 +1,139 @@
+# PROTEKT scenario: A BASE THAT MAKES SENSE (G85).
+#
+# Play it on the proving ground:
+#   protekt-game --mapfile assets/maps/proving_ground.map --scenario assets/scenarios/enemy_layouts.toml
+#
+# The built-in composition, a side each.  (Your base is in the north-west corner, the enemy's in
+# the south-east.)
+[[group]]
+kind = "tank"
+count = 1
+dx = 8
+dy = 2
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 8
+dy = 8
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 2
+dy = 8
+
+[[group]]
+kind = "hover_tank"
+count = 1
+dx = 5
+dy = 5
+
+[[group]]
+kind = "factory"
+count = 1
+dx = 0
+dy = 0
+
+[[group]]
+kind = "turret"
+count = 1
+dx = 5
+dy = -3
+
+[[group]]
+kind = "turret"
+count = 1
+dx = -3
+dy = 5
+
+[[group]]
+kind = "mortar_bike"
+count = 1
+dx = -4
+dy = -1
+
+[[group]]
+kind = "rocket_tank"
+count = 1
+dx = -1
+dy = -4
+
+[[group]]
+kind = "scavenger"
+count = 1
+dx = 1
+dy = -3
+
+[[group]]
+kind = "recycler"
+count = 1
+dx = -3
+dy = -3
+
+[enemy]
+force = "light"
+
+# THE SCRIPT.  The enemy of enemy_economy.toml, but its BASE is one of two LAYOUTS, picked by the seed.
+#
+# A layout is one coherent arrangement, by the names of points: where the recycler deploys, where
+# the turrets stand, where the tanks hold.  The waves and the economy name points too and are the
+# same whichever layout came up, so the turrets always defend what THEIR recycler needs -- the
+# base is chosen as a whole, never a piece at a time.
+#
+#   protekt-game ... --scenario assets/scenarios/enemy_layouts.toml               # the seed's pick
+#   protekt-game ... --scenario assets/scenarios/enemy_layouts.toml --layout north   # force one
+#
+# The game says which one it played on its first line ("protekt-game: layout yard (of 2: ...").
+[script]
+
+[script.points]
+yard       = [48, 40]   # the north-west corner of an 8x8 patch of open ground beside the enemy base
+# layout "yard": the recycler on the open patch north-west of the base, a turret on each side of it
+yard_east  = [57, 41]
+yard_south = [49, 49]
+yard_guard = [52, 52]
+# layout "north": the recycler on the open ground NORTH of the base instead, its turrets on its flanks
+north_yard  = [56, 38]
+north_flank = [60, 46]
+north_west  = [53, 41]
+north_guard = [60, 49]
+east_gate  = [22, 9]    # the valley mouth east of your base
+south_gate = [9, 22]    # the same, to the south
+
+[script.economy]
+# (each layout's `recycler` replaces this; it stays so the script reads on its own)
+deploy = "yard"
+mine   = true
+# Two scavengers first: each one deployed on a pool adds 20 to the 40 the store holds and 20 to the
+# part of it that fills quickly, so three pools mean a tank (55) is bought out of the fast part.
+# Then the army.  The list goes round for ever, so a scavenger you kill is replaced.
+build  = ["scavenger", "scavenger", "tank", "tank", "mortar_bike", "scout", "tank", "rocket_tank", "assault_tank"]
+
+[script.layouts.yard]
+recycler = "yard"
+turrets  = ["yard_east", "yard_south"]
+tanks    = ["yard_guard"]
+
+[script.layouts.north]
+recycler = "north_yard"
+turrets  = ["north_west", "north_flank"]
+tanks    = ["north_guard"]
+
+# The first thing it built goes out as a probe to the south gate.
+[[script.waves]]
+name  = "first probe"
+at    = 9000
+from  = "built"
+to    = "south_gate"
+units = ["tank", "tank"]
+
+# From then on: every 2 minutes, whatever it has built since drives straight at your base.
+[[script.waves]]
+name  = "reinforcements"
+after = "first probe"
+delay = 1800
+every = 3600
+from  = "built"
+to    = "enemy"
+units = ["tank", "mortar_bike", "scout", "rocket_tank", "assault_tank"]

@@ -97,6 +97,9 @@ struct DumpContext {
     DumpSource map{};      ///< `--mapfile`; empty path when the battle is on the seed's world
     DumpSource scenario{}; ///< `--scenario`; empty path when the composition is the built-in one
     const InputTrack* input{nullptr};
+    /// G85: the layout `--layout` forced, or empty when the seed chose. Written (as `layout`) only
+    /// when said, so a battle that forced none writes exactly the dump it wrote before.
+    std::string layout{};
     /// G81: the script versions that went live mid-battle (2, 3, ...), or null for none. Written
     /// as the `script-versions` block only when there is one, so a battle that never reloaded
     /// writes exactly the dump it wrote before.
@@ -142,6 +145,7 @@ struct Dump {
     int map_height{};
     DumpSource map{};
     DumpSource scenario{};
+    std::string layout{}; ///< G85: the forced layout; empty is the seed's pick
     std::string state{};  ///< the `state` block, verbatim
     std::string input{};  ///< the `input` block, verbatim: for a reader, not replayed
     sim::Replay commands; ///< the `commands` block, parsed

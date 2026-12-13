@@ -162,6 +162,7 @@ struct Options {
     /// `--scenario FILE`: the composition to play, in place of the built-in one. Empty means the
     /// built-in; there is no search path, so a named file is the only way another one is read.
     std::string scenario{};
+    std::string layout{}; ///< G85: `--layout NAME`: force the script's layout (empty: the seed's)
     /// G81 `--watch-script`: while the battle runs, look at the `--scenario` file once a second of
     /// game time, and when it changes apply its script between two ticks (`script_reload.hpp`).
     /// Off, the battle is bit-identical to one with no such flag.
@@ -291,7 +292,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 43> kGameOptions{{
+constexpr std::array<OptionSpec, 44> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -300,6 +301,9 @@ constexpr std::array<OptionSpec, 43> kGameOptions{{
      "let the day pass: MINUTES of play (1..1440) for midnight to midnight, starting from the "
      "map's time of day or --time-of-day (default: the map's day_length_minutes, 0 = fixed)"},
     {"--scenario", "FILE", "play the composition in this TOML file instead of the built-in one"},
+    {"--layout", "NAME",
+     "G85: play this layout of the --scenario script's [script.layouts.NAME] (default: the "
+     "seed's pick)"},
     {"--situation-report", "FILE",
      "G83: every 300 ticks write what the enemy commander knows and plans to FILE (replaced)"},
     {"--watch-script", "",
@@ -562,6 +566,11 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.scenario = std::string(value);
+        } else if (arg == "--layout") {
+            if (!next(value)) {
+                return 2;
+            }
+            options.layout = std::string(value);
         } else if (arg == "--situation-report") {
             if (!next(value)) {
                 return 2;
@@ -774,6 +783,7 @@ public:
         context.alien = options_.alien;
         context.map = map_source_;
         context.scenario = scenario_source_;
+        context.layout = options_.layout;
         context.input = &input_track_;
         if (script_watch_.has_value()) {
             context.script_versions = &script_watch_->versions();
@@ -911,7 +921,7 @@ public:
         const sim::Observation enemy_view = sim::observe(sim_, sim::Side::Enemy);
         if (script_watch_.has_value()) {
             script_watch_->poll(enemy_view, enemy_, options_.seed, world_width_, world_height_, out,
-                                err);
+                                err, options_.layout);
         }
         enemy_.think(enemy_view, orders);
         if (!report_path_.empty() && enemy_view.tick >= next_report_tick_) {
@@ -1625,6 +1635,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
         std::optional<world::ScopedGround> map_ground_guard;
         sim::ScenarioData scenario_data = base_data;
+        sim::Script scenario_layouts; // G85: the script as written, before a layout is folded in
         if (map.has_value()) {
             map_ground_guard.emplace(map_ground(map->map));
             scenario_data = map_scenario_data(map->map, std::move(scenario_data));
@@ -1640,7 +1651,37 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
+        // G85: the layout the seed picks (or `--layout` forces) is folded into the script, so
+        // everything below -- the checks, the commander -- sees ONE script. Refused by name.
+        {
+            sim::ResolvedScript resolved
+                = sim::resolve_layout(scenario_data.script, options.seed, options.layout);
+            if (!resolved.error.empty()) {
+                err << "protekt-game: --scenario " << options.scenario << ": " << resolved.error
+                    << "\n";
+                return 2;
+            }
+            if (!scenario_data.script.layouts.empty()) {
+                std::string names;
+                for (const sim::ScriptLayout& layout : scenario_data.script.layouts) {
+                    names += (names.empty() ? "" : ", ") + layout.name;
+                }
+                out << "protekt-game: layout " << resolved.script.layout << " (of "
+                    << scenario_data.script.layouts.size() << ": " << names << "; "
+                    << (options.layout.empty() ? "the seed's pick" : "forced by --layout") << ")\n"
+                    << std::flush;
+            }
+            scenario_layouts = std::move(scenario_data.script);
+            scenario_data.script = std::move(resolved.script);
+        }
         sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
+        // G85: every layout's recycler spot and holds, not only the chosen one's.
+        if (const std::string refusal
+            = sim::check_layouts(scenario_layouts, options.seed, sim.units(), sim.volumes());
+            !refusal.empty()) {
+            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
+            return 2;
+        }
         // G82: the deploy site, against what stands on the ground at tick 0 -- refused by name,
         // before any window, as a point on bad ground is.
         if (const std::string refusal
