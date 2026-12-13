@@ -428,6 +428,26 @@ const char* to_string(OrderKind kind) noexcept {
     return "unknown";
 }
 
+namespace {
+
+UnitView view_of(const Unit& unit) {
+    return UnitView{unit.id,
+                    unit.kind,
+                    unit.side,
+                    unit.x.floor_int(),
+                    unit.y.floor_int(),
+                    unit.hp,
+                    unit.x.raw,
+                    unit.y.raw,
+                    is_mounted(unit),
+                    unit.vx.raw,
+                    unit.vy.raw,
+                    unit.stance == Stance::Idle,
+                    is_producer(unit.kind) ? unit.queue.count : std::uint8_t{0}};
+}
+
+} // namespace
+
 /// What a commander is allowed to see. It is the SIM that decides this, which is why it is built
 /// here rather than in a commander's translation unit: a commander gets a snapshot of the living
 /// units it may know about, and nothing else.
@@ -439,26 +459,40 @@ Observation observe(const Sim& sim, Side side) {
     observation.scrap = sim.scraps();
     observation.ore = sim.ore(side);
     observation.capacity = sim.capacity(side);
+    observation.fog = sim.sight_enabled();
     for (const Unit& unit : sim.units()) {
         if (!unit.alive || unit.kind == UnitKind::PowerLung) {
             continue; // (a Lung is a component of a structure: no commander's view lists it, N3)
         }
-        const UnitView view{unit.id,
-                            unit.kind,
-                            unit.side,
-                            unit.x.floor_int(),
-                            unit.y.floor_int(),
-                            unit.hp,
-                            unit.x.raw,
-                            unit.y.raw,
-                            is_mounted(unit),
-                            unit.vx.raw,
-                            unit.vy.raw,
-                            unit.stance == Stance::Idle,
-                            is_producer(unit.kind) ? unit.queue.count : std::uint8_t{0}};
-        (unit.side == side ? observation.own : observation.enemy).push_back(view);
+        const UnitView view = view_of(unit);
+        if (unit.side == side) {
+            observation.own.push_back(view);
+            continue;
+        }
+        observation.enemy.push_back(view);
+        if (observation.fog) { // G86: flags beside the truth, never instead of it
+            observation.sightings.push_back(sim.sighting(side, unit.id));
+            const Memory* memory = sim.knowledge(side).find(unit.id);
+            observation.remembered.push_back(memory == nullptr ? view : view_of(memory->then));
+        }
     }
     return observation;
+}
+
+std::vector<UnitView> known_enemies(const Observation& observation) {
+    if (!observation.fog) {
+        return observation.enemy;
+    }
+    std::vector<UnitView> known;
+    for (std::size_t i = 0; i < observation.enemy.size(); ++i) {
+        const Sight sight = observation.sightings.at(i).sight;
+        if (sight == Sight::Seen) {
+            known.push_back(observation.enemy.at(i));
+        } else if (sight == Sight::Stale) {
+            known.push_back(observation.remembered.at(i));
+        }
+    }
+    return known;
 }
 
 } // namespace protekt::sim

@@ -7,6 +7,7 @@
 #include "protekt/sim/orders.hpp"
 #include "protekt/sim/pool.hpp"
 #include "protekt/sim/scrap.hpp"
+#include "protekt/sim/sight.hpp"
 #include "protekt/sim/units.hpp"
 
 namespace protekt::sim {
@@ -55,7 +56,22 @@ struct Observation {
     /// the gauge; the other side's is not here. Zero for a hand-built observation.
     std::uint16_t ore{};
     std::uint16_t capacity{};
+    /// G86: THE KNOWLEDGE MODEL, as flags and NEVER as a filter. `enemy` is still every living
+    /// enemy, true to the tick -- the sim stays honest -- and, when the model is on (`fog`),
+    /// `sightings[i]` says what this side knows of `enemy[i]`: reached by one of its radars now
+    /// (Seen), reached within `kSightMemoryTicks` and not since (Stale, its `remembered[i]` the
+    /// place it was), or neither (Unseen). Both vectors are empty and `fog` false with the model
+    /// off, so an observation is then exactly what it was. The VIEW filters; a commander that
+    /// wants to be fair to the other side reads these (`known_enemies`).
+    bool fog{false};
+    std::vector<Sighting> sightings{};
+    std::vector<UnitView> remembered{};
 };
+
+/// G86: the enemy units this observation's side KNOWS, as it knows them: every one when the model
+/// is off; otherwise a Seen one as it is and a Stale one as it was when last reached; an Unseen one
+/// is left out. In `enemy`'s order.
+[[nodiscard]] std::vector<UnitView> known_enemies(const Observation& observation);
 
 /// The one interface every commander implements: perception in, orders out. A human's input layer,
 /// the scripted opponent and a future AI are interchangeable behind it.

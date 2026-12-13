@@ -14,6 +14,7 @@
 #include "protekt/sim/pool.hpp"
 #include "protekt/sim/projectile.hpp"
 #include "protekt/sim/scrap.hpp"
+#include "protekt/sim/sight.hpp"
 #include "protekt/sim/spec.hpp"
 #include "protekt/sim/steering.hpp"
 #include "protekt/sim/timings.hpp"
@@ -71,6 +72,11 @@ struct Scenario {
     /// map's `[[spawn]]` names them -- so a map written from a seed (`protekt-map gen`) can name
     /// the very bases the seed's own game plays. Zero for a battle assembled by hand. Never hashed.
     std::array<std::array<int, 2>, 2> bases{}; ///< [0] the player's (x, y), [1] the enemy's
+    /// G86: THE KNOWLEDGE MODEL (`sight.hpp`), `[fog] enabled`. False (the default) is the sim as
+    /// it was: no side's knowledge is kept and `observe` marks nothing. It changes no unit, order
+    /// or hash either way -- only what `Sim::sighting` and `observe` report -- so it is not
+    /// replayed.
+    bool sight{false};
 };
 
 /// The channel every commander writes into: the human's input layer, the scripted opponent, an AI,
@@ -463,8 +469,23 @@ public:
     /// The determinism oracle: a replay must reproduce it exactly, on any machine.
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
 
+    /// G86: whether the knowledge model is on (`Scenario::sight`).
+    [[nodiscard]] bool sight_enabled() const noexcept { return scenario_.sight; }
+    /// What `side` knows of the enemy unit `id` now. With the model off, nothing is known: callers
+    /// ask `sight_enabled` first and treat everything as seen when it is false.
+    [[nodiscard]] Sighting sighting(Side side, UnitId id) const noexcept {
+        return knowledge_.at(static_cast<std::size_t>(side)).sighting(id, tick_);
+    }
+    [[nodiscard]] const SideKnowledge& knowledge(Side side) const noexcept {
+        return knowledge_.at(static_cast<std::size_t>(side));
+    }
+
 private:
     Scenario scenario_{};
+    /// G86: each side's memory of the other, indexed by `Side`. Empty with the model off. Derived
+    /// from the units every tick, so a replay rebuilds it; not hashed.
+    std::array<SideKnowledge, 2> knowledge_{};
+    void refresh_sight();
     std::vector<Unit> units_{};
     std::vector<Projectile> projectiles_{};
     std::vector<Scrap> scraps_{};

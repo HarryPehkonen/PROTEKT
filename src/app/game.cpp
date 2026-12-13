@@ -167,6 +167,9 @@ struct Options {
     /// game time, and when it changes apply its script between two ticks (`script_reload.hpp`).
     /// Off, the battle is bit-identical to one with no such flag.
     bool watch_script{false};
+    /// G86 `--fog`: the knowledge model on, whatever the scenario's `[fog]` says. Off, the
+    /// scenario decides (and its default is off).
+    bool fog{false};
     /// G83 `--situation-report PATH`: every `kSituationPeriodTicks` ticks (and on the first),
     /// write what the enemy commander knows and plans to PATH, replacing it. Empty is off, and
     /// then nothing is written and nothing differs: a report only reads.
@@ -292,7 +295,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 44> kGameOptions{{
+constexpr std::array<OptionSpec, 45> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -308,6 +311,9 @@ constexpr std::array<OptionSpec, 44> kGameOptions{{
      "G83: every 300 ticks write what the enemy commander knows and plans to FILE (replaced)"},
     {"--watch-script", "",
      "G81: while playing, apply the --scenario file's script when it changes"},
+    {"--fog", "",
+     "G86: fog of war on: you see only what your units' radars reach (the scenario's [fog] "
+     "enabled = true, from the command line)"},
     {"--alien", "", "play the alien side: names, build lists and kit follow"},
     {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
     {"--headless", "", "render offscreen, no window"},
@@ -576,6 +582,8 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.situation_report = std::string(value);
+        } else if (arg == "--fog") {
+            options.fog = true;
         } else if (arg == "--watch-script") {
             options.watch_script = true;
         } else if (arg == "--mapfile") {
@@ -1635,6 +1643,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
         std::optional<world::ScopedGround> map_ground_guard;
         sim::ScenarioData scenario_data = base_data;
+        scenario_data.sight = scenario_data.sight || options.fog; // G86
         sim::Script scenario_layouts; // G85: the script as written, before a layout is folded in
         if (map.has_value()) {
             map_ground_guard.emplace(map_ground(map->map));

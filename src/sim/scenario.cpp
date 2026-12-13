@@ -515,6 +515,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
                               bases);
     }
     scenario.store_capacity = data.store_capacity;
+    scenario.sight = data.sight;
     scenario.bases = {{{player_x, player_y}, {enemy_x, enemy_y}}};
     return scenario;
 }

@@ -113,6 +113,14 @@ bool hidden_by_reach(const sim::Sim& sim, const SceneOptions& options, const sim
     if (unit.side == options.viewer_side) {
         return false;
     }
+    // G86: WITH THE KNOWLEDGE MODEL ON, the viewer sees what its whole side's radars reach this
+    // tick -- the union of every friendly unit's, a scout's included -- and not just the driven
+    // craft's. This is the one choke point the world draw, the pick, the aim marks and the
+    // attack list all ask (`available_to_viewer`), so a unit hidden here is neither drawn nor
+    // offered. A Stale (remembered) unit is NOT drawn: the live unit would show where it is now.
+    if (sim.sight_enabled()) {
+        return sim.sighting(options.viewer_side, unit.id).sight != sim::Sight::Seen;
+    }
     const sim::Unit* viewer = sim.find(options.viewer_unit);
     if (viewer == nullptr) {
         return false;

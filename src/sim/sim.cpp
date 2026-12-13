@@ -3202,7 +3202,16 @@ Sim Sim::create(const Scenario& scenario) {
     // hull is invisible and unfetchable at once).
     sim.scraps_ = scenario.scrap;
     settle_litter(sim.scraps_, 0, scenario.seed, sim.units_, -1, -1);
+    sim.refresh_sight();
     return sim;
+}
+
+void Sim::refresh_sight() {
+    if (!scenario_.sight) {
+        return; // the model is off: no side's knowledge is kept, and nothing below runs
+    }
+    knowledge_.at(static_cast<std::size_t>(Side::Player)).update(units_, Side::Player, tick_);
+    knowledge_.at(static_cast<std::size_t>(Side::Enemy)).update(units_, Side::Enemy, tick_);
 }
 
 void Sim::enqueue(const Order& order) {
@@ -3705,6 +3714,7 @@ void Sim::step(StepTimings* timings) {
         }
     }
     ++tick_;
+    refresh_sight(); // G86: what each side's radars reach at the tick the units now stand at
     lap(&StepTimings::rest_ns);
     if (timed) {
         timings->total_ns

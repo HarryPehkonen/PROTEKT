@@ -269,6 +269,9 @@ struct ScenarioData {
     /// THE MAP SAYS NONE (G29): no pools at all, and the seed lays none. Empty `pools` alone is
     /// still "the seed's lay"; this is the one way to say "no pools".
     bool no_pools{false};
+    /// G86: `[fog] enabled = true` -- the knowledge model (`sight.hpp`). Default false is today's
+    /// battle, byte for byte; carried to `Scenario::sight`.
+    bool sight{false};
 };
 
 inline constexpr int kMaxGroupCount = 64; ///< units in one group, at least 1

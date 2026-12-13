@@ -266,6 +266,8 @@ private:
     std::string layout_header(int number, std::string_view name);
     std::string layout_assignment(int number, std::string_view key, std::string_view raw);
     std::string check_script_names();
+    std::string fog_assignment(int number, std::string_view key, std::string_view raw);
+    int fog_line_{0};
 
     /// Which table the lines being read belong to.
     enum class Open : std::uint8_t {
@@ -278,7 +280,8 @@ private:
         Wave,
         Economy,
         Hold,
-        Layout ///< G85: the last of `data_.script.layouts` is the one being read
+        Layout, ///< G85: the last of `data_.script.layouts` is the one being read
+        Fog     ///< G86: `[fog]`
     };
 
     std::vector<std::string> known_waves_{};
@@ -325,6 +328,7 @@ std::string Reader::header(int number, std::string_view text) {
     const bool wave = name == "[[script.waves]]";
     const bool economy = name == "[script.economy]";
     const bool hold = name == "[[script.holds]]";
+    const bool fog = name == "[fog]";
     if (name.starts_with("[script.layouts.")) {
         if (std::string error = close_wave(); !error.empty()) {
             return error;
@@ -337,12 +341,12 @@ std::string Reader::header(int number, std::string_view text) {
         }
         return layout_header(number, name);
     }
-    if (!group && !player && !script && !points && !wave && !economy && !hold
+    if (!group && !player && !script && !points && !wave && !economy && !hold && !fog
         && name != "[enemy]") {
         return at_line(number, "unknown table '" + std::string(name)
                                    + "': the tables are [[group]], [player], [enemy], [script], "
                                      "[script.points], [script.economy], [[script.waves]], "
-                                     "[[script.holds]] and [script.layouts.NAME]");
+                                     "[[script.holds]], [script.layouts.NAME] and [fog]");
     }
     if (std::string error = close_wave(); !error.empty()) {
         return error;
@@ -357,6 +361,15 @@ std::string Reader::header(int number, std::string_view text) {
         pending_ = Pending{};
         pending_.header_line = number;
         open_ = Open::Group;
+        return {};
+    }
+    if (fog) {
+        if (fog_line_ != 0) {
+            return at_line(number, "'[fog]' is given twice (first on line "
+                                       + std::to_string(fog_line_) + ")");
+        }
+        fog_line_ = number;
+        open_ = Open::Fog;
         return {};
     }
     if (hold) {
@@ -405,6 +418,9 @@ std::string Reader::assignment(int number, std::string_view text) {
                                "[script.points], the economy under [script.economy] and each "
                                "wave under [[script.waves]]");
     }
+    if (open_ == Open::Fog) {
+        return fog_assignment(number, key, text.substr(equals + 1));
+    }
     if (open_ == Open::Layout) {
         return layout_assignment(number, key, text.substr(equals + 1));
     }
@@ -449,6 +465,22 @@ std::string Reader::assignment(int number, std::string_view text) {
         return at_line(number, "'" + std::string(key) + "': " + error);
     }
     return store(number, index, value);
+}
+
+/// A key of `[fog]` (G86): `enabled = true|false`.
+std::string Reader::fog_assignment(int number, std::string_view key, std::string_view raw) {
+    if (key != "enabled") {
+        return at_line(number, "unknown key '" + std::string(key) + "' in [fog]: it has enabled");
+    }
+    Value value;
+    if (const std::string error = read_value(raw, value); !error.empty()) {
+        return at_line(number, "'enabled': " + error);
+    }
+    if (value.quoted || (value.text != "true" && value.text != "false")) {
+        return at_line(number, "'enabled' wants true or false");
+    }
+    data_.sight = value.text == "true";
+    return {};
 }
 
 /// `name = [x, y]` under [script.points]: a tile of the map.
