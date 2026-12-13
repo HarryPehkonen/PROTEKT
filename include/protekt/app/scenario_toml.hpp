@@ -50,6 +50,13 @@ struct ScenarioParse {
 /// built), and the function key follows the order of the groups. Nothing is skipped, guessed or
 /// defaulted.
 ///
+/// G82, THE ENEMY'S ECONOMY: a `[script.economy]` table (once) with `deploy = "point"` (the
+/// recycler drives to that `[script.points]` tile and deploys), `mine = true|false` (scavengers
+/// deploy on the nearest free biometal pool) and `build = ["tank", ...]` (kinds a producer queues,
+/// round and round; each must be buildable). A wave may say `from = "built"` (no unit spawns for
+/// it: it takes what the factory makes, and a `build` list that makes its kinds is required) and
+/// `every = TICKS` (a built wave that repeats). Without these keys the parser is what it was.
+///
 /// G81, A RELOADED SCRIPT: `known_waves` are the names of waves an earlier version of the script
 /// already SENT; a wave of this file may come `after` one of them. Empty (the default) is the
 /// parser exactly as it was: `after` must name a wave written before it in the file.

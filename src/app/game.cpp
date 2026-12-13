@@ -1609,6 +1609,14 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return 2;
         }
         sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
+        // G82: the deploy site, against what stands on the ground at tick 0 -- refused by name,
+        // before any window, as a point on bad ground is.
+        if (const std::string refusal
+            = sim::check_script_sites(scenario_data.script, options.seed, sim.units());
+            !refusal.empty()) {
+            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
+            return 2;
+        }
         // G43: say the size of the world, always: nobody should infer it from where a unit stops.
         const int world_width = map.has_value() ? map->map.width : sim::kMapTiles;
         const int world_height = map.has_value() ? map->map.height : sim::kMapTiles;

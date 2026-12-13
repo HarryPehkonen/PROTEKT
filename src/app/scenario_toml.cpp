@@ -223,6 +223,8 @@ struct PendingWave {
     bool has_units{false};
     bool has_after{false};
     bool has_delay{false};
+    bool has_from{false};
+    bool has_every{false};
     int header_line{0};
 };
 
@@ -249,10 +251,11 @@ private:
     std::string point_assignment(int number, std::string_view key, std::string_view raw);
     std::string wave_assignment(int number, std::string_view key, std::string_view raw);
     std::string close_wave();
+    std::string economy_assignment(int number, std::string_view key, std::string_view raw);
     std::string check_script_names();
 
     /// Which table the lines being read belong to.
-    enum class Open : std::uint8_t { Nothing, Group, Player, Enemy, Script, Points, Wave };
+    enum class Open : std::uint8_t { Nothing, Group, Player, Enemy, Script, Points, Wave, Economy };
 
     std::vector<std::string> known_waves_{};
     sim::ScenarioData data_{};
@@ -267,6 +270,9 @@ private:
     std::vector<int> point_lines_{};
     int script_line_{0};
     int points_line_{0};
+    int economy_line_{0};
+    int deploy_line_{0};
+    std::array<bool, 3> economy_seen_{};
 
     [[nodiscard]] sim::SideStart& side_start() {
         return open_ == Open::Player ? data_.player : data_.enemy;
@@ -289,10 +295,11 @@ std::string Reader::header(int number, std::string_view text) {
     const bool script = name == "[script]";
     const bool points = name == "[script.points]";
     const bool wave = name == "[[script.waves]]";
-    if (!group && !player && !script && !points && !wave && name != "[enemy]") {
+    const bool economy = name == "[script.economy]";
+    if (!group && !player && !script && !points && !wave && !economy && name != "[enemy]") {
         return at_line(number, "unknown table '" + std::string(name)
                                    + "': the tables are [[group]], [player], [enemy], [script], "
-                                     "[script.points] and [[script.waves]]");
+                                     "[script.points], [script.economy] and [[script.waves]]");
     }
     if (std::string error = close_wave(); !error.empty()) {
         return error;
@@ -312,14 +319,14 @@ std::string Reader::header(int number, std::string_view text) {
         open_ = Open::Wave;
         return {};
     }
-    if (script || points) {
-        int& first = script ? script_line_ : points_line_;
+    if (script || points || economy) {
+        int& first = script ? script_line_ : (points ? points_line_ : economy_line_);
         if (first != 0) {
             return at_line(number, "'" + std::string(name) + "' is given twice (first on line "
                                        + std::to_string(first) + ")");
         }
         first = number;
-        open_ = script ? Open::Script : Open::Points;
+        open_ = script ? Open::Script : (points ? Open::Points : Open::Economy);
         return {};
     }
     open_ = player ? Open::Player : Open::Enemy;
@@ -343,7 +350,11 @@ std::string Reader::assignment(int number, std::string_view text) {
     const std::string_view key = trim(text.substr(0, equals));
     if (open_ == Open::Script) {
         return at_line(number, "'[script]' has no keys of its own: the points go under "
-                               "[script.points] and each wave under [[script.waves]]");
+                               "[script.points], the economy under [script.economy] and each "
+                               "wave under [[script.waves]]");
+    }
+    if (open_ == Open::Economy) {
+        return economy_assignment(number, key, text.substr(equals + 1));
     }
     if (open_ == Open::Points) {
         return point_assignment(number, key, text.substr(equals + 1));
@@ -420,7 +431,65 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
     return {};
 }
 
-/// A key of a wave: name, at, after, delay, to, units.
+/// A key of `[script.economy]` (G82): deploy, mine, build.
+std::string Reader::economy_assignment(int number, std::string_view key, std::string_view raw) {
+    const std::string who = "'" + std::string(key) + "'";
+    sim::ScriptEconomy& economy = data_.script.economy;
+    const std::size_t index = key == "deploy" ? 0 : key == "mine" ? 1 : key == "build" ? 2 : 3;
+    if (index == 3) {
+        return at_line(number, "unknown key " + who
+                                   + " in [script.economy]: it has deploy, mine and build");
+    }
+    if (economy_seen_.at(index)) {
+        return at_line(number, who + " is given twice in [script.economy]");
+    }
+    economy_seen_.at(index) = true;
+    if (index == 2) {
+        std::vector<Value> items;
+        if (const std::string error = read_array(raw, items); !error.empty()) {
+            return at_line(number, who + ": " + error);
+        }
+        for (const Value& item : items) {
+            const auto found
+                = std::find_if(kKindNames.begin(), kKindNames.end(),
+                               [&](const KindName& entry) { return entry.name == item.text; });
+            if (!item.quoted || found == kKindNames.end()) {
+                return at_line(number, "unknown kind " + describe(item)
+                                           + " in 'build': the kinds are " + kind_names());
+            }
+            if (!sim::is_queueable(found->kind)) {
+                return at_line(number, "'" + std::string(item.text)
+                                           + "' cannot be built: it has no price or no build time, "
+                                             "so no factory's queue takes it");
+            }
+            economy.build.push_back(found->kind);
+        }
+        if (economy.build.empty()) {
+            return at_line(number, "'build' is empty: name at least one kind, or leave it out");
+        }
+        return {};
+    }
+    Value value;
+    if (const std::string error = read_value(raw, value); !error.empty()) {
+        return at_line(number, who + ": " + error);
+    }
+    if (index == 1) {
+        if (value.quoted || (value.text != "true" && value.text != "false")) {
+            return at_line(number, "'mine' wants true or false, got " + describe(value));
+        }
+        economy.mine = value.text == "true";
+        return {};
+    }
+    if (!value.quoted || value.text.empty()) {
+        return at_line(number,
+                       "'deploy' wants the double-quoted name of a point, got " + describe(value));
+    }
+    economy.deploy = std::string(value.text);
+    deploy_line_ = number;
+    return {};
+}
+
+/// A key of a wave: name, at, after, delay, to, units, from, every.
 std::string Reader::wave_assignment(int number, std::string_view key, std::string_view raw) {
     const std::string who = "'" + std::string(key) + "'";
     const auto once = [&](bool& seen) -> std::string {
@@ -459,14 +528,16 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
         return {};
     }
     Value value;
-    if (key != "name" && key != "at" && key != "after" && key != "delay" && key != "to") {
-        return at_line(number,
-                       "unknown key " + who + ": a wave has name, at, after, delay, to and units");
+    if (key != "name" && key != "at" && key != "after" && key != "delay" && key != "to"
+        && key != "from" && key != "every") {
+        return at_line(number, "unknown key " + who
+                                   + ": a wave has name, at, after, delay, to, units, from and "
+                                     "every");
     }
     if (const std::string error = read_value(raw, value); !error.empty()) {
         return at_line(number, who + ": " + error);
     }
-    if (key == "at" || key == "delay") {
+    if (key == "at" || key == "delay" || key == "every") {
         int ticks = 0;
         if (value.quoted || !parse_number(value.text, ticks)) {
             return at_line(number,
@@ -481,6 +552,16 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
                 return at_line(number, "'at' is given twice in one wave");
             }
             wave.at = static_cast<sim::Tick>(ticks);
+        } else if (key == "every") {
+            if (std::string error = once(wave_.has_every); !error.empty()) {
+                return error;
+            }
+            if (ticks < 1) {
+                return at_line(number, "'every' is " + std::to_string(ticks)
+                                           + ": a wave that repeats needs a positive number of "
+                                             "ticks between its sendings");
+            }
+            wave.every = static_cast<sim::Tick>(ticks);
         } else {
             if (std::string error = once(wave_.has_delay); !error.empty()) {
                 return error;
@@ -508,6 +589,16 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
             return error;
         }
         wave.after = std::string(value.text);
+    } else if (key == "from") {
+        if (std::string error = once(wave_.has_from); !error.empty()) {
+            return error;
+        }
+        if (value.text != "built" && value.text != "start") {
+            return at_line(number, "'from' is \"built\" (what the factory makes) or \"start\" "
+                                   "(the default: units standing at the base), got "
+                                       + describe(value));
+        }
+        wave.built = value.text == "built";
     } else {
         if (std::string error = once(wave_.has_to); !error.empty()) {
             return error;
@@ -540,6 +631,22 @@ std::string Reader::close_wave() {
                       + (wave.at.has_value() ? "both 'at' and 'after'" : "neither 'at' nor 'after'")
                       + ": exactly one says when");
     }
+    if (wave_.has_every && !wave.built) {
+        return at_line(line, label
+                                 + " has 'every' but is not 'from = \"built\"': only what the "
+                                   "factory makes can keep coming");
+    }
+    if (wave.built) {
+        for (const sim::UnitKind kind : wave.units) {
+            if (!sim::is_queueable(kind)) {
+                const auto named
+                    = std::find_if(kKindNames.begin(), kKindNames.end(),
+                                   [kind](const KindName& e) { return e.kind == kind; });
+                return at_line(line, label + " is 'from = \"built\"' but '"
+                                         + std::string(named->name) + "' cannot be built");
+            }
+        }
+    }
     if (wave_.has_delay && !wave_.has_after) {
         return at_line(line, label + " has a 'delay' but no 'after' to be late after");
     }
@@ -557,7 +664,26 @@ std::string Reader::check_script_names() {
     for (std::size_t i = 0; i < script.waves.size(); ++i) {
         const sim::ScriptWave& wave = script.waves.at(i);
         const int line = wave_lines_.at(i);
-        wave_units += static_cast<int>(wave.units.size());
+        if (!wave.built) {
+            wave_units += static_cast<int>(wave.units.size());
+        } else {
+            if (script.economy.build.empty()) {
+                return at_line(line, "wave \"" + wave.name
+                                         + "\" is 'from = \"built\"' and [script.economy] has no "
+                                           "'build' list, so nothing will ever be built for it");
+            }
+            for (const sim::UnitKind kind : wave.units) {
+                if (std::find(script.economy.build.begin(), script.economy.build.end(), kind)
+                    == script.economy.build.end()) {
+                    const auto named
+                        = std::find_if(kKindNames.begin(), kKindNames.end(),
+                                       [kind](const KindName& e) { return e.kind == kind; });
+                    return at_line(line, "wave \"" + wave.name + "\" wants a '"
+                                             + std::string(named->name)
+                                             + "', which [script.economy]'s 'build' never makes");
+                }
+            }
+        }
         const bool known
             = wave.to == sim::kScriptEnemy
               || std::any_of(script.points.begin(), script.points.end(),
@@ -580,6 +706,15 @@ std::string Reader::check_script_names() {
                                                 ? std::string()
                                                 : " and none an earlier script version has sent"));
             }
+        }
+    }
+    if (!script.economy.deploy.empty()) {
+        const bool named = std::any_of(
+            script.points.begin(), script.points.end(),
+            [&](const sim::ScriptPoint& p) { return p.name == script.economy.deploy; });
+        if (!named) {
+            return at_line(deploy_line_, "'deploy' names \"" + script.economy.deploy
+                                             + "\", which is no point in [script.points]");
         }
     }
     if (side_units_ + wave_units > sim::kMaxSideUnits) {

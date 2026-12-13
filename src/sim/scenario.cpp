@@ -223,6 +223,59 @@ std::string check_script(const Script& script, std::uint64_t seed, int width, in
             return "script point '" + point.name + "' " + where + " is on ground no unit may enter";
         }
     }
+    // G82: the deploy site's whole footprint, from the ground alone (what stands on it at tick 0 is
+    // `check_script_sites`'s question). A name that is no point is the parser's to refuse, and
+    // is refused here too, so a script built in code cannot slip by.
+    const std::string& site = script.economy.deploy;
+    if (!site.empty()) {
+        const auto point = std::find_if(script.points.begin(), script.points.end(),
+                                        [&](const ScriptPoint& p) { return p.name == site; });
+        if (point == script.points.end()) {
+            return "the deploy site '" + site + "' is no point in [script.points]";
+        }
+        const std::string where
+            = "(" + std::to_string(point->x) + ", " + std::to_string(point->y) + ")";
+        const Footprint foot = footprint_at(point->x, point->y);
+        if (point->x + foot.width > width || point->y + foot.height > height) {
+            return "the deploy site '" + site + "' " + where + " needs a "
+                   + std::to_string(foot.width) + "x" + std::to_string(foot.height)
+                   + " footprint and runs off the " + std::to_string(width) + "x"
+                   + std::to_string(height) + " map";
+        }
+        for (int y = foot.y; y < foot.y + foot.height; ++y) {
+            for (int x = foot.x; x < foot.x + foot.width; ++x) {
+                if (!tile_passable(seed, x, y)) {
+                    std::string reason = "the deploy site '";
+                    reason += site;
+                    reason += "' ";
+                    reason += where;
+                    reason += " has ground no unit may enter at (";
+                    reason += std::to_string(x);
+                    reason += ", ";
+                    reason += std::to_string(y);
+                    reason += ")";
+                    return reason;
+                }
+            }
+        }
+    }
+    return {};
+}
+
+std::string check_script_sites(const Script& script, std::uint64_t seed,
+                               std::span<const Unit> units) {
+    const std::string& site = script.economy.deploy;
+    if (site.empty()) {
+        return {};
+    }
+    for (const ScriptPoint& point : script.points) {
+        if (point.name == site && !deploy_site_ok(seed, units, point.x, point.y)) {
+            return "the deploy site '" + site + "' (" + std::to_string(point.x) + ", "
+                   + std::to_string(point.y)
+                   + ") is refused by the sim: off the map, ground no unit may enter, or inside "
+                     "another building's footprint";
+        }
+    }
     return {};
 }
 
@@ -285,6 +338,9 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
 
     // G80: the script's wave units stand at the enemy base, behind it, after every other spawn.
     for (const ScriptWave& wave : data.script.waves) {
+        if (wave.built) {
+            continue; // G82: its units are what the factory will make, not a spawn
+        }
         for (const UnitKind kind : wave.units) {
             scenario.spawns.push_back(place(seed, scenario.spawns, kind, Side::Enemy,
                                             enemy_x - kWaveDx, enemy_y - kWaveDy));

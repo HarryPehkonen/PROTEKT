@@ -1,0 +1,118 @@
+# PROTEKT scenario: THE ENEMY EARNS ITS ARMY (G82).
+#
+# Play it on the proving ground:
+#   protekt-game --mapfile assets/maps/proving_ground.map --scenario assets/scenarios/enemy_economy.toml
+#
+# The built-in composition, a side each.  (Your base is in the north-west corner, the enemy's in
+# the south-east.)
+[[group]]
+kind = "tank"
+count = 1
+dx = 8
+dy = 2
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 8
+dy = 8
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 2
+dy = 8
+
+[[group]]
+kind = "hover_tank"
+count = 1
+dx = 5
+dy = 5
+
+[[group]]
+kind = "factory"
+count = 1
+dx = 0
+dy = 0
+
+[[group]]
+kind = "turret"
+count = 1
+dx = 5
+dy = -3
+
+[[group]]
+kind = "turret"
+count = 1
+dx = -3
+dy = 5
+
+[[group]]
+kind = "mortar_bike"
+count = 1
+dx = -4
+dy = -1
+
+[[group]]
+kind = "rocket_tank"
+count = 1
+dx = -1
+dy = -4
+
+[[group]]
+kind = "scavenger"
+count = 1
+dx = 1
+dy = -3
+
+[[group]]
+kind = "recycler"
+count = 1
+dx = -3
+dy = -3
+
+[enemy]
+force = "light"
+
+# THE SCRIPT.  Tiles, as on the map.  Times are sim ticks: 30 a second, 1800 a minute.
+#
+# The enemy opens with only two tanks and does NOT charge: they stand guard.  What it does instead is
+# the three things a player does, with the same orders:
+#   1. DEPLOY  its recycler on the yard, north-west of its base;
+#   2. MINE    with its scavengers: each goes to the nearest biometal pool nobody holds and deploys on it;
+#   3. BUILD   at its factory (and at the deployed recycler), the kinds in `build`, round and round, each
+#              paid from the scrap the mining banked -- a unit waits in the queue until the bank holds
+#              its price.
+# Then it SENDS what it built, again and again.
+[script]
+
+[script.points]
+yard       = [48, 40]   # the north-west corner of an 8x8 patch of open ground beside the enemy base
+east_gate  = [22, 9]    # the valley mouth east of your base
+south_gate = [9, 22]    # the same, to the south
+
+[script.economy]
+deploy = "yard"
+mine   = true
+# Two scavengers first: each one deployed on a pool adds 20 to the 40 the store holds and 20 to the
+# part of it that fills quickly, so three pools mean a tank (55) is bought out of the fast part.
+# Then the army.  The list goes round for ever, so a scavenger you kill is replaced.
+build  = ["scavenger", "scavenger", "tank", "tank", "mortar_bike", "scout", "tank", "rocket_tank", "assault_tank"]
+
+# The first thing it built goes out as a probe to the south gate.
+[[script.waves]]
+name  = "first probe"
+at    = 9000
+from  = "built"
+to    = "south_gate"
+units = ["tank", "tank"]
+
+# From then on: every 2 minutes, whatever it has built since drives straight at your base.
+[[script.waves]]
+name  = "reinforcements"
+after = "first probe"
+delay = 1800
+every = 3600
+from  = "built"
+to    = "enemy"
+units = ["tank", "mortar_bike", "scout", "rocket_tank", "assault_tank"]

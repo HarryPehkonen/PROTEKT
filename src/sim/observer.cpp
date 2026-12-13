@@ -437,6 +437,8 @@ Observation observe(const Sim& sim, Side side) {
     observation.terrain = sim.seed();
     observation.pools = sim.pools();
     observation.scrap = sim.scraps();
+    observation.ore = sim.ore(side);
+    observation.capacity = sim.capacity(side);
     for (const Unit& unit : sim.units()) {
         if (!unit.alive || unit.kind == UnitKind::PowerLung) {
             continue; // (a Lung is a component of a structure: no commander's view lists it, N3)
@@ -452,7 +454,8 @@ Observation observe(const Sim& sim, Side side) {
                             is_mounted(unit),
                             unit.vx.raw,
                             unit.vy.raw,
-                            unit.stance == Stance::Idle};
+                            unit.stance == Stance::Idle,
+                            is_producer(unit.kind) ? unit.queue.count : std::uint8_t{0}};
         (unit.side == side ? observation.own : observation.enemy).push_back(view);
     }
     return observation;

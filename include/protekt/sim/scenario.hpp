@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -82,6 +83,28 @@ struct ScriptWave {
     Tick delay{};
     std::string to{};
     std::vector<UnitKind> units{};
+    /// G82: SOURCED FROM THE FACTORY. True: the wave's units are not at the base from the start
+    /// (no unit spawns for it) but are claimed, in the order they appear, from what the enemy's
+    /// producers build. The wave is sent at its moment once at least one claimed unit is alive.
+    bool built{false};
+    /// G82: a built wave that REPEATS: every `every` ticks after it was first sent, the units
+    /// claimed since go too (zero: sent once, with up to the listed units). Built waves only.
+    Tick every{};
+};
+
+/// G82: THE ENEMY'S ECONOMY -- three things the script may ask the commander to do with the
+/// orders the player already has. Empty is none of them.
+///   deploy: the NAME of a point; the enemy's recycler drives there (the point is the footprint's
+///           north-west tile) and deploys (`orders::Deploy`);
+///   mine:   every scavenger the enemy has, now or later, is sent to the nearest biometal pool no
+///           deployed scavenger holds and deployed on it (`orders::Deploy`, the player's way);
+///   build:  the kinds its producers queue, in this order and round again, one at a time, paid
+///           from the scrap the mining earned (`orders::Build`).
+struct ScriptEconomy {
+    std::string deploy{};
+    bool mine{false};
+    std::vector<UnitKind> build{};
+    [[nodiscard]] bool empty() const noexcept { return deploy.empty() && !mine && build.empty(); }
 };
 
 inline constexpr std::string_view kScriptEnemy = "enemy"; ///< `to = "enemy"`: the player's side
@@ -93,7 +116,10 @@ inline constexpr int kWaveDy = -7;
 struct Script {
     std::vector<ScriptPoint> points{};
     std::vector<ScriptWave> waves{};
-    [[nodiscard]] bool empty() const noexcept { return points.empty() && waves.empty(); }
+    ScriptEconomy economy{};
+    [[nodiscard]] bool empty() const noexcept {
+        return points.empty() && waves.empty() && economy.empty();
+    }
 };
 
 /// The tick each wave is sent on, in the order the waves are written (an `after` wave resolves to
@@ -107,6 +133,13 @@ struct Script {
 /// cannot make, because it needs the ground.
 [[nodiscard]] std::string check_script(const Script& script, std::uint64_t seed, int width,
                                        int height);
+
+/// G82: whether the point `economy.deploy` names is a site the enemy's recycler can deploy on,
+/// asked of the units that stand at tick 0 (`deploy_site_ok`: on the map, ground a unit may
+/// enter, inside no other footprint). Empty when it is, or when there is no deploy; otherwise the
+/// reason, NAMING THE POINT. `check_script` makes the half that needs only the ground.
+[[nodiscard]] std::string check_script_sites(const Script& script, std::uint64_t seed,
+                                             std::span<const Unit> units);
 
 /// A base centre, in whole tiles.
 struct BaseTile {

@@ -1,6 +1,8 @@
 #include "protekt/ai/scripted.hpp"
 #include "protekt/ai/utility.hpp"
 #include "protekt/sim/commander.hpp"
+#include "protekt/sim/spec.hpp"
+#include "protekt/sim/units.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -31,39 +33,74 @@ const sim::UnitView* nearest_enemy(const sim::Observation& observation, const si
 
 } // namespace
 
+ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& script,
+                                                          const sim::ScriptWave& wave) const {
+    WaveState state;
+    state.name = wave.name;
+    state.at = wave.at.value_or(0);
+    state.delay = wave.delay;
+    state.to_enemy = wave.to == sim::kScriptEnemy;
+    for (const sim::ScriptPoint& point : script.points) {
+        if (point.name == wave.to) {
+            state.x = sim::Fixed::from_int(point.x);
+            state.y = sim::Fixed::from_int(point.y);
+        }
+    }
+    state.built = wave.built;
+    state.every = wave.every;
+    if (wave.built) {
+        state.kinds = wave.units;
+    }
+    return state;
+}
+
+void ScriptedCommander::bind_economy(const sim::Script& script) {
+    economy_ = script.economy;
+    has_site_ = false;
+    for (const sim::ScriptPoint& point : script.points) {
+        if (!economy_.deploy.empty() && point.name == economy_.deploy) {
+            has_site_ = true;
+            site_x_ = point.x;
+            site_y_ = point.y;
+        }
+    }
+    next_build_ = 0;
+    deploy_tries_ = 0; // a new script's site is asked afresh
+    deploy_gave_up_ = false;
+}
+
 void ScriptedCommander::set_script(const sim::Script& script, const sim::Observation& opening) {
     scripted_ = false;
     waves_.clear();
     homes_.clear();
     ordered_.clear();
-    if (script.waves.empty()) {
+    claims_.clear();
+    seen_.clear();
+    opening_.clear();
+    deploy_done_ = false;
+    bind_economy(script);
+    if (script.waves.empty() && script.economy.empty()) {
         return;
+    }
+    for (const sim::UnitView& unit : opening.own) {
+        opening_.push_back(unit.id.value);
     }
     std::size_t total = 0;
     for (const sim::ScriptWave& wave : script.waves) {
-        total += wave.units.size();
+        total += wave.built ? 0 : wave.units.size();
     }
     const std::size_t first_wave_unit = opening.own.size() > total ? opening.own.size() - total : 0;
     std::size_t next = first_wave_unit;
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
-        WaveState state;
-        state.name = wave.name;
-        state.at = wave.at.value_or(0);
-        state.delay = wave.delay;
+        WaveState state = make_wave(script, wave);
         for (std::size_t i = 0; i < w && !wave.at.has_value(); ++i) {
             if (script.waves.at(i).name == wave.after) {
                 state.after = static_cast<int>(i);
             }
         }
-        state.to_enemy = wave.to == sim::kScriptEnemy;
-        for (const sim::ScriptPoint& point : script.points) {
-            if (point.name == wave.to) {
-                state.x = sim::Fixed::from_int(point.x);
-                state.y = sim::Fixed::from_int(point.y);
-            }
-        }
-        for (std::size_t i = 0; i < wave.units.size() && next < opening.own.size(); ++i, ++next) {
+        for (std::size_t i = 0; !wave.built && i < wave.units.size() && next < opening.own.size();
+             ++i, ++next) {
             state.ids.push_back(opening.own.at(next).id);
         }
         waves_.push_back(std::move(state));
@@ -104,13 +141,18 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
         }
     }
     const std::size_t retired = next.size();
+    const auto is_built_unit = [&](sim::UnitId id) {
+        return std::find(opening_.begin(), opening_.end(), id.value) == opening_.end();
+    };
+    const auto kind_of_held = [&](sim::UnitId id) {
+        const auto it = std::find_if(now.own.begin(), now.own.end(),
+                                     [&](const sim::UnitView& u) { return u.id == id; });
+        return it->kind; // held units are alive in `now.own`, checked above
+    };
     int missing = 0;
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
-        WaveState state;
-        state.name = wave.name;
-        state.at = wave.at.value_or(0);
-        state.delay = wave.delay;
+        WaveState state = make_wave(script, wave);
         if (!wave.at.has_value()) {
             // The new script's own earlier waves first, then a wave already sent.
             for (std::size_t i = 0; i < next.size() && state.after < 0; ++i) {
@@ -125,21 +167,13 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
                        + "\", which is no earlier wave of this script and has not been sent";
             }
         }
-        state.to_enemy = wave.to == sim::kScriptEnemy;
-        for (const sim::ScriptPoint& point : script.points) {
-            if (point.name == wave.to) {
-                state.x = sim::Fixed::from_int(point.x);
-                state.y = sim::Fixed::from_int(point.y);
-            }
-        }
         for (const sim::UnitKind kind : wave.units) {
             const auto found = std::find_if(held.begin(), held.end(), [&](sim::UnitId id) {
-                const auto it = std::find_if(now.own.begin(), now.own.end(),
-                                             [&](const sim::UnitView& u) { return u.id == id; });
-                return it != now.own.end() && it->kind == kind;
+                return kind_of_held(id) == kind && is_built_unit(id) == wave.built;
             });
             if (found == held.end()) {
-                ++missing;
+                // A built wave is filled as the producers make units: nothing is short.
+                missing += wave.built ? 0 : 1;
             } else {
                 state.ids.push_back(*found);
                 held.erase(found);
@@ -148,6 +182,7 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
         next.push_back(std::move(state));
     }
     waves_ = std::move(next);
+    bind_economy(script);
     scripted_ = true;
     if (unfilled != nullptr) {
         *unfilled = missing;
@@ -159,20 +194,192 @@ bool ScriptedCommander::already_ordered(sim::UnitId unit) const {
     return std::find(ordered_.begin(), ordered_.end(), unit.value) != ordered_.end();
 }
 
-void ScriptedCommander::think_scripted(const sim::Observation& observation,
-                                       std::vector<sim::Order>& out) {
-    // Which waves are due: in written order, so an `after` wave sees its predecessor's real tick.
-    for (WaveState& wave : waves_) {
-        if (wave.sent) {
+namespace {
+
+bool is_alive_own(const sim::Observation& observation, sim::UnitId id) {
+    return std::any_of(observation.own.begin(), observation.own.end(),
+                       [&](const sim::UnitView& u) { return u.id == id; });
+}
+
+bool contains(const std::vector<sim::UnitId>& ids, sim::UnitId id) {
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+}
+
+std::int64_t distance2(std::int32_t ax, std::int32_t ay, std::int32_t bx, std::int32_t by) {
+    const std::int64_t dx = static_cast<std::int64_t>(ax) - bx;
+    const std::int64_t dy = static_cast<std::int64_t>(ay) - by;
+    return dx * dx + dy * dy;
+}
+
+} // namespace
+
+void ScriptedCommander::think_economy(const sim::Observation& observation,
+                                      std::vector<sim::Order>& out) {
+    // DEPLOY: the first recycler on wheels that holds no order goes to the site.
+    if (has_site_ && !deploy_done_ && !deploy_gave_up_) {
+        deploy_done_ = std::any_of(
+            observation.own.begin(), observation.own.end(),
+            [](const sim::UnitView& u) { return u.kind == sim::UnitKind::DeployedRecycler; });
+        if (!deploy_done_) {
+            for (const sim::UnitView& unit : observation.own) {
+                if (unit.kind != sim::UnitKind::Recycler || !unit.idle) {
+                    continue;
+                }
+                if (deploy_tries_ >= kDeployTries) {
+                    deploy_gave_up_ = true; // asked and refused each time: the site is bad
+                } else {
+                    ++deploy_tries_;
+                    out.push_back(sim::Order{unit.id, sim::orders::Deploy{site_x_, site_y_}});
+                }
+                break;
+            }
+        }
+    }
+    // MINE: each idle scavenger takes the nearest free pool, in unit-id order, so two scavengers
+    // never choose the same one in a think.
+    if (economy_.mine) {
+        std::erase_if(claims_, [&](const Claim& claim) {
+            return !std::any_of(
+                observation.own.begin(), observation.own.end(), [&](const sim::UnitView& u) {
+                    return u.id == claim.scavenger && u.kind == sim::UnitKind::Scavenger && !u.idle;
+                });
+        });
+        const auto held = [&](std::size_t pool_index) {
+            const sim::Pool& pool = observation.pools.at(pool_index);
+            const auto on_pool = [&](const sim::UnitView& u) {
+                return u.kind == sim::UnitKind::DeployedScavenger && u.x == pool.tile_x
+                       && u.y == pool.tile_y;
+            };
+            return std::any_of(observation.own.begin(), observation.own.end(), on_pool)
+                   || std::any_of(observation.enemy.begin(), observation.enemy.end(), on_pool)
+                   || std::any_of(claims_.begin(), claims_.end(),
+                                  [&](const Claim& c) { return c.pool == pool_index; });
+        };
+        for (const sim::UnitView& unit : observation.own) {
+            if (unit.kind != sim::UnitKind::Scavenger || !unit.idle) {
+                continue;
+            }
+            bool found = false;
+            std::size_t best = 0;
+            std::int64_t best_d2 = 0;
+            for (std::size_t i = 0; i < observation.pools.size(); ++i) {
+                if (held(i)) {
+                    continue;
+                }
+                const sim::Pool& pool = observation.pools.at(i);
+                const std::int64_t d2 = distance2(unit.x, unit.y, pool.tile_x, pool.tile_y);
+                if (!found || d2 < best_d2) { // strict: ties keep the lowest pool
+                    found = true;
+                    best = i;
+                    best_d2 = d2;
+                }
+            }
+            if (found) {
+                const sim::Pool& pool = observation.pools.at(best);
+                claims_.push_back(Claim{unit.id, best});
+                out.push_back(sim::Order{unit.id, sim::orders::Deploy{pool.tile_x, pool.tile_y}});
+            }
+        }
+    }
+    // BUILD: an empty queue is given the next kind that fits the store; a queue that holds an
+    // entry is left to the sim, which waits for the scrap and never cancels.
+    if (!economy_.build.empty()) {
+        // One bank pays every queue, lowest id first (the sim's rule), so a second producer only
+        // starves behind the first -- measured: a deployed recycler's tank waited 13000 ticks
+        // behind a factory's. The factory builds; the recycler does only when no factory stands.
+        const bool factory_stands = std::any_of(
+            observation.own.begin(), observation.own.end(),
+            [](const sim::UnitView& u) { return u.kind == sim::UnitKind::Factory && u.hp != 0; });
+        for (const sim::UnitView& unit : observation.own) {
+            if (!sim::is_producer(unit.kind) || unit.queued != 0 || unit.hp == 0
+                || (factory_stands && unit.kind != sim::UnitKind::Factory)) {
+                continue;
+            }
+            for (std::size_t tried = 0; tried < economy_.build.size(); ++tried) {
+                const std::size_t at = (next_build_ + tried) % economy_.build.size();
+                const sim::UnitKind kind = economy_.build.at(at);
+                if (sim::spec_of(kind).cost > observation.capacity) {
+                    continue; // the store could not hold its price: waiting would be for ever
+                }
+                next_build_ = (at + 1) % economy_.build.size();
+                out.push_back(sim::Order{unit.id, sim::orders::Build{kind, 0}});
+                break;
+            }
+        }
+    }
+}
+
+void ScriptedCommander::claim_built(const sim::Observation& observation) {
+    for (const sim::UnitView& unit : observation.own) {
+        const std::uint32_t id = unit.id.value;
+        if (std::find(opening_.begin(), opening_.end(), id) != opening_.end()
+            || std::find(seen_.begin(), seen_.end(), id) != seen_.end()) {
             continue;
         }
-        if (wave.after < 0) {
-            wave.sent = observation.tick >= wave.at;
-        } else {
-            const WaveState& before = waves_.at(static_cast<std::size_t>(wave.after));
-            wave.sent = before.sent && observation.tick >= before.sent_tick + wave.delay;
+        seen_.push_back(id);
+        for (WaveState& wave : waves_) {
+            if (!wave.built || (wave.sent && wave.every == 0)) {
+                continue;
+            }
+            const auto wanted = std::count(wave.kinds.begin(), wave.kinds.end(), unit.kind);
+            if (wanted == 0) {
+                continue;
+            }
+            long held = 0;
+            for (const sim::UnitId other : wave.ids) {
+                const auto it = std::find_if(observation.own.begin(), observation.own.end(),
+                                             [&](const sim::UnitView& u) { return u.id == other; });
+                held += it != observation.own.end() && it->kind == unit.kind ? 1 : 0;
+            }
+            if (wave.every != 0 || held < wanted) {
+                wave.ids.push_back(unit.id);
+                break;
+            }
         }
-        wave.sent_tick = wave.sent ? observation.tick : 0;
+    }
+}
+
+void ScriptedCommander::think_scripted(const sim::Observation& observation,
+                                       std::vector<sim::Order>& out) {
+    think_economy(observation, out);
+    claim_built(observation);
+    // Which waves are due: in written order, so an `after` wave sees its predecessor's real tick.
+    for (WaveState& wave : waves_) {
+        std::vector<sim::UnitId> ready;
+        if (wave.built) {
+            for (const sim::UnitId id : wave.ids) {
+                if (is_alive_own(observation, id) && !contains(wave.released, id)) {
+                    ready.push_back(id);
+                }
+            }
+        }
+        if (!wave.sent) {
+            bool due = false;
+            if (wave.after < 0) {
+                due = observation.tick >= wave.at;
+            } else {
+                const WaveState& before = waves_.at(static_cast<std::size_t>(wave.after));
+                due = before.sent && observation.tick >= before.sent_tick + wave.delay;
+            }
+            // A built wave goes out when there is something of it to send.
+            wave.sent = due && (!wave.built || !ready.empty());
+            wave.sent_tick = wave.sent ? observation.tick : 0;
+            if (wave.sent && wave.every != 0) {
+                wave.next_send = observation.tick + wave.every;
+            }
+        } else if (wave.built && wave.every != 0 && observation.tick >= wave.next_send
+                   && !ready.empty()) {
+            wave.next_send = observation.tick + wave.every;
+        } else {
+            ready.clear(); // nothing is released this think
+        }
+        // What the sending lets go: a one-shot built wave all it holds; a repeating one what is
+        // held when the beat comes.
+        for (const sim::UnitId id : ready) {
+            if (wave.sent) {
+                wave.released.push_back(id);
+            }
+        }
     }
     for (const sim::UnitView& unit : observation.own) {
         const WaveState* mine = nullptr;
@@ -182,7 +389,7 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
             }
         }
         if (mine != nullptr) {
-            if (!mine->sent) {
+            if (!mine->sent || (mine->built && !contains(mine->released, unit.id))) {
                 continue; // held until its moment
             }
             if (mine->to_enemy) {

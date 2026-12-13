@@ -32,6 +32,10 @@ struct UnitView {
     /// commander needs to avoid re-sending a truck that is already on its way to a patient. Last,
     /// and true by default, so a hand-built view is an idle unit.
     bool idle{true};
+    /// G82: how many entries this unit's build queue holds, the one under way included -- a
+    /// producer's own, so a commander may ask it of its OWN units and no other. Zero for every
+    /// kind that has no queue. Last, and zero by default, so a hand-built view has an empty queue.
+    std::uint8_t queued{};
 };
 
 struct Observation {
@@ -46,6 +50,11 @@ struct Observation {
     /// can see them could tell its side.
     std::vector<Pool> pools{};
     std::vector<Scrap> scrap{};
+    /// G82: THE OBSERVER'S OWN BANK -- the scrap the side has banked (`Sim::ore`) and the most its
+    /// store holds now (`Sim::capacity`). Its own ledger, which a side may read as the player reads
+    /// the gauge; the other side's is not here. Zero for a hand-built observation.
+    std::uint16_t ore{};
+    std::uint16_t capacity{};
 };
 
 /// The one interface every commander implements: perception in, orders out. A human's input layer,

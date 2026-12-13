@@ -24,6 +24,30 @@ namespace protekt::ai {
 /// the nearest enemy at every think, as above. A combatant in no wave is ordered ONCE to GuardAt
 /// the tile it opened on, and defends its base. Turrets are as above. Without `set_script`, or with
 /// an empty script, none of this applies and the commander is exactly what it was.
+///
+/// G82, THE ECONOMY (`Script::economy`): the same orders the player gives, asked for by the script,
+/// every think, from the Observation alone (it reads its own bank and its own queues, nobody's
+/// else):
+///   - DEPLOY: the side's first living `Recycler` that holds no order is sent `Deploy` to the named
+///     point. If the sim drops it (the site went bad: the recycler stays idle and wheeled) it is
+///     asked again, at most `kDeployTries` times in all, then left alone -- never a loop;
+///   - MINE: each idle `Scavenger` is sent `Deploy` onto the nearest biometal pool no deployed
+///     scavenger holds and no other scavenger of ours is already driving to (ties: the lowest
+///     pool). A pool never runs dry in this sim, so what "ends" a mine is only its scavenger
+///     dying: the pool is then free and the next idle scavenger takes it. A scavenger with no
+///     free pool is left idle, and the sim's own litter pickup keeps it earning;
+///   - BUILD: the living `Factory`, if its queue is EMPTY (a `DeployedRecycler` only while no
+///     factory stands: one bank pays every queue, lowest id first, so a second producer only
+///     starves), is given the next kind of the script's list (round and round) whose price fits the
+///     store
+///     (`Observation::capacity`). The order is then WAITED on, never dropped: the sim holds the
+///     front entry, unpaid, until the bank holds its price, and the commander queues nothing
+///     behind it (a queue is one batch of one kind). A kind that could never fit the store as it
+///     stands is skipped, not waited on, or a tank at 55 would starve a side with one scavenger
+///     fewer than it needs;
+///   - BUILT WAVES (`ScriptWave::built`): units that appear and match a built wave are CLAIMED by
+///     it, held, and sent when it is due and at least one is alive; a unit no built wave wants
+///     defends where it stands, as an unwaved combatant always did.
 class ScriptedCommander final : public sim::ICommander {
 public:
     explicit ScriptedCommander(std::uint32_t period_ticks = 30) noexcept;
@@ -54,6 +78,14 @@ public:
     /// G81: the names of the waves already sent, which a reloaded script may come `after`.
     [[nodiscard]] std::vector<std::string> sent_wave_names() const;
 
+    /// G82: how many times a recycler may be sent to its deploy site before the commander
+    /// stops asking.
+    static constexpr int kDeployTries = 3;
+    /// G82: the commander has asked `kDeployTries` times and the recycler is still on wheels.
+    [[nodiscard]] bool deploy_gave_up() const noexcept { return deploy_gave_up_; }
+    /// G82: how many times the deploy order has been issued so far.
+    [[nodiscard]] int deploy_tries() const noexcept { return deploy_tries_; }
+
 private:
     struct WaveState {
         std::string name{};
@@ -66,6 +98,16 @@ private:
         sim::Fixed y{};
         bool sent{false};
         sim::Tick sent_tick{};
+        // G82: a wave sourced from what the producers make.
+        bool built{false};
+        sim::Tick every{};
+        sim::Tick next_send{};
+        std::vector<sim::UnitKind> kinds{};  ///< the kinds it claims, as written
+        std::vector<sim::UnitId> released{}; ///< claimed units already let go (repeating waves)
+    };
+    struct Claim {
+        sim::UnitId scavenger{};
+        std::size_t pool{};
     };
     struct Home {
         sim::UnitId unit{};
@@ -73,6 +115,10 @@ private:
         std::int32_t y{};
     };
     void think_scripted(const sim::Observation& observation, std::vector<sim::Order>& out);
+    void think_economy(const sim::Observation& observation, std::vector<sim::Order>& out);
+    void claim_built(const sim::Observation& observation);
+    void bind_economy(const sim::Script& script);
+    [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave) const;
     [[nodiscard]] bool already_ordered(sim::UnitId unit) const;
 
     std::uint32_t period_ticks_;
@@ -80,6 +126,18 @@ private:
     std::vector<WaveState> waves_{};
     std::vector<Home> homes_{};
     std::vector<std::uint32_t> ordered_{}; ///< ids given their one GuardAt
+    // G82
+    sim::ScriptEconomy economy_{};
+    bool has_site_{false};
+    std::int32_t site_x_{};
+    std::int32_t site_y_{};
+    int deploy_tries_{0};
+    bool deploy_gave_up_{false};
+    bool deploy_done_{false};
+    std::size_t next_build_{0};
+    std::vector<Claim> claims_{};
+    std::vector<std::uint32_t> opening_{}; ///< every id the side opened with
+    std::vector<std::uint32_t> seen_{};    ///< built units already matched against the waves
 };
 
 } // namespace protekt::ai
