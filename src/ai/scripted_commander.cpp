@@ -40,6 +40,8 @@ ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& scr
     state.at = wave.at.value_or(0);
     state.delay = wave.delay;
     state.to_enemy = wave.to == sim::kScriptEnemy;
+    state.to = wave.to;
+    state.after_name = wave.after;
     for (const sim::ScriptPoint& point : script.points) {
         if (point.name == wave.to) {
             state.x = sim::Fixed::from_int(point.x);
@@ -56,6 +58,7 @@ ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& scr
 
 void ScriptedCommander::bind_economy(const sim::Script& script) {
     economy_ = script.economy;
+    points_ = script.points;
     has_site_ = false;
     for (const sim::ScriptPoint& point : script.points) {
         if (!economy_.deploy.empty() && point.name == economy_.deploy) {
@@ -445,6 +448,36 @@ void ScriptedCommander::think(const sim::Observation& observation, std::vector<s
             }
         }
     }
+}
+
+ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observation) const {
+    Plan result;
+    result.scripted = scripted_;
+    result.points = points_;
+    result.economy = economy_;
+    result.deploy_tries = deploy_tries_;
+    result.deploy_gave_up = deploy_gave_up_;
+    for (const WaveState& wave : waves_) {
+        PlanWave out;
+        out.name = wave.name;
+        out.sent = wave.sent;
+        out.after = wave.after < 0 ? std::string{} : wave.after_name;
+        out.to = wave.to;
+        out.built = wave.built;
+        if (wave.after < 0) {
+            out.due = wave.at;
+        } else if (const WaveState& before = waves_.at(static_cast<std::size_t>(wave.after));
+                   before.sent) {
+            out.due = before.sent_tick + wave.delay;
+        }
+        for (const sim::UnitId id : wave.ids) {
+            if (is_alive_own(observation, id) && !contains(wave.released, id)) {
+                ++out.units;
+            }
+        }
+        result.waves.push_back(std::move(out));
+    }
+    return result;
 }
 
 } // namespace protekt::ai

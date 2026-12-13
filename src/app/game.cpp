@@ -30,6 +30,7 @@
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/app/scenario_toml.hpp"
+#include "protekt/app/situation_report.hpp"
 #include "protekt/app/slow_frame.hpp"
 #include "protekt/app/time_accumulator.hpp"
 #include "protekt/audio/mixer.hpp"
@@ -165,6 +166,10 @@ struct Options {
     /// game time, and when it changes apply its script between two ticks (`script_reload.hpp`).
     /// Off, the battle is bit-identical to one with no such flag.
     bool watch_script{false};
+    /// G83 `--situation-report PATH`: every `kSituationPeriodTicks` ticks (and on the first),
+    /// write what the enemy commander knows and plans to PATH, replacing it. Empty is off, and
+    /// then nothing is written and nothing differs: a report only reads.
+    std::string situation_report{};
     /// `--mapfile FILE`: a MAP to play on (`protekt-map` makes and draws them): its heights and
     /// terrain are the ground, its solid mask stops units, its spawns are the two bases, its
     /// volumes stand. (`--map FRAME` is a scripted key press and has nothing to do with this.)
@@ -286,7 +291,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 42> kGameOptions{{
+constexpr std::array<OptionSpec, 43> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -295,6 +300,8 @@ constexpr std::array<OptionSpec, 42> kGameOptions{{
      "let the day pass: MINUTES of play (1..1440) for midnight to midnight, starting from the "
      "map's time of day or --time-of-day (default: the map's day_length_minutes, 0 = fixed)"},
     {"--scenario", "FILE", "play the composition in this TOML file instead of the built-in one"},
+    {"--situation-report", "FILE",
+     "G83: every 300 ticks write what the enemy commander knows and plans to FILE (replaced)"},
     {"--watch-script", "",
      "G81: while playing, apply the --scenario file's script when it changes"},
     {"--alien", "", "play the alien side: names, build lists and kit follow"},
@@ -555,6 +562,11 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.scenario = std::string(value);
+        } else if (arg == "--situation-report") {
+            if (!next(value)) {
+                return 2;
+            }
+            options.situation_report = std::string(value);
         } else if (arg == "--watch-script") {
             options.watch_script = true;
         } else if (arg == "--mapfile") {
@@ -699,6 +711,12 @@ public:
     /// G81: watch the scenario file for a newer script, for a world of `width` x `height` tiles.
     void watch_script(std::string path, std::string live_text, int width, int height) {
         script_watch_.emplace(std::move(path), std::move(live_text));
+        world_width_ = width;
+        world_height_ = height;
+    }
+    /// G83: write the enemy commander's situation report to `path` as the battle runs.
+    void report_to(std::string path, int width, int height) {
+        report_path_ = std::move(path);
         world_width_ = width;
         world_height_ = height;
     }
@@ -896,6 +914,17 @@ public:
                                 err);
         }
         enemy_.think(enemy_view, orders);
+        if (!report_path_.empty() && enemy_view.tick >= next_report_tick_) {
+            // G83: read-only, after the think and before anything is enqueued: it cannot touch the
+            // battle. Said once if the file cannot be written, then tried again next time.
+            next_report_tick_ = enemy_view.tick + kSituationPeriodTicks;
+            if (!write_situation_report(
+                    report_path_, situation_report(enemy_view, enemy_, world_width_, world_height_))
+                && !report_warned_) {
+                report_warned_ = true;
+                err << "protekt-game: cannot write situation report '" << report_path_ << "'\n";
+            }
+        }
         for (const sim::Order& order : orders) {
             sim_.enqueue(order);
         }
@@ -1126,6 +1155,9 @@ private:
     game::BattleStats stats_;
     ai::ScriptedCommander enemy_;
     std::optional<ScriptWatch> script_watch_{};
+    std::string report_path_{}; ///< G83
+    sim::Tick next_report_tick_{0};
+    bool report_warned_{false};
     int world_width_{sim::kMapTiles};
     int world_height_{sim::kMapTiles};
     AudioPipeline pipeline_;
@@ -1680,6 +1712,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             game.set_scenery(scenery_plants(map->map));
         }
         game.script_enemy(scenario_data.script);
+        if (!options.situation_report.empty()) {
+            game.report_to(options.situation_report, world_width, world_height);
+        }
         if (options.watch_script) {
             game.watch_script(scenario_source.path, scenario_source.text, world_width,
                               world_height);

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -78,6 +80,29 @@ public:
     /// G81: the names of the waves already sent, which a reloaded script may come `after`.
     [[nodiscard]] std::vector<std::string> sent_wave_names() const;
 
+    /// G83: WHAT THE COMMANDER PLANS, read-only, for the situation report. It copies state and
+    /// changes none: reading it cannot move a battle.
+    struct PlanWave {
+        std::string name{};
+        bool sent{false};
+        /// The tick it is (or was) due: `at`, or its predecessor's real sent tick plus `delay`;
+        /// absent while it comes `after` a wave not yet sent.
+        std::optional<sim::Tick> due{};
+        std::string after{}; ///< the predecessor's name, empty for an absolute `at`
+        std::string to{};    ///< a point's name, or "enemy"
+        bool built{false};
+        std::size_t units{}; ///< its own units alive (held, or sent: a built wave, claimed so far)
+    };
+    struct Plan {
+        bool scripted{false};
+        std::vector<sim::ScriptPoint> points{};
+        std::vector<PlanWave> waves{};
+        sim::ScriptEconomy economy{};
+        int deploy_tries{};
+        bool deploy_gave_up{};
+    };
+    [[nodiscard]] Plan plan(const sim::Observation& observation) const;
+
     /// G82: how many times a recycler may be sent to its deploy site before the commander
     /// stops asking.
     static constexpr int kDeployTries = 3;
@@ -98,6 +123,8 @@ private:
         sim::Fixed y{};
         bool sent{false};
         sim::Tick sent_tick{};
+        std::string to{}; ///< G83: the destination as written, for the report
+        std::string after_name{};
         // G82: a wave sourced from what the producers make.
         bool built{false};
         sim::Tick every{};
@@ -128,6 +155,7 @@ private:
     std::vector<std::uint32_t> ordered_{}; ///< ids given their one GuardAt
     // G82
     sim::ScriptEconomy economy_{};
+    std::vector<sim::ScriptPoint> points_{}; ///< G83: the script's named points, for the report
     bool has_site_{false};
     std::int32_t site_x_{};
     std::int32_t site_y_{};

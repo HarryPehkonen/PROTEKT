@@ -1,0 +1,113 @@
+#include "protekt/app/situation_report.hpp"
+
+#include <cstddef>
+#include <fstream>
+#include <string>
+#include <system_error>
+
+#include "protekt/sim/observer.hpp"
+
+namespace protekt::app {
+
+namespace {
+
+void line(std::string& out, const std::string& text) {
+    out += text;
+    out += '\n';
+}
+
+std::string num(long long value) { return std::to_string(value); }
+
+const char* flag(bool value) { return value ? "1" : "0"; }
+
+void unit_line(std::string& out, const char* tag, const sim::UnitView& unit, bool own) {
+    std::string text = std::string(tag) + ' ' + num(unit.id.value) + ' ' + sim::to_string(unit.kind)
+                       + ' ' + num(unit.x) + ' ' + num(unit.y) + " hp " + num(unit.hp);
+    if (own) {
+        text += std::string(" idle ") + flag(unit.idle) + " queued " + num(unit.queued);
+    }
+    line(out, text);
+}
+
+} // namespace
+
+std::string situation_report(const sim::Observation& observation,
+                             const ai::ScriptedCommander& commander, int width, int height) {
+    const ai::ScriptedCommander::Plan plan = commander.plan(observation);
+    std::string out;
+    out.reserve(256 + 40 * (observation.own.size() + observation.enemy.size()));
+    line(out, "protekt-situation 1");
+    line(out,
+         "# what the enemy commander knows and plans. One fact per line; '#' lines are notes.");
+    line(out, "tick " + num(observation.tick));
+    line(out, "side enemy");
+    line(out, "map " + num(width) + ' ' + num(height));
+    line(out, "scrap " + num(observation.ore) + " capacity " + num(observation.capacity));
+
+    std::size_t sent = 0;
+    for (const auto& wave : plan.waves) {
+        sent += wave.sent ? 1 : 0;
+    }
+    const char* phase = "unscripted";
+    if (plan.scripted) {
+        phase = sent == 0 ? "holding" : (sent == plan.waves.size() ? "spent" : "attacking");
+    }
+    line(out, std::string("phase ") + phase);
+
+    for (const sim::ScriptPoint& point : plan.points) {
+        line(out, "point " + point.name + ' ' + num(point.x) + ' ' + num(point.y));
+    }
+    line(out, "pools infinite");
+    for (const sim::Pool& pool : observation.pools) {
+        line(out, "pool " + num(pool.tile_x) + ' ' + num(pool.tile_y));
+    }
+    line(out, "litter " + num(static_cast<long long>(observation.scrap.size())));
+
+    line(out, "economy deploy " + (plan.economy.deploy.empty() ? "none" : plan.economy.deploy));
+    line(out, std::string("economy mine ") + flag(plan.economy.mine));
+    std::string build = "economy build";
+    for (const sim::UnitKind kind : plan.economy.build) {
+        build += std::string(" ") + sim::to_string(kind);
+    }
+    line(out, plan.economy.build.empty() ? build + " none" : build);
+    line(out, "economy deploy_tries " + num(plan.deploy_tries) + " gave_up "
+                  + flag(plan.deploy_gave_up));
+
+    for (std::size_t i = 0; i < plan.waves.size(); ++i) {
+        const auto& wave = plan.waves[i];
+        line(out, "wave " + num(static_cast<long long>(i)) + " due "
+                      + (wave.due.has_value() ? num(*wave.due) : std::string("unknown")) + " sent "
+                      + flag(wave.sent) + " built " + flag(wave.built) + " units "
+                      + num(static_cast<long long>(wave.units)) + " to " + wave.to + " after "
+                      + (wave.after.empty() ? std::string("-") : wave.after) + " name "
+                      + wave.name);
+    }
+
+    for (const sim::UnitView& unit : observation.own) {
+        unit_line(out, "own", unit, true);
+    }
+    for (const sim::UnitView& unit : observation.enemy) {
+        unit_line(out, "enemy", unit, false);
+    }
+    line(out, "# left out: the other side's bank and queues; every order, heading and speed; "
+              "the seed; where each piece of litter lies.");
+    line(out, "end");
+    return out;
+}
+
+bool write_situation_report(const std::filesystem::path& path, const std::string& text) {
+    std::filesystem::path partial = path;
+    partial += ".part";
+    {
+        std::ofstream file(partial, std::ios::binary | std::ios::trunc);
+        file << text;
+        if (!file) {
+            return false;
+        }
+    }
+    std::error_code error;
+    std::filesystem::rename(partial, path, error);
+    return !error;
+}
+
+} // namespace protekt::app
