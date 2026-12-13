@@ -75,6 +75,7 @@ constexpr std::array<ForceName, 3> kForceNames{{
 }};
 
 /// The keys of a side table (`[player]`, `[enemy]`).
+constexpr std::string_view kScriptEnemyName = "enemy";
 constexpr std::string_view kSideKeys = "force, scrap and standing";
 
 /// The keys of a group, in the order a missing one is reported.
@@ -134,6 +135,63 @@ std::string read_value(std::string_view raw, Value& value) {
     return {};
 }
 
+/// Reads `[a, b, c]` after `=`: each item a double-quoted string or a bare token, split on commas
+/// outside quotes. Nothing but blanks or a comment may follow the closing bracket. Returns an empty
+/// string on success, the reason otherwise.
+std::string read_array(std::string_view raw, std::vector<Value>& items) {
+    raw = trim(raw);
+    if (raw.empty() || raw.front() != '[') {
+        return "wants a list in square brackets, like [1, 2]";
+    }
+    std::size_t at = 1;
+    items.clear();
+    while (true) {
+        while (at < raw.size() && (raw[at] == ' ' || raw[at] == '\t')) {
+            ++at;
+        }
+        if (at >= raw.size()) {
+            return "a list is missing its closing bracket";
+        }
+        if (raw[at] == ']') {
+            break;
+        }
+        std::size_t end = at;
+        Value item;
+        if (raw[at] == '"') {
+            const std::size_t close = raw.find('"', at + 1);
+            if (close == std::string_view::npos) {
+                return "a string is missing its closing quote";
+            }
+            item = Value{raw.substr(at + 1, close - at - 1), true};
+            end = close + 1;
+        } else {
+            end = raw.find_first_of(",] \t#", at);
+            if (end == std::string_view::npos) {
+                return "a list is missing its closing bracket";
+            }
+            item = Value{raw.substr(at, end - at), false};
+        }
+        items.push_back(item);
+        while (end < raw.size() && (raw[end] == ' ' || raw[end] == '\t')) {
+            ++end;
+        }
+        if (end >= raw.size()) {
+            return "a list is missing its closing bracket";
+        }
+        if (raw[end] == ',') {
+            at = end + 1;
+        } else if (raw[end] == ']') {
+            at = end;
+        } else {
+            return "unexpected text in the list";
+        }
+    }
+    if (!rest_is_empty(raw.substr(at + 1))) {
+        return "unexpected text after the list";
+    }
+    return {};
+}
+
 std::string describe(const Value& value) {
     if (value.quoted) {
         return "the string \"" + std::string(value.text) + "\"";
@@ -157,6 +215,17 @@ struct Pending {
     int header_line{0};
 };
 
+/// One script wave being read.
+struct PendingWave {
+    sim::ScriptWave wave{};
+    bool has_name{false};
+    bool has_to{false};
+    bool has_units{false};
+    bool has_after{false};
+    bool has_delay{false};
+    int header_line{0};
+};
+
 /// Reading state for one file. Each member function returns an empty string on success, otherwise
 /// the whole error, line number included.
 class Reader {
@@ -173,9 +242,13 @@ private:
     std::string close_group();
     std::string side_assignment(int number, std::string_view key, std::string_view raw);
     std::string standing(int number, const Value& value, sim::SideStart& start);
+    std::string point_assignment(int number, std::string_view key, std::string_view raw);
+    std::string wave_assignment(int number, std::string_view key, std::string_view raw);
+    std::string close_wave();
+    std::string check_script_names();
 
     /// Which table the lines being read belong to.
-    enum class Open : std::uint8_t { Nothing, Group, Player, Enemy };
+    enum class Open : std::uint8_t { Nothing, Group, Player, Enemy, Script, Points, Wave };
 
     sim::ScenarioData data_{};
     Pending pending_{};
@@ -184,6 +257,11 @@ private:
     /// A side table opens once; where it did, and the keys it has said.
     std::array<int, 2> side_header_{};
     std::array<std::array<bool, 3>, 2> side_seen_{};
+    PendingWave wave_{};
+    std::vector<int> wave_lines_{}; ///< the line each finished wave opened on
+    std::vector<int> point_lines_{};
+    int script_line_{0};
+    int points_line_{0};
 
     [[nodiscard]] sim::SideStart& side_start() {
         return open_ == Open::Player ? data_.player : data_.enemy;
@@ -203,9 +281,16 @@ std::string Reader::header(int number, std::string_view text) {
     const std::string_view name = trim(text.substr(0, text.find('#')));
     const bool group = name == "[[group]]";
     const bool player = name == "[player]";
-    if (!group && !player && name != "[enemy]") {
+    const bool script = name == "[script]";
+    const bool points = name == "[script.points]";
+    const bool wave = name == "[[script.waves]]";
+    if (!group && !player && !script && !points && !wave && name != "[enemy]") {
         return at_line(number, "unknown table '" + std::string(name)
-                                   + "': the tables are [[group]], [player] and [enemy]");
+                                   + "': the tables are [[group]], [player], [enemy], [script], "
+                                     "[script.points] and [[script.waves]]");
+    }
+    if (std::string error = close_wave(); !error.empty()) {
+        return error;
     }
     if (std::string error = close_group(); !error.empty()) {
         return error;
@@ -214,6 +299,22 @@ std::string Reader::header(int number, std::string_view text) {
         pending_ = Pending{};
         pending_.header_line = number;
         open_ = Open::Group;
+        return {};
+    }
+    if (wave) {
+        wave_ = PendingWave{};
+        wave_.header_line = number;
+        open_ = Open::Wave;
+        return {};
+    }
+    if (script || points) {
+        int& first = script ? script_line_ : points_line_;
+        if (first != 0) {
+            return at_line(number, "'" + std::string(name) + "' is given twice (first on line "
+                                       + std::to_string(first) + ")");
+        }
+        first = number;
+        open_ = script ? Open::Script : Open::Points;
         return {};
     }
     open_ = player ? Open::Player : Open::Enemy;
@@ -231,10 +332,20 @@ std::string Reader::assignment(int number, std::string_view text) {
         return at_line(number, "expected 'key = value' or a [[group]] header");
     }
     if (open_ == Open::Nothing) {
-        return at_line(number, "a key outside a table: open one with [[group]], [player] or "
-                               "[enemy] first");
+        return at_line(number, "a key outside a table: open one with [[group]], [player], "
+                               "[enemy] or a script table first");
     }
     const std::string_view key = trim(text.substr(0, equals));
+    if (open_ == Open::Script) {
+        return at_line(number, "'[script]' has no keys of its own: the points go under "
+                               "[script.points] and each wave under [[script.waves]]");
+    }
+    if (open_ == Open::Points) {
+        return point_assignment(number, key, text.substr(equals + 1));
+    }
+    if (open_ == Open::Wave) {
+        return wave_assignment(number, key, text.substr(equals + 1));
+    }
     if (open_ != Open::Group) {
         return side_assignment(number, key, text.substr(equals + 1));
     }
@@ -264,6 +375,217 @@ std::string Reader::assignment(int number, std::string_view text) {
         return at_line(number, "'" + std::string(key) + "': " + error);
     }
     return store(number, index, value);
+}
+
+/// `name = [x, y]` under [script.points]: a tile of the map.
+std::string Reader::point_assignment(int number, std::string_view key, std::string_view raw) {
+    const bool bare = !key.empty() && std::all_of(key.begin(), key.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+               || c == '_' || c == '-';
+    });
+    if (!bare) {
+        return at_line(number, "a point's name is letters, digits, '_' and '-', got '"
+                                   + std::string(key) + "'");
+    }
+    if (key == kScriptEnemyName) {
+        return at_line(number, "'enemy' is the player's base in a wave's 'to', and cannot also "
+                               "be a point's name");
+    }
+    for (const sim::ScriptPoint& point : data_.script.points) {
+        if (point.name == key) {
+            return at_line(number, "point '" + std::string(key) + "' is given twice");
+        }
+    }
+    std::vector<Value> items;
+    if (const std::string error = read_array(raw, items); !error.empty()) {
+        return at_line(number, "point '" + std::string(key) + "': " + error);
+    }
+    std::array<int, 2> tile{};
+    if (items.size() != 2 || items[0].quoted || items[1].quoted
+        || !parse_number(items[0].text, tile[0]) || !parse_number(items[1].text, tile[1])) {
+        return at_line(number, "point '" + std::string(key) + "' wants two whole numbers, [x, y]");
+    }
+    if (tile[0] < 0 || tile[1] < 0 || tile[0] >= sim::kMapTiles || tile[1] >= sim::kMapTiles) {
+        return at_line(number, "point '" + std::string(key) + "' [" + std::to_string(tile[0]) + ", "
+                                   + std::to_string(tile[1]) + "] is off the map: tiles run 0.."
+                                   + std::to_string(sim::kMapTiles - 1));
+    }
+    data_.script.points.push_back(sim::ScriptPoint{std::string(key), tile[0], tile[1]});
+    point_lines_.push_back(number);
+    return {};
+}
+
+/// A key of a wave: name, at, after, delay, to, units.
+std::string Reader::wave_assignment(int number, std::string_view key, std::string_view raw) {
+    const std::string who = "'" + std::string(key) + "'";
+    const auto once = [&](bool& seen) -> std::string {
+        if (seen) {
+            return at_line(number, who + " is given twice in one wave");
+        }
+        seen = true;
+        return {};
+    };
+    sim::ScriptWave& wave = wave_.wave;
+    if (key == "units") {
+        if (std::string error = once(wave_.has_units); !error.empty()) {
+            return error;
+        }
+        std::vector<Value> items;
+        if (const std::string error = read_array(raw, items); !error.empty()) {
+            return at_line(number, who + ": " + error);
+        }
+        for (const Value& item : items) {
+            const auto found
+                = std::find_if(kKindNames.begin(), kKindNames.end(),
+                               [&](const KindName& entry) { return entry.name == item.text; });
+            if (!item.quoted || found == kKindNames.end()) {
+                return at_line(number, "unknown kind " + describe(item)
+                                           + " in 'units': the kinds are " + kind_names());
+            }
+            if (sim::has_footprint(found->kind)) {
+                return at_line(number, "'" + std::string(item.text)
+                                           + "' is a building: a wave is units that can drive");
+            }
+            wave.units.push_back(found->kind);
+        }
+        if (wave.units.empty()) {
+            return at_line(number, "'units' is empty: a wave needs at least one unit");
+        }
+        return {};
+    }
+    Value value;
+    if (key != "name" && key != "at" && key != "after" && key != "delay" && key != "to") {
+        return at_line(number,
+                       "unknown key " + who + ": a wave has name, at, after, delay, to and units");
+    }
+    if (const std::string error = read_value(raw, value); !error.empty()) {
+        return at_line(number, who + ": " + error);
+    }
+    if (key == "at" || key == "delay") {
+        int ticks = 0;
+        if (value.quoted || !parse_number(value.text, ticks)) {
+            return at_line(number,
+                           who + " wants an integer number of ticks, got " + describe(value));
+        }
+        if (ticks < 0 || ticks > static_cast<int>(sim::kMaxScriptTick)) {
+            return at_line(number, who + " is " + std::to_string(ticks) + ", outside 0.."
+                                       + std::to_string(sim::kMaxScriptTick));
+        }
+        if (key == "at") {
+            if (wave.at.has_value()) {
+                return at_line(number, "'at' is given twice in one wave");
+            }
+            wave.at = static_cast<sim::Tick>(ticks);
+        } else {
+            if (std::string error = once(wave_.has_delay); !error.empty()) {
+                return error;
+            }
+            wave.delay = static_cast<sim::Tick>(ticks);
+        }
+        return {};
+    }
+    if (!value.quoted) {
+        return at_line(number, who + " wants a double-quoted string, got " + describe(value));
+    }
+    if (key == "name") {
+        if (std::string error = once(wave_.has_name); !error.empty()) {
+            return error;
+        }
+        for (const sim::ScriptWave& done : data_.script.waves) {
+            if (done.name == value.text) {
+                return at_line(number, "a wave called \"" + std::string(value.text)
+                                           + "\" is already written");
+            }
+        }
+        wave.name = std::string(value.text);
+    } else if (key == "after") {
+        if (std::string error = once(wave_.has_after); !error.empty()) {
+            return error;
+        }
+        wave.after = std::string(value.text);
+    } else {
+        if (std::string error = once(wave_.has_to); !error.empty()) {
+            return error;
+        }
+        wave.to = std::string(value.text);
+    }
+    return {};
+}
+
+/// Ends the wave being read, if any: what it must say, it must have said.
+std::string Reader::close_wave() {
+    if (open_ != Open::Wave) {
+        return {};
+    }
+    const int line = wave_.header_line;
+    const sim::ScriptWave& wave = wave_.wave;
+    const std::string label = wave_.has_name ? "wave \"" + wave.name + "\"" : "this wave";
+    if (!wave_.has_name) {
+        return at_line(line, "this wave has no 'name'");
+    }
+    if (!wave_.has_to) {
+        return at_line(line, label + " has no 'to': a point's name, or \"enemy\"");
+    }
+    if (!wave_.has_units) {
+        return at_line(line, label + " has no 'units'");
+    }
+    if (wave.at.has_value() == wave_.has_after) {
+        return at_line(
+            line, label + " says "
+                      + (wave.at.has_value() ? "both 'at' and 'after'" : "neither 'at' nor 'after'")
+                      + ": exactly one says when");
+    }
+    if (wave_.has_delay && !wave_.has_after) {
+        return at_line(line, label + " has a 'delay' but no 'after' to be late after");
+    }
+    data_.script.waves.push_back(wave);
+    wave_lines_.push_back(line);
+    open_ = Open::Nothing;
+    return {};
+}
+
+/// The cross-checks that need the whole file: every `to` is a point or "enemy", every `after`
+/// names an EARLIER wave, and the enemy's units still fit.
+std::string Reader::check_script_names() {
+    const sim::Script& script = data_.script;
+    int wave_units = 0;
+    for (std::size_t i = 0; i < script.waves.size(); ++i) {
+        const sim::ScriptWave& wave = script.waves.at(i);
+        const int line = wave_lines_.at(i);
+        wave_units += static_cast<int>(wave.units.size());
+        const bool known
+            = wave.to == sim::kScriptEnemy
+              || std::any_of(script.points.begin(), script.points.end(),
+                             [&](const sim::ScriptPoint& p) { return p.name == wave.to; });
+        if (!known) {
+            return at_line(line, "wave \"" + wave.name + "\" goes 'to' \"" + wave.to
+                                     + "\", which is no point in [script.points] and not "
+                                       "\"enemy\"");
+        }
+        if (!wave.at.has_value()) {
+            bool earlier = false;
+            for (std::size_t j = 0; j < i; ++j) {
+                earlier = earlier || script.waves.at(j).name == wave.after;
+            }
+            if (!earlier) {
+                return at_line(line, "wave \"" + wave.name + "\" comes 'after' \"" + wave.after
+                                         + "\", which is no wave written before it");
+            }
+        }
+    }
+    if (side_units_ + wave_units > sim::kMaxSideUnits) {
+        return "the enemy's groups and waves total " + std::to_string(side_units_ + wave_units)
+               + " units, and the most is " + std::to_string(sim::kMaxSideUnits);
+    }
+    const std::vector<sim::Tick> ticks = sim::wave_ticks(script);
+    for (std::size_t i = 0; i < ticks.size(); ++i) {
+        if (ticks.at(i) > sim::kMaxScriptTick) {
+            return at_line(wave_lines_.at(i), "wave \"" + script.waves.at(i).name
+                                                  + "\" is sent after tick "
+                                                  + std::to_string(sim::kMaxScriptTick));
+        }
+    }
+    return {};
 }
 
 /// `force`, `scrap` or `standing` in a side table (N4).
@@ -409,12 +731,18 @@ std::string Reader::close_group() {
 }
 
 std::string Reader::finish() {
+    if (std::string error = close_wave(); !error.empty()) {
+        return error;
+    }
     if (std::string error = close_group(); !error.empty()) {
         return error;
     }
     if (data_.groups.empty()) {
         return "the file has no [[group]]: a scenario needs units, 1.."
                + std::to_string(sim::kMaxSideUnits) + " a side";
+    }
+    if (std::string error = check_script_names(); !error.empty()) {
+        return error;
     }
     // A building cannot be asked to stand when the composition does not carry it: there would be
     // nowhere to put it, and a quiet nothing is how a typo hides.

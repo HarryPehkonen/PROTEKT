@@ -1,0 +1,103 @@
+# PROTEKT scenario: THE ENEMY ATTACKS MORE THAN ONCE (G80).
+#
+# Play it on the proving ground:
+#   protekt-game --mapfile assets/maps/proving_ground.map --scenario assets/scenarios/waves.toml
+#
+# The built-in composition, a side each.  (Your base is in the north-west corner, the enemy's in
+# the south-east.)
+[[group]]
+kind = "tank"
+count = 1
+dx = 8
+dy = 2
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 8
+dy = 8
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 2
+dy = 8
+
+[[group]]
+kind = "hover_tank"
+count = 1
+dx = 5
+dy = 5
+
+[[group]]
+kind = "factory"
+count = 1
+dx = 0
+dy = 0
+
+[[group]]
+kind = "turret"
+count = 1
+dx = 5
+dy = -3
+
+[[group]]
+kind = "turret"
+count = 1
+dx = -3
+dy = 5
+
+[[group]]
+kind = "mortar_bike"
+count = 1
+dx = -4
+dy = -1
+
+[[group]]
+kind = "rocket_tank"
+count = 1
+dx = -1
+dy = -4
+
+[[group]]
+kind = "scavenger"
+count = 1
+dx = 1
+dy = -3
+
+[[group]]
+kind = "recycler"
+count = 1
+dx = -3
+dy = -3
+
+# THE SCRIPT.  Tiles, as on the map.  Times are sim ticks: 30 a second, 1800 a minute.
+# While a script is here the enemy's tanks DO NOT all charge at once: the units it started with
+# stand guard at their own base, and each wave is held until its moment.
+[script]
+
+[script.points]
+east_gate  = [22, 9]    # the valley mouth east of your base
+south_gate = [9, 22]    # the same, to the south
+
+# 1:00  two tanks come to the east gate and hold it.
+[[script.waves]]
+name  = "first probe"
+at    = 1800
+to    = "east_gate"
+units = ["tank", "tank"]
+
+# 3:00  a rocket tank, a mortar bike and a tank arrive from the OTHER side, the south gate.
+[[script.waves]]
+name  = "south flank"
+at    = 5400
+to    = "south_gate"
+units = ["rocket_tank", "mortar_bike", "tank"]
+
+# 4:00  (a minute after the flank was sent) everything left drives straight at your base.
+[[script.waves]]
+name  = "the big one"
+after = "south flank"
+delay = 1800
+to    = "enemy"
+units = ["hover_tank", "hover_tank", "tank", "tank"]

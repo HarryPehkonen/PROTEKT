@@ -684,6 +684,10 @@ public:
 
     /// The files this battle was built from, exactly as read (G23): what a dump carries, so the
     /// file it writes stands alone.
+    /// G80: the enemy commander's script, bound to the enemy units as they stand at tick 0.
+    void script_enemy(const sim::Script& script) {
+        enemy_.set_script(script, sim::observe(sim_, sim::Side::Enemy));
+    }
     void set_sources(DumpSource map, DumpSource scenario) {
         map_source_ = std::move(map);
         scenario_source_ = std::move(scenario);
@@ -1562,6 +1566,17 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             map_ground_guard.emplace(map_ground(map->map));
             scenario_data = map_scenario_data(map->map, std::move(scenario_data));
         }
+        // G80: a script point is checked against the ground the battle is played on, before any
+        // window: a typo in a hand-written name must read as the typo it is, not as a bug in the
+        // AI.
+        if (const std::string refusal
+            = sim::check_script(scenario_data.script, options.seed,
+                                map.has_value() ? map->map.width : sim::kMapTiles,
+                                map.has_value() ? map->map.height : sim::kMapTiles);
+            !refusal.empty()) {
+            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
+            return 2;
+        }
         sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
         // G43: say the size of the world, always: nobody should infer it from where a unit stops.
         const int world_width = map.has_value() ? map->map.width : sim::kMapTiles;
@@ -1625,6 +1640,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         if (map.has_value()) {
             game.set_scenery(scenery_plants(map->map));
         }
+        game.script_enemy(scenario_data.script);
         game.set_sources(
             map.has_value()
                 ? DumpSource{std::filesystem::absolute(options.mapfile).lexically_normal().string(),

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "protekt/rng.hpp"
@@ -194,6 +195,37 @@ std::vector<UnitKind> side_roster(const ScenarioData& data, Side side) {
     return roster;
 }
 
+std::vector<Tick> wave_ticks(const Script& script) {
+    std::vector<Tick> ticks;
+    for (const ScriptWave& wave : script.waves) {
+        Tick when = wave.at.value_or(0);
+        if (!wave.at.has_value()) {
+            for (std::size_t i = 0; i < ticks.size(); ++i) {
+                if (script.waves.at(i).name == wave.after) {
+                    when = ticks.at(i) + wave.delay;
+                }
+            }
+        }
+        ticks.push_back(when);
+    }
+    return ticks;
+}
+
+std::string check_script(const Script& script, std::uint64_t seed, int width, int height) {
+    for (const ScriptPoint& point : script.points) {
+        const std::string where
+            = "(" + std::to_string(point.x) + ", " + std::to_string(point.y) + ")";
+        if (point.x < 0 || point.y < 0 || point.x >= width || point.y >= height) {
+            return "script point '" + point.name + "' " + where + " is off the "
+                   + std::to_string(width) + "x" + std::to_string(height) + " map";
+        }
+        if (!tile_passable(seed, point.x, point.y)) {
+            return "script point '" + point.name + "' " + where + " is on ground no unit may enter";
+        }
+    }
+    return {};
+}
+
 Scenario skirmish(std::uint64_t seed) { return skirmish(seed, default_data()); }
 
 Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
@@ -248,6 +280,14 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         for (int i = 0; i < group.count; ++i) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Enemy,
                                             enemy_x - group.dx, enemy_y - group.dy));
+        }
+    }
+
+    // G80: the script's wave units stand at the enemy base, behind it, after every other spawn.
+    for (const ScriptWave& wave : data.script.waves) {
+        for (const UnitKind kind : wave.units) {
+            scenario.spawns.push_back(place(seed, scenario.spawns, kind, Side::Enemy,
+                                            enemy_x - kWaveDx, enemy_y - kWaveDy));
         }
     }
 

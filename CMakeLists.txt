@@ -408,6 +408,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_turret_acquire.cpp
         tests/test_scenario.cpp
         tests/test_scenario_data.cpp
+        tests/test_script.cpp
         tests/test_replay.cpp
         tests/test_observer.cpp
         tests/test_commander.cpp

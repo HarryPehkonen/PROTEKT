@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "protekt/sim/objective.hpp"
@@ -61,6 +63,51 @@ struct SideStart {
     std::optional<std::vector<UnitKind>> standing{};
 };
 
+/// G80: A NAMED POINT of the script, in whole tiles. Invisible in play; the enemy commander reads
+/// it as a goal.
+struct ScriptPoint {
+    std::string name{};
+    int x{};
+    int y{};
+};
+
+/// G80: ONE WAVE -- units that exist at the enemy base from the start but are HELD until their
+/// moment. The moment is `at` ticks into the battle, or `delay` ticks after the wave named `after`
+/// was sent (exactly one of the two is said). `to` is a point's name, or `kScriptEnemy` for an
+/// attack on the nearest player unit.
+struct ScriptWave {
+    std::string name{};
+    std::optional<Tick> at{};
+    std::string after{};
+    Tick delay{};
+    std::string to{};
+    std::vector<UnitKind> units{};
+};
+
+inline constexpr std::string_view kScriptEnemy = "enemy"; ///< `to = "enemy"`: the player's side
+inline constexpr Tick kMaxScriptTick = 216000;            ///< two hours at 30 ticks a second
+inline constexpr int kWaveDx = -7; ///< where wave units are wished: behind the base cluster
+inline constexpr int kWaveDy = -7;
+
+/// G80: THE SCRIPT -- what the enemy commander does and when. Empty is today's enemy, exactly.
+struct Script {
+    std::vector<ScriptPoint> points{};
+    std::vector<ScriptWave> waves{};
+    [[nodiscard]] bool empty() const noexcept { return points.empty() && waves.empty(); }
+};
+
+/// The tick each wave is sent on, in the order the waves are written (an `after` wave resolves to
+/// its predecessor's tick plus its delay). A wave whose `after` names no EARLIER wave gets 0; the
+/// parser refuses that, so it never reaches here from a file.
+[[nodiscard]] std::vector<Tick> wave_ticks(const Script& script);
+
+/// Whether every point is a tile a unit may enter, on the world the battle will be played on
+/// (`width` x `height` tiles from the origin, seed `seed`'s ground). Empty when it is; otherwise
+/// the reason, naming the point. The sim reads no file: this is the half of the check the parser
+/// cannot make, because it needs the ground.
+[[nodiscard]] std::string check_script(const Script& script, std::uint64_t seed, int width,
+                                       int height);
+
 /// A base centre, in whole tiles.
 struct BaseTile {
     int x{};
@@ -104,6 +151,9 @@ struct ScenarioData {
     /// the side balance, exactly as before -- and a map that names any has those and no others:
     /// the seed's pool draw is its own stream, so skipping it moves nothing else the seed decides.
     std::vector<Pool> pools{};
+    /// THE ENEMY'S SCRIPT (G80). Empty is the enemy it always was; otherwise the wave units spawn
+    /// at the enemy base AFTER every other enemy spawn, so no existing unit's id or tile moves.
+    Script script{};
     /// THE MAP SAYS NONE (G29): no pools at all, and the seed lays none. Empty `pools` alone is
     /// still "the seed's lay"; this is the one way to say "no pools".
     bool no_pools{false};
