@@ -83,6 +83,13 @@ std::string situation_report(const sim::Observation& observation,
                       + wave.name);
     }
 
+    for (const auto& hold :
+         plan.holds) { // G84: no hold, no line -- a script without one reads as before
+        line(out, "hold at " + hold.at + " slots " + num(static_cast<long long>(hold.slots))
+                      + " filled " + num(static_cast<long long>(hold.filled)) + " active "
+                      + flag(hold.active) + " from " + (hold.from.empty() ? "-" : hold.from));
+    }
+
     for (const sim::UnitView& unit : observation.own) {
         unit_line(out, "own", unit, true);
     }

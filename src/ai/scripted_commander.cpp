@@ -72,6 +72,24 @@ void ScriptedCommander::bind_economy(const sim::Script& script) {
     deploy_gave_up_ = false;
 }
 
+void ScriptedCommander::bind_holds(const sim::Script& script) {
+    holds_.clear();
+    for (const sim::ScriptHold& hold : script.holds) {
+        HoldState state;
+        state.at = hold.at;
+        state.from = hold.from;
+        state.kinds = hold.units;
+        state.ids.assign(hold.units.size(), sim::UnitId{});
+        for (const sim::ScriptPoint& point : script.points) {
+            if (point.name == hold.at) {
+                state.x = point.x;
+                state.y = point.y;
+            }
+        }
+        holds_.push_back(std::move(state));
+    }
+}
+
 void ScriptedCommander::set_script(const sim::Script& script, const sim::Observation& opening) {
     scripted_ = false;
     waves_.clear();
@@ -82,7 +100,8 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     opening_.clear();
     deploy_done_ = false;
     bind_economy(script);
-    if (script.waves.empty() && script.economy.empty()) {
+    bind_holds(script);
+    if (script.waves.empty() && script.economy.empty() && script.holds.empty()) {
         return;
     }
     for (const sim::UnitView& unit : opening.own) {
@@ -186,6 +205,7 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
     }
     waves_ = std::move(next);
     bind_economy(script);
+    bind_holds(script);
     scripted_ = true;
     if (unfilled != nullptr) {
         *unfilled = missing;
@@ -205,6 +225,10 @@ bool is_alive_own(const sim::Observation& observation, sim::UnitId id) {
 }
 
 bool contains(const std::vector<sim::UnitId>& ids, sim::UnitId id) {
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+}
+
+bool contains_raw(const std::vector<std::uint32_t>& ids, std::uint32_t id) {
     return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
@@ -320,6 +344,10 @@ void ScriptedCommander::claim_built(const sim::Observation& observation) {
             continue;
         }
         seen_.push_back(id);
+        if (std::any_of(holds_.begin(), holds_.end(),
+                        [&](const HoldState& h) { return contains(h.ids, unit.id); })) {
+            continue; // a hold has it
+        }
         for (WaveState& wave : waves_) {
             if (!wave.built || (wave.sent && wave.every == 0)) {
                 continue;
@@ -342,9 +370,53 @@ void ScriptedCommander::claim_built(const sim::Observation& observation) {
     }
 }
 
+bool ScriptedCommander::hold_active(const HoldState& hold) const {
+    if (hold.from.empty()) {
+        return true;
+    }
+    return std::any_of(waves_.begin(), waves_.end(),
+                       [&](const WaveState& w) { return w.sent && w.name == hold.from; });
+}
+
+void ScriptedCommander::fill_holds(const sim::Observation& observation) {
+    const auto taken = [&](sim::UnitId id) {
+        return std::any_of(holds_.begin(), holds_.end(),
+                           [&](const HoldState& h) { return contains(h.ids, id); })
+               || std::any_of(waves_.begin(), waves_.end(),
+                              [&](const WaveState& w) { return contains(w.ids, id); });
+    };
+    for (HoldState& hold : holds_) {
+        for (std::size_t slot = 0; slot < hold.ids.size(); ++slot) {
+            if (hold.ids.at(slot).value != 0 && !is_alive_own(observation, hold.ids.at(slot))) {
+                hold.ids.at(slot)
+                    = sim::UnitId{}; // it fell: the next one of its kind takes its place
+            }
+            if (hold.ids.at(slot).value != 0) {
+                continue;
+            }
+            for (const sim::UnitView& unit : observation.own) { // id order: the lowest id first
+                if (unit.kind == hold.kinds.at(slot) && unit.hp != 0 && !taken(unit.id)) {
+                    hold.ids.at(slot) = unit.id;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+ScriptedCommander::HoldState* ScriptedCommander::hold_of(sim::UnitId unit) {
+    for (HoldState& hold : holds_) {
+        if (contains(hold.ids, unit)) {
+            return &hold;
+        }
+    }
+    return nullptr;
+}
+
 void ScriptedCommander::think_scripted(const sim::Observation& observation,
                                        std::vector<sim::Order>& out) {
     think_economy(observation, out);
+    fill_holds(observation); // before the waves: a repeating wave would take every unit of its kind
     claim_built(observation);
     // Which waves are due: in written order, so an `after` wave sees its predecessor's real tick.
     for (WaveState& wave : waves_) {
@@ -385,6 +457,23 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
         }
     }
     for (const sim::UnitView& unit : observation.own) {
+        if (HoldState* hold = hold_of(unit.id); hold != nullptr && hold_active(*hold)) {
+            if (!contains_raw(hold->ordered, unit.id.value)) {
+                hold->ordered.push_back(unit.id.value);
+                const bool turret = sim::is_turret(unit.kind);
+                // Already up on the point (a reload kept the same hold): nothing to take down.
+                const bool up_there = unit.kind == sim::UnitKind::DeployedTurret
+                                      && unit.x == hold->x && unit.y == hold->y;
+                if (turret && !up_there) {
+                    out.push_back(sim::Order{unit.id, sim::orders::Deploy{hold->x, hold->y}});
+                } else if (!turret) {
+                    out.push_back(
+                        sim::Order{unit.id, sim::orders::GuardAt{sim::Fixed::from_int(hold->x),
+                                                                 sim::Fixed::from_int(hold->y)}});
+                }
+            }
+            continue; // ordered, once; the default posts below never override a hold
+        }
         const WaveState* mine = nullptr;
         for (const WaveState& wave : waves_) {
             if (std::find(wave.ids.begin(), wave.ids.end(), unit.id) != wave.ids.end()) {
@@ -457,6 +546,18 @@ ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observat
     result.economy = economy_;
     result.deploy_tries = deploy_tries_;
     result.deploy_gave_up = deploy_gave_up_;
+    for (const HoldState& hold : holds_) {
+        PlanHold out;
+        out.at = hold.at;
+        out.from = hold.from;
+        out.slots = hold.ids.size();
+        out.filled = static_cast<std::size_t>(
+            std::count_if(hold.ids.begin(), hold.ids.end(), [&](sim::UnitId id) {
+                return id.value != 0 && is_alive_own(observation, id);
+            }));
+        out.active = hold_active(hold);
+        result.holds.push_back(std::move(out));
+    }
     for (const WaveState& wave : waves_) {
         PlanWave out;
         out.name = wave.name;

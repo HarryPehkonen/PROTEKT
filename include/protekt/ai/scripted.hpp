@@ -47,6 +47,14 @@ namespace protekt::ai {
 ///     behind it (a queue is one batch of one kind). A kind that could never fit the store as it
 ///     stands is skipped, not waited on, or a tank at 55 would starve a side with one scavenger
 ///     fewer than it needs;
+///   - HOLDS (G84, `Script::holds`): a unit that fills a slot of a hold is ordered ONCE to the
+///     hold's named point and stays. A slot takes a unit of its kind that no wave has taken: the
+///     opening ones first, then built ones as they appear, and holds are served BEFORE waves. A
+///     turret `Deploy`s on the point's tile (it crawls there at a quarter of a tank's speed, puts
+///     its gun up over `kTurretDeployTicks` and is rooted: a deployed turret leaves only on an
+///     order, and nothing here gives one); any other kind `GuardAt`s it (it drives there, then
+///     defends it and never leaves to chase). A slot whose unit dies is refilled by the next such
+///     unit. A hold with a `from` wave gives no order until that wave has been sent;
 ///   - BUILT WAVES (`ScriptWave::built`): units that appear and match a built wave are CLAIMED by
 ///     it, held, and sent when it is due and at least one is alive; a unit no built wave wants
 ///     defends where it stands, as an unwaved combatant always did.
@@ -93,8 +101,16 @@ public:
         bool built{false};
         std::size_t units{}; ///< its own units alive (held, or sent: a built wave, claimed so far)
     };
+    struct PlanHold {
+        std::string at{};     ///< the point's name
+        std::string from{};   ///< the wave it waits for, empty for none
+        std::size_t slots{};  ///< how many units it asks for
+        std::size_t filled{}; ///< how many of those are alive and claimed
+        bool active{false};   ///< its orders have gone out (its `from` wave, if any, was sent)
+    };
     struct Plan {
         bool scripted{false};
+        std::vector<PlanHold> holds{};
         std::vector<sim::ScriptPoint> points{};
         std::vector<PlanWave> waves{};
         sim::ScriptEconomy economy{};
@@ -132,6 +148,17 @@ private:
         std::vector<sim::UnitKind> kinds{};  ///< the kinds it claims, as written
         std::vector<sim::UnitId> released{}; ///< claimed units already let go (repeating waves)
     };
+    /// G84: a hold's bound state. `ids` has one entry per slot (an id of zero is a slot not
+    /// filled).
+    struct HoldState {
+        std::string at{};
+        std::string from{};
+        std::int32_t x{};
+        std::int32_t y{};
+        std::vector<sim::UnitKind> kinds{};
+        std::vector<sim::UnitId> ids{};
+        std::vector<std::uint32_t> ordered{}; ///< ids already given their one order here
+    };
     struct Claim {
         sim::UnitId scavenger{};
         std::size_t pool{};
@@ -144,6 +171,11 @@ private:
     void think_scripted(const sim::Observation& observation, std::vector<sim::Order>& out);
     void think_economy(const sim::Observation& observation, std::vector<sim::Order>& out);
     void claim_built(const sim::Observation& observation);
+    void bind_holds(const sim::Script& script);
+    void fill_holds(const sim::Observation& observation);
+    /// G84: the hold `unit` fills, or null. Issues its order once, when the hold is active.
+    [[nodiscard]] HoldState* hold_of(sim::UnitId unit);
+    [[nodiscard]] bool hold_active(const HoldState& hold) const;
     void bind_economy(const sim::Script& script);
     [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave) const;
     [[nodiscard]] bool already_ordered(sim::UnitId unit) const;
@@ -164,6 +196,7 @@ private:
     bool deploy_done_{false};
     std::size_t next_build_{0};
     std::vector<Claim> claims_{};
+    std::vector<HoldState> holds_{};       ///< G84
     std::vector<std::uint32_t> opening_{}; ///< every id the side opened with
     std::vector<std::uint32_t> seen_{};    ///< built units already matched against the waves
 };

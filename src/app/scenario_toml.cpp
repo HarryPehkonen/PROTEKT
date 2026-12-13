@@ -228,6 +228,15 @@ struct PendingWave {
     int header_line{0};
 };
 
+/// One script hold being read (G84).
+struct PendingHold {
+    sim::ScriptHold hold{};
+    bool has_at{false};
+    bool has_units{false};
+    bool has_from{false};
+    int header_line{0};
+};
+
 /// Reading state for one file. Each member function returns an empty string on success, otherwise
 /// the whole error, line number included.
 class Reader {
@@ -251,11 +260,23 @@ private:
     std::string point_assignment(int number, std::string_view key, std::string_view raw);
     std::string wave_assignment(int number, std::string_view key, std::string_view raw);
     std::string close_wave();
+    std::string hold_assignment(int number, std::string_view key, std::string_view raw);
+    std::string close_hold();
     std::string economy_assignment(int number, std::string_view key, std::string_view raw);
     std::string check_script_names();
 
     /// Which table the lines being read belong to.
-    enum class Open : std::uint8_t { Nothing, Group, Player, Enemy, Script, Points, Wave, Economy };
+    enum class Open : std::uint8_t {
+        Nothing,
+        Group,
+        Player,
+        Enemy,
+        Script,
+        Points,
+        Wave,
+        Economy,
+        Hold
+    };
 
     std::vector<std::string> known_waves_{};
     sim::ScenarioData data_{};
@@ -266,6 +287,8 @@ private:
     std::array<int, 2> side_header_{};
     std::array<std::array<bool, 3>, 2> side_seen_{};
     PendingWave wave_{};
+    PendingHold hold_{};
+    std::vector<int> hold_lines_{}; ///< the line each finished hold opened on
     std::vector<int> wave_lines_{}; ///< the line each finished wave opened on
     std::vector<int> point_lines_{};
     int script_line_{0};
@@ -296,12 +319,18 @@ std::string Reader::header(int number, std::string_view text) {
     const bool points = name == "[script.points]";
     const bool wave = name == "[[script.waves]]";
     const bool economy = name == "[script.economy]";
-    if (!group && !player && !script && !points && !wave && !economy && name != "[enemy]") {
+    const bool hold = name == "[[script.holds]]";
+    if (!group && !player && !script && !points && !wave && !economy && !hold
+        && name != "[enemy]") {
         return at_line(number, "unknown table '" + std::string(name)
                                    + "': the tables are [[group]], [player], [enemy], [script], "
-                                     "[script.points], [script.economy] and [[script.waves]]");
+                                     "[script.points], [script.economy], [[script.waves]] and "
+                                     "[[script.holds]]");
     }
     if (std::string error = close_wave(); !error.empty()) {
+        return error;
+    }
+    if (std::string error = close_hold(); !error.empty()) {
         return error;
     }
     if (std::string error = close_group(); !error.empty()) {
@@ -311,6 +340,12 @@ std::string Reader::header(int number, std::string_view text) {
         pending_ = Pending{};
         pending_.header_line = number;
         open_ = Open::Group;
+        return {};
+    }
+    if (hold) {
+        hold_ = PendingHold{};
+        hold_.header_line = number;
+        open_ = Open::Hold;
         return {};
     }
     if (wave) {
@@ -361,6 +396,9 @@ std::string Reader::assignment(int number, std::string_view text) {
     }
     if (open_ == Open::Wave) {
         return wave_assignment(number, key, text.substr(equals + 1));
+    }
+    if (open_ == Open::Hold) {
+        return hold_assignment(number, key, text.substr(equals + 1));
     }
     if (open_ != Open::Group) {
         return side_assignment(number, key, text.substr(equals + 1));
@@ -656,6 +694,74 @@ std::string Reader::close_wave() {
     return {};
 }
 
+/// A key of a hold (G84): at, units (or kinds), from.
+std::string Reader::hold_assignment(int number, std::string_view key, std::string_view raw) {
+    const std::string who = "'" + std::string(key) + "'";
+    if (key == "units" || key == "kinds") {
+        if (hold_.has_units) {
+            return at_line(number, "a hold's kinds are given twice ('units' and 'kinds' are the "
+                                   "same key)");
+        }
+        hold_.has_units = true;
+        std::vector<Value> items;
+        if (const std::string error = read_array(raw, items); !error.empty()) {
+            return at_line(number, who + ": " + error);
+        }
+        for (const Value& item : items) {
+            const auto found
+                = std::find_if(kKindNames.begin(), kKindNames.end(),
+                               [&](const KindName& entry) { return entry.name == item.text; });
+            if (!item.quoted || found == kKindNames.end()) {
+                return at_line(number, "unknown kind " + describe(item) + " in " + who
+                                           + ": the kinds are " + kind_names());
+            }
+            if (sim::has_footprint(found->kind)) {
+                return at_line(number, "'" + std::string(item.text)
+                                           + "' is a building: a hold is units that can go there");
+            }
+            hold_.hold.units.push_back(found->kind);
+        }
+        if (hold_.hold.units.empty()) {
+            return at_line(number, who + " is empty: a hold needs at least one unit");
+        }
+        return {};
+    }
+    if (key != "at" && key != "from") {
+        return at_line(number, "unknown key " + who + ": a hold has at, units (or kinds) and from");
+    }
+    Value value;
+    if (const std::string error = read_value(raw, value); !error.empty()) {
+        return at_line(number, who + ": " + error);
+    }
+    if (!value.quoted) {
+        return at_line(number, who + " wants a double-quoted string, got " + describe(value));
+    }
+    bool& seen = key == "at" ? hold_.has_at : hold_.has_from;
+    if (seen) {
+        return at_line(number, who + " is given twice in one hold");
+    }
+    seen = true;
+    (key == "at" ? hold_.hold.at : hold_.hold.from) = std::string(value.text);
+    return {};
+}
+
+/// Ends the hold being read, if any.
+std::string Reader::close_hold() {
+    if (open_ != Open::Hold) {
+        return {};
+    }
+    if (!hold_.has_at) {
+        return at_line(hold_.header_line, "this hold has no 'at': a point's name");
+    }
+    if (!hold_.has_units) {
+        return at_line(hold_.header_line, "the hold at \"" + hold_.hold.at + "\" has no 'units'");
+    }
+    data_.script.holds.push_back(hold_.hold);
+    hold_lines_.push_back(hold_.header_line);
+    open_ = Open::Nothing;
+    return {};
+}
+
 /// The cross-checks that need the whole file: every `to` is a point or "enemy", every `after`
 /// names an EARLIER wave, and the enemy's units still fit.
 std::string Reader::check_script_names() {
@@ -706,6 +812,23 @@ std::string Reader::check_script_names() {
                                                 ? std::string()
                                                 : " and none an earlier script version has sent"));
             }
+        }
+    }
+    for (std::size_t i = 0; i < script.holds.size(); ++i) {
+        const sim::ScriptHold& hold = script.holds.at(i);
+        const int line = hold_lines_.at(i);
+        if (!std::any_of(script.points.begin(), script.points.end(),
+                         [&](const sim::ScriptPoint& p) { return p.name == hold.at; })) {
+            return at_line(line, "the hold is 'at' \"" + hold.at
+                                     + "\", which is no point in [script.points]");
+        }
+        if (!hold.from.empty()
+            && !std::any_of(script.waves.begin(), script.waves.end(),
+                            [&](const sim::ScriptWave& w) { return w.name == hold.from; })
+            && std::find(known_waves_.begin(), known_waves_.end(), hold.from)
+                   == known_waves_.end()) {
+            return at_line(line, "the hold at \"" + hold.at + "\" is 'from' \"" + hold.from
+                                     + "\", which is no wave of this script");
         }
     }
     if (!script.economy.deploy.empty()) {
@@ -876,6 +999,9 @@ std::string Reader::close_group() {
 
 std::string Reader::finish() {
     if (std::string error = close_wave(); !error.empty()) {
+        return error;
+    }
+    if (std::string error = close_hold(); !error.empty()) {
         return error;
     }
     if (std::string error = close_group(); !error.empty()) {

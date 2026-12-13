@@ -107,6 +107,19 @@ struct ScriptEconomy {
     [[nodiscard]] bool empty() const noexcept { return deploy.empty() && !mine && build.empty(); }
 };
 
+/// G84: A HOLD -- units that go to a named point and STAY there. One slot per entry of `units`; a
+/// slot is filled by a unit of that kind no wave has taken (the opening ones in id order, then the
+/// built ones as they appear -- holds take their built units BEFORE the waves do, so a repeating
+/// wave cannot starve a hold). A turret is ordered `Deploy` on the point's tile (it crawls there,
+/// puts its gun up and is rooted); every other kind `GuardAt` the point (it goes, then defends it
+/// rather than charging). `from`, when said, is a wave's name: the hold is ordered only once that
+/// wave has been sent.
+struct ScriptHold {
+    std::string at{};
+    std::vector<UnitKind> units{};
+    std::string from{};
+};
+
 inline constexpr std::string_view kScriptEnemy = "enemy"; ///< `to = "enemy"`: the player's side
 inline constexpr Tick kMaxScriptTick = 216000;            ///< two hours at 30 ticks a second
 inline constexpr int kWaveDx = -7; ///< where wave units are wished: behind the base cluster
@@ -117,8 +130,9 @@ struct Script {
     std::vector<ScriptPoint> points{};
     std::vector<ScriptWave> waves{};
     ScriptEconomy economy{};
+    std::vector<ScriptHold> holds{}; ///< G84
     [[nodiscard]] bool empty() const noexcept {
-        return points.empty() && waves.empty() && economy.empty();
+        return points.empty() && waves.empty() && economy.empty() && holds.empty();
     }
 };
 
@@ -140,6 +154,17 @@ struct Script {
 /// reason, NAMING THE POINT. `check_script` makes the half that needs only the ground.
 [[nodiscard]] std::string check_script_sites(const Script& script, std::uint64_t seed,
                                              std::span<const Unit> units);
+
+/// G84: whether every unit a hold names can get to its point, asked of the ENEMY units that stand
+/// at tick 0 (`hold_ground`: the planner's own route over the real ground and bodies, and a tile
+/// the unit can stand and hold on). Empty when they can; otherwise the reason, NAMING THE POINT
+/// and the unit that cannot go. A kind with no unit at tick 0 (one only the factory makes) is
+/// asked of the ground alone -- the parser and `check_script` already ask that of every point. A
+/// point inside the footprint of the economy's deploy site is refused too: open at tick 0, it is
+/// the recycler's wall later.
+[[nodiscard]] std::string check_script_holds(const Script& script, std::uint64_t seed,
+                                             std::span<const Unit> units,
+                                             std::span<const PlacedVolume> volumes);
 
 /// A base centre, in whole tiles.
 struct BaseTile {

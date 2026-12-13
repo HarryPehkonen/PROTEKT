@@ -1649,6 +1649,14 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
+        // G84: a hold's point, against the ground and the bodies the enemy's units must cross:
+        // refused by name, before any window.
+        if (const std::string refusal = sim::check_script_holds(scenario_data.script, options.seed,
+                                                                sim.units(), sim.volumes());
+            !refusal.empty()) {
+            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
+            return 2;
+        }
         // G43: say the size of the world, always: nobody should infer it from where a unit stops.
         const int world_width = map.has_value() ? map->map.width : sim::kMapTiles;
         const int world_height = map.has_value() ? map->map.height : sim::kMapTiles;

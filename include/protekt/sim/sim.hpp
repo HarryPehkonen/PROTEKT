@@ -206,6 +206,18 @@ struct ScootSpot {
                                                    const Unit& shooter,
                                                    const Unit& target) noexcept;
 
+/// G84: whether `unit` can get to tile (`tile_x`, `tile_y`) and be held there. The route is the
+/// planner's own (`plan_route`, unbounded, over this unit's ground: its body height, the slopes,
+/// the buildings in `units` and the map's `volumes`) -- the one a unit follows when ordered there.
+enum class HoldGround : std::uint8_t {
+    Ok,      ///< a route exists and the tile can be stood on and held
+    NoStand, ///< the tile is a slope no unit holds, a building's tile, or the unit cannot move
+    NoRoute, ///< the planner searched every tile the unit can reach: none leads to the tile
+};
+[[nodiscard]] HoldGround hold_ground(std::uint64_t seed, std::span<const Unit> units,
+                                     std::span<const PlacedVolume> volumes, const Unit& unit,
+                                     int tile_x, int tile_y);
+
 /// Whether a deploy aimed at tile (`tile_x`, `tile_y`) has somewhere to stand: the tile is on the
 /// map, and every tile of `footprint_at(tile_x, tile_y)` is ground a unit may enter
 /// (`tile_passable`) and inside no other building's footprint (`building_blocks`). Asked when the

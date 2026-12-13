@@ -3886,6 +3886,28 @@ bool deploy_site_ok(std::uint64_t seed, std::span<const Unit> units, int tile_x,
     return site_ok(seed, units, kDeployedRecyclerFootprint, tile_x, tile_y);
 }
 
+HoldGround hold_ground(std::uint64_t seed, std::span<const Unit> units,
+                       std::span<const PlacedVolume> volumes, const Unit& unit, int tile_x,
+                       int tile_y) {
+    if (!profile(unit.kind).mobile && !is_turret(unit.kind)) {
+        return HoldGround::NoStand;
+    }
+    if (tile_x < 0 || tile_y < 0 || tile_x >= kRouteTiles || tile_y >= kRouteTiles
+        || !tile_passable(seed, tile_x, tile_y) || building_blocks(units, tile_x, tile_y)) {
+        return HoldGround::NoStand;
+    }
+    const WorldGround ground = ground_of(seed, units, volumes, unit, Fixed::zero());
+    Route route;
+    if (!plan_route(ground, tile_of(unit.x, unit.y),
+                    TileXY{static_cast<std::uint8_t>(tile_x), static_cast<std::uint8_t>(tile_y)},
+                    route)) {
+        return HoldGround::NoRoute;
+    }
+    // The planner stops a unit on a ring beside a tile it cannot hold (a slope's face): it would
+    // arrive near the point, not at it.
+    return route.hold_goal || route.ring_goal ? HoldGround::NoStand : HoldGround::Ok;
+}
+
 bool place_ok(std::uint64_t seed, std::span<const Unit> units, UnitKind kind, bool turned,
               int tile_x, int tile_y) noexcept {
     if (!is_placeable(kind)) {

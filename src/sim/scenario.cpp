@@ -9,6 +9,7 @@
 
 #include "protekt/rng.hpp"
 #include "protekt/sim/fixed.hpp"
+#include "protekt/sim/spec.hpp"
 #include "protekt/sim/units.hpp"
 #include "protekt/world/ground.hpp"
 #include "protekt/world/world.hpp"
@@ -274,6 +275,57 @@ std::string check_script_sites(const Script& script, std::uint64_t seed,
                    + std::to_string(point.y)
                    + ") is refused by the sim: off the map, ground no unit may enter, or inside "
                      "another building's footprint";
+        }
+    }
+    return {};
+}
+
+std::string check_script_holds(const Script& script, std::uint64_t seed,
+                               std::span<const Unit> units, std::span<const PlacedVolume> volumes) {
+    for (const ScriptHold& hold : script.holds) {
+        const auto point = std::find_if(script.points.begin(), script.points.end(),
+                                        [&](const ScriptPoint& p) { return p.name == hold.at; });
+        if (point == script.points.end()) {
+            return "the hold at '" + hold.at + "' is no point in [script.points]";
+        }
+        const std::string where = "'" + hold.at + "' (" + std::to_string(point->x) + ", "
+                                  + std::to_string(point->y) + ")";
+        // The recycler that deploys on the economy's site will stand on its whole footprint: a hold
+        // inside it is ground the hold's units can never reach, though it is open at tick 0.
+        const auto site
+            = std::find_if(script.points.begin(), script.points.end(), [&](const ScriptPoint& p) {
+                  return !script.economy.deploy.empty() && p.name == script.economy.deploy;
+              });
+        if (site != script.points.end()
+            && footprint_at(site->x, site->y).covers(point->x, point->y)) {
+            return "the hold at " + where + " is inside the footprint of the deploy site '"
+                   + site->name + "' (" + std::to_string(site->x) + ", " + std::to_string(site->y)
+                   + "), where the recycler will stand";
+        }
+        for (const UnitKind kind : hold.units) {
+            bool asked = false;
+            for (const Unit& unit : units) {
+                if (!unit.alive || unit.side != Side::Enemy || unit.kind != kind) {
+                    continue;
+                }
+                asked = true;
+                const HoldGround verdict
+                    = hold_ground(seed, units, volumes, unit, point->x, point->y);
+                if (verdict != HoldGround::Ok) {
+                    return "the hold at " + where + ": the enemy " + std::string(spec_of(kind).name)
+                           + " at (" + std::to_string(unit.x.floor_int()) + ", "
+                           + std::to_string(unit.y.floor_int()) + ") "
+                           + (verdict == HoldGround::NoRoute
+                                  ? "has no route to it over this ground"
+                                  : "cannot stand and hold there (a slope, a building, or a kind "
+                                    "that cannot move)");
+                }
+            }
+            if (!asked && (has_footprint(kind) || !tile_passable(seed, point->x, point->y))) {
+                return "the hold at " + where + " cannot be filled: '"
+                       + std::string(spec_of(kind).name)
+                       + "' is a building or the point is ground no unit may enter";
+            }
         }
     }
     return {};
