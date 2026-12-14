@@ -1,11 +1,14 @@
 #include "protekt/ai/scripted.hpp"
 #include "protekt/ai/utility.hpp"
 #include "protekt/sim/commander.hpp"
+#include "protekt/sim/sight.hpp"
+#include "protekt/sim/sim.hpp"
 #include "protekt/sim/spec.hpp"
 #include "protekt/sim/units.hpp"
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <utility>
 
 namespace protekt::ai {
@@ -29,6 +32,57 @@ const sim::UnitView* nearest_enemy(const sim::Observation& observation, const si
         }
     }
     return nearest;
+}
+
+/// G87: THE ONE PLACE A TARGET IS CHOSEN, and so the one place a memory is kept from being fired
+/// on. Fog off it is what it always was: Attack the nearest enemy. Fog on: Attack the nearest
+/// SEEN enemy; failing one, MoveTo the place the nearest STALE one was last seen (never an Attack:
+/// a memory is not a target); an Unseen one is not considered. Nothing known: no order.
+std::optional<sim::Order> engage_order(const sim::Observation& observation,
+                                       const sim::UnitView& unit) {
+    if (!observation.fog) {
+        if (const sim::UnitView* target = nearest_enemy(observation, unit)) {
+            return sim::Order{unit.id, sim::orders::Attack{target->id}};
+        }
+        return std::nullopt;
+    }
+    const std::size_t count = std::min(
+        {observation.enemy.size(), observation.sightings.size(), observation.remembered.size()});
+    const sim::UnitView* seen = nullptr;
+    const sim::UnitView* stale = nullptr;
+    std::int64_t seen_d2 = 0;
+    std::int64_t stale_d2 = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const sim::Sight sight = observation.sightings.at(i).sight;
+        if (sight == sim::Sight::Unseen) {
+            continue;
+        }
+        const sim::UnitView& at
+            = sight == sim::Sight::Seen ? observation.enemy.at(i) : observation.remembered.at(i);
+        const std::int64_t dx = static_cast<std::int64_t>(at.x) - unit.x;
+        const std::int64_t dy = static_cast<std::int64_t>(at.y) - unit.y;
+        const std::int64_t d2 = dx * dx + dy * dy;
+        const sim::UnitView*& best = sight == sim::Sight::Seen ? seen : stale;
+        std::int64_t& best_d2 = sight == sim::Sight::Seen ? seen_d2 : stale_d2;
+        if (best == nullptr || d2 < best_d2) { // strict: ties keep the lowest id
+            best = &at;
+            best_d2 = d2;
+        }
+    }
+    if (seen != nullptr) {
+        return sim::Order{unit.id, sim::orders::Attack{seen->id}};
+    }
+    if (stale != nullptr) {
+        return sim::Order{unit.id, sim::orders::MoveTo{sim::Fixed::from_int(stale->x),
+                                                       sim::Fixed::from_int(stale->y)}};
+    }
+    return std::nullopt;
+}
+
+/// G87: whether the side has a Seen enemy right now.
+bool any_seen(const sim::Observation& observation) {
+    return std::any_of(observation.sightings.begin(), observation.sightings.end(),
+                       [](const sim::Sighting& s) { return s.sight == sim::Sight::Seen; });
 }
 
 } // namespace
@@ -271,6 +325,9 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
                     return u.id == claim.scavenger && u.kind == sim::UnitKind::Scavenger && !u.idle;
                 });
         });
+        // G87: a pool held by an enemy this side cannot see is, for it, free (it learns on
+        // arrival). Fog off, `known_enemies` is the whole `enemy` list: unchanged.
+        const std::vector<sim::UnitView> known = sim::known_enemies(observation);
         const auto held = [&](std::size_t pool_index) {
             const sim::Pool& pool = observation.pools.at(pool_index);
             const auto on_pool = [&](const sim::UnitView& u) {
@@ -278,7 +335,7 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
                        && u.y == pool.tile_y;
             };
             return std::any_of(observation.own.begin(), observation.own.end(), on_pool)
-                   || std::any_of(observation.enemy.begin(), observation.enemy.end(), on_pool)
+                   || std::any_of(known.begin(), known.end(), on_pool)
                    || std::any_of(claims_.begin(), claims_.end(),
                                   [&](const Claim& c) { return c.pool == pool_index; });
         };
@@ -456,7 +513,11 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
             }
         }
     }
+    const sim::UnitId scout = think_scout(observation, out);
     for (const sim::UnitView& unit : observation.own) {
+        if (scout.value != 0 && unit.id == scout) {
+            continue; // on its errand: no post, no wave, no attack this think
+        }
         if (HoldState* hold = hold_of(unit.id); hold != nullptr && hold_active(*hold)) {
             if (!contains_raw(hold->ordered, unit.id.value)) {
                 hold->ordered.push_back(unit.id.value);
@@ -485,8 +546,8 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
                 continue; // held until its moment
             }
             if (mine->to_enemy) {
-                if (const sim::UnitView* target = nearest_enemy(observation, unit)) {
-                    out.push_back(sim::Order{unit.id, sim::orders::Attack{target->id}});
+                if (const std::optional<sim::Order> order = engage_order(observation, unit)) {
+                    out.push_back(*order);
                 }
             } else if (!already_ordered(unit.id)) {
                 ordered_.push_back(unit.id.value);
@@ -512,6 +573,150 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
     }
 }
 
+bool ScriptedCommander::on_mission(sim::UnitId unit) const {
+    for (const HoldState& hold : holds_) {
+        if (contains(hold.ids, unit)) {
+            return true; // a hold's unit stays at its point, active yet or not
+        }
+    }
+    for (const WaveState& wave : waves_) {
+        if (contains(wave.ids, unit) && wave.sent
+            && (!wave.built || contains(wave.released, unit))) {
+            return true; // sent: its errand is the wave's
+        }
+    }
+    return false;
+}
+
+namespace {
+
+int area_of(int tile_x, int tile_y) {
+    const int ax = std::clamp(tile_x / ScriptedCommander::kScoutAreaTiles, 0,
+                              ScriptedCommander::kScoutGrid - 1);
+    const int ay = std::clamp(tile_y / ScriptedCommander::kScoutAreaTiles, 0,
+                              ScriptedCommander::kScoutGrid - 1);
+    return ay * ScriptedCommander::kScoutGrid + ax;
+}
+
+int area_centre(int index, bool y_axis) {
+    const int cell
+        = y_axis ? index / ScriptedCommander::kScoutGrid : index % ScriptedCommander::kScoutGrid;
+    return cell * ScriptedCommander::kScoutAreaTiles + ScriptedCommander::kScoutAreaTiles / 2;
+}
+
+} // namespace
+
+int ScriptedCommander::best_area(const sim::Observation& observation,
+                                 const sim::UnitView& scout) const {
+    constexpr int kAreas = kScoutGrid * kScoutGrid;
+    const std::size_t count = std::min(observation.enemy.size(), observation.sightings.size());
+    int best = -1;
+    int best_score = 0;
+    for (int a = 0; a < kAreas; ++a) {
+        const std::int64_t looked = covered_.at(static_cast<std::size_t>(a));
+        // A stale sighting in this area that nobody has looked at since it was made.
+        bool stale_here = false;
+        for (std::size_t i = 0; i < count && !stale_here; ++i) {
+            const sim::Sighting& sighting = observation.sightings.at(i);
+            if (sighting.sight == sim::Sight::Stale && i < observation.remembered.size()
+                && area_of(observation.remembered.at(i).x, observation.remembered.at(i).y) == a
+                && looked < static_cast<std::int64_t>(sighting.last_seen)) {
+                stale_here = true;
+            }
+        }
+        const bool unscouted = static_cast<std::int64_t>(observation.tick) - looked > kRescoutTicks;
+        if (!unscouted && !stale_here) {
+            continue;
+        }
+        const int cx = area_centre(a, false);
+        const int cy = area_centre(a, true);
+        if (observation.terrain.has_value() && !sim::tile_passable(*observation.terrain, cx, cy)) {
+            continue;
+        }
+        const int ax = a % kScoutGrid;
+        const int ay = a / kScoutGrid;
+        const bool rim = ax == 0 || ay == 0 || ax == kScoutGrid - 1 || ay == kScoutGrid - 1;
+        const int score = std::abs(cx - scout.x) + std::abs(cy - scout.y) + (rim ? kEdgePenalty : 0)
+                          - (stale_here ? kStaleSightBonus : 0);
+        if (best < 0 || score < best_score) { // strict: ties keep the lowest area
+            best = a;
+            best_score = score;
+        }
+    }
+    return best;
+}
+
+sim::UnitId ScriptedCommander::think_scout(const sim::Observation& observation,
+                                           std::vector<sim::Order>& out) {
+    if (!observation.fog) {
+        return sim::UnitId{}; // the model is off: nothing here exists
+    }
+    constexpr int kAreas = kScoutGrid * kScoutGrid;
+    if (covered_.empty()) {
+        covered_.assign(static_cast<std::size_t>(kAreas),
+                        -static_cast<std::int64_t>(kRescoutTicks) - 1);
+    }
+    // What our own radars reach now: those areas' centres are looked at.
+    for (const sim::UnitView& own : observation.own) {
+        const int radius = sim::sight_radius_tiles(own.kind);
+        if (own.hp == 0 || radius == 0) {
+            continue;
+        }
+        for (int a = 0; a < kAreas; ++a) {
+            const std::int64_t dx = static_cast<std::int64_t>(area_centre(a, false)) - own.x;
+            const std::int64_t dy = static_cast<std::int64_t>(area_centre(a, true)) - own.y;
+            if (dx * dx + dy * dy <= static_cast<std::int64_t>(radius) * radius) {
+                covered_.at(static_cast<std::size_t>(a)) = observation.tick;
+            }
+        }
+    }
+    if (any_seen(observation)) {
+        // FOUND something: the scout is a unit like the rest again. Let it be given its post (an
+        // unwaved combatant goes home once more), and the whole army reads the same sighting.
+        if (scout_.value != 0) {
+            std::erase(ordered_, scout_.value);
+        }
+        scout_ = sim::UnitId{};
+        scout_goal_ = -1;
+        return sim::UnitId{};
+    }
+    // The cheapest fast combatant with no errand; the one already out keeps the job while it holds.
+    const sim::UnitView* pick = nullptr;
+    for (const sim::UnitView& own : observation.own) {
+        if (own.hp == 0 || !is_combatant(own.kind) || sim::is_turret(own.kind)
+            || sim::spec_of(own.kind).max_speed.raw <= sim::kTankSpeedRaw || on_mission(own.id)) {
+            continue;
+        }
+        if (pick == nullptr || sim::spec_of(own.kind).cost < sim::spec_of(pick->kind).cost) {
+            pick = &own; // strict: ties keep the lowest id
+        }
+    }
+    if (pick == nullptr) {
+        scout_ = sim::UnitId{};
+        scout_goal_ = -1;
+        return sim::UnitId{};
+    }
+    if (pick->id != scout_) {
+        scout_ = pick->id;
+        scout_goal_ = -1;
+    }
+    // Arrived (idle again) or refused by the sim: the goal's area has been looked at, or tried.
+    if (scout_goal_ >= 0 && pick->idle && observation.tick > goal_tick_) {
+        covered_.at(static_cast<std::size_t>(scout_goal_)) = observation.tick;
+    }
+    const int best = best_area(observation, *pick);
+    if (best >= 0 && best != scout_goal_) {
+        scout_goal_ = best;
+        goal_tick_ = observation.tick;
+        out.push_back(sim::Order{
+            pick->id, sim::orders::MoveTo{sim::Fixed::from_int(area_centre(best, false)),
+                                          sim::Fixed::from_int(area_centre(best, true))}});
+    } else if (best < 0) {
+        scout_goal_ = -1; // everything looked at lately: it stands where it is
+    }
+    return scout_;
+}
+
 void ScriptedCommander::think(const sim::Observation& observation, std::vector<sim::Order>& out) {
     // A period of zero means "never": there is no tick it is a multiple of.
     if (period_ticks_ == 0 || observation.tick % period_ticks_ != 0) {
@@ -521,7 +726,11 @@ void ScriptedCommander::think(const sim::Observation& observation, std::vector<s
         think_scripted(observation, out);
         return;
     }
+    const sim::UnitId scout = think_scout(observation, out);
     for (const sim::UnitView& unit : observation.own) {
+        if (scout.value != 0 && unit.id == scout) {
+            continue;
+        }
         if (unit.kind == sim::UnitKind::Turret) {
             out.push_back(sim::Order{unit.id, sim::orders::GuardAt{sim::Fixed::from_int(unit.x),
                                                                    sim::Fixed::from_int(unit.y)}});
@@ -531,9 +740,8 @@ void ScriptedCommander::think(const sim::Observation& observation, std::vector<s
             // the target and then holds, so the mortar bike (range 14) stands off where a tank (12)
             // would still be walking, and the rocket tank closes with the tanks. The bike then
             // moves between its shots (the sim's doing, not this order's). No state needed.
-            const sim::UnitView* nearest = nearest_enemy(observation, unit);
-            if (nearest != nullptr) {
-                out.push_back(sim::Order{unit.id, sim::orders::Attack{nearest->id}});
+            if (const std::optional<sim::Order> order = engage_order(observation, unit)) {
+                out.push_back(*order);
             }
         }
     }

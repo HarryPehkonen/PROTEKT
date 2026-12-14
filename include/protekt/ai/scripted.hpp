@@ -58,8 +58,35 @@ namespace protekt::ai {
 ///   - BUILT WAVES (`ScriptWave::built`): units that appear and match a built wave are CLAIMED by
 ///     it, held, and sent when it is due and at least one is alive; a unit no built wave wants
 ///     defends where it stands, as an unwaved combatant always did.
+///
+/// G87, GO AND LOOK (only with `Observation::fog`; off, none of this runs and the orders are
+/// byte-for-byte what they were). A side that knows only what its radars reach:
+///   - TARGETS: a SEEN enemy is attacked as ever (the nearest Seen one wins over any memory); a
+///     STALE one (remembered, not reached now) is only MOVED TOWARD, at the place it was last seen,
+///     and is never the target of an `Attack`; an Unseen one does not exist. This is enforced in
+///     one place, `engage_order`, which every attack the commander gives goes through;
+///   - SCOUTING: with no Seen enemy, ONE unit -- the cheapest FAST combatant (faster than a tank)
+///     that is in no hold and on no sent wave's errand, ties to the lowest id -- is sent, by
+///     `MoveTo`, to the best unscouted AREA. The map is `kScoutGrid` x `kScoutGrid` areas of
+///     `kScoutAreaTiles`. An area is SCOUTED at tick T when the radar of any unit of ours reached
+///     its centre at T (the commander tracks this itself, each think); it is wanted again when
+///     `kRescoutTicks` have passed, or when a stale sighting lies in it that nobody has looked at
+///     since. SCORE (lower wins; ties the lowest area): the scout's Manhattan distance to the
+///     area's centre, in tiles, `+ kEdgePenalty` on the map's rim, `- kStaleSightBonus` with an
+///     unlooked-at stale sighting inside. A goal is dropped when its area is scouted, or when the
+///     scout is idle again (arrived, or the sim refused the route: looked, or tried);
+///   - REPORTING needs no channel: the scout's radar reaching an enemy makes it Seen for the whole
+///     side (`SideKnowledge`), so at the very next think every combatant's `engage_order` sees it,
+///     the scout is released (it fights, or goes home to guard) and the army attacks.
 class ScriptedCommander final : public sim::ICommander {
 public:
+    /// G87: the scouting grid and its score, integers.
+    static constexpr int kScoutAreaTiles = 32;
+    static constexpr int kScoutGrid = 8; ///< the map is 256 tiles: 8 areas a side
+    static constexpr int kRescoutTicks = 3600;
+    static constexpr int kStaleSightBonus = 96;
+    static constexpr int kEdgePenalty = 32;
+
     explicit ScriptedCommander(std::uint32_t period_ticks = 30) noexcept;
     void think(const sim::Observation& observation, std::vector<sim::Order>& out) override;
 
@@ -126,6 +153,9 @@ public:
     [[nodiscard]] bool deploy_gave_up() const noexcept { return deploy_gave_up_; }
     /// G82: how many times the deploy order has been issued so far.
     [[nodiscard]] int deploy_tries() const noexcept { return deploy_tries_; }
+    /// G87: the unit now scouting (value 0: none) and the area it is bound for (-1: none).
+    [[nodiscard]] sim::UnitId scout_unit() const noexcept { return scout_; }
+    [[nodiscard]] int scout_goal() const noexcept { return scout_goal_; }
 
 private:
     struct WaveState {
@@ -170,6 +200,13 @@ private:
     };
     void think_scripted(const sim::Observation& observation, std::vector<sim::Order>& out);
     void think_economy(const sim::Observation& observation, std::vector<sim::Order>& out);
+    /// G87: fog only. Notes what our radars reach, picks and steers the scout; returns it (id 0:
+    /// none) so the caller leaves it out of the attack and guard rules this think.
+    [[nodiscard]] sim::UnitId think_scout(const sim::Observation& observation,
+                                          std::vector<sim::Order>& out);
+    [[nodiscard]] int best_area(const sim::Observation& observation,
+                                const sim::UnitView& scout) const;
+    [[nodiscard]] bool on_mission(sim::UnitId unit) const;
     void claim_built(const sim::Observation& observation);
     void bind_holds(const sim::Script& script);
     void fill_holds(const sim::Observation& observation);
@@ -199,6 +236,11 @@ private:
     std::vector<HoldState> holds_{};       ///< G84
     std::vector<std::uint32_t> opening_{}; ///< every id the side opened with
     std::vector<std::uint32_t> seen_{};    ///< built units already matched against the waves
+    // G87: when each area was last in our radar (never: far in the past); the scout and its goal.
+    std::vector<std::int64_t> covered_{};
+    sim::UnitId scout_{};
+    int scout_goal_{-1};
+    sim::Tick goal_tick_{};
 };
 
 } // namespace protekt::ai
