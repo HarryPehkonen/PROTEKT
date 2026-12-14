@@ -3210,8 +3210,21 @@ void Sim::refresh_sight() {
     if (!scenario_.sight) {
         return; // the model is off: no side's knowledge is kept, and nothing below runs
     }
-    knowledge_.at(static_cast<std::size_t>(Side::Player)).update(units_, Side::Player, tick_);
-    knowledge_.at(static_cast<std::size_t>(Side::Enemy)).update(units_, Side::Enemy, tick_);
+    // G88: whoever hurt a unit this step is revealed to the hurt unit's side. `impacts_` is every
+    // damage path's record (a bolt, its splash, a bouncer's pulse), so one hook covers them all.
+    std::array<std::vector<UnitId>, 2> revealed;
+    for (const Impact& impact : impacts_) {
+        const Unit* victim = find_const(units_, impact.victim);
+        const Unit* shooter = find_const(units_, impact.shooter);
+        if (victim == nullptr || shooter == nullptr || shooter->side == victim->side) {
+            continue; // (a friend's stray bolt tells nobody anything)
+        }
+        revealed.at(static_cast<std::size_t>(victim->side)).push_back(shooter->id);
+    }
+    for (const Side side : {Side::Player, Side::Enemy}) {
+        knowledge_.at(static_cast<std::size_t>(side))
+            .update(units_, side, tick_, revealed.at(static_cast<std::size_t>(side)));
+    }
 }
 
 void Sim::enqueue(const Order& order) {

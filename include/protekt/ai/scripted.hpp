@@ -86,6 +86,12 @@ public:
     static constexpr int kRescoutTicks = 3600;
     static constexpr int kStaleSightBonus = 96;
     static constexpr int kEdgePenalty = 32;
+    /// G88: how far from its post a guard answers a known enemy, in tiles (a radar's reach is 40; a
+    /// guard does not cross the map for what it was shot by).
+    static constexpr int kDefendTiles = 30;
+    /// G88: where a wave sent to "enemy" looks when it knows nothing: the last enemy base it ever
+    /// learned of, else the map's centre.
+    static constexpr int kMapCentreTiles = kScoutGrid * kScoutAreaTiles / 2;
 
     explicit ScriptedCommander(std::uint32_t period_ticks = 30) noexcept;
     void think(const sim::Observation& observation, std::vector<sim::Order>& out) override;
@@ -216,12 +222,16 @@ private:
     void bind_economy(const sim::Script& script);
     [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave) const;
     [[nodiscard]] bool already_ordered(sim::UnitId unit) const;
+    void note_base(const sim::Observation& observation);
 
     std::uint32_t period_ticks_;
     bool scripted_{false};
     std::vector<WaveState> waves_{};
     std::vector<Home> homes_{};
-    std::vector<std::uint32_t> ordered_{}; ///< ids given their one GuardAt
+    std::vector<std::uint32_t> ordered_{};    ///< ids given their one GuardAt
+    std::vector<std::uint32_t> responding_{}; ///< G88: guards out answering a known enemy
+    std::int32_t last_base_x_{kMapCentreTiles};
+    std::int32_t last_base_y_{kMapCentreTiles};
     // G82
     sim::ScriptEconomy economy_{};
     std::vector<sim::ScriptPoint> points_{}; ///< G83: the script's named points, for the report

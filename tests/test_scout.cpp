@@ -152,7 +152,14 @@ TEST(Scout, AScriptedCommanderScoutsToo) {
     const Order* sent = order_of(orders, 1);
     ASSERT_NE(sent, nullptr);
     EXPECT_TRUE(std::holds_alternative<orders::MoveTo>(sent->payload));
-    EXPECT_EQ(order_of(orders, 2), nullptr) << "the wave's tank has nothing to attack yet";
+    // G88 CHANGED THIS: the wave's tank used to stand where it was until something was sighted.
+    // Sent to "enemy" and knowing nothing, it now goes and looks (the map's centre, no base known).
+    const Order* tank = order_of(orders, 2);
+    ASSERT_NE(tank, nullptr);
+    const auto* look = std::get_if<orders::MoveTo>(&tank->payload);
+    ASSERT_NE(look, nullptr) << "the wave's tank searches; it does not attack what it cannot see";
+    EXPECT_EQ(look->x.floor_int(), 128);
+    EXPECT_EQ(look->y.floor_int(), 128);
 }
 
 // -------------------------------------------------------------------- stale: toward, never fired

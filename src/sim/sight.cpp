@@ -18,7 +18,8 @@ bool radar_reaches(const Unit& viewer, const Unit& other) noexcept {
     return (dx * dx) + (dy * dy) <= reach * reach;
 }
 
-void SideKnowledge::update(std::span<const Unit> units, Side side, Tick now) {
+void SideKnowledge::update(std::span<const Unit> units, Side side, Tick now,
+                           std::span<const UnitId> revealed) {
     std::vector<Memory> next;
     next.reserve(known_.size());
     for (const Unit& enemy : units) {
@@ -27,9 +28,10 @@ void SideKnowledge::update(std::span<const Unit> units, Side side, Tick now) {
         if (!enemy.alive || enemy.side == side || enemy.kind == UnitKind::PowerLung) {
             continue;
         }
-        const bool reached = std::any_of(units.begin(), units.end(), [&](const Unit& mine) {
-            return mine.side == side && radar_reaches(mine, enemy);
-        });
+        const bool reached = std::find(revealed.begin(), revealed.end(), enemy.id) != revealed.end()
+                             || std::any_of(units.begin(), units.end(), [&](const Unit& mine) {
+                                    return mine.side == side && radar_reaches(mine, enemy);
+                                });
         if (reached) {
             next.push_back(Memory{enemy.id, now, enemy});
         } else if (const Memory* old = find(enemy.id);

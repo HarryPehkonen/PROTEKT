@@ -38,8 +38,20 @@ const sim::UnitView* nearest_enemy(const sim::Observation& observation, const si
 /// on. Fog off it is what it always was: Attack the nearest enemy. Fog on: Attack the nearest
 /// SEEN enemy; failing one, MoveTo the place the nearest STALE one was last seen (never an Attack:
 /// a memory is not a target); an Unseen one is not considered. Nothing known: no order.
+/// G88: what `engage_order` may be asked to add. `near_r > 0` ignores any enemy farther than that
+/// many tiles from (`near_x`, `near_y`) -- a guard answers what comes at its post, it does not
+/// cross the map; `search` says where to MoveTo when, fog on, nothing at all is known.
+struct EngageOpts {
+    int near_x{};
+    int near_y{};
+    int near_r{};
+    bool search{false};
+    int search_x{};
+    int search_y{};
+};
+
 std::optional<sim::Order> engage_order(const sim::Observation& observation,
-                                       const sim::UnitView& unit) {
+                                       const sim::UnitView& unit, const EngageOpts& opts = {}) {
     if (!observation.fog) {
         if (const sim::UnitView* target = nearest_enemy(observation, unit)) {
             return sim::Order{unit.id, sim::orders::Attack{target->id}};
@@ -59,6 +71,13 @@ std::optional<sim::Order> engage_order(const sim::Observation& observation,
         }
         const sim::UnitView& at
             = sight == sim::Sight::Seen ? observation.enemy.at(i) : observation.remembered.at(i);
+        if (opts.near_r > 0) {
+            const std::int64_t px = static_cast<std::int64_t>(at.x) - opts.near_x;
+            const std::int64_t py = static_cast<std::int64_t>(at.y) - opts.near_y;
+            if (px * px + py * py > static_cast<std::int64_t>(opts.near_r) * opts.near_r) {
+                continue;
+            }
+        }
         const std::int64_t dx = static_cast<std::int64_t>(at.x) - unit.x;
         const std::int64_t dy = static_cast<std::int64_t>(at.y) - unit.y;
         const std::int64_t d2 = dx * dx + dy * dy;
@@ -76,7 +95,19 @@ std::optional<sim::Order> engage_order(const sim::Observation& observation,
         return sim::Order{unit.id, sim::orders::MoveTo{sim::Fixed::from_int(stale->x),
                                                        sim::Fixed::from_int(stale->y)}};
     }
+    if (opts.search) { // G88: nothing known: go and look, never at a place it has no right to know
+        return sim::Order{unit.id, sim::orders::MoveTo{sim::Fixed::from_int(opts.search_x),
+                                                       sim::Fixed::from_int(opts.search_y)}};
+    }
     return std::nullopt;
+}
+
+/// G88: the enemy's base, as far as this side ever learned it: the last Factory (or deployed
+/// recycler, or stronghold) it knew of, Seen or Stale. Kept by the commander from what it was
+/// shown -- the sim's memory forgets after `kSightMemoryTicks`, a base is not forgotten.
+bool is_base_kind(sim::UnitKind kind) {
+    return kind == sim::UnitKind::Factory || kind == sim::UnitKind::DeployedRecycler
+           || kind == sim::UnitKind::Stronghold;
 }
 
 /// G87: whether the side has a Seen enemy right now.
@@ -513,6 +544,7 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
             }
         }
     }
+    note_base(observation);
     const sim::UnitId scout = think_scout(observation, out);
     for (const sim::UnitView& unit : observation.own) {
         if (scout.value != 0 && unit.id == scout) {
@@ -546,7 +578,11 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
                 continue; // held until its moment
             }
             if (mine->to_enemy) {
-                if (const std::optional<sim::Order> order = engage_order(observation, unit)) {
+                EngageOpts opts;
+                opts.search = observation.fog;
+                opts.search_x = last_base_x_;
+                opts.search_y = last_base_y_;
+                if (const std::optional<sim::Order> order = engage_order(observation, unit, opts)) {
                     out.push_back(*order);
                 }
             } else if (!already_ordered(unit.id)) {
@@ -556,7 +592,7 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
         } else if (unit.kind == sim::UnitKind::Turret) {
             out.push_back(sim::Order{unit.id, sim::orders::GuardAt{sim::Fixed::from_int(unit.x),
                                                                    sim::Fixed::from_int(unit.y)}});
-        } else if (is_combatant(unit.kind) && !already_ordered(unit.id)) {
+        } else if (is_combatant(unit.kind)) {
             // Not in any wave: it defends the tile it opened on.
             std::int32_t hx = unit.x;
             std::int32_t hy = unit.y;
@@ -566,9 +602,44 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
                     hy = home.y;
                 }
             }
+            if (observation.fog) {
+                // G88: a guard answers what is known to be at its post. A Seen enemy (a radar's,
+                // or one that has just hurt us) is attacked; a remembered one is gone toward; when
+                // nothing within reach is known, a guard that went out goes home again.
+                EngageOpts opts;
+                opts.near_x = hx;
+                opts.near_y = hy;
+                opts.near_r = kDefendTiles;
+                if (const std::optional<sim::Order> order = engage_order(observation, unit, opts)) {
+                    out.push_back(*order);
+                    if (!contains_raw(responding_, unit.id.value)) {
+                        responding_.push_back(unit.id.value);
+                    }
+                    continue;
+                }
+                if (contains_raw(responding_, unit.id.value)) {
+                    std::erase(responding_, unit.id.value);
+                    std::erase(ordered_, unit.id.value); // so the post below is given again
+                }
+            }
+            if (already_ordered(unit.id)) {
+                continue;
+            }
             ordered_.push_back(unit.id.value);
             out.push_back(sim::Order{
                 unit.id, sim::orders::GuardAt{sim::Fixed::from_int(hx), sim::Fixed::from_int(hy)}});
+        }
+    }
+}
+
+void ScriptedCommander::note_base(const sim::Observation& observation) {
+    if (!observation.fog) {
+        return;
+    }
+    for (const sim::UnitView& known : sim::known_enemies(observation)) {
+        if (is_base_kind(known.kind) && known.hp != 0) {
+            last_base_x_ = known.x;
+            last_base_y_ = known.y;
         }
     }
 }

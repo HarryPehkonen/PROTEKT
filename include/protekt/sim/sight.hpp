@@ -99,7 +99,13 @@ class SideKnowledge {
 public:
     /// Called once a tick, with the tick the units now stand at. A unit reached now is kept at
     /// `now`; one not reached stays while `now - seen <= kSightMemoryTicks` and it is alive.
-    void update(std::span<const Unit> units, Side side, Tick now);
+    ///
+    /// G88, BEING SHOT AT IS SEEING: `revealed` lists the enemy units that hurt a unit of this side
+    /// this tick (the sim's `Impact` shooters). Each is kept at `now` exactly as a radar sighting
+    /// is -- the same Memory, the same decay, no second store -- wherever it stands, radar or not.
+    /// It is the SIDE that learns, so a victim killed by the hit still tells its side who did it.
+    void update(std::span<const Unit> units, Side side, Tick now,
+                std::span<const UnitId> revealed = {});
 
     [[nodiscard]] std::span<const Memory> known() const noexcept { return known_; }
     /// What this side knows of the unit `id`, as of tick `now`.
