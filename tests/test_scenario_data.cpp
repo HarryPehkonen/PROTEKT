@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -438,7 +439,7 @@ TEST(ScenarioToml, AFileIsReadThroughTheSameParser) {
 
 // --- N4: the initial conditions are data, per side -----------------------------------------------
 //
-// A scenario may open a `[player]` and an `[enemy]` table: a force class (`none`, `light` = two
+// A scenario may open a `[human]` and an `[alien]` table: a force class (`none`, `light` = two
 // tanks, `heavy` = ten), the scrap the side opens with, and which buildings stand. Absent, every
 // side is what it was.
 
@@ -474,14 +475,14 @@ Scenario scenario_from(const std::string& text, std::uint64_t seed = 42) {
 } // namespace
 
 TEST(StartingConditions, LightStartsExactlyTwoTanks) {
-    const Scenario s = scenario_from("[player]\nforce = \"light\"\n" + base_composition());
+    const Scenario s = scenario_from("[human]\nforce = \"light\"\n" + base_composition());
     EXPECT_EQ(count_of(s, Side::Player, UnitKind::Tank), 2);
 }
 
 TEST(StartingConditions, NoneStartsNoTanksAndNoFactoryWhenTheScenarioSaysNothingStands) {
     // His example: normally there is no factory and the Constructor has to build it.
     const Scenario s
-        = scenario_from("[player]\nforce = \"none\"\nstanding = \"\"\n" + base_composition());
+        = scenario_from("[human]\nforce = \"none\"\nstanding = \"\"\n" + base_composition());
     EXPECT_EQ(count_of(s, Side::Player, UnitKind::Tank), 0);
     EXPECT_EQ(count_of(s, Side::Player, UnitKind::Factory), 0);
     EXPECT_EQ(count_of(s, Side::Player, UnitKind::Constructor), 1); // the one who must build it
@@ -493,16 +494,16 @@ TEST(StartingConditions, NoneStartsNoTanksAndNoFactoryWhenTheScenarioSaysNothing
 }
 
 TEST(StartingConditions, HeavyStartsExactlyTenTanks) {
-    const Scenario s = scenario_from("[enemy]\nforce = \"heavy\"\n" + base_composition());
+    const Scenario s = scenario_from("[alien]\nforce = \"heavy\"\n" + base_composition());
     EXPECT_EQ(count_of(s, Side::Enemy, UnitKind::Tank), 10);
 }
 
 TEST(StartingConditions, TheTwoSidesAreIndependent) {
-    const Scenario a = scenario_from("[player]\nforce = \"light\"\n[enemy]\nforce = \"heavy\"\n"
+    const Scenario a = scenario_from("[human]\nforce = \"light\"\n[alien]\nforce = \"heavy\"\n"
                                      + base_composition());
     EXPECT_EQ(count_of(a, Side::Player, UnitKind::Tank), 2);
     EXPECT_EQ(count_of(a, Side::Enemy, UnitKind::Tank), 10);
-    const Scenario b = scenario_from("[enemy]\nforce = \"light\"\n[player]\nforce = \"heavy\"\n"
+    const Scenario b = scenario_from("[alien]\nforce = \"light\"\n[human]\nforce = \"heavy\"\n"
                                      + base_composition());
     EXPECT_EQ(count_of(b, Side::Player, UnitKind::Tank), 10);
     EXPECT_EQ(count_of(b, Side::Enemy, UnitKind::Tank), 2);
@@ -510,14 +511,14 @@ TEST(StartingConditions, TheTwoSidesAreIndependent) {
 
 TEST(StartingConditions, TheClassesCarryNoBalanceOnlyCounts) {
     // The class changes the tanks and nothing else a side opens with.
-    const Scenario s = scenario_from("[player]\nforce = \"heavy\"\n" + base_composition());
+    const Scenario s = scenario_from("[human]\nforce = \"heavy\"\n" + base_composition());
     EXPECT_EQ(count_of(s, Side::Player, UnitKind::Constructor), 1);
     EXPECT_EQ(count_of(s, Side::Player, UnitKind::Factory), 1);
     EXPECT_EQ(count_of(s, Side::Player, UnitKind::Turret), 1);
 }
 
 TEST(StartingConditions, AStandingListNamesWhatStandsAndTheRestOfTheBuildingsAreNot) {
-    const Scenario s = scenario_from("[enemy]\nstanding = \"factory\"\n" + base_composition()
+    const Scenario s = scenario_from("[alien]\nstanding = \"factory\"\n" + base_composition()
                                      + group_text("power", 1, -6, 0));
     EXPECT_EQ(count_of(s, Side::Enemy, UnitKind::Factory), 1);
     EXPECT_EQ(count_of(s, Side::Enemy, UnitKind::Power), 0);
@@ -526,7 +527,7 @@ TEST(StartingConditions, AStandingListNamesWhatStandsAndTheRestOfTheBuildingsAre
 
 TEST(StartingConditions, ScrapIsPerSide) {
     const Scenario s
-        = scenario_from("[player]\nscrap = 0\n[enemy]\nscrap = 5\n" + base_composition());
+        = scenario_from("[human]\nscrap = 0\n[alien]\nscrap = 5\n" + base_composition());
     // Each side's litter lies round its own base; compare the nearer base's pieces.
     ASSERT_EQ(s.scrap.size(), 5U);
 }
@@ -579,23 +580,99 @@ TEST(StartingConditions, AClassThatDoesNotExistIsRefusedWithItsLine) {
     // Written down: a name that is not none/light/heavy is REFUSED (the parser never guesses a
     // default), naming the line and listing the three.
     const ScenarioParse parse
-        = load_scenario_data("[player]\nforce = \"medium\"\n" + base_composition());
+        = load_scenario_data("[human]\nforce = \"medium\"\n" + base_composition());
     EXPECT_TRUE(names(parse, "line 2", "medium"));
     EXPECT_TRUE(names(parse, "line 2", "none, light, heavy"));
 }
 
 TEST(StartingConditions, ABadSideTableIsRefusedWithItsLine) {
     EXPECT_TRUE(names(
-        load_scenario_data("[player]\nforce = \"light\"\nforce = \"heavy\"\n" + base_composition()),
+        load_scenario_data("[human]\nforce = \"light\"\nforce = \"heavy\"\n" + base_composition()),
         "line 3", "twice"));
     EXPECT_TRUE(
-        names(load_scenario_data("[player]\nspeed = 3\n" + base_composition()), "line 2", "speed"));
+        names(load_scenario_data("[human]\nspeed = 3\n" + base_composition()), "line 2", "speed"));
     EXPECT_TRUE(
-        names(load_scenario_data("[player]\n[player]\n" + base_composition()), "line 2", "twice"));
+        names(load_scenario_data("[human]\n[human]\n" + base_composition()), "line 2", "twice"));
     // A building that the composition does not carry cannot be asked to stand.
-    EXPECT_TRUE(names(load_scenario_data("[enemy]\nstanding = \"kiln\"\n" + base_composition()),
+    EXPECT_TRUE(names(load_scenario_data("[alien]\nstanding = \"kiln\"\n" + base_composition()),
                       "line 1", "kiln"));
     // Only buildings stand.
-    EXPECT_TRUE(names(load_scenario_data("[enemy]\nstanding = \"tank\"\n" + base_composition()),
+    EXPECT_TRUE(names(load_scenario_data("[alien]\nstanding = \"tank\"\n" + base_composition()),
                       "line 2", "tank"));
+}
+
+// --- G92: THE SIDES HAVE NAMES -- alien and human, never enemy and player ------------------------
+//
+// `--alien` lets a person drive either side, so the file format says which side a table is about by
+// its name: `[alien]` and `[human]`, a wave's `to = "human"`. The old spellings are REFUSED, and
+// the refusal says what the word is now. The simulation's own `Side::Enemy` is not touched.
+
+namespace {
+
+/// The same two side tables as the N4 test, in the new words.
+std::string sides_text(const std::string& human, const std::string& alien) {
+    return "[human]\nforce = \"" + human + "\"\n[alien]\nforce = \"" + alien + "\"\n"
+           + base_composition();
+}
+
+} // namespace
+
+TEST(SideNames, AlienAndHumanTablesParseAndPlayAsEnemyAndPlayerDid) {
+    const ScenarioParse parse = load_scenario_data(sides_text("light", "heavy"));
+    ASSERT_TRUE(parse.ok) << parse.error;
+    // [human] is the side the sim calls Player, [alien] the one it calls Enemy.
+    EXPECT_EQ(parse.data.player.force, std::optional<ForceClass>{ForceClass::Light});
+    EXPECT_EQ(parse.data.enemy.force, std::optional<ForceClass>{ForceClass::Heavy});
+    const Scenario s = skirmish(42, parse.data);
+    EXPECT_EQ(count_of(s, Side::Player, UnitKind::Tank), 2);
+    EXPECT_EQ(count_of(s, Side::Enemy, UnitKind::Tank), 10);
+}
+
+TEST(SideNames, AnOldEnemyTableIsRefusedAndTheMessageNamesAlien) {
+    const ScenarioParse parse
+        = load_scenario_data("[enemy]\nforce = \"heavy\"\n" + base_composition());
+    EXPECT_TRUE(names(parse, "line 1", "[alien]")) << parse.error;
+    EXPECT_NE(parse.error.find("[enemy]"), std::string::npos) << parse.error;
+}
+
+TEST(SideNames, AnOldPlayerTableIsRefusedAndTheMessageNamesHuman) {
+    const ScenarioParse parse
+        = load_scenario_data("[player]\nforce = \"light\"\n" + base_composition());
+    EXPECT_TRUE(names(parse, "line 1", "[human]")) << parse.error;
+    EXPECT_NE(parse.error.find("[player]"), std::string::npos) << parse.error;
+}
+
+namespace {
+
+std::string script_to(const std::string& to) {
+    return base_composition()
+           + "[script]\n[script.points]\nridge = [100, 100]\n[[script.waves]]\nname = \"w\"\n"
+             "at = 900\nto = \""
+           + to + "\"\nunits = [\"tank\"]\n";
+}
+
+} // namespace
+
+TEST(SideNames, AWaveGoesToHuman) {
+    const ScenarioParse parse = load_scenario_data(script_to("human"));
+    ASSERT_TRUE(parse.ok) << parse.error;
+    EXPECT_EQ(parse.data.script.waves.at(0).to, "human");
+}
+
+TEST(SideNames, AWaveGoingToEnemyIsRefusedAndTheMessageNamesHuman) {
+    const ScenarioParse parse = load_scenario_data(script_to("enemy"));
+    EXPECT_TRUE(names(parse, "wave \"w\"", "\"human\"")) << parse.error;
+}
+
+TEST(SideNames, HumanCannotBeAPointsNameAndEnemyCan) {
+    const std::string head = base_composition() + "[script]\n[script.points]\n";
+    EXPECT_TRUE(names(load_scenario_data(head + "human = [1, 2]\n"), "line", "'human'"));
+    EXPECT_TRUE(load_scenario_data(head + "enemy = [1, 2]\n").ok);
+}
+
+TEST(SideNames, AKeyOutsideATableNamesTheNewTables) {
+    const ScenarioParse parse = load_scenario_data("force = \"light\"\n" + base_composition());
+    EXPECT_TRUE(names(parse, "line 1", "[human]")) << parse.error;
+    EXPECT_NE(parse.error.find("[alien]"), std::string::npos) << parse.error;
+    EXPECT_EQ(parse.error.find("[enemy]"), std::string::npos) << parse.error;
 }

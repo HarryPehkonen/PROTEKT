@@ -1,9 +1,9 @@
 # PROTEKT scenario: A BASE THAT MAKES SENSE (G85).
 #
 # Play it on the proving ground:
-#   protekt-game --mapfile assets/maps/proving_ground.map --scenario assets/scenarios/enemy_layouts.toml
+#   protekt-game --mapfile assets/maps/proving_ground.map --scenario assets/scenarios/alien_layouts.toml
 #
-# The built-in composition, a side each.  (Your base is in the north-west corner, the enemy's in
+# The built-in composition, a side each.  (The human base is in the north-west corner, the alien's in
 # the south-east.)
 [[group]]
 kind = "tank"
@@ -71,24 +71,24 @@ count = 1
 dx = -3
 dy = -3
 
-[enemy]
+[alien]
 force = "light"
 
-# THE SCRIPT.  The enemy of enemy_economy.toml, but its BASE is one of two LAYOUTS, picked by the seed.
+# THE SCRIPT.  The alien of alien_economy.toml, but its BASE is one of two LAYOUTS, picked by the seed.
 #
 # A layout is one coherent arrangement, by the names of points: where the recycler deploys, where
 # the turrets stand, where the tanks hold.  The waves and the economy name points too and are the
 # same whichever layout came up, so the turrets always defend what THEIR recycler needs -- the
 # base is chosen as a whole, never a piece at a time.
 #
-#   protekt-game ... --scenario assets/scenarios/enemy_layouts.toml               # the seed's pick
-#   protekt-game ... --scenario assets/scenarios/enemy_layouts.toml --layout north   # force one
+#   protekt-game ... --scenario assets/scenarios/alien_layouts.toml               # the seed's pick
+#   protekt-game ... --scenario assets/scenarios/alien_layouts.toml --layout north   # force one
 #
 # The game says which one it played on its first line ("protekt-game: layout yard (of 2: ...").
 [script]
 
 [script.points]
-yard       = [48, 40]   # the north-west corner of an 8x8 patch of open ground beside the enemy base
+yard       = [48, 40]   # the north-west corner of an 8x8 patch of open ground beside the alien base
 # layout "yard": the recycler on the open patch north-west of the base, a turret on each side of it
 yard_east  = [57, 41]
 yard_south = [49, 49]
@@ -98,7 +98,7 @@ north_yard  = [56, 38]
 north_flank = [60, 46]
 north_west  = [53, 41]
 north_guard = [60, 49]
-east_gate  = [22, 9]    # the valley mouth east of your base
+east_gate  = [22, 9]    # the valley mouth east of the human base
 south_gate = [9, 22]    # the same, to the south
 
 [script.economy]
@@ -128,12 +128,12 @@ from  = "built"
 to    = "south_gate"
 units = ["tank", "tank"]
 
-# From then on: every 2 minutes, whatever it has built since drives straight at your base.
+# From then on: every 2 minutes, whatever it has built since drives straight at the human base.
 [[script.waves]]
 name  = "reinforcements"
 after = "first probe"
 delay = 1800
 every = 3600
 from  = "built"
-to    = "enemy"
+to    = "human"
 units = ["tank", "mortar_bike", "scout", "rocket_tank", "assault_tank"]

@@ -32,7 +32,7 @@ struct ScenarioParse {
 ///   * `count` is 1..kMaxGroupCount, `dx` and `dy` are within +-kMaxOffset, and the groups total
 ///     at most kMaxSideUnits units a side.
 ///
-/// N4, the INITIAL CONDITIONS PER SIDE: the tables `[player]` and `[enemy]` (each at most once, any
+/// N4, the INITIAL CONDITIONS PER SIDE: the tables `[human]` and `[alien]` (each at most once, any
 /// place before or between the groups) with the keys, each at most once:
 ///
 ///   * `force = "none" | "light" | "heavy"` -- the TANKS the side opens with: 0, 2, 10. It replaces
@@ -90,7 +90,7 @@ enum class Shape : std::uint8_t {
     WaveName,     ///< a wave's own `name`
     WaveBefore,   ///< `after`: a wave written earlier
     WaveAny,      ///< a hold's `from`: a wave of this script
-    Destination,  ///< `to`: a point or "enemy"
+    Destination,  ///< `to`: a point or "human"
     FromMode,     ///< a wave's `from`
     Enabled       ///< `[fog] enabled`
 };

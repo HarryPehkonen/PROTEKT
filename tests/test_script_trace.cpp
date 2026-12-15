@@ -43,10 +43,10 @@ count = 1
 dx = 0
 dy = 0
 
-[player]
+[human]
 scrap = 0
 
-[enemy]
+[alien]
 scrap = 0
 
 [script]

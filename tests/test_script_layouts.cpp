@@ -105,7 +105,7 @@ TEST(ScriptLayouts, TheSameSeedPicksTheSameLayoutAndADifferentSeedCanPickAnother
 }
 
 TEST(ScriptLayouts, AScriptWithoutLayoutsIsNotTouched) {
-    for (const char* file : {"waves.toml", "enemy_economy.toml", "enemy_choke.toml"}) {
+    for (const char* file : {"waves.toml", "alien_economy.toml", "alien_choke.toml"}) {
         const Script script = parse_script(read_scenario(file));
         ASSERT_TRUE(script.layouts.empty()) << file;
         for (const std::uint64_t seed : {0ULL, 1ULL, 42ULL, 20261023ULL}) {
@@ -220,7 +220,7 @@ std::int64_t tiles_apart(const Unit& u, int x, int y) {
 
 // HIS ACCEPTANCE: in each base, the turrets are near the recycler they belong to.
 TEST(ScriptLayouts, InEveryLayoutTheTurretsStandNearTheirRecycler) {
-    const std::string text = read_scenario("enemy_layouts.toml");
+    const std::string text = read_scenario("alien_layouts.toml");
     const Script script = parse_script(text);
     ASSERT_GE(script.layouts.size(), 2U);
     for (const ScriptLayout& layout : script.layouts) {
@@ -272,7 +272,7 @@ shelf = [48, 40]
 recycler = "shelf"
 turrets  = ["shelf"]
 )");
-    Battle battle(read_scenario("enemy_layouts.toml"), "");
+    Battle battle(read_scenario("alien_layouts.toml"), "");
     const auto parse = protekt::app::load_scenario_data(text);
     ASSERT_TRUE(parse.ok) << parse.error;
     const std::string refusal

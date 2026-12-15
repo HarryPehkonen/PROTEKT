@@ -80,7 +80,13 @@ constexpr std::array<ForceName, 3> kForceNames{{
     {"heavy", sim::ForceClass::Heavy},
 }};
 
-constexpr std::string_view kScriptEnemyName = "enemy";
+constexpr std::string_view kScriptEnemyName
+    = "human"; ///< a wave's `to = "human"`: attack the humans
+
+/// G92: the sides' old names, which are REFUSED, and what each is called now. The one list: the
+/// table, `to` and the point-name checks all read it.
+constexpr std::string_view kOldPlayerName = "player";
+constexpr std::string_view kOldEnemyName = "enemy";
 
 // --- G89: the vocabulary, written once
 // ------------------------------------------------------------ The tables a scenario may open and
@@ -94,11 +100,11 @@ constexpr std::array<KeySpec, 4> kGroupKeys{{
     {"count", Shape::Count, "how many of it", {"2", "1", "1"}},
     {"dx",
      Shape::Offset,
-     "where it is wished: tiles from the base centre along x (+ is toward the enemy)",
+     "where it is wished: tiles from the base centre along x (+ is toward the other side)",
      {"8", "0", "-4"}},
     {"dy",
      Shape::Offset,
-     "where it is wished: tiles from the base centre along y (+ is toward the enemy)",
+     "where it is wished: tiles from the base centre along y (+ is toward the other side)",
      {"2", "0", "-1"}},
 }};
 
@@ -127,15 +133,15 @@ constexpr std::array<KeySpec, 1> kFogKeys{{
 constexpr std::array<KeySpec, 3> kEconomyKeys{{
     {"deploy",
      Shape::PointName,
-     "the enemy's recycler drives to this point and deploys",
+     "the alien recycler drives to this point and deploys",
      {"\"base\"", "", ""}},
     {"mine",
      Shape::Bool,
-     "the enemy's scavengers deploy on the nearest free biometal pool",
+     "the alien scavengers deploy on the nearest free biometal pool",
      {"true", "", ""}},
     {"build",
      Shape::BuildKinds,
-     "what the enemy's factory queues, in this order, round and round",
+     "what the alien factory queues, in this order, round and round",
      {"[\"tank\", \"scout\"]", "", ""}},
 }};
 
@@ -155,7 +161,7 @@ constexpr std::array<KeySpec, 8> kWaveKeys{{
      {"", "\"probe\"", ""},
      2},
     {"delay", Shape::Tick, "with 'after': that many ticks later (default 0)", {"", "600", ""}, 2},
-    {"to", Shape::Destination, "required: where it goes", {"\"enemy\"", "\"ridge\"", ""}},
+    {"to", Shape::Destination, "required: where it goes", {"\"human\"", "\"ridge\"", ""}},
     {"units",
      Shape::UnitKinds,
      "required: the units in it, one entry each",
@@ -212,8 +218,8 @@ constexpr std::string_view kLayoutPrefix = "[script.layouts.";
 static_assert(kLayoutHeader.starts_with(kLayoutPrefix), "one spelling of the layout header");
 
 constexpr std::string_view kGroupHeader = "[[group]]";
-constexpr std::string_view kPlayerHeader = "[player]";
-constexpr std::string_view kEnemyHeader = "[enemy]";
+constexpr std::string_view kHumanHeader = "[human]";
+constexpr std::string_view kAlienHeader = "[alien]";
 constexpr std::string_view kScriptHeader = "[script]";
 constexpr std::string_view kPointsHeader = "[script.points]";
 constexpr std::string_view kEconomyHeader = "[script.economy]";
@@ -225,12 +231,12 @@ constexpr std::string_view kFogHeader = "[fog]";
 constexpr std::array<TableSpec, 10> kTables{{
     {kGroupHeader, "a batch of units the composition spawns; repeat the table once per batch", 3,
      kGroupKeys},
-    {kPlayerHeader, "how YOUR side opens; at most once; leave a key out to keep the built-in", 1,
-     kSideKeys},
-    {kEnemyHeader, "how the ENEMY side opens; at most once; the same keys as [player]", 1,
+    {kHumanHeader, "how the HUMAN side opens; at most once; leave a key out to keep the built-in",
+     1, kSideKeys},
+    {kAlienHeader, "how the ALIEN side opens; at most once; the same keys as [human]", 1,
      kSideKeys},
     {kScriptHeader,
-     "opens the enemy's script; it has no keys of its own, the tables below hold them",
+     "opens the alien script; it has no keys of its own, the tables below hold them",
      1,
      {}},
     {kPointsHeader,
@@ -238,7 +244,7 @@ constexpr std::array<TableSpec, 10> kTables{{
      1,
      {}},
     {kEconomyHeader,
-     "what the enemy commander does with the orders you have: deploy, mine, "
+     "what the alien commander does with the orders it has: deploy, mine, "
      "build; at most once",
      1, kEconomyKeys},
     {kWaveHeader, "a wave: units held back and sent at a moment; repeat once per wave", 2,
@@ -265,7 +271,7 @@ static_assert(table_index(kGroupHeader) == 0 && table_index(kFogHeader) == 9
                   && table_index(kLayoutHeader) == 8 && table_index(kHoldHeader) == 7
                   && table_index(kWaveHeader) == 6 && table_index(kEconomyHeader) == 5
                   && table_index(kPointsHeader) == 4 && table_index(kScriptHeader) == 3
-                  && table_index(kEnemyHeader) == 2 && table_index(kPlayerHeader) == 1,
+                  && table_index(kAlienHeader) == 2 && table_index(kHumanHeader) == 1,
               "the header constants are the table's");
 
 /// A wave's `from` values (G82). The one list; the parser reads it and the template lists it.
@@ -534,7 +540,7 @@ std::string Reader::line(int number, std::string_view text) {
 std::string Reader::header(int number, std::string_view text) {
     const std::string_view name = trim(text.substr(0, text.find('#')));
     const bool group = name == kGroupHeader;
-    const bool player = name == kPlayerHeader;
+    const bool player = name == kHumanHeader; // the side the sim calls Player
     const bool script = name == kScriptHeader;
     const bool points = name == kPointsHeader;
     const bool wave = name == kWaveHeader;
@@ -554,11 +560,20 @@ std::string Reader::header(int number, std::string_view text) {
         return layout_header(number, name);
     }
     if (!group && !player && !script && !points && !wave && !economy && !hold && !fog
-        && name != kEnemyHeader) {
+        && name != kAlienHeader) {
         std::string tables;
         for (std::size_t i = 0; i < kTables.size(); ++i) {
             tables += i == 0 ? "" : (i + 1 == kTables.size() ? " and " : ", ");
             tables += kTables.at(i).header;
+        }
+        // G92: the old side names are refused by name, saying what the word is now.
+        if (name == "[" + std::string(kOldEnemyName) + "]") {
+            return at_line(number, "the table '[enemy]' is now '[alien]': the sides are called "
+                                   "alien and human in a scenario file");
+        }
+        if (name == "[" + std::string(kOldPlayerName) + "]") {
+            return at_line(number, "the table '[player]' is now '[human]': the sides are called "
+                                   "alien and human in a scenario file");
         }
         return at_line(number,
                        "unknown table '" + std::string(name) + "': the tables are " + tables);
@@ -624,8 +639,8 @@ std::string Reader::assignment(int number, std::string_view text) {
         return at_line(number, "expected 'key = value' or a [[group]] header");
     }
     if (open_ == Open::Nothing) {
-        return at_line(number, "a key outside a table: open one with [[group]], [player], "
-                               "[enemy] or a script table first");
+        return at_line(number, "a key outside a table: open one with [[group]], [human], "
+                               "[alien] or a script table first");
     }
     const std::string_view key = trim(text.substr(0, equals));
     if (open_ == Open::Script) {
@@ -705,7 +720,7 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
                                    + std::string(key) + "'");
     }
     if (key == kScriptEnemyName) {
-        return at_line(number, "'enemy' is the player's base in a wave's 'to', and cannot also "
+        return at_line(number, "'human' is the human base in a wave's 'to', and cannot also "
                                "be a point's name");
     }
     for (const sim::ScriptPoint& point : data_.script.points) {
@@ -918,7 +933,7 @@ std::string Reader::close_wave() {
         return at_line(line, "this wave has no 'name'");
     }
     if (!wave_.has_to) {
-        return at_line(line, label + " has no 'to': a point's name, or \"enemy\"");
+        return at_line(line, label + " has no 'to': a point's name, or \"human\"");
     }
     if (!wave_.has_units) {
         return at_line(line, label + " has no 'units'");
@@ -1090,8 +1105,8 @@ std::string Reader::close_hold() {
     return {};
 }
 
-/// The cross-checks that need the whole file: every `to` is a point or "enemy", every `after`
-/// names an EARLIER wave, and the enemy's units still fit.
+/// The cross-checks that need the whole file: every `to` is a point or "human", every `after`
+/// names an EARLIER wave, and the alien units still fit.
 std::string Reader::check_script_names() {
     const sim::Script& script = data_.script;
     int wave_units = 0;
@@ -1123,9 +1138,14 @@ std::string Reader::check_script_names() {
               || std::any_of(script.points.begin(), script.points.end(),
                              [&](const sim::ScriptPoint& p) { return p.name == wave.to; });
         if (!known) {
+            // G92: the old word for the target gets the new one named.
+            const std::string hint = wave.to == kOldEnemyName
+                                         ? " ('enemy' is now \"human\": the side that wave attacks)"
+                                         : "";
             return at_line(line, "wave \"" + wave.name + "\" goes 'to' \"" + wave.to
                                      + "\", which is no point in [script.points] and not "
-                                       "\"enemy\"");
+                                       "\"human\""
+                                     + hint);
         }
         if (!wave.at.has_value()) {
             bool earlier = std::find(known_waves_.begin(), known_waves_.end(), wave.after)
@@ -1189,7 +1209,7 @@ std::string Reader::check_script_names() {
         }
     }
     if (side_units_ + wave_units > sim::kMaxSideUnits) {
-        return "the enemy's groups and waves total " + std::to_string(side_units_ + wave_units)
+        return "the alien groups and waves total " + std::to_string(side_units_ + wave_units)
                + " units, and the most is " + std::to_string(sim::kMaxSideUnits);
     }
     const std::vector<sim::Tick> ticks = sim::wave_ticks(script);
@@ -1513,7 +1533,7 @@ std::string accepts(Shape shape) {
         return "a double-quoted name of a wave of this script";
     case Shape::Destination:
         return "a double-quoted name written under [script.points], or \""
-               + std::string(sim::kScriptEnemy) + "\" (an attack on the nearest unit of yours)";
+               + std::string(sim::kScriptEnemy) + "\" (an attack on the nearest human unit)";
     case Shape::FromMode:
         return "\"" + std::string(kFromNames.front()) + "\" (units standing at the base) or \""
                + std::string(kFromNames.back())
@@ -1556,14 +1576,15 @@ std::string preamble() {
             "integers (an optional leading -) and true or false. A list is on one line, [\"a\", "
             "\"b\"]. A # starts a comment anywhere. Each key is said at most once in a table.");
     out += "#\n# RESERVED AND NAMED\n";
-    comment(out, "#   ",
-            "\"" + std::string(sim::kScriptEnemy)
-                + "\" as a wave's `to` means the player's side: an attack on the nearest unit of "
-                  "yours. So no point may be named \""
-                + std::string(kScriptEnemyName)
-                + "\". A point's or a layout's name is letters, digits, '_' and '-' and nothing "
-                  "else, so it cannot contain '@'. A wave's name is any double-quoted text, "
-                  "different for every wave.");
+    comment(
+        out, "#   ",
+        "\"" + std::string(sim::kScriptEnemy)
+            + "\" as a wave's `to` means the human side: an attack on the nearest human unit. So "
+              "no point may be named \""
+            + std::string(kScriptEnemyName)
+            + "\". A point's or a layout's name is letters, digits, '_' and '-' and nothing "
+              "else, so it cannot contain '@'. A wave's name is any double-quoted text, "
+              "different for every wave.");
     comment(out, "#   ",
             "`weapon` and `key` are refused in a [[group]] with their reason: a weapon belongs to "
             "the kind, and a group's function key follows its order in the file.");

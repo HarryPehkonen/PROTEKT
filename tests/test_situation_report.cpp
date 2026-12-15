@@ -58,10 +58,10 @@ count = 1
 dx = -3
 dy = -3
 
-[player]
+[human]
 scrap = 7
 
-[enemy]
+[alien]
 scrap = 30
 
 [script]
@@ -79,7 +79,7 @@ units = ["tank"]
 name  = "the big one"
 after = "first probe"
 delay = 900
-to    = "enemy"
+to    = "human"
 units = ["tank"]
 )";
 

@@ -1,9 +1,9 @@
-# PROTEKT scenario: THE ENEMY ATTACKS MORE THAN ONCE (G80).
+# PROTEKT scenario: THE ALIEN ATTACKS MORE THAN ONCE (G80).
 #
 # Play it on the proving ground:
 #   protekt-game --mapfile assets/maps/proving_ground.map --scenario assets/scenarios/waves.toml
 #
-# The built-in composition, a side each.  (Your base is in the north-west corner, the enemy's in
+# The built-in composition, a side each.  (The human base is in the north-west corner, the alien's in
 # the south-east.)
 [[group]]
 kind = "tank"
@@ -72,12 +72,12 @@ dx = -3
 dy = -3
 
 # THE SCRIPT.  Tiles, as on the map.  Times are sim ticks: 30 a second, 1800 a minute.
-# While a script is here the enemy's tanks DO NOT all charge at once: the units it started with
+# While a script is here the alien's tanks DO NOT all charge at once: the units it started with
 # stand guard at their own base, and each wave is held until its moment.
 [script]
 
 [script.points]
-east_gate  = [22, 9]    # the valley mouth east of your base
+east_gate  = [22, 9]    # the valley mouth east of the human base
 south_gate = [9, 22]    # the same, to the south
 
 # 1:00  two tanks come to the east gate and hold it.
@@ -94,10 +94,10 @@ at    = 5400
 to    = "south_gate"
 units = ["rocket_tank", "mortar_bike", "tank"]
 
-# 4:00  (a minute after the flank was sent) everything left drives straight at your base.
+# 4:00  (a minute after the flank was sent) everything left drives straight at the human base.
 [[script.waves]]
 name  = "the big one"
 after = "south flank"
 delay = 1800
-to    = "enemy"
+to    = "human"
 units = ["hover_tank", "hover_tank", "tank", "tank"]

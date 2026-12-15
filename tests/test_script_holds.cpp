@@ -44,10 +44,10 @@ count = 1
 dx = 0
 dy = 0
 
-[player]
+[human]
 scrap = 0
 
-[enemy]
+[alien]
 scrap = 0
 )";
 
@@ -221,7 +221,7 @@ TEST(ScriptHolds, AScriptWithoutHoldsIssuesNoHoldOrders) {
 
 /// The shipped demonstration, on the proving ground, as he will play it.
 std::string shipped_choke() {
-    std::ifstream in(std::string(PROTEKT_SOURCE_DIR) + "/assets/scenarios/enemy_choke.toml");
+    std::ifstream in(std::string(PROTEKT_SOURCE_DIR) + "/assets/scenarios/alien_choke.toml");
     std::stringstream text;
     text << in.rdbuf();
     return text.str();

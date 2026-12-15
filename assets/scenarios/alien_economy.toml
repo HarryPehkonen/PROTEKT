@@ -1,9 +1,9 @@
-# PROTEKT scenario: THE ENEMY EARNS ITS ARMY (G82).
+# PROTEKT scenario: THE ALIEN EARNS ITS ARMY (G82).
 #
 # Play it on the proving ground:
-#   protekt-game --mapfile assets/maps/proving_ground.map --scenario assets/scenarios/enemy_economy.toml
+#   protekt-game --mapfile assets/maps/proving_ground.map --scenario assets/scenarios/alien_economy.toml
 #
-# The built-in composition, a side each.  (Your base is in the north-west corner, the enemy's in
+# The built-in composition, a side each.  (The human base is in the north-west corner, the alien's in
 # the south-east.)
 [[group]]
 kind = "tank"
@@ -71,13 +71,13 @@ count = 1
 dx = -3
 dy = -3
 
-[enemy]
+[alien]
 force = "light"
 
 # THE SCRIPT.  Tiles, as on the map.  Times are sim ticks: 30 a second, 1800 a minute.
 #
-# The enemy opens with only two tanks and does NOT charge: they stand guard.  What it does instead is
-# the three things a player does, with the same orders:
+# The alien opens with only two tanks and does NOT charge: they stand guard.  What it does instead is
+# the three things a human does, with the same orders:
 #   1. DEPLOY  its recycler on the yard, north-west of its base;
 #   2. MINE    with its scavengers: each goes to the nearest biometal pool nobody holds and deploys on it;
 #   3. BUILD   at its factory (and at the deployed recycler), the kinds in `build`, round and round, each
@@ -87,8 +87,8 @@ force = "light"
 [script]
 
 [script.points]
-yard       = [48, 40]   # the north-west corner of an 8x8 patch of open ground beside the enemy base
-east_gate  = [22, 9]    # the valley mouth east of your base
+yard       = [48, 40]   # the north-west corner of an 8x8 patch of open ground beside the alien base
+east_gate  = [22, 9]    # the valley mouth east of the human base
 south_gate = [9, 22]    # the same, to the south
 
 [script.economy]
@@ -107,12 +107,12 @@ from  = "built"
 to    = "south_gate"
 units = ["tank", "tank"]
 
-# From then on: every 2 minutes, whatever it has built since drives straight at your base.
+# From then on: every 2 minutes, whatever it has built since drives straight at the human base.
 [[script.waves]]
 name  = "reinforcements"
 after = "first probe"
 delay = 1800
 every = 3600
 from  = "built"
-to    = "enemy"
+to    = "human"
 units = ["tank", "mortar_bike", "scout", "rocket_tank", "assault_tank"]

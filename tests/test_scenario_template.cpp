@@ -80,7 +80,7 @@ TEST(ScenarioTemplate, EveryKindAndForceTheParserNamesIsListed) {
           "recycler", "deployed_recycler", "scout", "jammer"}) {
         EXPECT_NE(text.find(name), std::string::npos) << name;
     }
-    for (const char* name : {"none", "light", "heavy", "\"enemy\"", "\"built\"", "\"start\""}) {
+    for (const char* name : {"none", "light", "heavy", "\"human\"", "\"built\"", "\"start\""}) {
         EXPECT_NE(text.find(name), std::string::npos) << name;
     }
     EXPECT_EQ(text.find(", ,"), std::string::npos) << "a kind with no name is listed";
@@ -196,3 +196,39 @@ TEST(ScenarioTemplate, AnUnknownOptionToTheScenarioVerbIsRefusedAndItTakesNoFile
 }
 
 } // namespace
+
+// G92: the template teaches the side names, and the shipped files use them.
+namespace {
+
+/// True when `text` has `word` as a whole word (letters on neither side), any case.
+bool has_word(const std::string& text, const std::string& word) {
+    const std::regex re("(^|[^A-Za-z_])" + word + "($|[^A-Za-z_])", std::regex::icase);
+    return std::regex_search(text, re);
+}
+
+} // namespace
+
+TEST(ScenarioTemplate, TeachesAlienAndHumanAndNeverEnemyOrPlayer) {
+    const std::string text = scenario_template();
+    EXPECT_NE(text.find("[alien]"), std::string::npos);
+    EXPECT_NE(text.find("[human]"), std::string::npos);
+    EXPECT_NE(text.find("to = \"human\""), std::string::npos);
+    EXPECT_FALSE(has_word(text, "enemy")) << "the template still says enemy";
+    EXPECT_FALSE(has_word(text, "player")) << "the template still says player";
+}
+
+TEST(ScenarioTemplate, TheShippedScenariosSpeakOfAlienAndHuman) {
+    const fs::path dir = fs::path(PROTEKT_SOURCE_DIR) / "assets" / "scenarios";
+    int seen = 0;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        const std::string text = slurp(entry.path());
+        const auto parse = load_scenario_data(text);
+        EXPECT_TRUE(parse.ok) << entry.path() << ": " << parse.error;
+        EXPECT_EQ(text.find("[enemy]"), std::string::npos) << entry.path();
+        EXPECT_EQ(text.find("[player]"), std::string::npos) << entry.path();
+        EXPECT_EQ(text.find("\"enemy\""), std::string::npos) << entry.path();
+        EXPECT_FALSE(has_word(entry.path().filename().string(), "enemy")) << entry.path();
+        ++seen;
+    }
+    EXPECT_GE(seen, 4);
+}

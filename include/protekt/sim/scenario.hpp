@@ -120,8 +120,9 @@ struct ScriptHold {
     std::string from{};
 };
 
-inline constexpr std::string_view kScriptEnemy = "enemy"; ///< `to = "enemy"`: the player's side
-inline constexpr Tick kMaxScriptTick = 216000;            ///< two hours at 30 ticks a second
+/// `to = "human"`: the other side. G92: the identifier is the sim's, the word is the file's.
+inline constexpr std::string_view kScriptEnemy = "human";
+inline constexpr Tick kMaxScriptTick = 216000; ///< two hours at 30 ticks a second
 inline constexpr int kWaveDx = -7; ///< where wave units are wished: behind the base cluster
 inline constexpr int kWaveDy = -7;
 

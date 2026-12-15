@@ -189,8 +189,8 @@ order: `--autodrive`'s W, then `--nav`, `--go`, `--map`, `--targets`, then `--di
 | `--key` | `FRAME NAME` (repeatable) | presses a named key on that frame; `NAME` is `space`, `tab`, `tilde`, `t` (the assist-targetting), `v` (rotate the camera), `escape`, `f1` to `f10`, `f12` (the edit mode's door), `minus` and `equals` (the edit mode's brush radius), `m` (the edit mode's smoothing brush, G74) or `p` (the dump, G23), lower case only. A selection is made this way: the digits cannot select a vehicle | `protekt-game: --key wants a frame number (1-based) and one of space, tab, tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, equals, p, m` |
 | `--dump-dir` | `DIR` | where `P` writes its dump (G23): `DIR/protekt-dump-seed<S>-tick<T>.txt`, with `-2`, `-3`... rather than overwrite one already there. Default: the current directory | none at parse time; a dump that cannot be written prints `protekt-game: P, but the dump could not be written to PATH` and the game plays on |
 | `--slow-frame-ms` | `N` | G54: logs ONE line to stderr for each frame that took `N` ms or more, and for each of the first 20 frames whatever they took: the tick, the frame's total and the period since the last frame, then its phases (poll, command, sim step, scene prep, the scene build's own split, the present and the renderer's split, the ground bake's tiles built and overlay changes, the dump). `0` is off and reads no clock. Default: 50 in a window played until it closes, and 50 with `--headless` (G64: there the `present` column is the offscreen resolve, not a presentation -- no swapchain, so `blit` and `resize` are 0); off with `--frames` in a window (a scripted run adds nothing to what its caller reads) unless given. A dump (`P`) also says how long it took, on stdout | `protekt-game: --slow-frame-ms wants a number of milliseconds (0 is off)` |
-| `--situation-report` | `FILE` | G83: every 300 ticks, write to `FILE` (replaced) what the enemy commander knows and plans -- its scrap, every unit it may legally see, the pools it knows, the script's phase and waves. Plain lines, fixed order, no floating point: readable by a person and parseable by a machine |
-| `--script-trace` | `FILE` | G90: WHY NOTHING HAPPENED. Every think of the enemy's scripted commander (every 30 ticks) writes one plain line per script thing -- each wave, each hold, the economy's deploy, mine and build -- saying what it is waiting for: `[4140] wave "the flank" after "first probe"  blocked: that wave has not started`. `-` is standard error. A thing that has ended (a wave sent, a wave whose units died, a hold full, the recycler deployed) says so once; a reload and a refused reload are in it. Integers only, fixed order. Off (no flag): nothing is written and the battle is byte-identical |
+| `--situation-report` | `FILE` | G83: every 300 ticks, write to `FILE` (replaced) what the alien commander knows and plans -- its scrap, every unit it may legally see, the pools it knows, the script's phase and waves. Plain lines, fixed order, no floating point: readable by a person and parseable by a machine |
+| `--script-trace` | `FILE` | G90: WHY NOTHING HAPPENED. Every think of the alien scripted commander (every 30 ticks) writes one plain line per script thing -- each wave, each hold, the economy's deploy, mine and build -- saying what it is waiting for: `[4140] wave "the flank" after "first probe"  blocked: that wave has not started`. `-` is standard error. A thing that has ended (a wave sent, a wave whose units died, a hold full, the recycler deployed) says so once; a reload and a refused reload are in it. Integers only, fixed order. Off (no flag): nothing is written and the battle is byte-identical |
 | `--click` | `FRAME left\|right` (repeatable) | a mouse button pressed and released on that frame (1-based), at the crosshair: in the edit mode, a brush stroke or a placement with nobody at the mouse | `protekt-game: --click wants a frame number (1-based) and left or right` |
 | `--look` | `FRAME DX DY` (repeatable) | that much mouse motion, in pixels (right and down positive), on that frame (1-based): turns the edit mode's free camera, or the view in a battle, to another patch of ground | `protekt-game: --look wants a frame number (1-based) and two numbers: the mouse's motion right and down, in pixels` |
 | `--wheel` | `FRAME N` (repeatable) | turns the mouse wheel `N` notches on that frame (1-based; negative turns it down), so a capture can change a tool's kind with nobody at the wheel -- in the edit mode a wheel step picks the height the flatten tool sets, and the scenery or ground kind the brush paints (G78) |
@@ -445,15 +445,26 @@ negative `--look-yaw` is fine.
 ### 2. Run a scripted scenario
 
 A scenario is a list of `[[group]]` tables. Each needs `kind` (a quoted name), `count` (1 to 64),
-`dx` and `dy` (-32 to 32); all four are required. Both sides get the same list, the enemy mirrored.
+`dx` and `dy` (-32 to 32); all four are required. Both sides get the same list, the alien side mirrored.
 There must be a `tank`: the first one is the one you drive. Up to 64 units a side. The kinds are
 `tank`, `turret`, `factory`, `hover_tank`, `mortar_bike`, `rocket_tank`, `scavenger`, `recycler`,
 `deployed_recycler`, `scout`.
 
+The two sides are named **`alien`** and **`human`** everywhere in a scenario file (G92): the tables
+`[human]` and `[alien]` (how each side opens), and a wave's `to = "human"` (an attack on the nearest
+human unit; `"human"` may not also be a point's name). The old words `[player]`, `[enemy]` and
+`to = "enemy"` are **refused**, and the refusal says what the word is now:
+
+```
+protekt-game: --scenario old.toml: line 74: the table '[enemy]' is now '[alien]': the sides are called alien and human in a scenario file
+```
+
+`protekt-map scenario` writes a template that uses the new names.
+
 `duel.toml`:
 
 ```toml
-# One tank to drive, two turrets, mirrored for the enemy.
+# One tank to drive, two turrets, mirrored for the alien side.
 [[group]]
 kind = "tank"
 count = 1

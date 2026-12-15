@@ -60,10 +60,10 @@ count = 1
 dx = -3
 dy = -3
 
-[player]
+[human]
 scrap = 0
 
-[enemy]
+[alien]
 scrap = 0
 )";
 
@@ -92,7 +92,7 @@ after = "raid"
 delay = 900
 every = 1800
 from  = "built"
-to    = "enemy"
+to    = "human"
 units = ["tank"]
 )";
 
@@ -461,7 +461,7 @@ TEST(ScriptEconomy, TheShippedScenarioDeploysMinesBuildsAndSends) {
     const auto map = protekt::app::load_map_file(root + "/assets/maps/proving_ground.map");
     ASSERT_TRUE(map.ok) << map.error;
     const auto parse
-        = protekt::app::load_scenario_file(root + "/assets/scenarios/enemy_economy.toml");
+        = protekt::app::load_scenario_file(root + "/assets/scenarios/alien_economy.toml");
     ASSERT_TRUE(parse.ok) << parse.error;
     protekt::world::MapGround ground = protekt::app::map_ground(map.map);
     const protekt::world::ScopedGround guard(ground);

@@ -50,7 +50,7 @@ units = ["tank", "tank", "scout"]
 name  = "second push"
 after = "first probe"
 delay = 600
-to    = "enemy"
+to    = "human"
 units = ["tank"]
 )";
 
@@ -91,9 +91,9 @@ TEST(Script, ErrorsNameTheThingTheyAreAbout) {
     fails("[script.points]\na = [1, 2]\n[[script.waves]]\nname = \"w\"\nat = 1\nto = \"a\"\n"
           "units = [\"tonk\"]\n",
           "tonk");
-    fails("[[script.waves]]\nname = \"w\"\nafter = \"ghost\"\nto = \"enemy\"\nunits = [\"tank\"]\n",
+    fails("[[script.waves]]\nname = \"w\"\nafter = \"ghost\"\nto = \"human\"\nunits = [\"tank\"]\n",
           "ghost");
-    fails("[[script.waves]]\nname = \"w\"\nat = 1\nafter = \"w\"\nto = \"enemy\"\n"
+    fails("[[script.waves]]\nname = \"w\"\nat = 1\nafter = \"w\"\nto = \"human\"\n"
           "units = [\"tank\"]\n",
           "at");
 }
