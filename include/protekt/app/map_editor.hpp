@@ -180,6 +180,10 @@ public:
     /// Where the crosshair meets the ground now, if it does.
     [[nodiscard]] std::optional<EditAim> aim() const;
 
+    /// The HUD's one status line, as `scene()` shows it now (the tool, the brush, and where the
+    /// crosshair is).
+    [[nodiscard]] std::string status_line() const { return status_line(aim()); }
+
     [[nodiscard]] const MapDoc& doc() const noexcept { return parsed_.map; }
     [[nodiscard]] const sim::Sim& world() const noexcept { return *world_; }
     [[nodiscard]] const game::Camera& camera() const noexcept { return camera_; }
@@ -283,6 +287,7 @@ private:
     /// What the brush in hand is centred on: the TILE under the crosshair for the ground-type
     /// brush (a tile's letter), the nearest CORNER for the height brushes.
     [[nodiscard]] Corner centre(const EditAim& at) const noexcept;
+    [[nodiscard]] std::string status_line(const std::optional<EditAim>& at) const;
 };
 
 /// G49b: the kind's name in the HUD font's own letters ("BUSH", "THICKET").

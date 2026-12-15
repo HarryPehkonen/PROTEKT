@@ -633,6 +633,44 @@ MapSave MapEditor::save() {
     return saved;
 }
 
+std::string MapEditor::status_line(const std::optional<EditAim>& at) const {
+    // Words and digits the HUD font has (no comma, no slash).
+    std::string status = "EDIT  " + tool_name(tool_) + "  BRUSH " + std::to_string(radius_);
+    if (tool_ == EditTool::Terrain) {
+        status += "  PAINT " + terrain_name(terrain_kind_);
+    } else if (tool_ == EditTool::Scenery) {
+        status += "  " + plant_name(plant_kind_) + "  PLANTS " + std::to_string(plants_.size());
+    } else if (tool_ != EditTool::Smooth) {
+        status += "  STEP " + std::to_string(step(held_.shift, held_.ctrl));
+    }
+    if (at.has_value()) {
+        // G91: the number he types into a script is the one a file holds. A spawn, a pool, a plant
+        // and a paint act on the TILE (the one the crosshair is over, 0-based, as the file writes
+        // it); only the height brushes act on a lattice CORNER (the nearest, which is a tile
+        // further on in each axis when the crosshair is past the tile's middle). Each tool reads
+        // the one it acts on.
+        const bool by_tile = tool_ == EditTool::Terrain || tool_ == EditTool::Scenery
+                             || tool_ == EditTool::PlayerSpawn || tool_ == EditTool::EnemySpawn
+                             || tool_ == EditTool::Pool;
+        if (by_tile) {
+            status += "  TILE " + std::to_string(at->tile_x) + " " + std::to_string(at->tile_y);
+        } else {
+            status += "  CORNER " + std::to_string(at->corner.x) + " "
+                      + std::to_string(at->corner.y) + "  HEIGHT "
+                      + std::to_string(corner_height(parsed_.map, at->corner.x, at->corner.y));
+        }
+        status += "  GROUND "
+                  + terrain_name(parsed_.map.terrain[parsed_.map.index(at->tile_x, at->tile_y)]);
+    }
+    if (unsaved_) {
+        status += "  UNSAVED";
+    }
+    if (!message_.empty()) {
+        status += "  -- " + message_;
+    }
+    return status;
+}
+
 game::Scene MapEditor::scene() {
     game::SceneOptions scene_options = options();
     const std::optional<EditAim> at = aim();
@@ -674,28 +712,7 @@ game::Scene MapEditor::scene() {
                 = game::DeployPreview{sim::Footprint{at->tile_x, at->tile_y, 1, 1}, !solid};
         }
     }
-    // Words and digits the HUD font has (no comma, no slash).
-    std::string status = "EDIT  " + tool_name(tool_) + "  BRUSH " + std::to_string(radius_);
-    if (tool_ == EditTool::Terrain) {
-        status += "  PAINT " + terrain_name(terrain_kind_);
-    } else if (tool_ == EditTool::Scenery) {
-        status += "  " + plant_name(plant_kind_) + "  PLANTS " + std::to_string(plants_.size());
-    } else if (tool_ != EditTool::Smooth) {
-        status += "  STEP " + std::to_string(step(held_.shift, held_.ctrl));
-    }
-    if (at.has_value()) {
-        status += "  CORNER " + std::to_string(at->corner.x) + " " + std::to_string(at->corner.y)
-                  + "  HEIGHT "
-                  + std::to_string(corner_height(parsed_.map, at->corner.x, at->corner.y))
-                  + "  GROUND "
-                  + terrain_name(parsed_.map.terrain[parsed_.map.index(at->tile_x, at->tile_y)]);
-    }
-    if (unsaved_) {
-        status += "  UNSAVED";
-    }
-    if (!message_.empty()) {
-        status += "  -- " + message_;
-    }
+    std::string status = status_line(at);
     scene_options.notice = status;
     const std::vector<game::MenuRow> menu
         = edit_menu_rows(tool_, radius_, flatten_height_, terrain_kind_, plant_kind_);

@@ -26,6 +26,7 @@
 #include "protekt/input/bindings.hpp"
 #include "protekt/input/input.hpp"
 #include "protekt/sim/pool.hpp"
+#include "protekt/sim/scenario.hpp"
 #include "protekt/world/ground.hpp"
 
 namespace {
@@ -338,6 +339,97 @@ TEST(MapEditor, ASpawnClickMovesThatSidesSpawnToTheTileUnderTheCrosshair) {
     app::MapDoc expected = scratch.load().map;
     ASSERT_EQ(app::place_spawn(expected, "enemy", at.tile_x, at.tile_y), "");
     EXPECT_EQ(editor.doc(), expected) << editor.message();
+}
+
+// ---- G91: THE NUMBER HE READS IS THE NUMBER THE FILE HOLDS
+// --------------------------------------- He reported: the editor said 148 167 and big.map said 147
+// 166. The editor printed the lattice CORNER nearest the point (rounded) while a spawn, a pool and
+// a plant are placed on the TILE (floored): a crosshair on a tile's middle reads one more in each
+// axis. Whatever tool is in hand, the two numbers the status line shows must be the two the saved
+// file holds for what it places.
+
+/// The two integers after `word` in a status line, or nullopt when the word is not there.
+std::optional<std::array<int, 2>> numbers_after(const std::string& line, const std::string& word) {
+    const std::size_t at = line.find(word + " ");
+    if (at == std::string::npos) {
+        return std::nullopt;
+    }
+    std::istringstream in(line.substr(at + word.size()));
+    std::array<int, 2> out{};
+    if (!(in >> out[0] >> out[1])) {
+        return std::nullopt;
+    }
+    return out;
+}
+
+/// An editor whose crosshair is on a tile's far half in both axes, so its nearest corner is NOT
+/// the tile (the case the report was). Fails the test when no such aim is found.
+void aim_past_the_middle(app::MapEditor& editor) {
+    for (int dx = 0; dx < 10; ++dx) {
+        for (int dz = 0; dz < 10; ++dz) {
+            game::Camera camera = over_the_middle();
+            camera.x += 0.1F * static_cast<float>(dx) * game::kMetresPerTile;
+            camera.z += 0.1F * static_cast<float>(dz) * game::kMetresPerTile;
+            editor.place_camera(camera);
+            (void)editor.frame(input::InputFrame{}, kExtent,
+                               0.0F); // the crosshair is set by a frame
+            const std::optional<app::EditAim> at = editor.aim();
+            if (at.has_value() && at->corner.x == at->tile_x + 1
+                && at->corner.y == at->tile_y + 1) {
+                return;
+            }
+        }
+    }
+    FAIL() << "no aim with the corner one past the tile";
+}
+
+TEST(MapEditorReadout, TheTileHeReadsIsTheTileTheSavedFileHoldsForSpawnsAndPool) {
+    struct Case {
+        std::int32_t key;
+        const char* name;
+    };
+    for (const Case& which : {Case{input::kKey1 + 2, "player"}, Case{input::kKey1 + 3, "enemy"},
+                              Case{input::kKey1 + 4, "pool"}}) {
+        SCOPED_TRACE(which.name);
+        const ScratchMap scratch{"protekt_g91_readout.map", proving_ground_text()};
+        app::MapEditor editor{scratch.load(), scratch.path(), 0};
+        aim_past_the_middle(editor);
+        (void)editor.frame(keys(which.key), kExtent, kFrameSeconds);
+        const app::EditAim at = editor.aim().value_or(app::EditAim{});
+        ASSERT_TRUE(editor.aim().has_value());
+        const std::string line = editor.status_line();
+        const std::optional<std::array<int, 2>> read = numbers_after(line, "TILE").has_value()
+                                                           ? numbers_after(line, "TILE")
+                                                           : numbers_after(line, "CORNER");
+        ASSERT_TRUE(read.has_value()) << line;
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        ASSERT_TRUE(editor.save().ok);
+        const app::MapDoc saved = scratch.load().map;
+        std::array<int, 2> held{-1, -1};
+        if (std::string{which.name} == "pool") {
+            ASSERT_FALSE(saved.pools.empty());
+            const auto found = std::find(saved.pools.begin(), saved.pools.end(),
+                                         sim::Pool{at.tile_x, at.tile_y});
+            ASSERT_NE(found, saved.pools.end());
+            held = {found->tile_x, found->tile_y};
+        } else {
+            const auto found = std::find_if(
+                saved.spawns.begin(), saved.spawns.end(),
+                [&](const app::MapSpawn& spawn) { return spawn.side == which.name; });
+            ASSERT_NE(found, saved.spawns.end());
+            held = {found->x, found->y};
+        }
+        EXPECT_EQ(read.value_or(std::array<int, 2>{-1, -1}), held) << "the HUD said: " << line;
+        // And the game reads the same tile back: the scenario's base is the file's tile.
+        if (std::string{which.name} != "pool") {
+            const sim::ScenarioData data = app::map_scenario_data(saved, sim::ScenarioData{});
+            const std::optional<sim::BaseTile> base
+                = std::string{which.name} == "player" ? data.player_base : data.enemy_base;
+            ASSERT_TRUE(base.has_value());
+            EXPECT_EQ(base.value_or(sim::BaseTile{-1, -1}).x, held[0]);
+            EXPECT_EQ(base.value_or(sim::BaseTile{-1, -1}).y, held[1]);
+        }
+    }
 }
 
 // ---- G74: THE SMOOTHING BRUSH IN THE MODE -------------------------------------------------------
