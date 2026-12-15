@@ -71,6 +71,9 @@ bool ScriptWatch::poll(const sim::Observation& now, ai::ScriptedCommander& comma
         // changes again. The live version is untouched.
         err << "protekt-game: script " << path_ << " refused at tick " << now.tick << ", version "
             << versions_.size() + 1 << " stays live: " << applied.error << '\n';
+        commander.trace_note(now.tick, "script refused at tick " + std::to_string(now.tick)
+                                           + ", version " + std::to_string(versions_.size() + 1)
+                                           + " stays live: " + applied.error);
         return false;
     }
     live_text_ = std::move(text);

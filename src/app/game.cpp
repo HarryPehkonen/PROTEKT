@@ -174,6 +174,9 @@ struct Options {
     /// write what the enemy commander knows and plans to PATH, replacing it. Empty is off, and
     /// then nothing is written and nothing differs: a report only reads.
     std::string situation_report{};
+    /// G90 `--script-trace FILE` (`-` is stderr): every think, one plain line per script thing
+    /// saying what it is waiting for. Empty is off: no file, no lines, no difference.
+    std::string script_trace{};
     /// `--mapfile FILE`: a MAP to play on (`protekt-map` makes and draws them): its heights and
     /// terrain are the ground, its solid mask stops units, its spawns are the two bases, its
     /// volumes stand. (`--map FRAME` is a scripted key press and has nothing to do with this.)
@@ -295,7 +298,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 45> kGameOptions{{
+constexpr std::array<OptionSpec, 46> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -311,6 +314,9 @@ constexpr std::array<OptionSpec, 45> kGameOptions{{
      "G83: every 300 ticks write what the enemy commander knows and plans to FILE (replaced)"},
     {"--watch-script", "",
      "G81: while playing, apply the --scenario file's script when it changes"},
+    {"--script-trace", "FILE",
+     "G90: one plain line per script wave/hold/economy thing per think, saying what it waits for "
+     "(- is stderr; costs about one short line per thing per 30 ticks, nothing when off)"},
     {"--fog", "",
      "G86: fog of war on: you see only what your units' radars reach (the scenario's [fog] "
      "enabled = true, from the command line)"},
@@ -582,6 +588,11 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.situation_report = std::string(value);
+        } else if (arg == "--script-trace") {
+            if (!next(value)) {
+                return 2;
+            }
+            options.script_trace = std::string(value);
         } else if (arg == "--fog") {
             options.fog = true;
         } else if (arg == "--watch-script") {
@@ -730,6 +741,20 @@ public:
         script_watch_.emplace(std::move(path), std::move(live_text));
         world_width_ = width;
         world_height_ = height;
+    }
+    /// G90: write the enemy commander's script trace to `path` (`-`: `err`). False when the file
+    /// cannot be opened.
+    [[nodiscard]] bool trace_script(const std::string& path, std::ostream& err) {
+        if (path == "-") {
+            enemy_.set_trace(&err);
+            return true;
+        }
+        trace_file_.open(path, std::ios::binary | std::ios::trunc);
+        if (!trace_file_) {
+            return false;
+        }
+        enemy_.set_trace(&trace_file_);
+        return true;
     }
     /// G83: write the enemy commander's situation report to `path` as the battle runs.
     void report_to(std::string path, int width, int height) {
@@ -1173,7 +1198,8 @@ private:
     game::BattleStats stats_;
     ai::ScriptedCommander enemy_;
     std::optional<ScriptWatch> script_watch_{};
-    std::string report_path_{}; ///< G83
+    std::ofstream trace_file_{}; ///< G90
+    std::string report_path_{};  ///< G83
     sim::Tick next_report_tick_{0};
     bool report_warned_{false};
     int world_width_{sim::kMapTiles};
@@ -1768,6 +1794,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                   AudioPipeline{audio_sink ? &*audio_sink : nullptr}};
         if (map.has_value()) {
             game.set_scenery(scenery_plants(map->map));
+        }
+        if (!options.script_trace.empty() && !game.trace_script(options.script_trace, err)) {
+            err << "protekt-game: cannot write script trace '" << options.script_trace << "'\n";
+            return 3;
         }
         game.script_enemy(scenario_data.script);
         if (!options.situation_report.empty()) {

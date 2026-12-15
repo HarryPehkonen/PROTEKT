@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "protekt/sim/commander.hpp"
@@ -159,6 +161,20 @@ public:
     [[nodiscard]] bool deploy_gave_up() const noexcept { return deploy_gave_up_; }
     /// G82: how many times the deploy order has been issued so far.
     [[nodiscard]] int deploy_tries() const noexcept { return deploy_tries_; }
+    /// G90: WHY NOTHING HAPPENED. With a stream set, every think of a scripted commander writes
+    /// one plain line per script thing -- each wave, each hold, the economy's deploy, mine and
+    /// build -- saying what it is waiting for, in the order the script wrote them, integers only:
+    ///     [4140] wave "the flank" after "first probe" blocked: that wave has not started
+    /// The reasons are the ones `think_scripted` and `think_economy` themselves stored when they
+    /// decided (the trace re-derives nothing). A thing that has reached its end (a wave sent, a
+    /// wave whose units all died, a hold full, the recycler deployed) says so ONCE. A reload and a
+    /// refused reload are noted (`trace_note`). Null (the default) writes nothing; the stores the
+    /// decisions make for it are a few integers a think, read by nothing else, so the orders of a
+    /// battle are the same with the trace on or off. The stream outlives the commander.
+    void set_trace(std::ostream* trace) noexcept { trace_ = trace; }
+    /// G90: one free-standing line at `tick` (a refused reload: the file is not the live script).
+    void trace_note(sim::Tick tick, std::string_view text) const;
+
     /// G87: the unit now scouting (value 0: none) and the area it is bound for (-1: none).
     [[nodiscard]] sim::UnitId scout_unit() const noexcept { return scout_; }
     [[nodiscard]] int scout_goal() const noexcept { return scout_goal_; }
@@ -183,6 +199,13 @@ private:
         sim::Tick next_send{};
         std::vector<sim::UnitKind> kinds{};  ///< the kinds it claims, as written
         std::vector<sim::UnitId> released{}; ///< claimed units already let go (repeating waves)
+        // G90: why the last think did not send it (stored where that was decided), and what the
+        // trace has already said once.
+        enum class Why : std::uint8_t { None, At, AfterNotStarted, AfterDelay, NoUnits };
+        Why why{Why::None};
+        sim::Tick due_tick{}; ///< At / AfterDelay: the tick it waits for
+        bool told_sent{false};
+        bool told_dead{false};
     };
     /// G84: a hold's bound state. `ids` has one entry per slot (an id of zero is a slot not
     /// filled).
@@ -194,6 +217,10 @@ private:
         std::vector<sim::UnitKind> kinds{};
         std::vector<sim::UnitId> ids{};
         std::vector<std::uint32_t> ordered{}; ///< ids already given their one order here
+        // G90
+        bool point_found{true}; ///< `at` named a point of the script when it was bound
+        std::string sent_now{}; ///< the orders given this think, for the trace line
+        bool told_full{false};
     };
     struct Claim {
         sim::UnitId scavenger{};
@@ -223,6 +250,12 @@ private:
     [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave) const;
     [[nodiscard]] bool already_ordered(sim::UnitId unit) const;
     void note_base(const sim::Observation& observation);
+    void trace_things(const sim::Observation& observation);
+    /// Each returns the line to write ("" when the thing has nothing new to say).
+    [[nodiscard]] std::string wave_line(WaveState& wave, const sim::Observation& observation);
+    [[nodiscard]] std::string hold_line(HoldState& hold, const sim::Observation& observation);
+    void trace_economy(const sim::Observation& observation);
+    [[nodiscard]] std::ostream& trace_at(sim::Tick tick) const;
 
     std::uint32_t period_ticks_;
     bool scripted_{false};
@@ -251,6 +284,18 @@ private:
     sim::UnitId scout_{};
     int scout_goal_{-1};
     sim::Tick goal_tick_{};
+    // G90: the trace, and what the economy's decisions leave for it.
+    std::ostream* trace_{nullptr};
+    int version_{1};
+    bool told_deploy_done_{false};
+    bool deploy_idle_recycler_{false};
+    int mine_idle_{0};  ///< idle scavengers this think
+    int mine_sent_{0};  ///< of those, sent to a pool
+    int build_idle_{0}; ///< producers that were eligible this think
+    int build_busy_{0}; ///< producers whose queue held an entry
+    bool build_no_fit_{false};
+    sim::UnitKind build_kind_{sim::UnitKind::Tank};
+    bool build_ordered_{false};
 };
 
 } // namespace protekt::ai

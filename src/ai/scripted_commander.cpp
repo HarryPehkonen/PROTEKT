@@ -165,10 +165,12 @@ void ScriptedCommander::bind_holds(const sim::Script& script) {
         state.from = hold.from;
         state.kinds = hold.units;
         state.ids.assign(hold.units.size(), sim::UnitId{});
+        state.point_found = false;
         for (const sim::ScriptPoint& point : script.points) {
             if (point.name == hold.at) {
                 state.x = point.x;
                 state.y = point.y;
+                state.point_found = true;
             }
         }
         holds_.push_back(std::move(state));
@@ -184,8 +186,14 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     seen_.clear();
     opening_.clear();
     deploy_done_ = false;
+    version_ = 1;
+    told_deploy_done_ = false;
     bind_economy(script);
     bind_holds(script);
+    if (trace_ != nullptr) {
+        trace_at(opening.tick) << "script loaded (version 1): " << script.waves.size()
+                               << " wave(s), " << script.holds.size() << " hold(s)\n";
+    }
     if (script.waves.empty() && script.economy.empty() && script.holds.empty()) {
         return;
     }
@@ -292,6 +300,16 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
     bind_economy(script);
     bind_holds(script);
     scripted_ = true;
+    ++version_;
+    told_deploy_done_ = false;
+    if (trace_ != nullptr) {
+        trace_at(now.tick) << "script reloaded at tick " << now.tick << " (version " << version_
+                           << ")";
+        if (missing > 0) {
+            *trace_ << ", " << missing << " unit(s) its waves ask for are not held, sent short";
+        }
+        *trace_ << '\n';
+    }
     if (unfilled != nullptr) {
         *unfilled = missing;
     }
@@ -327,6 +345,13 @@ std::int64_t distance2(std::int32_t ax, std::int32_t ay, std::int32_t bx, std::i
 
 void ScriptedCommander::think_economy(const sim::Observation& observation,
                                       std::vector<sim::Order>& out) {
+    deploy_idle_recycler_ = false;
+    mine_idle_ = 0;
+    mine_sent_ = 0;
+    build_idle_ = 0;
+    build_busy_ = 0;
+    build_no_fit_ = false;
+    build_ordered_ = false;
     // DEPLOY: the first recycler on wheels that holds no order goes to the site.
     if (has_site_ && !deploy_done_ && !deploy_gave_up_) {
         deploy_done_ = std::any_of(
@@ -337,6 +362,7 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
                 if (unit.kind != sim::UnitKind::Recycler || !unit.idle) {
                     continue;
                 }
+                deploy_idle_recycler_ = true;
                 if (deploy_tries_ >= kDeployTries) {
                     deploy_gave_up_ = true; // asked and refused each time: the site is bad
                 } else {
@@ -374,6 +400,7 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
             if (unit.kind != sim::UnitKind::Scavenger || !unit.idle) {
                 continue;
             }
+            ++mine_idle_;
             bool found = false;
             std::size_t best = 0;
             std::int64_t best_d2 = 0;
@@ -390,6 +417,7 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
                 }
             }
             if (found) {
+                ++mine_sent_;
                 const sim::Pool& pool = observation.pools.at(best);
                 claims_.push_back(Claim{unit.id, best});
                 out.push_back(sim::Order{unit.id, sim::orders::Deploy{pool.tile_x, pool.tile_y}});
@@ -406,10 +434,16 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
             observation.own.begin(), observation.own.end(),
             [](const sim::UnitView& u) { return u.kind == sim::UnitKind::Factory && u.hp != 0; });
         for (const sim::UnitView& unit : observation.own) {
-            if (!sim::is_producer(unit.kind) || unit.queued != 0 || unit.hp == 0
+            if (!sim::is_producer(unit.kind) || unit.hp == 0
                 || (factory_stands && unit.kind != sim::UnitKind::Factory)) {
                 continue;
             }
+            if (unit.queued != 0) {
+                ++build_busy_;
+                continue;
+            }
+            ++build_idle_;
+            bool fitted = false;
             for (std::size_t tried = 0; tried < economy_.build.size(); ++tried) {
                 const std::size_t at = (next_build_ + tried) % economy_.build.size();
                 const sim::UnitKind kind = economy_.build.at(at);
@@ -418,8 +452,12 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
                 }
                 next_build_ = (at + 1) % economy_.build.size();
                 out.push_back(sim::Order{unit.id, sim::orders::Build{kind, 0}});
+                build_ordered_ = true;
+                build_kind_ = kind;
+                fitted = true;
                 break;
             }
+            build_no_fit_ = build_no_fit_ || !fitted;
         }
     }
 }
@@ -520,9 +558,17 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
             bool due = false;
             if (wave.after < 0) {
                 due = observation.tick >= wave.at;
+                wave.why = WaveState::Why::At; // G90: stored where it is decided
+                wave.due_tick = wave.at;
             } else {
                 const WaveState& before = waves_.at(static_cast<std::size_t>(wave.after));
                 due = before.sent && observation.tick >= before.sent_tick + wave.delay;
+                wave.why
+                    = before.sent ? WaveState::Why::AfterDelay : WaveState::Why::AfterNotStarted;
+                wave.due_tick = before.sent_tick + wave.delay;
+            }
+            if (due && wave.built && ready.empty()) {
+                wave.why = WaveState::Why::NoUnits;
             }
             // A built wave goes out when there is something of it to send.
             wave.sent = due && (!wave.built || !ready.empty());
@@ -545,6 +591,9 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
         }
     }
     note_base(observation);
+    for (HoldState& hold : holds_) {
+        hold.sent_now.clear();
+    }
     const sim::UnitId scout = think_scout(observation, out);
     for (const sim::UnitView& unit : observation.own) {
         if (scout.value != 0 && unit.id == scout) {
@@ -557,6 +606,13 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
                 // Already up on the point (a reload kept the same hold): nothing to take down.
                 const bool up_there = unit.kind == sim::UnitKind::DeployedTurret
                                       && unit.x == hold->x && unit.y == hold->y;
+                if (trace_ != nullptr) { // G90: said on the hold's line, from this very decision
+                    hold->sent_now += (hold->sent_now.empty() ? "" : ", ");
+                    hold->sent_now
+                        += std::string(sim::spec_of(unit.kind).name) + " "
+                           + std::to_string(unit.id.value)
+                           + (turret ? (up_there ? " already up" : " to deploy") : " to guard");
+                }
                 if (turret && !up_there) {
                     out.push_back(sim::Order{unit.id, sim::orders::Deploy{hold->x, hold->y}});
                 } else if (!turret) {
@@ -629,6 +685,9 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
             out.push_back(sim::Order{
                 unit.id, sim::orders::GuardAt{sim::Fixed::from_int(hx), sim::Fixed::from_int(hy)}});
         }
+    }
+    if (trace_ != nullptr) {
+        trace_things(observation);
     }
 }
 
@@ -816,6 +875,158 @@ void ScriptedCommander::think(const sim::Observation& observation, std::vector<s
             }
         }
     }
+}
+
+// ---- G90: WHY NOTHING HAPPENED
+// ------------------------------------------------------------------- One plain line per script
+// thing per think, in the order the script wrote them: waves, holds, the economy. Every reason
+// below was STORED by the code that made the decision (`think_scripted`, `think_economy`); nothing
+// here looks at the world and works a reason out for itself.
+
+std::ostream& ScriptedCommander::trace_at(sim::Tick tick) const {
+    return *trace_ << '[' << tick << "] ";
+}
+
+void ScriptedCommander::trace_note(sim::Tick tick, std::string_view text) const {
+    if (trace_ != nullptr) {
+        trace_at(tick) << text << '\n';
+    }
+}
+
+std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation& observation) {
+    const sim::Tick now = observation.tick;
+    std::string line = "wave \"" + wave.name + "\"";
+    if (wave.after >= 0) {
+        line += " after \"" + wave.after_name + "\"";
+    }
+    if (!wave.sent) {
+        const std::string to_go
+            = std::to_string(wave.due_tick > now ? wave.due_tick - now : sim::Tick{0}) + " to go";
+        switch (wave.why) {
+        case WaveState::Why::At:
+            return line + " at " + std::to_string(wave.at) + "  waiting (tick "
+                   + std::to_string(now) + ", " + to_go + ")";
+        case WaveState::Why::AfterNotStarted:
+            return line + "  blocked: that wave has not started";
+        case WaveState::Why::AfterDelay:
+            return line + "  waiting: that wave was sent, delay " + std::to_string(wave.delay)
+                   + " ends at tick " + std::to_string(wave.due_tick) + " (tick "
+                   + std::to_string(now) + ", " + to_go + ")";
+        case WaveState::Why::NoUnits:
+            return line + "  due but held back: no unit of its kinds is built and claimed yet";
+        case WaveState::Why::None:
+            break;
+        }
+        return line + "  not yet considered";
+    }
+    std::size_t alive = 0;
+    for (const sim::UnitId id : wave.ids) {
+        alive += is_alive_own(observation, id) ? 1 : 0;
+    }
+    if (!wave.told_sent) {
+        wave.told_sent = true;
+        return line + "  sent at tick " + std::to_string(wave.sent_tick) + " to \"" + wave.to
+               + "\" with " + std::to_string(alive) + " unit(s)";
+    }
+    if (!wave.told_dead && !wave.ids.empty() && alive == 0 && wave.every == 0) {
+        wave.told_dead = true;
+        return line + "  sent at tick " + std::to_string(wave.sent_tick)
+               + ", all its units are dead";
+    }
+    return {}; // said already, once
+}
+
+std::string ScriptedCommander::hold_line(HoldState& hold, const sim::Observation& observation) {
+    const std::string line = "hold \"" + hold.at + "\"";
+    if (!hold.point_found) {
+        return line + "  refused: no point of that name in [script.points]";
+    }
+    if (!hold_active(hold)) {
+        return line + "  blocked: waits for wave \"" + hold.from + "\", which has not been sent";
+    }
+    if (!hold.sent_now.empty()) {
+        return line + "  sent (" + hold.sent_now + ")";
+    }
+    std::size_t filled = 0;
+    for (const sim::UnitId id : hold.ids) {
+        filled += id.value != 0 && is_alive_own(observation, id) ? 1 : 0;
+    }
+    const std::string of = std::to_string(filled) + " of " + std::to_string(hold.ids.size());
+    if (filled < hold.ids.size()) {
+        hold.told_full = false;
+        return line + "  waiting for units: " + of
+               + " slots filled (a free unit of the slot's kind, "
+                 "taken by no wave)";
+    }
+    if (!hold.told_full) {
+        hold.told_full = true;
+        return line + "  holding: " + of + " slots filled";
+    }
+    return {};
+}
+
+void ScriptedCommander::trace_economy(const sim::Observation& observation) {
+    const auto say = [&](const std::string& text) { trace_at(observation.tick) << text << '\n'; };
+    if (!economy_.deploy.empty()) {
+        const std::string line = "economy deploy \"" + economy_.deploy + "\"";
+        if (!has_site_) {
+            say(line + "  refused: no point of that name in [script.points]");
+        } else if (deploy_done_) {
+            if (!told_deploy_done_) {
+                told_deploy_done_ = true;
+                say(line + "  done: the recycler is deployed");
+            }
+        } else if (deploy_gave_up_) {
+            say(line + "  gave up after " + std::to_string(deploy_tries_)
+                + " tries: the recycler is still on wheels");
+        } else if (deploy_tries_ > 0) {
+            say(line + "  waiting for the recycler to reach it (asked "
+                + std::to_string(deploy_tries_) + " time(s))");
+        } else if (!deploy_idle_recycler_) {
+            say(line + "  waiting: no idle recycler to send");
+        } else {
+            say(line + "  waiting");
+        }
+    }
+    if (economy_.mine) {
+        const std::string line = "economy mine";
+        if (mine_idle_ == 0) {
+            say(line + "  waiting: no idle scavenger");
+        } else {
+            say(line + "  active: " + std::to_string(mine_sent_) + " of "
+                + std::to_string(mine_idle_) + " idle scavenger(s) sent to a pool"
+                + (mine_sent_ < mine_idle_ ? " (no free pool for the rest)" : ""));
+        }
+    }
+    if (!economy_.build.empty()) {
+        const std::string line = "economy build";
+        if (build_ordered_) {
+            say(line + "  ordered " + std::string(sim::spec_of(build_kind_).name));
+        } else if (build_no_fit_) {
+            say(line + "  waiting: nothing in its list fits the store (capacity "
+                + std::to_string(observation.capacity) + ")");
+        } else if (build_busy_ > 0) {
+            say(line + "  waiting: " + std::to_string(build_busy_)
+                + " producer(s) still hold an entry in the queue");
+        } else {
+            say(line + "  waiting: no producer stands");
+        }
+    }
+}
+
+void ScriptedCommander::trace_things(const sim::Observation& observation) {
+    for (WaveState& wave : waves_) {
+        if (const std::string line = wave_line(wave, observation); !line.empty()) {
+            trace_at(observation.tick) << line << '\n';
+        }
+    }
+    for (HoldState& hold : holds_) {
+        if (const std::string line = hold_line(hold, observation); !line.empty()) {
+            trace_at(observation.tick) << line << '\n';
+        }
+    }
+    trace_economy(observation);
+    trace_->flush(); // a battle that dies, or an author tailing the file, loses nothing
 }
 
 ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observation) const {
