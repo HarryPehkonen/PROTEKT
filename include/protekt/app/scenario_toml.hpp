@@ -1,5 +1,8 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -62,6 +65,67 @@ struct ScenarioParse {
 /// parser exactly as it was: `after` must name a wave written before it in the file.
 [[nodiscard]] ScenarioParse load_scenario_data(std::string_view text,
                                                const std::vector<std::string>& known_waves = {});
+
+/// G89: THE PARSER'S VOCABULARY AS DATA. The tables a scenario may open and the keys each takes are
+/// written ONCE, in `scenario_toml.cpp`; the parser's "is this a key of this table" checks read
+/// them and so does `scenario_template()`. A key added to the parser's table is in the template,
+/// and a key that is not in it is refused by the parser and absent from the template.
+///
+/// What a key's value looks like, so the template can say what is accepted without anyone typing
+/// it.
+enum class Shape : std::uint8_t {
+    Kind,         ///< a unit kind, any (a group's `kind`)
+    Count,        ///< a group's `count`
+    Offset,       ///< a group's `dx` / `dy`
+    Scrap,        ///< a side's `scrap`
+    Force,        ///< a side's `force`
+    Standing,     ///< a side's `standing`
+    Bool,         ///< `true` or `false`
+    PointName,    ///< the name of a point (`deploy`, a hold's `at`, a layout's `recycler`)
+    PointNames,   ///< a list of point names
+    UnitKinds,    ///< a list of kinds that can drive (a wave's or hold's `units`)
+    BuildKinds,   ///< a list of kinds a factory can build (`build`)
+    Tick,         ///< `at`, `delay`
+    TickPositive, ///< `every`
+    WaveName,     ///< a wave's own `name`
+    WaveBefore,   ///< `after`: a wave written earlier
+    WaveAny,      ///< a hold's `from`: a wave of this script
+    Destination,  ///< `to`: a point or "enemy"
+    FromMode,     ///< a wave's `from`
+    Enabled       ///< `[fog] enabled`
+};
+
+/// Which of a repeated table's example instances (1, 2, 3 -- bit 0, 1, 2) say a key.
+inline constexpr std::uint8_t kInstanceAll = 7;
+
+/// One key of one table: its name, what it takes, a line about it, and its example value in each
+/// instance of the table the template writes (a repeated table is written more than once, so the
+/// keys that cannot go together -- `at` and `after` -- each find a place to be live).
+struct KeySpec {
+    std::string_view key;
+    Shape shape;
+    std::string_view what;
+    std::array<std::string_view, 3> examples;
+    std::uint8_t instances{kInstanceAll};
+};
+
+/// One table of the format: the header as written, what it is for, how many times the template
+/// writes it, and its keys in the order the template writes them.
+struct TableSpec {
+    std::string_view header; ///< `[[group]]`, ..., or `[script.layouts.NAME]` (NAME is a name)
+    std::string_view what;
+    int instances;
+    std::span<const KeySpec> keys;
+};
+
+/// Every table the parser accepts, in the order the parser's refusal lists them.
+[[nodiscard]] std::span<const TableSpec> scenario_tables();
+
+/// A template scenario naming every table and key the parser understands, each with a comment, the
+/// reserved names and the conventions as they stand, and an example value that PARSES. The text is
+/// a function of the tables and nothing else -- no clock, no path -- so it is the same bytes every
+/// time.
+[[nodiscard]] std::string scenario_template();
 
 /// load_scenario_data over the contents of the file at `path`. A file that cannot be read is an
 /// error like any other.

@@ -410,6 +410,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_scenario.cpp
         tests/test_scenario_data.cpp
         tests/test_script.cpp
+        tests/test_scenario_template.cpp
         tests/test_script_economy.cpp
         tests/test_script_holds.cpp
         tests/test_script_layouts.cpp

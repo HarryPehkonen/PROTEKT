@@ -33,7 +33,10 @@ struct Tool {
 
 std::vector<Tool> tools() {
     std::vector<Tool> all{
-        {"protekt-map", PROTEKT_MAP, {"src/app/map_cli.cpp"}, {"gen", "draw", "check", "save"}},
+        {"protekt-map",
+         PROTEKT_MAP,
+         {"src/app/map_cli.cpp"},
+         {"gen", "draw", "check", "save", "scenario"}},
         {"protekt-sim", PROTEKT_SIM, {"src/app/cli.cpp"}, {}},
         {"protekt-game", PROTEKT_GAME, {"src/app/game.cpp"}, {}},
         {"protekt-framecost",

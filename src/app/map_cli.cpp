@@ -3,6 +3,9 @@
 // protekt-map draw MAP.map [--out PATH.png]                   render a map document to an image
 // protekt-map check MAP.map                                   load it, say what it holds
 // protekt-map save MAP.map [--out PATH]                       load it, write it back (G20)
+// protekt-map scenario [--out PATH]                           write a template scenario holding
+// every
+//   table and key the parser accepts (G89); it parses, and the same bytes come out every time
 //   An unedited file in canonical form is written back byte for byte. A file that is not is
 //   written in canonical form with the same meaning, and the line it was first rewritten from is
 //   named. A file with a comment after [map] (which no document holds) is refused, nothing written.
@@ -25,6 +28,7 @@
 #include "protekt/app/args.hpp"
 #include "protekt/app/help.hpp"
 #include "protekt/app/map_file.hpp"
+#include "protekt/app/scenario_toml.hpp"
 #include "protekt/world/world.hpp"
 
 namespace {
@@ -32,20 +36,23 @@ namespace {
 /// The vocabulary (G28): the verbs first, then the options; `--help` prints it. The verbs are
 /// matched in `main`, the options in the two loops below, and every `--option` literal in this file
 /// has to appear here (tests/test_help.cpp reads this source to check).
-constexpr std::array<protekt::app::OptionSpec, 8> kMapOptions{{
+constexpr std::array<protekt::app::OptionSpec, 9> kMapOptions{{
     {"gen", "--seed N [--size N] [--out PATH]",
      "write a seed's map as a text document (the whole world, the one protekt-game --seed N "
      "plays)"},
     {"draw", "MAP [--out PATH.png]", "render a map document to an image"},
     {"check", "MAP", "load a map document and say what it holds"},
     {"save", "MAP [--out PATH]", "load a map and write it back in canonical form"},
+    {"scenario", "[--out PATH]",
+     "write a template scenario naming every table and key the parser accepts, each with a "
+     "comment; it plays as written"},
     {"--seed", "N", "the world seed (default 1)"},
     {"--size", "N",
      "gen: the map's width and height, 2..256 (default 256, the world the game plays); otherwise "
      "the ASCII chunk's side, clamped to 2..chunk size"},
     {"--chunk", "CX CY", "print the chunk at these chunk coordinates (default 0 0)"},
     {"--out", "PATH",
-     "gen, draw and save: where to write (default: stdout, the .png beside the "
+     "gen, draw, save and scenario: where to write (default: stdout, the .png beside the "
      "map, the map itself)"},
 }};
 
@@ -95,8 +102,25 @@ int save_document(const std::string& input, const protekt::app::MapParse& parsed
     return 0;
 }
 
-/// The document subcommands: gen, draw, check, save. Same refusal shape as the rest: a line on
-/// stderr, 2.
+/// `gen` and `scenario`: write `text` to `out`, or to stdout when `out` is empty. Returns the exit
+/// code; `what` is the parenthesis of the "wrote" line.
+int write_text(const std::string& text, const std::string& out, const std::string& what) {
+    if (out.empty()) {
+        std::cout << text;
+        return 0;
+    }
+    std::ofstream file(out, std::ios::binary | std::ios::trunc);
+    file << text;
+    if (!file) {
+        std::cerr << "protekt-map: cannot write " << out << "\n";
+        return 2;
+    }
+    std::cout << "protekt-map: wrote " << out << " (" << what << ")\n";
+    return 0;
+}
+
+/// The document subcommands: gen, draw, check, save, scenario. Same refusal shape as the rest: a
+/// line on stderr, 2.
 int run_document(std::string_view verb, std::span<char*> args) {
     std::uint64_t seed = 1;
     int size = protekt::app::kDefaultMapSide; // G43: the world the game plays
@@ -125,7 +149,7 @@ int run_document(std::string_view verb, std::span<char*> args) {
                 std::cerr << "protekt-map: --size wants an integer, got '" << value << "'\n";
                 return 2;
             }
-        } else if (verb != "gen" && input.empty() && !arg.starts_with("-")) {
+        } else if (verb != "gen" && verb != "scenario" && input.empty() && !arg.starts_with("-")) {
             input = arg;
         } else {
             std::cerr << "protekt-map: unknown option '" << arg << "'\n";
@@ -133,19 +157,11 @@ int run_document(std::string_view verb, std::span<char*> args) {
         }
     }
     if (verb == "gen") {
-        const std::string text = protekt::app::write_map(protekt::app::generate_map(seed, size));
-        if (out.empty()) {
-            std::cout << text;
-            return 0;
-        }
-        std::ofstream file(out, std::ios::binary | std::ios::trunc);
-        file << text;
-        if (!file) {
-            std::cerr << "protekt-map: cannot write " << out << "\n";
-            return 2;
-        }
-        std::cout << "protekt-map: wrote " << out << " (seed " << seed << ")\n";
-        return 0;
+        return write_text(protekt::app::write_map(protekt::app::generate_map(seed, size)), out,
+                          "seed " + std::to_string(seed));
+    }
+    if (verb == "scenario") {
+        return write_text(protekt::app::scenario_template(), out, "the scenario template");
     }
     if (input.empty()) {
         std::cerr << "protekt-map: " << verb << " needs a map file\n";
@@ -188,7 +204,8 @@ int main(int argc, char** argv) {
     const std::span<char*> all{argv, static_cast<std::size_t>(argc)};
     if (all.size() >= 2) {
         const std::string_view verb = all[1];
-        if (verb == "gen" || verb == "draw" || verb == "check" || verb == "save") {
+        if (verb == "gen" || verb == "draw" || verb == "check" || verb == "save"
+            || verb == "scenario") {
             return run_document(verb, all);
         }
     }

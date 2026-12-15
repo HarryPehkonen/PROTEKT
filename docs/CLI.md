@@ -275,6 +275,7 @@ protekt-map gen --seed N [--size N] [--out PATH]
 protekt-map draw MAP.map [--out PATH.png]
 protekt-map check MAP.map
 protekt-map save MAP.map [--out PATH]
+protekt-map scenario [--out PATH]
 ```
 
 `save` writes through `app::save_map_file`, which is also what the game's edit mode (`protekt-game --edit`, G21)
@@ -292,7 +293,7 @@ runs for a very long time, while a coordinate of `-1` or below makes the region 
 | `--seed` | `N` | the world seed (default 1, not 42) | `protekt-map: --seed wants an unsigned integer, got 'abc'` |
 | `--size` | `N` | how many tiles to print per side; clamped to 2..64 | `protekt-map: --size wants an integer, got 'abc'`; a number that parses is clamped, not refused (`--size 1` prints 2, `--size 9999` prints 64), but one that does not fit an `int` is refused |
 | `--chunk` | `CX CY` | which chunk | `protekt-map: --chunk wants two integers, got 'a' 'b'` |
-| `--out` | `PATH` | (`gen`, `draw`, `save`) where to write: `gen` writes the map document there (stdout when absent), `draw` the PNG (default: the map's name with `.png`), `save` the map document (default: back over the file it loaded) | `protekt-map: --out needs a value`; `protekt-map: cannot write PATH` |
+| `--out` | `PATH` | (`gen`, `draw`, `save`, `scenario`) where to write: `gen` writes the map document there (stdout when absent), `scenario` the template scenario (G89: every table and key the scenario parser accepts, each with a comment; it parses, and is the same bytes every time; stdout when absent), `draw` the PNG (default: the map's name with `.png`), `save` the map document (default: back over the file it loaded) | `protekt-map: --out needs a value`; `protekt-map: cannot write PATH` |
 
 ### Maps as text (M6)
 

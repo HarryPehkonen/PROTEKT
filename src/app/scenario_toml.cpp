@@ -27,7 +27,7 @@ struct KindName {
     std::string_view name;
     UnitKind kind;
 };
-constexpr std::array<KindName, static_cast<std::size_t>(sim::kUnitKindCount)> kKindNames{{
+constexpr auto kKindNames = std::to_array<KindName>({
     {"tank", UnitKind::Tank},
     {"turret", UnitKind::Turret},
     {"factory", UnitKind::Factory},
@@ -61,7 +61,13 @@ constexpr std::array<KindName, static_cast<std::size_t>(sim::kUnitKindCount)> kK
     {"dower", UnitKind::Dower},
     {"stronghold", UnitKind::Stronghold},
     {"jammer", UnitKind::Jammer},
-}};
+});
+// The kinds a file cannot name are the ones that are never placed as themselves: the deployed forms
+// of the scavenger and the turret, and the power lung. Every other kind has a name above. (This
+// table was once sized by the kind count, so its three unnamed slots were blank names, and
+// `kind = ""` read as a tank.)
+static_assert(kKindNames.size() + 3 == static_cast<std::size_t>(sim::kUnitKindCount),
+              "a kind was added: name it here, or it cannot be written in a scenario");
 
 /// The force classes by name (N4). The one table; the parser reads it and its error lists it.
 struct ForceName {
@@ -74,17 +80,223 @@ constexpr std::array<ForceName, 3> kForceNames{{
     {"heavy", sim::ForceClass::Heavy},
 }};
 
-/// The keys of a side table (`[player]`, `[enemy]`).
 constexpr std::string_view kScriptEnemyName = "enemy";
-constexpr std::string_view kSideKeys = "force, scrap and standing";
+
+// --- G89: the vocabulary, written once
+// ------------------------------------------------------------ The tables a scenario may open and
+// the keys each takes. The parser asks these (is this a key of the open table? which one?) and
+// `scenario_template()` writes them out, so there is no second list to drift. Each array's ORDER is
+// the order the parser's refusals list the keys in, the order of the parser's `index` for the
+// tables that dispatch on it, and the order the template writes. A value of an empty string is
+// "this instance does not say the key".
+constexpr std::array<KeySpec, 4> kGroupKeys{{
+    {"kind", Shape::Kind, "what the group is made of", {"\"tank\"", "\"factory\"", "\"recycler\""}},
+    {"count", Shape::Count, "how many of it", {"2", "1", "1"}},
+    {"dx",
+     Shape::Offset,
+     "where it is wished: tiles from the base centre along x (+ is toward the enemy)",
+     {"8", "0", "-4"}},
+    {"dy",
+     Shape::Offset,
+     "where it is wished: tiles from the base centre along y (+ is toward the enemy)",
+     {"2", "0", "-1"}},
+}};
+
+constexpr std::array<KeySpec, 3> kSideKeys{{
+    {"force",
+     Shape::Force,
+     "the TANKS this side opens with; replaces the [[group]] tanks",
+     {"\"light\"", "", ""}},
+    {"scrap",
+     Shape::Scrap,
+     "pieces of litter round this side's base (its starting scrap)",
+     {"8", "", ""}},
+    {"standing",
+     Shape::Standing,
+     "the BUILDINGS that start standing; the rest are dropped, and the Constructor builds them",
+     {"\"factory\"", "", ""}},
+}};
+
+constexpr std::array<KeySpec, 1> kFogKeys{{
+    {"enabled",
+     Shape::Enabled,
+     "true: units are only known where a side's own units can see (the knowledge model)",
+     {"false", "", ""}},
+}};
+
+constexpr std::array<KeySpec, 3> kEconomyKeys{{
+    {"deploy",
+     Shape::PointName,
+     "the enemy's recycler drives to this point and deploys",
+     {"\"base\"", "", ""}},
+    {"mine",
+     Shape::Bool,
+     "the enemy's scavengers deploy on the nearest free biometal pool",
+     {"true", "", ""}},
+    {"build",
+     Shape::BuildKinds,
+     "what the enemy's factory queues, in this order, round and round",
+     {"[\"tank\", \"scout\"]", "", ""}},
+}};
+
+constexpr std::array<KeySpec, 8> kWaveKeys{{
+    {"name",
+     Shape::WaveName,
+     "required: what other waves and holds call this wave",
+     {"\"probe\"", "\"push\"", ""}},
+    {"at",
+     Shape::Tick,
+     "when it is sent: ticks into the battle (say this OR 'after')",
+     {"900", "", ""},
+     1},
+    {"after",
+     Shape::WaveBefore,
+     "when it is sent: once this earlier wave was (say this OR 'at')",
+     {"", "\"probe\"", ""},
+     2},
+    {"delay", Shape::Tick, "with 'after': that many ticks later (default 0)", {"", "600", ""}, 2},
+    {"to", Shape::Destination, "required: where it goes", {"\"enemy\"", "\"ridge\"", ""}},
+    {"units",
+     Shape::UnitKinds,
+     "required: the units in it, one entry each",
+     {"[\"tank\", \"tank\"]", "[\"tank\"]", ""}},
+    {"from",
+     Shape::FromMode,
+     "where its units come from (default \"start\")",
+     {"\"start\"", "\"built\"", ""}},
+    {"every",
+     Shape::TickPositive,
+     "a built wave that repeats: sent again this many ticks after each sending",
+     {"", "1800", ""},
+     2},
+}};
+
+constexpr std::array<KeySpec, 4> kHoldKeys{{
+    {"at",
+     Shape::PointName,
+     "required: the point the units go to and stay at",
+     {"\"ridge\"", "\"gate\"", ""}},
+    {"units",
+     Shape::UnitKinds,
+     "required: the units, one slot each (a turret deploys there, the rest guard it)",
+     {"[\"turret\"]", "", ""},
+     1},
+    {"kinds",
+     Shape::UnitKinds,
+     "the same key as 'units', under its other name (say one)",
+     {"", "[\"tank\", \"tank\"]", ""},
+     2},
+    {"from",
+     Shape::WaveAny,
+     "ordered only once this wave has been sent (default: from the start)",
+     {"\"probe\"", "", ""}},
+}};
+
+constexpr std::array<KeySpec, 3> kLayoutKeys{{
+    {"recycler",
+     Shape::PointName,
+     "the point the recycler deploys at (replaces economy 'deploy')",
+     {"\"base\"", "", ""}},
+    {"turrets",
+     Shape::PointNames,
+     "one point per turret; each is a hold of one turret there",
+     {"[\"ridge\", \"gate\"]", "", ""}},
+    {"tanks",
+     Shape::PointNames,
+     "one point per tank; each is a hold of one tank there",
+     {"[\"ridge\"]", "", ""}},
+}};
+
+constexpr std::string_view kLayoutHeader = "[script.layouts.NAME]";
+constexpr std::string_view kLayoutPrefix = "[script.layouts.";
+static_assert(kLayoutHeader.starts_with(kLayoutPrefix), "one spelling of the layout header");
+
+constexpr std::string_view kGroupHeader = "[[group]]";
+constexpr std::string_view kPlayerHeader = "[player]";
+constexpr std::string_view kEnemyHeader = "[enemy]";
+constexpr std::string_view kScriptHeader = "[script]";
+constexpr std::string_view kPointsHeader = "[script.points]";
+constexpr std::string_view kEconomyHeader = "[script.economy]";
+constexpr std::string_view kWaveHeader = "[[script.waves]]";
+constexpr std::string_view kHoldHeader = "[[script.holds]]";
+constexpr std::string_view kFogHeader = "[fog]";
+
+/// The tables, in the order the parser's refusal lists them.
+constexpr std::array<TableSpec, 10> kTables{{
+    {kGroupHeader, "a batch of units the composition spawns; repeat the table once per batch", 3,
+     kGroupKeys},
+    {kPlayerHeader, "how YOUR side opens; at most once; leave a key out to keep the built-in", 1,
+     kSideKeys},
+    {kEnemyHeader, "how the ENEMY side opens; at most once; the same keys as [player]", 1,
+     kSideKeys},
+    {kScriptHeader,
+     "opens the enemy's script; it has no keys of its own, the tables below hold them",
+     1,
+     {}},
+    {kPointsHeader,
+     "named tiles of the map, written NAME = [x, y]; waves, holds and layouts refer to them",
+     1,
+     {}},
+    {kEconomyHeader,
+     "what the enemy commander does with the orders you have: deploy, mine, "
+     "build; at most once",
+     1, kEconomyKeys},
+    {kWaveHeader, "a wave: units held back and sent at a moment; repeat once per wave", 2,
+     kWaveKeys},
+    {kHoldHeader, "a hold: units that go to a point and STAY; repeat once per hold", 2, kHoldKeys},
+    {kLayoutHeader,
+     "a layout: a whole base arrangement by point names; the seed picks one of those written", 1,
+     kLayoutKeys},
+    {kFogHeader, "the knowledge model: what a side knows is what it has seen; at most once", 1,
+     kFogKeys},
+}};
+
+/// The table with this header (`[[group]]`, ...), by index into `kTables`, or `kTables.size()`.
+constexpr std::size_t table_index(std::string_view header) {
+    for (std::size_t i = 0; i < kTables.size(); ++i) {
+        if (kTables.at(i).header == header) {
+            return i;
+        }
+    }
+    return kTables.size();
+}
+
+static_assert(table_index(kGroupHeader) == 0 && table_index(kFogHeader) == 9
+                  && table_index(kLayoutHeader) == 8 && table_index(kHoldHeader) == 7
+                  && table_index(kWaveHeader) == 6 && table_index(kEconomyHeader) == 5
+                  && table_index(kPointsHeader) == 4 && table_index(kScriptHeader) == 3
+                  && table_index(kEnemyHeader) == 2 && table_index(kPlayerHeader) == 1,
+              "the header constants are the table's");
+
+/// A wave's `from` values (G82). The one list; the parser reads it and the template lists it.
+constexpr std::array<std::string_view, 2> kFromNames{"start", "built"};
+
+/// Where `key` is among `keys`, or `keys.size()`.
+std::size_t key_index(std::span<const KeySpec> keys, std::string_view key) {
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        if (keys[i].key == key) {
+            return i;
+        }
+    }
+    return keys.size();
+}
+
+/// "a, b and c": the keys as the parser's refusals list them.
+std::string key_list(std::span<const KeySpec> keys) {
+    std::string out;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        out += i == 0 ? "" : (i + 1 == keys.size() ? " and " : ", ");
+        out += keys[i].key;
+    }
+    return out;
+}
 
 /// The keys of a group, in the order a missing one is reported.
 constexpr std::size_t kKind = 0;
 constexpr std::size_t kCount = 1;
 constexpr std::size_t kDx = 2;
 /// kind, count, dx and dy. `dy` is the last key and is never compared, so it needs no index.
-constexpr std::size_t kKeyCount = 4;
-constexpr std::array<std::string_view, kKeyCount> kKeyNames{"kind", "count", "dx", "dy"};
+constexpr std::size_t kKeyCount = kGroupKeys.size();
 
 std::string_view trim(std::string_view text) {
     constexpr std::string_view kBlank = " \t\r";
@@ -321,15 +533,15 @@ std::string Reader::line(int number, std::string_view text) {
 
 std::string Reader::header(int number, std::string_view text) {
     const std::string_view name = trim(text.substr(0, text.find('#')));
-    const bool group = name == "[[group]]";
-    const bool player = name == "[player]";
-    const bool script = name == "[script]";
-    const bool points = name == "[script.points]";
-    const bool wave = name == "[[script.waves]]";
-    const bool economy = name == "[script.economy]";
-    const bool hold = name == "[[script.holds]]";
-    const bool fog = name == "[fog]";
-    if (name.starts_with("[script.layouts.")) {
+    const bool group = name == kGroupHeader;
+    const bool player = name == kPlayerHeader;
+    const bool script = name == kScriptHeader;
+    const bool points = name == kPointsHeader;
+    const bool wave = name == kWaveHeader;
+    const bool economy = name == kEconomyHeader;
+    const bool hold = name == kHoldHeader;
+    const bool fog = name == kFogHeader;
+    if (name.starts_with(kLayoutPrefix)) {
         if (std::string error = close_wave(); !error.empty()) {
             return error;
         }
@@ -342,11 +554,14 @@ std::string Reader::header(int number, std::string_view text) {
         return layout_header(number, name);
     }
     if (!group && !player && !script && !points && !wave && !economy && !hold && !fog
-        && name != "[enemy]") {
-        return at_line(number, "unknown table '" + std::string(name)
-                                   + "': the tables are [[group]], [player], [enemy], [script], "
-                                     "[script.points], [script.economy], [[script.waves]], "
-                                     "[[script.holds]], [script.layouts.NAME] and [fog]");
+        && name != kEnemyHeader) {
+        std::string tables;
+        for (std::size_t i = 0; i < kTables.size(); ++i) {
+            tables += i == 0 ? "" : (i + 1 == kTables.size() ? " and " : ", ");
+            tables += kTables.at(i).header;
+        }
+        return at_line(number,
+                       "unknown table '" + std::string(name) + "': the tables are " + tables);
     }
     if (std::string error = close_wave(); !error.empty()) {
         return error;
@@ -447,15 +662,10 @@ std::string Reader::assignment(int number, std::string_view text) {
         return at_line(number, "'key' is not a field: a group's function key follows its order in "
                                "the file");
     }
-    std::size_t index = kKeyCount;
-    for (std::size_t i = 0; i < kKeyCount; ++i) {
-        if (key == kKeyNames.at(i)) {
-            index = i;
-        }
-    }
+    const std::size_t index = key_index(kGroupKeys, key);
     if (index == kKeyCount) {
-        return at_line(number, "unknown key '" + std::string(key)
-                                   + "': a group has kind, count, dx and dy");
+        return at_line(number, "unknown key '" + std::string(key) + "': a group has "
+                                   + key_list(kGroupKeys));
     }
     if (pending_.seen.at(index)) {
         return at_line(number, "'" + std::string(key) + "' is given twice in one group");
@@ -469,8 +679,9 @@ std::string Reader::assignment(int number, std::string_view text) {
 
 /// A key of `[fog]` (G86): `enabled = true|false`.
 std::string Reader::fog_assignment(int number, std::string_view key, std::string_view raw) {
-    if (key != "enabled") {
-        return at_line(number, "unknown key '" + std::string(key) + "' in [fog]: it has enabled");
+    if (key_index(kFogKeys, key) == kFogKeys.size()) {
+        return at_line(number, "unknown key '" + std::string(key) + "' in [fog]: it has "
+                                   + key_list(kFogKeys));
     }
     Value value;
     if (const std::string error = read_value(raw, value); !error.empty()) {
@@ -525,10 +736,10 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
 std::string Reader::economy_assignment(int number, std::string_view key, std::string_view raw) {
     const std::string who = "'" + std::string(key) + "'";
     sim::ScriptEconomy& economy = data_.script.economy;
-    const std::size_t index = key == "deploy" ? 0 : key == "mine" ? 1 : key == "build" ? 2 : 3;
-    if (index == 3) {
-        return at_line(number, "unknown key " + who
-                                   + " in [script.economy]: it has deploy, mine and build");
+    const std::size_t index = key_index(kEconomyKeys, key); // deploy 0, mine 1, build 2
+    if (index == kEconomyKeys.size()) {
+        return at_line(number, "unknown key " + who + " in [script.economy]: it has "
+                                   + key_list(kEconomyKeys));
     }
     if (economy_seen_.at(index)) {
         return at_line(number, who + " is given twice in [script.economy]");
@@ -618,11 +829,8 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
         return {};
     }
     Value value;
-    if (key != "name" && key != "at" && key != "after" && key != "delay" && key != "to"
-        && key != "from" && key != "every") {
-        return at_line(number, "unknown key " + who
-                                   + ": a wave has name, at, after, delay, to, units, from and "
-                                     "every");
+    if (key_index(kWaveKeys, key) == kWaveKeys.size()) {
+        return at_line(number, "unknown key " + who + ": a wave has " + key_list(kWaveKeys));
     }
     if (const std::string error = read_value(raw, value); !error.empty()) {
         return at_line(number, who + ": " + error);
@@ -683,12 +891,12 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
         if (std::string error = once(wave_.has_from); !error.empty()) {
             return error;
         }
-        if (value.text != "built" && value.text != "start") {
+        if (std::find(kFromNames.begin(), kFromNames.end(), value.text) == kFromNames.end()) {
             return at_line(number, "'from' is \"built\" (what the factory makes) or \"start\" "
                                    "(the default: units standing at the base), got "
                                        + describe(value));
         }
-        wave.built = value.text == "built";
+        wave.built = value.text == kFromNames.back();
     } else {
         if (std::string error = once(wave_.has_to); !error.empty()) {
             return error;
@@ -748,7 +956,7 @@ std::string Reader::close_wave() {
 
 /// `[script.layouts.NAME]` (G85): opens a layout.
 std::string Reader::layout_header(int number, std::string_view name) {
-    constexpr std::string_view prefix = "[script.layouts.";
+    constexpr std::string_view prefix = kLayoutPrefix;
     if (name.back() != ']') {
         return at_line(number, "unknown table '" + std::string(name) + "': it needs a closing ']'");
     }
@@ -780,12 +988,10 @@ std::string Reader::layout_assignment(int number, std::string_view key, std::str
     sim::ScriptLayout& layout = data_.script.layouts.back();
     const std::string who = "'" + std::string(key) + "'";
     const std::string in = " in layout '" + layout.name + "'";
-    const std::size_t index
-        = key == "recycler" ? 0 : (key == "turrets" ? 1 : (key == "tanks" ? 2 : 3));
-    if (index == 3) {
-        return at_line(number, "unknown key " + who + in
-                                   + ": a layout has recycler, turrets and "
-                                     "tanks");
+    const std::size_t index = key_index(kLayoutKeys, key); // recycler 0, turrets 1, tanks 2
+    if (index == kLayoutKeys.size()) {
+        return at_line(number,
+                       "unknown key " + who + in + ": a layout has " + key_list(kLayoutKeys));
     }
     if (layout_seen_.back().at(index)) {
         return at_line(number, who + " is given twice" + in);
@@ -848,7 +1054,7 @@ std::string Reader::hold_assignment(int number, std::string_view key, std::strin
         }
         return {};
     }
-    if (key != "at" && key != "from") {
+    if (key_index(kHoldKeys, key) == kHoldKeys.size()) {
         return at_line(number, "unknown key " + who + ": a hold has at, units (or kinds) and from");
     }
     Value value;
@@ -999,16 +1205,12 @@ std::string Reader::check_script_names() {
 
 /// `force`, `scrap` or `standing` in a side table (N4).
 std::string Reader::side_assignment(int number, std::string_view key, std::string_view raw) {
-    constexpr std::size_t kForce = 0;
     constexpr std::size_t kScrap = 1;
     constexpr std::size_t kStanding = 2;
-    const std::size_t index = key == "force"      ? kForce
-                              : key == "scrap"    ? kScrap
-                              : key == "standing" ? kStanding
-                                                  : 3;
-    if (index == 3) {
+    const std::size_t index = key_index(kSideKeys, key); // force 0, scrap 1, standing 2
+    if (index == kSideKeys.size()) {
         return at_line(number, "unknown key '" + std::string(key) + "': a side table has "
-                                   + std::string(kSideKeys));
+                                   + key_list(kSideKeys));
     }
     if (side_seen_.at(side_index()).at(index)) {
         return at_line(number, "'" + std::string(key) + "' is given twice in one table");
@@ -1082,7 +1284,7 @@ std::string Reader::standing(int number, const Value& value, sim::SideStart& sta
 }
 
 std::string Reader::store(int number, std::size_t key, const Value& value) {
-    const std::string name(kKeyNames.at(key));
+    const std::string name(kGroupKeys.at(key).key);
     if (key == kKind) {
         if (!value.quoted) {
             return at_line(number, "'kind' wants a double-quoted string, got " + describe(value));
@@ -1125,7 +1327,7 @@ std::string Reader::close_group() {
     for (std::size_t i = 0; i < kKeyCount; ++i) {
         if (!pending_.seen.at(i)) {
             return at_line(pending_.header_line,
-                           "this group has no '" + std::string(kKeyNames.at(i)) + "'");
+                           "this group has no '" + std::string(kGroupKeys.at(i).key) + "'");
         }
     }
     side_units_ += pending_.group.count;
@@ -1213,6 +1415,221 @@ ScenarioParse load_scenario_file(const std::string& path) {
     std::ostringstream text;
     text << file.rdbuf();
     return load_scenario_data(text.str());
+}
+
+// --- G89: the template, written from the tables above --------------------------------------------
+
+namespace {
+
+/// Appends `text` as comment lines, the first starting `prefix` and the rest lined up under the
+/// text, wrapped at a word before column 98.
+void comment(std::string& out, std::string_view prefix, std::string_view text) {
+    constexpr std::size_t kWidth = 98;
+    const std::string under = "#" + std::string(prefix.size() - 1, ' ');
+    std::string line(prefix);
+    bool empty = true;
+    while (!text.empty()) {
+        const std::size_t space = text.find(' ');
+        const std::string_view word = text.substr(0, space);
+        text = space == std::string_view::npos ? std::string_view{} : text.substr(space + 1);
+        if (!empty && line.size() + 1 + word.size() > kWidth) {
+            out += line + "\n";
+            line = under;
+            empty = true;
+        }
+        line += empty ? "" : " ";
+        line += word;
+        empty = false;
+    }
+    out += line + "\n";
+}
+
+/// The kinds, by what they can do, as a comma-separated list.
+std::string kinds_where(bool (*keep)(sim::UnitKind)) {
+    std::string out;
+    for (const KindName& entry : kKindNames) {
+        if (keep(entry.kind)) {
+            out += out.empty() ? "" : ", ";
+            out += entry.name;
+        }
+    }
+    return out;
+}
+
+bool any_kind(sim::UnitKind /*kind*/) { return true; }
+bool is_unit(sim::UnitKind kind) { return !sim::has_footprint(kind); }
+bool is_building(sim::UnitKind kind) { return sim::has_footprint(kind); }
+bool is_built(sim::UnitKind kind) { return sim::is_queueable(kind); }
+
+std::string range(int low, int high) { return std::to_string(low) + ".." + std::to_string(high); }
+
+/// What a key of this shape accepts, in a line.
+std::string accepts(Shape shape) {
+    const std::string ticks = range(0, static_cast<int>(sim::kMaxScriptTick));
+    switch (shape) {
+    case Shape::Kind:
+        return "a double-quoted unit kind, any of UNIT KINDS above";
+    case Shape::Count:
+        return "an integer " + range(1, sim::kMaxGroupCount)
+               + "; a side's groups and waves total at most " + std::to_string(sim::kMaxSideUnits)
+               + " units";
+    case Shape::Offset:
+        return "an integer " + range(-sim::kMaxOffset, sim::kMaxOffset);
+    case Shape::Scrap:
+        return "an integer " + range(0, sim::kMaxSideScrap);
+    case Shape::Force: {
+        std::string out = "a double-quoted class: ";
+        for (const ForceName& entry : kForceNames) {
+            out += std::string(entry.name) + " ("
+                   + std::to_string(sim::force_tank_count(entry.force)) + " tanks), ";
+        }
+        out.resize(out.size() - 2);
+        return out;
+    }
+    case Shape::Standing:
+        return "one double-quoted string of comma-separated building kinds (\"\" is none); each "
+               "must be carried by some [[group]]";
+    case Shape::Bool:
+    case Shape::Enabled:
+        return "true or false, bare (no quotes)";
+    case Shape::PointName:
+        return "a double-quoted name written under [script.points]";
+    case Shape::PointNames:
+        return "a list of double-quoted names written under [script.points]";
+    case Shape::UnitKinds:
+        return "a list of double-quoted unit kinds that can drive (no buildings), at least one";
+    case Shape::BuildKinds:
+        return "a list of double-quoted kinds a factory can build, at least one";
+    case Shape::Tick:
+        return "an integer " + ticks + " (30 ticks are one second)";
+    case Shape::TickPositive:
+        return "an integer " + range(1, static_cast<int>(sim::kMaxScriptTick))
+               + "; only with from = \"built\"";
+    case Shape::WaveName:
+        return "double-quoted text, different for every wave";
+    case Shape::WaveBefore:
+        return "a double-quoted name of a wave written EARLIER in this file";
+    case Shape::WaveAny:
+        return "a double-quoted name of a wave of this script";
+    case Shape::Destination:
+        return "a double-quoted name written under [script.points], or \""
+               + std::string(sim::kScriptEnemy) + "\" (an attack on the nearest unit of yours)";
+    case Shape::FromMode:
+        return "\"" + std::string(kFromNames.front()) + "\" (units standing at the base) or \""
+               + std::string(kFromNames.back())
+               + "\" (what the factory makes; needs [script.economy] build to make them)";
+    }
+    return {};
+}
+
+/// An example point: the tile a `NAME = [x, y]` line of [script.points] writes.
+struct PointExample {
+    std::string_view name;
+    int x;
+    int y;
+};
+constexpr std::array<PointExample, 3> kPointExamples{{
+    {"base", 200, 200},
+    {"ridge", 180, 170},
+    {"gate", 150, 200},
+}};
+
+/// The text before the first table: what this file is, how to read it, and the reserved names.
+std::string preamble() {
+    std::string out;
+    out += "# PROTEKT scenario template -- every table and key the scenario parser accepts.\n#\n";
+    comment(out, "# ",
+            "Written by `protekt-map scenario` from the same table the parser reads "
+            "(src/app/scenario_toml.cpp), so a key is in this file exactly when the parser accepts "
+            "it. This file PARSES as it stands and is a small scenario you can play. Worked "
+            "examples that play are in assets/scenarios/.");
+    out += "#\n#   protekt-game --scenario THIS_FILE\n#\n";
+    out += "# THE FORMAT is a strict subset of TOML, not TOML. Unknown tables and unknown keys "
+           "are\n"
+           "# REFUSED, by name and line; nothing is skipped, guessed or defaulted. Only [[group]] "
+           "is\n"
+           "# required, once or more; every other table may be left out.\n#\n";
+    out += "# VALUES\n";
+    comment(out, "#   ",
+            "TOML has no bareword values: a string is always double-quoted (no escapes), so "
+            "kind = tank is refused and kind = \"tank\" is not. The only unquoted values are whole "
+            "integers (an optional leading -) and true or false. A list is on one line, [\"a\", "
+            "\"b\"]. A # starts a comment anywhere. Each key is said at most once in a table.");
+    out += "#\n# RESERVED AND NAMED\n";
+    comment(out, "#   ",
+            "\"" + std::string(sim::kScriptEnemy)
+                + "\" as a wave's `to` means the player's side: an attack on the nearest unit of "
+                  "yours. So no point may be named \""
+                + std::string(kScriptEnemyName)
+                + "\". A point's or a layout's name is letters, digits, '_' and '-' and nothing "
+                  "else, so it cannot contain '@'. A wave's name is any double-quoted text, "
+                  "different for every wave.");
+    comment(out, "#   ",
+            "`weapon` and `key` are refused in a [[group]] with their reason: a weapon belongs to "
+            "the kind, and a group's function key follows its order in the file.");
+    out += "#\n# UNIT KINDS\n";
+    const auto list = [&out](std::string_view label, bool (*keep)(sim::UnitKind)) {
+        out += "#   " + std::string(label) + "\n";
+        comment(out, "#       ", kinds_where(keep));
+    };
+    list("any (a [[group]]'s kind):", any_kind);
+    list("that drive (a wave's or a hold's units):", is_unit);
+    list("buildings (a side's `standing`):", is_building);
+    list("a factory can build (economy `build`, and a wave that is from = \"built\"):", is_built);
+    out += "#\n# WHEN A WAVE IS SENT\n";
+    comment(out, "#   ",
+            "A wave says exactly one of `at` (ticks into the battle) and `after` (a wave written "
+            "earlier, plus `delay`). `delay` needs `after`. `every` needs from = \"built\".");
+    return out;
+}
+
+/// The header line of one instance of a table: a layout's NAME is filled in.
+std::string header_line(const TableSpec& table) {
+    if (table.header == kLayoutHeader) {
+        return std::string(kLayoutPrefix) + "yard]";
+    }
+    return std::string(table.header);
+}
+
+} // namespace
+
+std::span<const TableSpec> scenario_tables() { return kTables; }
+
+std::string scenario_template() {
+    std::string out = preamble();
+    for (const TableSpec& table : kTables) {
+        out += "\n# " + std::string(60, '-') + "\n";
+        out += "# " + std::string(table.header) + "\n";
+        comment(out, "# ", table.what);
+        std::array<bool, 64> documented{};
+        for (int instance = 0; instance < table.instances; ++instance) {
+            out += header_line(table) + "\n";
+            if (table.header == kPointsHeader) {
+                comment(out, "# ",
+                        "NAME = [x, y]: a tile of the map, each 0.."
+                            + std::to_string(sim::kMapTiles - 1));
+                for (const PointExample& point : kPointExamples) {
+                    out += std::string(point.name) + " = [" + std::to_string(point.x) + ", "
+                           + std::to_string(point.y) + "]\n";
+                }
+                continue;
+            }
+            for (std::size_t k = 0; k < table.keys.size(); ++k) {
+                const KeySpec& key = table.keys[k];
+                const std::string_view value = key.examples.at(static_cast<std::size_t>(instance));
+                if (((key.instances >> instance) & 1) == 0 || value.empty()) {
+                    continue;
+                }
+                if (!documented.at(k)) {
+                    documented.at(k) = true;
+                    comment(out, "# ", key.what);
+                    comment(out, "#   takes: ", accepts(key.shape));
+                }
+                out += std::string(key.key) + " = " + std::string(value) + "\n";
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace protekt::app
