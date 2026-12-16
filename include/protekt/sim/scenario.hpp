@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -66,10 +67,19 @@ struct SideStart {
 
 /// G80: A NAMED POINT of the script, in whole tiles. Invisible in play; the enemy commander reads
 /// it as a goal.
+///
+/// G93: THE TABLE DECLARES THE FRAME, a value never does. `Absolute` (`[script.points]`): `x`, `y`
+/// are a tile of the map. `Human` / `Alien` (`[script.points.of.human]`, `.of.alien`): `x`, `y` are
+/// an offset in tiles from that side's base, until `resolve_points` turns them into a tile (and
+/// sets the frame to `Absolute`) -- so after load nothing knows the difference. `[0, 0]` is the
+/// base's own tile in a relative table and the map's origin in the absolute one.
+enum class PointFrame : std::uint8_t { Absolute, Human, Alien };
+
 struct ScriptPoint {
     std::string name{};
     int x{};
     int y{};
+    PointFrame frame{PointFrame::Absolute};
 };
 
 /// G80: ONE WAVE -- units that exist at the enemy base from the start but are HELD until their
@@ -227,6 +237,20 @@ struct BaseTile {
     int y{};
 };
 
+/// Both base centres: [0] the human side's (the sim's Player), [1] the alien side's (its Enemy).
+using Bases = std::array<BaseTile, 2>;
+
+/// G93: WHERE A RELATIVE POINT BECOMES AN ABSOLUTE TILE. Every point of `script` whose frame is
+/// `Human` or `Alien` is moved by that side's base in `bases` and made `Absolute`; absolute points
+/// are not touched (so a script of absolute points is bit-identical, and a second call changes
+/// nothing). Called ONCE per script, at load, where the battle's bases are known: after the map's
+/// spawns are merged into the data (`map_scenario_data`) and before `check_script`, so everything
+/// downstream -- the checks, the layouts, the commander -- sees tiles and nothing else.
+/// A result off the `width` x `height` map is REFUSED BY NAME, as a bad deploy site is: the point,
+/// the frame and offset written, the base it was measured from and the tile that came out. On a
+/// refusal `script` is left as it was. Empty when every point lands on the map.
+[[nodiscard]] std::string resolve_points(Script& script, const Bases& bases, int width, int height);
+
 /// The composition of a skirmish: groups in SPAWN ORDER, the same list for both sides (a side's
 /// own differences are `player` and `enemy`, N4). Spawn order is unit id order and function-key
 /// order, so the order of the groups is the order of the F-row.
@@ -278,6 +302,11 @@ struct ScenarioData {
 inline constexpr int kMaxGroupCount = 64; ///< units in one group, at least 1
 inline constexpr int kMaxSideUnits = 64;  ///< units a side spawns with, over all its groups
 inline constexpr int kMaxOffset = 32;     ///< |dx| and |dy| of a group, in tiles
+
+/// G93: the two base centres a battle on (`seed`, `data`) is played from -- a map's spawn when it
+/// named one, the seed's own draw otherwise (`skirmish`'s `Scenario::bases`, the same numbers by
+/// construction). The ground the battle is played on must be installed, as for `skirmish`.
+[[nodiscard]] Bases base_tiles(std::uint64_t seed, const ScenarioData& data);
 
 /// The built-in composition, and what a game started with no scenario file plays: 3 tanks, 1 hover
 /// tank, 1 factory, 2 turrets, 1 mortar bike, 1 rocket tank and 1 recycler -- ten a side, as ten

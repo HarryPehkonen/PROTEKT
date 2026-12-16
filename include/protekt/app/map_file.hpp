@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -261,6 +263,12 @@ struct MapSave {
 /// `world::MapGround` the sim and the renderer read (`world::ScopedGround`). Tile (x, y) of the
 /// file is world tile (x, y); outside the file the world is impassable.
 [[nodiscard]] world::MapGround map_ground(const MapDoc& map);
+
+/// G93: the base each side plays from AS THE MAP NAMES IT -- the first "player" and the first
+/// "enemy" `[[spawn]]` -- [0] the human side's, [1] the alien side's. A side the map gives no spawn
+/// has none here (the battle would use the seed's draw, which the map cannot know), and the map
+/// editor shows nothing for it rather than a wrong number. `map_scenario_data` reads THIS.
+[[nodiscard]] std::array<std::optional<sim::BaseTile>, 2> map_bases(const MapDoc& map);
 
 /// `base` with the map's own wiring set on it: the first "player" and the first "enemy" `[[spawn]]`
 /// become the two bases (a side with none keeps the seed's draw), and the volumes and the pools are

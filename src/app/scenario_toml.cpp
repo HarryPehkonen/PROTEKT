@@ -4,8 +4,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -222,13 +224,15 @@ constexpr std::string_view kHumanHeader = "[human]";
 constexpr std::string_view kAlienHeader = "[alien]";
 constexpr std::string_view kScriptHeader = "[script]";
 constexpr std::string_view kPointsHeader = "[script.points]";
+constexpr std::string_view kAlienPointsHeader = "[script.points.of.alien]"; // G93
+constexpr std::string_view kHumanPointsHeader = "[script.points.of.human]"; // G93
 constexpr std::string_view kEconomyHeader = "[script.economy]";
 constexpr std::string_view kWaveHeader = "[[script.waves]]";
 constexpr std::string_view kHoldHeader = "[[script.holds]]";
 constexpr std::string_view kFogHeader = "[fog]";
 
 /// The tables, in the order the parser's refusal lists them.
-constexpr std::array<TableSpec, 10> kTables{{
+constexpr std::array<TableSpec, 12> kTables{{
     {kGroupHeader, "a batch of units the composition spawns; repeat the table once per batch", 3,
      kGroupKeys},
     {kHumanHeader, "how the HUMAN side opens; at most once; leave a key out to keep the built-in",
@@ -240,7 +244,18 @@ constexpr std::array<TableSpec, 10> kTables{{
      1,
      {}},
     {kPointsHeader,
-     "named tiles of the map, written NAME = [x, y]; waves, holds and layouts refer to them",
+     "named tiles of the map, ABSOLUTE, written NAME = [x, y]; waves, holds and layouts refer to "
+     "them",
+     1,
+     {}},
+    {kAlienPointsHeader,
+     "named tiles measured in tiles FROM THE ALIEN BASE, written NAME = [dx, dy]; [0, 0] is the "
+     "base itself; move the base and these follow",
+     1,
+     {}},
+    {kHumanPointsHeader,
+     "named tiles measured in tiles FROM THE HUMAN BASE, written NAME = [dx, dy]; [0, 0] is the "
+     "base itself; move the base and these follow",
      1,
      {}},
     {kEconomyHeader,
@@ -267,9 +282,10 @@ constexpr std::size_t table_index(std::string_view header) {
     return kTables.size();
 }
 
-static_assert(table_index(kGroupHeader) == 0 && table_index(kFogHeader) == 9
-                  && table_index(kLayoutHeader) == 8 && table_index(kHoldHeader) == 7
-                  && table_index(kWaveHeader) == 6 && table_index(kEconomyHeader) == 5
+static_assert(table_index(kGroupHeader) == 0 && table_index(kFogHeader) == 11
+                  && table_index(kLayoutHeader) == 10 && table_index(kHoldHeader) == 9
+                  && table_index(kWaveHeader) == 8 && table_index(kEconomyHeader) == 7
+                  && table_index(kHumanPointsHeader) == 6 && table_index(kAlienPointsHeader) == 5
                   && table_index(kPointsHeader) == 4 && table_index(kScriptHeader) == 3
                   && table_index(kAlienHeader) == 2 && table_index(kHumanHeader) == 1,
               "the header constants are the table's");
@@ -518,7 +534,8 @@ private:
     std::vector<int> layout_lines_{};                ///< the line each layout opened on
     std::vector<std::array<bool, 3>> layout_seen_{}; ///< recycler, turrets, tanks said
     int script_line_{0};
-    int points_line_{0};
+    std::array<int, 3> points_line_{}; ///< G93: where each frame's table opened, by PointFrame
+    sim::PointFrame points_frame_{sim::PointFrame::Absolute}; ///< the points table being read
     int economy_line_{0};
     int deploy_line_{0};
     std::array<bool, 3> economy_seen_{};
@@ -542,7 +559,8 @@ std::string Reader::header(int number, std::string_view text) {
     const bool group = name == kGroupHeader;
     const bool player = name == kHumanHeader; // the side the sim calls Player
     const bool script = name == kScriptHeader;
-    const bool points = name == kPointsHeader;
+    const bool points
+        = name == kPointsHeader || name == kAlienPointsHeader || name == kHumanPointsHeader;
     const bool wave = name == kWaveHeader;
     const bool economy = name == kEconomyHeader;
     const bool hold = name == kHoldHeader;
@@ -614,14 +632,27 @@ std::string Reader::header(int number, std::string_view text) {
         open_ = Open::Wave;
         return {};
     }
-    if (script || points || economy) {
-        int& first = script ? script_line_ : (points ? points_line_ : economy_line_);
+    if (points) {
+        points_frame_ = name == kAlienPointsHeader   ? sim::PointFrame::Alien
+                        : name == kHumanPointsHeader ? sim::PointFrame::Human
+                                                     : sim::PointFrame::Absolute;
+        int& first = points_line_.at(static_cast<std::size_t>(points_frame_));
         if (first != 0) {
             return at_line(number, "'" + std::string(name) + "' is given twice (first on line "
                                        + std::to_string(first) + ")");
         }
         first = number;
-        open_ = script ? Open::Script : (points ? Open::Points : Open::Economy);
+        open_ = Open::Points;
+        return {};
+    }
+    if (script || economy) {
+        int& first = script ? script_line_ : economy_line_;
+        if (first != 0) {
+            return at_line(number, "'" + std::string(name) + "' is given twice (first on line "
+                                       + std::to_string(first) + ")");
+        }
+        first = number;
+        open_ = script ? Open::Script : Open::Economy;
         return {};
     }
     open_ = player ? Open::Player : Open::Enemy;
@@ -709,7 +740,15 @@ std::string Reader::fog_assignment(int number, std::string_view key, std::string
     return {};
 }
 
-/// `name = [x, y]` under [script.points]: a tile of the map.
+/// G93: the header of the table a point of `frame` is written under.
+constexpr std::string_view frame_header(sim::PointFrame frame) {
+    return frame == sim::PointFrame::Alien   ? kAlienPointsHeader
+           : frame == sim::PointFrame::Human ? kHumanPointsHeader
+                                             : kPointsHeader;
+}
+
+/// `name = [x, y]` under [script.points]: a tile of the map. G93: under `.of.alien` / `.of.human`,
+/// `name = [dx, dy]`: tiles from that side's base.
 std::string Reader::point_assignment(int number, std::string_view key, std::string_view raw) {
     const bool bare = !key.empty() && std::all_of(key.begin(), key.end(), [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
@@ -723,10 +762,22 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
         return at_line(number, "'human' is the human base in a wave's 'to', and cannot also "
                                "be a point's name");
     }
-    for (const sim::ScriptPoint& point : data_.script.points) {
-        if (point.name == key) {
+    const std::string_view this_table = frame_header(points_frame_);
+    for (std::size_t i = 0; i < data_.script.points.size(); ++i) {
+        const sim::ScriptPoint& point = data_.script.points[i];
+        if (point.name != key) {
+            continue;
+        }
+        if (point.frame == points_frame_) {
             return at_line(number, "point '" + std::string(key) + "' is given twice");
         }
+        // G93: one name, one frame. Both places are named, so neither has to be hunted for.
+        return at_line(number,
+                       "point '" + std::string(key) + "' is in two frames: "
+                           + std::string(frame_header(point.frame)) + " (line "
+                           + std::to_string(point_lines_.at(i)) + ") and " + std::string(this_table)
+                           + "; a name has one frame, and waves, holds and layouts could not "
+                             "tell which is meant");
     }
     std::vector<Value> items;
     if (const std::string error = read_array(raw, items); !error.empty()) {
@@ -735,14 +786,29 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
     std::array<int, 2> tile{};
     if (items.size() != 2 || items[0].quoted || items[1].quoted
         || !parse_number(items[0].text, tile[0]) || !parse_number(items[1].text, tile[1])) {
-        return at_line(number, "point '" + std::string(key) + "' wants two whole numbers, [x, y]");
+        return at_line(number,
+                       "point '" + std::string(key) + "' wants two whole numbers, "
+                           + (points_frame_ == sim::PointFrame::Absolute ? "[x, y]" : "[dx, dy]"));
     }
-    if (tile[0] < 0 || tile[1] < 0 || tile[0] >= sim::kMapTiles || tile[1] >= sim::kMapTiles) {
+    if (points_frame_ == sim::PointFrame::Absolute) {
+        if (tile[0] < 0 || tile[1] < 0 || tile[0] >= sim::kMapTiles || tile[1] >= sim::kMapTiles) {
+            return at_line(number, "point '" + std::string(key) + "' [" + std::to_string(tile[0])
+                                       + ", " + std::to_string(tile[1])
+                                       + "] is off the map: tiles run 0.."
+                                       + std::to_string(sim::kMapTiles - 1));
+        }
+    } else if (std::abs(tile[0]) >= sim::kMapTiles || std::abs(tile[1]) >= sim::kMapTiles) {
+        // Where a base is is the map's to say (not known here); but no base can bring THIS onto a
+        // map the size of the biggest one. The exact bound is `resolve_points`', at load.
         return at_line(number, "point '" + std::string(key) + "' [" + std::to_string(tile[0]) + ", "
-                                   + std::to_string(tile[1]) + "] is off the map: tiles run 0.."
+                                   + std::to_string(tile[1]) + "] is further from a base than the "
+                                   + std::to_string(sim::kMapTiles)
+                                   + "-tile map is wide: offsets run "
+                                   + std::to_string(1 - sim::kMapTiles) + ".."
                                    + std::to_string(sim::kMapTiles - 1));
     }
-    data_.script.points.push_back(sim::ScriptPoint{std::string(key), tile[0], tile[1]});
+    data_.script.points.push_back(
+        sim::ScriptPoint{std::string(key), tile[0], tile[1], points_frame_});
     point_lines_.push_back(number);
     return {};
 }
@@ -1542,7 +1608,8 @@ std::string accepts(Shape shape) {
     return {};
 }
 
-/// An example point: the tile a `NAME = [x, y]` line of [script.points] writes.
+/// An example point: the tile a `NAME = [x, y]` line of [script.points] writes -- or, G93, the
+/// offset a `NAME = [dx, dy]` line of a relative table writes.
 struct PointExample {
     std::string_view name;
     int x;
@@ -1552,6 +1619,14 @@ constexpr std::array<PointExample, 3> kPointExamples{{
     {"base", 200, 200},
     {"ridge", 180, 170},
     {"gate", 150, 200},
+}};
+constexpr std::array<PointExample, 2> kAlienExamples{{
+    {"alien_yard", 0, 0},
+    {"alien_gate", -6, 4},
+}};
+constexpr std::array<PointExample, 2> kHumanExamples{{
+    {"human_camp", 0, 0},
+    {"human_ridge", 8, 5},
 }};
 
 /// The text before the first table: what this file is, how to read it, and the reserved names.
@@ -1628,8 +1703,29 @@ std::string scenario_template() {
             if (table.header == kPointsHeader) {
                 comment(out, "# ",
                         "NAME = [x, y]: a tile of the map, each 0.."
-                            + std::to_string(sim::kMapTiles - 1));
+                            + std::to_string(sim::kMapTiles - 1)
+                            + ". ABSOLUTE: [0, 0] is the map's own corner tile. A point name is "
+                              "written in ONE of the three point tables, never two (the table "
+                              "says which frame it is in; the numbers never do).");
                 for (const PointExample& point : kPointExamples) {
+                    out += std::string(point.name) + " = [" + std::to_string(point.x) + ", "
+                           + std::to_string(point.y) + "]\n";
+                }
+                continue;
+            }
+            if (table.header == kAlienPointsHeader || table.header == kHumanPointsHeader) {
+                const bool alien = table.header == kAlienPointsHeader;
+                comment(out, "# ",
+                        std::string("NAME = [dx, dy]: whole tiles FROM THE ")
+                            + (alien ? "ALIEN" : "HUMAN")
+                            + " BASE (a negative number is a smaller x or y than the base). "
+                              "RELATIVE: [0, 0] is the "
+                              "base's own tile, so the points here follow the base when the map "
+                              "editor moves it, and no number needs editing. The result is "
+                              "worked out when the game loads, and must be on the map.");
+                for (const PointExample& point :
+                     alien ? std::span<const PointExample>(kAlienExamples)
+                           : std::span<const PointExample>(kHumanExamples)) {
                     out += std::string(point.name) + " = [" + std::to_string(point.x) + ", "
                            + std::to_string(point.y) + "]\n";
                 }

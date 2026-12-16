@@ -432,6 +432,62 @@ TEST(MapEditorReadout, TheTileHeReadsIsTheTileTheSavedFileHoldsForSpawnsAndPool)
     }
 }
 
+// ---- G93: ONE LINE, THREE NUMBERS ---------------------------------------------------------------
+// The tile under the crosshair, as the file writes it, and as a script's relative points write it:
+// tiles from the human base and tiles from the alien base. A side with no base shows nothing.
+
+TEST(MapEditorReadout, TheTileLineAlsoSaysTheOffsetFromEachBase) {
+    const ScratchMap scratch{"protekt_g93_offsets.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKey1 + 2), kExtent, kFrameSeconds); // `3`: PLAYER SPAWN
+    const std::string line = editor.status_line();
+    const auto tile = numbers_after(line, "TILE");
+    const auto human = numbers_after(line, "HUMAN");
+    const auto alien = numbers_after(line, "ALIEN");
+    ASSERT_TRUE(tile.has_value() && human.has_value() && alien.has_value()) << line;
+    const auto bases = app::map_bases(editor.doc());
+    ASSERT_TRUE(bases[0].has_value() && bases[1].has_value());
+    const sim::BaseTile h = bases[0].value_or(sim::BaseTile{});
+    const sim::BaseTile a = bases[1].value_or(sim::BaseTile{});
+    EXPECT_EQ(human.value_or(std::array<int, 2>{}),
+              (std::array<int, 2>{tile.value_or(std::array<int, 2>{})[0] - h.x,
+                                  tile.value_or(std::array<int, 2>{})[1] - h.y}))
+        << line;
+    EXPECT_EQ(alien.value_or(std::array<int, 2>{}),
+              (std::array<int, 2>{tile.value_or(std::array<int, 2>{})[0] - a.x,
+                                  tile.value_or(std::array<int, 2>{})[1] - a.y}))
+        << line;
+    EXPECT_EQ(line.find("TILE", line.find("TILE") + 1), std::string::npos)
+        << "one readout: " << line;
+}
+
+TEST(MapEditorReadout, AfterTheBaseIsMovedHereTheTileReadsZeroZeroFromThatBase) {
+    const ScratchMap scratch{"protekt_g93_moved.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKey1 + 2), kExtent, kFrameSeconds); // `3`: PLAYER SPAWN
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    const std::string line = editor.status_line();
+    const auto human = numbers_after(line, "HUMAN");
+    ASSERT_TRUE(human.has_value()) << line;
+    EXPECT_EQ(human.value_or(std::array<int, 2>{9, 9}), (std::array<int, 2>{0, 0})) << line;
+}
+
+TEST(MapEditorReadout, ASideWithNoBaseShowsNothingForThatHalf) {
+    app::MapDoc doc = app::parse_map(proving_ground_text()).map;
+    doc.spawns.erase(std::remove_if(doc.spawns.begin(), doc.spawns.end(),
+                                    [](const app::MapSpawn& s) { return s.side == "enemy"; }),
+                     doc.spawns.end());
+    const ScratchMap scratch{"protekt_g93_nobase.map", app::write_map(doc)};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKey1 + 2), kExtent, kFrameSeconds);
+    const std::string line = editor.status_line();
+    EXPECT_TRUE(numbers_after(line, "HUMAN").has_value()) << line;
+    EXPECT_EQ(line.find("ALIEN"), std::string::npos) << line;
+}
+
 // ---- G74: THE SMOOTHING BRUSH IN THE MODE -------------------------------------------------------
 
 /// The Proving Ground flattened to nothing with a pad of 64 under the aim of `over_the_middle`.

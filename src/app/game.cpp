@@ -737,8 +737,11 @@ public:
         enemy_.set_script(script, sim::observe(sim_, sim::Side::Enemy));
     }
     /// G81: watch the scenario file for a newer script, for a world of `width` x `height` tiles.
-    void watch_script(std::string path, std::string live_text, int width, int height) {
+    void watch_script(std::string path, std::string live_text, int width, int height,
+                      const sim::Bases& bases) {
         script_watch_.emplace(std::move(path), std::move(live_text));
+        script_watch_->set_bases(bases); // G93: a newer script's relative points
+
         world_width_ = width;
         world_height_ = height;
     }
@@ -1666,6 +1669,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     // built on it from scratch -- so a battle after the edit mode is the file as it was saved.
     std::optional<game::Camera> eye_to_edit; // G73: the battle's eye as F12 left it
     std::string capture_note;                // what the capture line says about the frame it wrote
+    sim::Bases battle_bases{};               // G93: the bases the battle was built from
     const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
         std::optional<world::ScopedGround> map_ground_guard;
         sim::ScenarioData scenario_data = base_data;
@@ -1674,6 +1678,18 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         if (map.has_value()) {
             map_ground_guard.emplace(map_ground(map->map));
             scenario_data = map_scenario_data(map->map, std::move(scenario_data));
+        }
+        // G93: WHERE A RELATIVE POINT BECOMES A TILE -- here, once, with the map's spawns merged in
+        // and the map's ground installed, so the bases are the ones the battle is played from. A
+        // point that lands off the map is refused by name, before any window, as a bad site is.
+        battle_bases = sim::base_tiles(options.seed, scenario_data);
+        if (const std::string refusal
+            = sim::resolve_points(scenario_data.script, battle_bases,
+                                  map.has_value() ? map->map.width : sim::kMapTiles,
+                                  map.has_value() ? map->map.height : sim::kMapTiles);
+            !refusal.empty()) {
+            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
+            return 2;
         }
         // G80: a script point is checked against the ground the battle is played on, before any
         // window: a typo in a hand-written name must read as the typo it is, not as a bug in the
@@ -1804,8 +1820,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             game.report_to(options.situation_report, world_width, world_height);
         }
         if (options.watch_script) {
-            game.watch_script(scenario_source.path, scenario_source.text, world_width,
-                              world_height);
+            game.watch_script(scenario_source.path, scenario_source.text, world_width, world_height,
+                              battle_bases);
         }
         game.set_sources(
             map.has_value()

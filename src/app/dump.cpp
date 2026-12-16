@@ -736,6 +736,13 @@ DumpReplay rederive_dump(const Dump& dump) {
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
+    const sim::Bases bases = sim::base_tiles(dump.seed, data);
+    // G93: relative points become tiles, here as in the battle (before the layout folds them in).
+    if (std::string refusal = sim::resolve_points(data.script, bases, width, height);
+        !refusal.empty()) {
+        result.error = "the dump's scenario: " + std::move(refusal);
+        return result;
+    }
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
     ai::ScriptedCommander enemy;
     // G85: the layout the battle played -- the seed's pick, or the one `--layout` forced.
@@ -766,7 +773,7 @@ DumpReplay rederive_dump(const Dump& dump) {
                && dump.script_versions[next_version].tick <= t) {
             const ScriptApply applied
                 = apply_script_version(dump.script_versions[next_version].text, enemy, view,
-                                       dump.seed, width, height, dump.layout);
+                                       dump.seed, width, height, dump.layout, &bases);
             if (!applied.ok) {
                 result.error = "script version " + std::to_string(next_version + 2) + " at tick "
                                + std::to_string(dump.script_versions[next_version].tick)

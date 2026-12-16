@@ -45,12 +45,15 @@ struct ScriptApply {
 /// Reads `text` as a scenario and gives its script to `commander`, the reload rules of
 /// `ScriptedCommander::reload`. The points are checked against the ground of `seed` and a world
 /// `width` x `height` tiles. G85: a script with layouts is folded the way a battle's opening was
-/// (`resolve_layout`, `layout` being the forced name or empty for the seed's pick). On any refusal
-/// the commander is untouched. Pure: no file, no clock.
+/// (`resolve_layout`, `layout` being the forced name or empty for the seed's pick). G93: a point
+/// written relative to a base (`[script.points.of.alien]`) is resolved against `bases`, the
+/// battle's own (`sim::base_tiles`); with none given, such a point is refused by name. On any
+/// refusal the commander is untouched. Pure: no file, no clock.
 [[nodiscard]] ScriptApply apply_script_version(std::string_view text,
                                                ai::ScriptedCommander& commander,
                                                const sim::Observation& now, std::uint64_t seed,
-                                               int width, int height, std::string_view layout = {});
+                                               int width, int height, std::string_view layout = {},
+                                               const sim::Bases* bases = nullptr);
 
 /// Watches ONE file for a newer script. THE COST: one `last_write_time` and one `file_size`
 /// (two stat calls, no read) every `kScriptPollTicks` ticks -- about two syscalls a second, and
@@ -72,6 +75,9 @@ public:
               int width, int height, std::ostream& out, std::ostream& err,
               std::string_view layout = {});
 
+    /// G93: the battle's bases, for a newer script's relative points (`resolve_points`).
+    void set_bases(const sim::Bases& bases) noexcept { bases_ = bases; }
+
     [[nodiscard]] const std::vector<ScriptVersion>& versions() const noexcept { return versions_; }
 
 private:
@@ -85,6 +91,7 @@ private:
     std::string path_;
     std::string live_text_;
     std::optional<Stamp> seen_{};
+    std::optional<sim::Bases> bases_{};
     sim::Tick next_poll_{0};
     std::vector<ScriptVersion> versions_{};
 };

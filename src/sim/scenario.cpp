@@ -302,8 +302,47 @@ std::string check_layouts(const Script& script, std::uint64_t seed, std::span<co
     return {};
 }
 
+std::string resolve_points(Script& script, const Bases& bases, int width, int height) {
+    std::vector<std::array<int, 2>> tiles; // computed first: a refusal leaves `script` as it was
+    tiles.reserve(script.points.size());
+    for (const ScriptPoint& point : script.points) {
+        if (point.frame == PointFrame::Absolute) {
+            tiles.push_back({point.x, point.y});
+            continue;
+        }
+        const bool alien = point.frame == PointFrame::Alien;
+        const BaseTile base = bases.at(alien ? 1 : 0);
+        const int x = base.x + point.x;
+        const int y = base.y + point.y;
+        if (x < 0 || y < 0 || x >= width || y >= height) {
+            return "script point '" + point.name + "' [" + std::to_string(point.x) + ", "
+                   + std::to_string(point.y) + "] of the " + (alien ? "alien" : "human") + " base ("
+                   + std::to_string(base.x) + ", " + std::to_string(base.y) + ") is ("
+                   + std::to_string(x) + ", " + std::to_string(y) + "), off the "
+                   + std::to_string(width) + "x" + std::to_string(height) + " map";
+        }
+        tiles.push_back({x, y});
+    }
+    for (std::size_t i = 0; i < script.points.size(); ++i) {
+        script.points.at(i).x = tiles.at(i).at(0);
+        script.points.at(i).y = tiles.at(i).at(1);
+        script.points.at(i).frame = PointFrame::Absolute;
+    }
+    return {};
+}
+
+Bases base_tiles(std::uint64_t seed, const ScenarioData& data) {
+    const Scenario scenario = skirmish(seed, data);
+    return {{{scenario.bases[0][0], scenario.bases[0][1]},
+             {scenario.bases[1][0], scenario.bases[1][1]}}};
+}
+
 std::string check_script(const Script& script, std::uint64_t seed, int width, int height) {
     for (const ScriptPoint& point : script.points) {
+        if (point.frame != PointFrame::Absolute) {
+            return "script point '" + point.name
+                   + "' is measured from a base and was never resolved (resolve_points)";
+        }
         const std::string where
             = "(" + std::to_string(point.x) + ", " + std::to_string(point.y) + ")";
         if (point.x < 0 || point.y < 0 || point.x >= width || point.y >= height) {

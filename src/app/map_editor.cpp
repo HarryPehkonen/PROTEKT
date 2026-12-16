@@ -654,6 +654,20 @@ std::string MapEditor::status_line(const std::optional<EditAim>& at) const {
                              || tool_ == EditTool::Pool;
         if (by_tile) {
             status += "  TILE " + std::to_string(at->tile_x) + " " + std::to_string(at->tile_y);
+            // G93: the same tile as a script's relative points name it -- tiles FROM each base, the
+            // number to write under [script.points.of.human] / [script.points.of.alien]. A side
+            // the map gives no spawn has no base to measure from: that half is left out, never a
+            // number measured from somewhere else.
+            const std::array<std::optional<sim::BaseTile>, 2> bases = map_bases(parsed_.map);
+            const std::array<const char*, 2> sides{"HUMAN", "ALIEN"};
+            for (std::size_t side = 0; side < 2; ++side) {
+                const std::optional<sim::BaseTile> base = bases.at(side);
+                if (base.has_value()) {
+                    status += std::string("  ") + sides.at(side) + " "
+                              + std::to_string(at->tile_x - base->x) + " "
+                              + std::to_string(at->tile_y - base->y);
+                }
+            }
         } else {
             status += "  CORNER " + std::to_string(at->corner.x) + " "
                       + std::to_string(at->corner.y) + "  HEIGHT "

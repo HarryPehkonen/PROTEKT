@@ -967,12 +967,23 @@ world::MapGround map_ground(const MapDoc& map) {
     return ground;
 }
 
-sim::ScenarioData map_scenario_data(const MapDoc& map, sim::ScenarioData base) {
+std::array<std::optional<sim::BaseTile>, 2> map_bases(const MapDoc& map) {
+    std::array<std::optional<sim::BaseTile>, 2> bases;
     for (const MapSpawn& spawn : map.spawns) {
-        std::optional<sim::BaseTile>& slot
-            = spawn.side == "player" ? base.player_base : base.enemy_base;
+        std::optional<sim::BaseTile>& slot = bases.at(spawn.side == "player" ? 0 : 1);
         if (!slot.has_value()) {
             slot = sim::BaseTile{spawn.x, spawn.y};
+        }
+    }
+    return bases;
+}
+
+sim::ScenarioData map_scenario_data(const MapDoc& map, sim::ScenarioData base) {
+    const std::array<std::optional<sim::BaseTile>, 2> bases = map_bases(map);
+    for (std::size_t side = 0; side < 2; ++side) {
+        std::optional<sim::BaseTile>& slot = side == 0 ? base.player_base : base.enemy_base;
+        if (!slot.has_value()) {
+            slot = bases.at(side);
         }
     }
     base.volumes = placed_volumes(map);

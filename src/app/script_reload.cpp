@@ -1,5 +1,6 @@
 #include "protekt/app/script_reload.hpp"
 
+#include <algorithm>
 #include <ostream>
 #include <system_error>
 #include <utility>
@@ -12,12 +13,27 @@ namespace protekt::app {
 
 ScriptApply apply_script_version(std::string_view text, ai::ScriptedCommander& commander,
                                  const sim::Observation& now, std::uint64_t seed, int width,
-                                 int height, std::string_view layout) {
+                                 int height, std::string_view layout, const sim::Bases* bases) {
     ScriptApply result;
-    const ScenarioParse parse = load_scenario_data(text, commander.sent_wave_names());
+    ScenarioParse parse = load_scenario_data(text, commander.sent_wave_names());
     if (!parse.ok) {
         result.error = parse.error;
         return result;
+    }
+    // G93: where a relative point becomes a tile; refused by name when it lands off the map.
+    const bool relative = std::any_of(
+        parse.data.script.points.begin(), parse.data.script.points.end(),
+        [](const sim::ScriptPoint& p) { return p.frame != sim::PointFrame::Absolute; });
+    if (relative && bases == nullptr) {
+        result.error = "the script has points measured from a base, and no base is known here";
+        return result;
+    }
+    if (relative) {
+        if (std::string refusal = sim::resolve_points(parse.data.script, *bases, width, height);
+            !refusal.empty()) {
+            result.error = std::move(refusal);
+            return result;
+        }
     }
     if (std::string refusal = sim::check_script(parse.data.script, seed, width, height);
         !refusal.empty()) {
@@ -64,8 +80,8 @@ bool ScriptWatch::poll(const sim::Observation& now, ai::ScriptedCommander& comma
     if (!read_file(path_, text) || text == live_text_) {
         return false; // a touch with the same bytes is not a new version
     }
-    const ScriptApply applied
-        = apply_script_version(text, commander, now, seed, width, height, layout);
+    const ScriptApply applied = apply_script_version(
+        text, commander, now, seed, width, height, layout, bases_.has_value() ? &*bases_ : nullptr);
     if (!applied.ok) {
         // Said once: `seen_` already holds this stamp, so the next poll is silent until the file
         // changes again. The live version is untouched.
