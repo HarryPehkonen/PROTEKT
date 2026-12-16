@@ -57,6 +57,9 @@ namespace protekt::ai {
 ///     order, and nothing here gives one); any other kind `GuardAt`s it (it drives there, then
 ///     defends it and never leaves to chase). A slot whose unit dies is refilled by the next such
 ///     unit. A hold with a `from` wave gives no order until that wave has been sent;
+///   - G95, `when = "alien_seen"`: the wave is due at the first think at which `sights_human` holds
+///     (a `Seen` human unit; with the model off, any living one) -- ONCE, and not before
+///     `kSeenCooldownTicks` after the last wave sent this way. `Stale` is not a sighting.
 ///   - BUILT WAVES (`ScriptWave::built`): units that appear and match a built wave are CLAIMED by
 ///     it, held, and sent when it is due and at least one is alive; a unit no built wave wants
 ///     defends where it stands, as an unwaved combatant always did.
@@ -233,9 +236,19 @@ private:
         std::vector<sim::UnitId> released{}; ///< claimed units already let go (repeating waves)
         // G90: why the last think did not send it (stored where that was decided), and what the
         // trace has already said once.
-        enum class Why : std::uint8_t { None, At, AfterNotStarted, AfterDelay, NoUnits };
+        enum class Why : std::uint8_t {
+            None,
+            At,
+            AfterNotStarted,
+            AfterDelay,
+            NoUnits,
+            SeenNothing,    // G95: no human unit is Seen
+            SeenRemembered, // G95: none Seen, some only remembered (Stale)
+            SeenCooldown    // G95: Seen, but another sighting's wave went less than a cooldown ago
+        };
         Why why{Why::None};
-        sim::Tick due_tick{}; ///< At / AfterDelay: the tick it waits for
+        sim::Tick due_tick{};  ///< At / AfterDelay / SeenCooldown: the tick it waits for
+        bool when_seen{false}; ///< G95: sent by a sighting, not by a tick
         bool told_sent{false};
         bool told_dead{false};
     };
@@ -316,6 +329,9 @@ private:
     std::uint32_t period_ticks_;
     bool scripted_{false};
     std::vector<WaveState> waves_{};
+    // G95: the tick the last wave went out ON A SIGHTING (the cooldown's clock), when one has.
+    bool seen_fired_{false};
+    sim::Tick seen_fired_tick_{};
     std::vector<Home> homes_{};
     std::vector<std::uint32_t> ordered_{};    ///< ids given their one GuardAt
     std::vector<std::uint32_t> responding_{}; ///< G88: guards out answering a known enemy

@@ -119,6 +119,20 @@ bool any_seen(const sim::Observation& observation) {
                        [](const sim::Sighting& s) { return s.sight == sim::Sight::Seen; });
 }
 
+/// G95: whether the side SIGHTS a human unit now -- what a wave's `when = "alien_seen"` waits for.
+/// `Seen` only: a `Stale` one is where a unit WAS, not a unit in view. With the model off
+/// (`fog` false) the side knows every living human unit, as `known_enemies` says, so any is one.
+bool sights_human(const sim::Observation& observation) {
+    return observation.fog ? any_seen(observation) : !observation.enemy.empty();
+}
+
+/// G95: whether some human unit is known only as it WAS.
+bool remembers_human(const sim::Observation& observation) {
+    return observation.fog
+           && std::any_of(observation.sightings.begin(), observation.sightings.end(),
+                          [](const sim::Sighting& s) { return s.sight == sim::Sight::Stale; });
+}
+
 } // namespace
 
 ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& script,
@@ -130,6 +144,7 @@ ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& scr
     state.to_enemy = wave.to == sim::kScriptEnemy;
     state.to = wave.to;
     state.after_name = wave.after;
+    state.when_seen = wave.when == sim::WaveWhen::AlienSeen;
     for (const sim::ScriptPoint& point : script.points) {
         if (point.name == wave.to) {
             state.x = sim::Fixed::from_int(point.x);
@@ -183,6 +198,8 @@ void ScriptedCommander::bind_holds(const sim::Script& script) {
 void ScriptedCommander::set_script(const sim::Script& script, const sim::Observation& opening) {
     scripted_ = false;
     waves_.clear();
+    seen_fired_ = false;
+    seen_fired_tick_ = 0;
     homes_.clear();
     ordered_.clear();
     claims_.clear();
@@ -212,7 +229,7 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
         WaveState state = make_wave(script, wave);
-        for (std::size_t i = 0; i < w && !wave.at.has_value(); ++i) {
+        for (std::size_t i = 0; i < w && !wave.at.has_value() && !state.when_seen; ++i) {
             if (script.waves.at(i).name == wave.after) {
                 state.after = static_cast<int>(i);
             }
@@ -271,7 +288,7 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
         WaveState state = make_wave(script, wave);
-        if (!wave.at.has_value()) {
+        if (!wave.at.has_value() && !state.when_seen) {
             // The new script's own earlier waves first, then a wave already sent.
             for (std::size_t i = 0; i < next.size() && state.after < 0; ++i) {
                 const std::size_t j = next.size() - 1 - i; // latest first
@@ -559,7 +576,20 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
         }
         if (!wave.sent) {
             bool due = false;
-            if (wave.after < 0) {
+            if (wave.when_seen) {
+                // G95: a sighting, once per wave, and a cooldown after any wave a sighting sent.
+                const bool sighted = sights_human(observation);
+                const bool cooling
+                    = seen_fired_ && observation.tick < seen_fired_tick_ + sim::kSeenCooldownTicks;
+                due = sighted && !cooling;
+                wave.due_tick = seen_fired_tick_ + sim::kSeenCooldownTicks;
+                if (!sighted) {
+                    wave.why = remembers_human(observation) ? WaveState::Why::SeenRemembered
+                                                            : WaveState::Why::SeenNothing;
+                } else {
+                    wave.why = cooling ? WaveState::Why::SeenCooldown : WaveState::Why::None;
+                }
+            } else if (wave.after < 0) {
                 due = observation.tick >= wave.at;
                 wave.why = WaveState::Why::At; // G90: stored where it is decided
                 wave.due_tick = wave.at;
@@ -576,6 +606,10 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
             // A built wave goes out when there is something of it to send.
             wave.sent = due && (!wave.built || !ready.empty());
             wave.sent_tick = wave.sent ? observation.tick : 0;
+            if (wave.sent && wave.when_seen) {
+                seen_fired_ = true;
+                seen_fired_tick_ = observation.tick;
+            }
             if (wave.sent && wave.every != 0) {
                 wave.next_send = observation.tick + wave.every;
             }
@@ -1119,6 +1153,9 @@ std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation
     if (wave.after >= 0) {
         line += " after \"" + wave.after_name + "\"";
     }
+    if (wave.when_seen) {
+        line += "  when " + std::string(sim::kWhenAlienSeen);
+    }
     if (!wave.sent) {
         const std::string to_go
             = std::to_string(wave.due_tick > now ? wave.due_tick - now : sim::Tick{0}) + " to go";
@@ -1134,6 +1171,14 @@ std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation
                    + std::to_string(now) + ", " + to_go + ")";
         case WaveState::Why::NoUnits:
             return line + "  due but held back: no unit of its kinds is built and claimed yet";
+        case WaveState::Why::SeenNothing:
+            return line + "  waiting (nothing sighted, tick " + std::to_string(now) + ")";
+        case WaveState::Why::SeenRemembered:
+            return line + "  waiting (nothing sighted, only remembered, tick " + std::to_string(now)
+                   + ")";
+        case WaveState::Why::SeenCooldown:
+            return line + "  waiting (sighted, cooldown ends at tick "
+                   + std::to_string(wave.due_tick) + ", tick " + std::to_string(now) + ")";
         case WaveState::Why::None:
             break;
         }
@@ -1146,7 +1191,7 @@ std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation
     if (!wave.told_sent) {
         wave.told_sent = true;
         return line + "  sent at tick " + std::to_string(wave.sent_tick) + " to \"" + wave.to
-               + "\" with " + std::to_string(alive) + " unit(s)";
+               + "\" with " + std::to_string(alive) + " unit(s)" + (wave.when_seen ? ", once" : "");
     }
     if (!wave.told_dead && !wave.ids.empty() && alive == 0 && wave.every == 0) {
         wave.told_dead = true;
@@ -1275,7 +1320,11 @@ ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observat
         out.after = wave.after < 0 ? std::string{} : wave.after_name;
         out.to = wave.to;
         out.built = wave.built;
-        if (wave.after < 0) {
+        if (wave.when_seen) {
+            if (wave.sent) {
+                out.due = wave.sent_tick; // a sighting has no tick until it came
+            }
+        } else if (wave.after < 0) {
             out.due = wave.at;
         } else if (const WaveState& before = waves_.at(static_cast<std::size_t>(wave.after));
                    before.sent) {

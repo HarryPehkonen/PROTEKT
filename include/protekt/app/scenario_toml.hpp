@@ -92,6 +92,7 @@ enum class Shape : std::uint8_t {
     WaveAny,      ///< a hold's `from`: a wave of this script
     Destination,  ///< `to`: a point or "human"
     FromMode,     ///< a wave's `from`
+    WhenCause,    ///< a wave's `when` (G95)
     Enabled       ///< `[fog] enabled`
 };
 

@@ -147,27 +147,33 @@ constexpr std::array<KeySpec, 3> kEconomyKeys{{
      {"[\"tank\", \"scout\"]", "", ""}},
 }};
 
-constexpr std::array<KeySpec, 8> kWaveKeys{{
+constexpr std::array<KeySpec, 9> kWaveKeys{{
     {"name",
      Shape::WaveName,
      "required: what other waves and holds call this wave",
-     {"\"probe\"", "\"push\"", ""}},
+     {"\"probe\"", "\"push\"", "\"answer\""}},
     {"at",
      Shape::Tick,
-     "when it is sent: ticks into the battle (say this OR 'after')",
+     "when it is sent: ticks into the battle (say this OR 'after' OR 'when')",
      {"900", "", ""},
      1},
     {"after",
      Shape::WaveBefore,
-     "when it is sent: once this earlier wave was (say this OR 'at')",
+     "when it is sent: once this earlier wave was (say this OR 'at' OR 'when')",
      {"", "\"probe\"", ""},
      2},
     {"delay", Shape::Tick, "with 'after': that many ticks later (default 0)", {"", "600", ""}, 2},
-    {"to", Shape::Destination, "required: where it goes", {"\"human\"", "\"ridge\"", ""}},
+    {"when",
+     Shape::WhenCause,
+     "when it is sent: the first time an alien unit's side SEES a human unit (say this OR 'at' OR "
+     "'after'); once per wave, and 900 ticks after any other wave sent this way",
+     {"", "", "\"alien_seen\""},
+     4},
+    {"to", Shape::Destination, "required: where it goes", {"\"human\"", "\"ridge\"", "\"human\""}},
     {"units",
      Shape::UnitKinds,
      "required: the units in it, one entry each",
-     {"[\"tank\", \"tank\"]", "[\"tank\"]", ""}},
+     {"[\"tank\", \"tank\"]", "[\"tank\"]", "[\"tank\"]"}},
     {"from",
      Shape::FromMode,
      "where its units come from (default \"start\")",
@@ -262,7 +268,8 @@ constexpr std::array<TableSpec, 12> kTables{{
      "what the alien commander does with the orders it has: deploy, mine, "
      "build; at most once",
      1, kEconomyKeys},
-    {kWaveHeader, "a wave: units held back and sent at a moment; repeat once per wave", 2,
+    {kWaveHeader,
+     "a wave: units held back and sent at a moment or on a sighting; repeat once per wave", 3,
      kWaveKeys},
     {kHoldHeader, "a hold: units that go to a point and STAY; repeat once per hold", 2, kHoldKeys},
     {kLayoutHeader,
@@ -456,6 +463,7 @@ struct PendingWave {
     bool has_to{false};
     bool has_units{false};
     bool has_after{false};
+    bool has_when{false};
     bool has_delay{false};
     bool has_from{false};
     bool has_every{false};
@@ -968,6 +976,17 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
             return error;
         }
         wave.after = std::string(value.text);
+    } else if (key == "when") {
+        if (std::string error = once(wave_.has_when); !error.empty()) {
+            return error;
+        }
+        if (value.text != sim::kWhenAlienSeen) {
+            return at_line(number, "'when' is \"" + std::string(sim::kWhenAlienSeen)
+                                       + "\" (the first time the alien side sees a human unit; "
+                                         "the only cause there is yet), got "
+                                       + describe(value));
+        }
+        wave.when = sim::WaveWhen::AlienSeen;
     } else if (key == "from") {
         if (std::string error = once(wave_.has_from); !error.empty()) {
             return error;
@@ -1004,11 +1023,30 @@ std::string Reader::close_wave() {
     if (!wave_.has_units) {
         return at_line(line, label + " has no 'units'");
     }
-    if (wave.at.has_value() == wave_.has_after) {
-        return at_line(
-            line, label + " says "
-                      + (wave.at.has_value() ? "both 'at' and 'after'" : "neither 'at' nor 'after'")
-                      + ": exactly one says when");
+    {
+        // G95: exactly one of three says when. The refusal names which were said.
+        std::vector<std::string> said;
+        if (wave.at.has_value()) {
+            said.emplace_back("'at'");
+        }
+        if (wave_.has_after) {
+            said.emplace_back("'after'");
+        }
+        if (wave_.has_when) {
+            said.emplace_back("'when'");
+        }
+        if (said.size() > 1) {
+            std::string all;
+            for (std::size_t i = 0; i < said.size(); ++i) {
+                all += (i == 0 ? "" : (i + 1 == said.size() ? " and " : ", ")) + said.at(i);
+            }
+            return at_line(line, label + " says both " + all + ": exactly one says when");
+        }
+        if (said.empty()) {
+            return at_line(line, label
+                                     + " says neither 'at', 'after' nor 'when': exactly one "
+                                       "says when");
+        }
     }
     if (wave_.has_every && !wave.built) {
         return at_line(line, label
@@ -1213,7 +1251,7 @@ std::string Reader::check_script_names() {
                                        "\"human\""
                                      + hint);
         }
-        if (!wave.at.has_value()) {
+        if (!wave.at.has_value() && wave.when == sim::WaveWhen::Tick) {
             bool earlier = std::find(known_waves_.begin(), known_waves_.end(), wave.after)
                            != known_waves_.end();
             for (std::size_t j = 0; j < i; ++j) {
@@ -1595,6 +1633,14 @@ std::string accepts(Shape shape) {
         return "double-quoted text, different for every wave";
     case Shape::WaveBefore:
         return "a double-quoted name of a wave written EARLIER in this file";
+    case Shape::WhenCause:
+        return "\"" + std::string(sim::kWhenAlienSeen)
+               + "\": the alien side has SIGHTED a human unit now (a radar reached it, or it was "
+                 "hurt this tick; a unit only remembered does not count). It is sent ONCE, never "
+                 "sooner than "
+               + std::to_string(sim::kSeenCooldownTicks)
+               + " ticks after another wave sent this way, so it needs no 'delay'. With "
+                 "[fog] off every human unit is known and it is sent at once";
     case Shape::WaveAny:
         return "a double-quoted name of a wave of this script";
     case Shape::Destination:
@@ -1674,8 +1720,11 @@ std::string preamble() {
     list("a factory can build (economy `build`, and a wave that is from = \"built\"):", is_built);
     out += "#\n# WHEN A WAVE IS SENT\n";
     comment(out, "#   ",
-            "A wave says exactly one of `at` (ticks into the battle) and `after` (a wave written "
-            "earlier, plus `delay`). `delay` needs `after`. `every` needs from = \"built\".");
+            "A wave says exactly one of `at` (ticks into the battle), `after` (a wave written "
+            "earlier, plus `delay`) and `when` (a cause: \""
+                + std::string(sim::kWhenAlienSeen)
+                + "\", the first sighting of a human unit). `delay` needs `after`. `every` needs "
+                  "from = \"built\".");
     return out;
 }
 

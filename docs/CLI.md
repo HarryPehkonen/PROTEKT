@@ -190,7 +190,7 @@ order: `--autodrive`'s W, then `--nav`, `--go`, `--map`, `--targets`, then `--di
 | `--dump-dir` | `DIR` | where `P` writes its dump (G23): `DIR/protekt-dump-seed<S>-tick<T>.txt`, with `-2`, `-3`... rather than overwrite one already there. Default: the current directory | none at parse time; a dump that cannot be written prints `protekt-game: P, but the dump could not be written to PATH` and the game plays on |
 | `--slow-frame-ms` | `N` | G54: logs ONE line to stderr for each frame that took `N` ms or more, and for each of the first 20 frames whatever they took: the tick, the frame's total and the period since the last frame, then its phases (poll, command, sim step, scene prep, the scene build's own split, the present and the renderer's split, the ground bake's tiles built and overlay changes, the dump). `0` is off and reads no clock. Default: 50 in a window played until it closes, and 50 with `--headless` (G64: there the `present` column is the offscreen resolve, not a presentation -- no swapchain, so `blit` and `resize` are 0); off with `--frames` in a window (a scripted run adds nothing to what its caller reads) unless given. A dump (`P`) also says how long it took, on stdout | `protekt-game: --slow-frame-ms wants a number of milliseconds (0 is off)` |
 | `--situation-report` | `FILE` | G83: every 300 ticks, write to `FILE` (replaced) what the alien commander knows and plans -- its scrap, every unit it may legally see, the pools it knows, the script's phase and waves. Plain lines, fixed order, no floating point: readable by a person and parseable by a machine |
-| `--script-trace` | `FILE` | G90: WHY NOTHING HAPPENED. Every think of the alien scripted commander (every 30 ticks) writes one plain line per script thing -- each wave, each hold, the economy's deploy, mine and build -- saying what it is waiting for: `[4140] wave "the flank" after "first probe"  blocked: that wave has not started`. `-` is standard error. A thing that has ended (a wave sent, a wave whose units died, a hold full, the recycler deployed) says so once; a reload and a refused reload are in it. Integers only, fixed order. Off (no flag): nothing is written and the battle is byte-identical |
+| `--script-trace` | `FILE` | G90: WHY NOTHING HAPPENED. Every think of the alien scripted commander (every 30 ticks) writes one plain line per script thing -- each wave, each hold, the economy's deploy, mine and build -- saying what it is waiting for: `[4140] wave "the flank" after "first probe"  blocked: that wave has not started` (G95: a wave sent `when = "alien_seen"` says `waiting (nothing sighted, tick 4120)`). `-` is standard error. A thing that has ended (a wave sent, a wave whose units died, a hold full, the recycler deployed) says so once; a reload and a refused reload are in it. Integers only, fixed order. Off (no flag): nothing is written and the battle is byte-identical |
 | `--click` | `FRAME left\|right` (repeatable) | a mouse button pressed and released on that frame (1-based), at the crosshair: in the edit mode, a brush stroke or a placement with nobody at the mouse | `protekt-game: --click wants a frame number (1-based) and left or right` |
 | `--look` | `FRAME DX DY` (repeatable) | that much mouse motion, in pixels (right and down positive), on that frame (1-based): turns the edit mode's free camera, or the view in a battle, to another patch of ground | `protekt-game: --look wants a frame number (1-based) and two numbers: the mouse's motion right and down, in pixels` |
 | `--wheel` | `FRAME N` (repeatable) | turns the mouse wheel `N` notches on that frame (1-based; negative turns it down), so a capture can change a tool's kind with nobody at the wheel -- in the edit mode a wheel step picks the height the flatten tool sets, and the scenery or ground kind the brush paints (G78) |
@@ -460,6 +460,44 @@ protekt-game: --scenario old.toml: line 74: the table '[enemy]' is now '[alien]'
 ```
 
 `protekt-map scenario` writes a template that uses the new names.
+
+**When a wave is sent (G95).** A `[[script.waves]]` entry says exactly one of three things, and a
+wave that says two (or none) is refused by name and line:
+
+| key | the wave is sent | needs |
+|---|---|---|
+| `at = 900` | 900 ticks into the battle (a clock) | |
+| `after = "probe"` | `delay` ticks after the earlier wave `probe` was sent (a clock again) | `delay` is for this only |
+| `when = "alien_seen"` | the first think at which the alien side **sights** a human unit (a cause) | nothing else; `delay` is refused |
+
+`when = "alien_seen"` is the first cause there is. Four things it decides, each of them in the trace:
+
+1. **Once per wave.** A sighting that lasts for ten minutes sends the wave once, not every think.
+   (There is no `repeat` yet: a wave that has been sent has no units left to send again.)
+2. **A cooldown of 900 ticks (30 s)** between waves sent this way: the wave that goes on a sighting
+   starts a clock, and another `when` wave waits it out, in the order the waves are written. So a
+   single sighting does not empty the map in one tick. It is per commander, not a table; `at` and
+   `after` waves are not held up by it.
+3. **Per wave, not global.** Each wave says its own `when`; two waves can wait for the same sighting
+   and go 900 ticks apart. A wave may come `after` one that was sent on a sighting.
+4. **"Seen" is a SIGHTING:** a human unit one of the alien side's radars reaches now (or that hurt
+   one of its units this tick). A human unit only *remembered* from earlier does not count: it is
+   where a unit WAS, and a wave sent at a place nobody is in is what a clock already does. With
+   `[fog]` off every living human unit is known, so the wave goes on the first think. (A scenario
+   with no `when` is untouched.)
+
+```toml
+[[script.waves]]
+name  = "answer"
+when  = "alien_seen"
+to    = "human"
+units = ["tank", "tank"]
+```
+
+With `[fog]` on, the human side is not attacked on a schedule by such a wave: it comes after a human
+vehicle has been seen. `--script-trace` says why it has not gone yet:
+`[4120] wave "answer"  when alien_seen  waiting (nothing sighted, tick 4120)` (or `only remembered`,
+or `sighted, cooldown ends at tick N`), and when it goes, `sent at tick T ... with N unit(s), once`.
 
 `duel.toml`:
 

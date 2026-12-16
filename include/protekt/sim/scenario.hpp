@@ -82,6 +82,17 @@ struct ScriptPoint {
     PointFrame frame{PointFrame::Absolute};
 };
 
+/// G95: THE FIRST CAUSE. A wave may say `when = "alien_seen"` instead of `at` / `after`: it is sent
+/// on the first think at which this side's shared knowledge holds a SIGHTED human unit
+/// (`Sight::Seen`
+/// -- reached by a radar now, or hurt by it this tick; a remembered `Stale` one is NOT a sighting),
+/// once, and not before `kSeenCooldownTicks` after the last wave that fired on a sighting. With the
+/// knowledge model off every living human unit is known, so it fires on the first think.
+enum class WaveWhen : std::uint8_t { Tick, AlienSeen };
+
+inline constexpr std::string_view kWhenAlienSeen = "alien_seen"; ///< the file's word for it
+inline constexpr Tick kSeenCooldownTicks = 900; ///< 30 s between two sightings' waves
+
 /// G80: ONE WAVE -- units that exist at the enemy base from the start but are HELD until their
 /// moment. The moment is `at` ticks into the battle, or `delay` ticks after the wave named `after`
 /// was sent (exactly one of the two is said). `to` is a point's name, or `kScriptEnemy` for an
@@ -100,6 +111,9 @@ struct ScriptWave {
     /// G82: a built wave that REPEATS: every `every` ticks after it was first sent, the units
     /// claimed since go too (zero: sent once, with up to the listed units). Built waves only.
     Tick every{};
+    /// G95: what sends it. `AlienSeen`: neither `at` nor `after` is said. Last, so the positional
+    /// aggregate is what it was.
+    WaveWhen when{WaveWhen::Tick};
 };
 
 /// G82: THE ENEMY'S ECONOMY -- three things the script may ask the commander to do with the
