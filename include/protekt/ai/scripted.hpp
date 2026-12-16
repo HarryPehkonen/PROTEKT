@@ -80,6 +80,25 @@ namespace protekt::ai {
 ///   - REPORTING needs no channel: the scout's radar reaching an enemy makes it Seen for the whole
 ///     side (`SideKnowledge`), so at the very next think every combatant's `engage_order` sees it,
 ///     the scout is released (it fights, or goes home to guard) and the army attacks.
+///
+/// G94, WHERE IS THAT COMING FROM (only with `Observation::fog`; off, nothing here runs or is
+/// kept). A combatant (not a turret, not the scout on its errand, not a unit still held for its
+/// wave or hold) whose hp fell since the last think SEARCHES, when no enemy is Seen, the one that
+/// hurt it (the enemy this side reached since the last think, nearest to it) is still alive, and
+/// the wound is at most `kSearchWoundTicks` old:
+///   - LEG 0 is the place it was hurt from (where that enemy was; its own tile when none is known);
+///   - then SQUARE RINGS about that place, counter-clockwise from east, at 12, 24 and 36 tiles
+///     (Chebyshev), 8 points a ring (4 corners, 4 edge middles). Integer offsets only; a ring is
+///     a closed circuit the eye reads as circling, the radius grows past a radar's 40 so the
+///     last ring looks out to 76, and no trigonometry or square root is needed. A point that is
+///     off the map or on impassable ground is skipped;
+///   - one `MoveTo` per leg; the next goes out when the unit is within `kSearchArriveTiles` of
+///     the goal, has stood still two thinks running, is idle, or `kSearchLegTicks` have passed;
+///   - IT ENDS when an enemy is Seen (the unit is then an ordinary unit that very think: it
+///     attacks), when `kSearchTicks` (150 s) have passed, when all 24 ring legs are done (a tank:
+///     about 3150 ticks, 105 s), or when it is hurt more than `kSearchNewTiles` from the centre
+///     (the search starts over from there). On ending, its post is given again (guard, hold, home).
+/// With a trace set, each start, leg and end is one line: `unit 12 search_nearby: ...`.
 class ScriptedCommander final : public sim::ICommander {
 public:
     /// G87: the scouting grid and its score, integers.
@@ -94,6 +113,19 @@ public:
     /// G88: where a wave sent to "enemy" looks when it knows nothing: the last enemy base it ever
     /// learned of, else the map's centre.
     static constexpr int kMapCentreTiles = kScoutGrid * kScoutAreaTiles / 2;
+
+    /// G94, WHERE IS THAT COMING FROM (fog only). A combatant that took damage, with no enemy
+    /// Seen and the one that hurt it still alive, goes to the place it was hurt from and SWEEPS
+    /// OUT from there in square rings, counter-clockwise (see the class comment). All integers.
+    static constexpr int kSearchRingTiles = 12; ///< ring r is r * 12 tiles out (Chebyshev)
+    static constexpr int kSearchRings = 3;      ///< 12, 24, 36: past a radar's 40 with the unit
+    static constexpr int kSearchSlots = 8;      ///< a ring: 4 corners and 4 edge middles
+    static constexpr int kSearchLegs = 1 + kSearchRings * kSearchSlots; ///< the hurt place + rings
+    static constexpr sim::Tick kSearchTicks = 4500;   ///< the whole search: 150 s, then it gives up
+    static constexpr sim::Tick kSearchLegTicks = 450; ///< one leg: 15 s, then on to the next
+    static constexpr sim::Tick kSearchWoundTicks = 300; ///< a wound older than 10 s starts nothing
+    static constexpr int kSearchArriveTiles = 2;        ///< a leg is done within this of its goal
+    static constexpr int kSearchNewTiles = 8;           ///< hurt this far from the centre: "new"
 
     explicit ScriptedCommander(std::uint32_t period_ticks = 30) noexcept;
     void think(const sim::Observation& observation, std::vector<sim::Order>& out) override;
@@ -250,6 +282,30 @@ private:
     [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave) const;
     [[nodiscard]] bool already_ordered(sim::UnitId unit) const;
     void note_base(const sim::Observation& observation);
+    // G94
+    struct SearchMemo {
+        std::uint32_t id{};
+        std::uint16_t hp{};
+        bool wounded{false}; ///< hurt, and not yet answered
+        sim::Tick wound_tick{};
+        std::int32_t wound_x{};
+        std::int32_t wound_y{};
+        std::uint32_t shooter{}; ///< the enemy that hurt it, 0: not known
+        bool searching{false};
+        std::int32_t cx{};
+        std::int32_t cy{};
+        sim::Tick start{};
+        int leg{-1};
+        sim::Tick leg_tick{};
+        std::int32_t tx{}; ///< the leg's goal
+        std::int32_t ty{};
+        int still{0}; ///< consecutive thinks the unit has stood motionless on this leg
+    };
+    void note_wounds(const sim::Observation& observation);
+    /// Fog only. True when the unit is on a search this think (its orders are given here).
+    [[nodiscard]] bool think_search(const sim::Observation& observation, const sim::UnitView& unit,
+                                    std::vector<sim::Order>& out);
+    void end_search(SearchMemo& memo, const sim::Observation& observation, std::string_view why);
     void trace_things(const sim::Observation& observation);
     /// Each returns the line to write ("" when the thing has nothing new to say).
     [[nodiscard]] std::string wave_line(WaveState& wave, const sim::Observation& observation);
@@ -263,6 +319,7 @@ private:
     std::vector<Home> homes_{};
     std::vector<std::uint32_t> ordered_{};    ///< ids given their one GuardAt
     std::vector<std::uint32_t> responding_{}; ///< G88: guards out answering a known enemy
+    std::vector<SearchMemo> memos_{};         ///< G94: by unit id, ascending
     std::int32_t last_base_x_{kMapCentreTiles};
     std::int32_t last_base_y_{kMapCentreTiles};
     // G82

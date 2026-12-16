@@ -422,6 +422,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_sight.cpp
         tests/test_scout.cpp
         tests/test_reveal.cpp
+        tests/test_search.cpp
         tests/test_commander.cpp
         tests/test_cli.cpp
         tests/test_help.cpp

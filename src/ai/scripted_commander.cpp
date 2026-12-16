@@ -7,8 +7,11 @@
 #include "protekt/sim/units.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace protekt::ai {
@@ -595,9 +598,25 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
         hold.sent_now.clear();
     }
     const sim::UnitId scout = think_scout(observation, out);
+    note_wounds(observation);
     for (const sim::UnitView& unit : observation.own) {
         if (scout.value != 0 && unit.id == scout) {
             continue; // on its errand: no post, no wave, no attack this think
+        }
+        if (observation.fog) {
+            // G94: a unit still held for its moment (a wave not sent, a hold not active) is not
+            // pulled off it by a wound; every other combatant may go and look.
+            bool waiting = false;
+            for (const WaveState& wave : waves_) {
+                waiting = waiting
+                          || (contains(wave.ids, unit.id)
+                              && (!wave.sent || (wave.built && !contains(wave.released, unit.id))));
+            }
+            const HoldState* held = hold_of(unit.id);
+            waiting = waiting || (held != nullptr && !hold_active(*held));
+            if (!waiting && think_search(observation, unit, out)) {
+                continue;
+            }
         }
         if (HoldState* hold = hold_of(unit.id); hold != nullptr && hold_active(*hold)) {
             if (!contains_raw(hold->ordered, unit.id.value)) {
@@ -857,9 +876,13 @@ void ScriptedCommander::think(const sim::Observation& observation, std::vector<s
         return;
     }
     const sim::UnitId scout = think_scout(observation, out);
+    note_wounds(observation);
     for (const sim::UnitView& unit : observation.own) {
         if (scout.value != 0 && unit.id == scout) {
             continue;
+        }
+        if (observation.fog && think_search(observation, unit, out)) {
+            continue; // G94: it is out looking for whoever hurt it
         }
         if (unit.kind == sim::UnitKind::Turret) {
             out.push_back(sim::Order{unit.id, sim::orders::GuardAt{sim::Fixed::from_int(unit.x),
@@ -874,6 +897,203 @@ void ScriptedCommander::think(const sim::Observation& observation, std::vector<s
                 out.push_back(*order);
             }
         }
+    }
+}
+
+// ---- G94: WHERE IS THAT COMING FROM
+// ------------------------------------------------------------------------------- The state is
+// per unit and lives here, in the commander, built from what `Observation` shows: a unit's hp one
+// think to the next (a drop is a wound), and the enemy memory the side holds (who it last reached
+// since the previous think, and where it was). Fog only: `note_wounds` and `think_search` do
+// nothing, and keep nothing, with the model off.
+
+namespace {
+
+int cheb(int ax, int ay, int bx, int by) { return std::max(std::abs(ax - bx), std::abs(ay - by)); }
+
+bool is_searcher(const sim::UnitView& unit) {
+    return unit.hp != 0 && is_combatant(unit.kind) && !sim::is_turret(unit.kind);
+}
+
+} // namespace
+
+void ScriptedCommander::note_wounds(const sim::Observation& observation) {
+    if (!observation.fog) {
+        return;
+    }
+    const sim::Tick since
+        = observation.tick > period_ticks_ ? observation.tick - period_ticks_ : sim::Tick{0};
+    std::vector<SearchMemo> next;
+    next.reserve(observation.own.size());
+    for (const sim::UnitView& unit : observation.own) { // id order, so `next` stays in id order
+        if (!is_searcher(unit)) {
+            continue;
+        }
+        SearchMemo memo;
+        if (const auto it
+            = std::find_if(memos_.begin(), memos_.end(),
+                           [&](const SearchMemo& m) { return m.id == unit.id.value; });
+            it != memos_.end()) {
+            memo = *it;
+        } else {
+            memo.id = unit.id.value;
+            memo.hp = unit.hp;
+        }
+        if (unit.hp < memo.hp) {
+            // Hurt since the last think. By whom: the enemy this side reached since then (a radar
+            // sighting or the reveal of a hit), the nearest to it, ties the lowest id; where it
+            // stood is where the shot came from. None known: from where it stands.
+            memo.wounded = true;
+            memo.wound_tick = observation.tick;
+            memo.wound_x = unit.x;
+            memo.wound_y = unit.y;
+            memo.shooter = 0;
+            const std::size_t count
+                = std::min({observation.enemy.size(), observation.sightings.size(),
+                            observation.remembered.size()});
+            std::int64_t best_d2 = 0;
+            for (std::size_t i = 0; i < count; ++i) {
+                const sim::Sighting& sighting = observation.sightings.at(i);
+                if (sighting.sight == sim::Sight::Unseen || sighting.last_seen <= since) {
+                    continue;
+                }
+                const sim::UnitView& at = sighting.sight == sim::Sight::Seen
+                                              ? observation.enemy.at(i)
+                                              : observation.remembered.at(i);
+                const std::int64_t dx = static_cast<std::int64_t>(at.x) - unit.x;
+                const std::int64_t dy = static_cast<std::int64_t>(at.y) - unit.y;
+                if (memo.shooter == 0 || dx * dx + dy * dy < best_d2) {
+                    memo.shooter = observation.enemy.at(i).id.value;
+                    memo.wound_x = at.x;
+                    memo.wound_y = at.y;
+                    best_d2 = dx * dx + dy * dy;
+                }
+            }
+        }
+        memo.hp = unit.hp;
+        next.push_back(memo);
+    }
+    memos_ = std::move(next); // a unit that died or left is forgotten
+}
+
+void ScriptedCommander::end_search(SearchMemo& memo, const sim::Observation& observation,
+                                   std::string_view why) {
+    memo.searching = false;
+    memo.leg = -1;
+    // Its post is given again (a hold, a GuardAt, home): the search took the unit off it.
+    std::erase(ordered_, memo.id);
+    if (HoldState* hold = hold_of(sim::UnitId{memo.id}); hold != nullptr) {
+        std::erase(hold->ordered, memo.id);
+    }
+    if (trace_ != nullptr) {
+        trace_at(observation.tick) << "unit " << memo.id << " search_nearby: " << why << '\n';
+    }
+}
+
+bool ScriptedCommander::think_search(const sim::Observation& observation, const sim::UnitView& unit,
+                                     std::vector<sim::Order>& out) {
+    const auto found = std::find_if(memos_.begin(), memos_.end(),
+                                    [&](const SearchMemo& m) { return m.id == unit.id.value; });
+    if (found == memos_.end()) {
+        return false;
+    }
+    SearchMemo& memo = *found;
+    const sim::Tick now = observation.tick;
+    const bool sighted = any_seen(observation);
+    const auto start = [&](int cx, int cy) {
+        memo.searching = true;
+        memo.wounded = false; // answered
+        memo.cx = cx;
+        memo.cy = cy;
+        memo.start = now;
+        memo.leg = -1;
+        memo.leg_tick = now;
+        if (trace_ != nullptr) {
+            trace_at(now) << "unit " << memo.id
+                          << " search_nearby: nothing sighted, sweeping from (" << cx << ',' << cy
+                          << ")\n";
+        }
+    };
+    if (memo.searching) {
+        if (sighted) {
+            end_search(memo, observation, "ended, an enemy is sighted");
+            return false; // the unit is a unit like the rest again: this very think
+        }
+        if (now - memo.start >= kSearchTicks) {
+            end_search(memo, observation, "ended, out of time");
+            return false;
+        }
+        if (memo.wounded) {
+            if (cheb(memo.wound_x, memo.wound_y, memo.cx, memo.cy) > kSearchNewTiles) {
+                end_search(memo, observation, "ended, hurt somewhere new");
+                start(memo.wound_x, memo.wound_y);
+            } else {
+                memo.wounded = false; // the same place: it is already looking there
+            }
+        }
+    } else {
+        if (!memo.wounded || sighted || now - memo.wound_tick > kSearchWoundTicks) {
+            return false;
+        }
+        if (memo.shooter != 0
+            && std::none_of(observation.enemy.begin(), observation.enemy.end(),
+                            [&](const sim::UnitView& e) { return e.id.value == memo.shooter; })) {
+            return false; // the one that hurt it is dead: there is nobody to find
+        }
+        start(memo.wound_x, memo.wound_y);
+    }
+    // Still driving to the current leg: leave it alone until it arrives, is refused, or its time
+    // is up. (A MoveTo that has arrived does NOT go idle in the sim -- it stays a MoveTo, at rest
+    // -- so arrival is read from where the unit is: within two tiles of the goal, the sim's own
+    // stop radius being one; and "stopped" from its velocity, twice running.)
+    if (memo.leg >= 0) {
+        const std::int64_t gx = (static_cast<std::int64_t>(memo.tx) << 16) - unit.raw_x;
+        const std::int64_t gy = (static_cast<std::int64_t>(memo.ty) << 16) - unit.raw_y;
+        const std::int64_t reach = static_cast<std::int64_t>(kSearchArriveTiles) << 16;
+        const bool arrived = gx * gx + gy * gy <= reach * reach;
+        memo.still = unit.raw_vx == 0 && unit.raw_vy == 0 ? memo.still + 1 : 0;
+        const bool done = arrived || memo.still >= 2 || (unit.idle && now > memo.leg_tick)
+                          || now - memo.leg_tick >= kSearchLegTicks;
+        if (!done) {
+            return true;
+        }
+    }
+    memo.still = 0;
+    constexpr int kMapTiles = kScoutGrid * kScoutAreaTiles;
+    constexpr std::array<std::pair<int, int>, kSearchSlots> kSlots{
+        {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}}};
+    while (true) {
+        if (++memo.leg >= kSearchLegs) {
+            end_search(memo, observation, "swept every ring, nothing found");
+            return false;
+        }
+        int x = memo.cx;
+        int y = memo.cy;
+        if (memo.leg > 0) {
+            const int k = memo.leg - 1;
+            const int ring = k / kSearchSlots + 1;
+            const auto& [ox, oy] = kSlots.at(static_cast<std::size_t>(k % kSearchSlots));
+            x += ox * ring * kSearchRingTiles;
+            y += oy * ring * kSearchRingTiles;
+        }
+        x = std::clamp(x, 1, kMapTiles - 2);
+        y = std::clamp(y, 1, kMapTiles - 2);
+        if (observation.terrain.has_value() && !sim::tile_passable(*observation.terrain, x, y)) {
+            continue; // a rock or a wall: the next point of the ring
+        }
+        if (memo.leg == 0 && cheb(unit.x, unit.y, x, y) <= 2) {
+            continue; // already at the place it was hurt from
+        }
+        memo.leg_tick = now;
+        memo.tx = x;
+        memo.ty = y;
+        out.push_back(sim::Order{
+            unit.id, sim::orders::MoveTo{sim::Fixed::from_int(x), sim::Fixed::from_int(y)}});
+        if (trace_ != nullptr) {
+            trace_at(now) << "unit " << memo.id << " search_nearby: leg " << memo.leg << " of "
+                          << kSearchLegs - 1 << " to (" << x << ',' << y << ")\n";
+        }
+        return true;
     }
 }
 
