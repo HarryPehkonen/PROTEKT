@@ -6,6 +6,7 @@
 // failure on the laptop: that needs the laptop.
 #include <gtest/gtest.h>
 
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <unistd.h>
 
 #include "protekt/app/game.hpp"
 #include "protekt/render/icd.hpp"
@@ -117,10 +120,12 @@ TEST(GpuIcd, ADriverIsChosenByWhatItReportsNotByItsFileName) {
     // can use; the Intel driver reports the UHD 630; NVK reports the GTX 1060. Matching is over
     // reported devices, so "intel" lands on the driver that really has one.
     const std::vector<IcdDevice> reported{
-        {"/usr/share/vulkan/icd.d/nouveau_icd.x86_64.json", "NVIDIA GeForce GTX 1060", "NVK", true},
+        {"/usr/share/vulkan/icd.d/nouveau_icd.x86_64.json", "NVIDIA GeForce GTX 1060", "NVK", true,
+         true, ""},
         {"/usr/share/vulkan/icd.d/intel_icd.x86_64.json", "Intel(R) UHD Graphics 630",
-         "Intel open-source Mesa driver", false},
-        {"/usr/share/vulkan/icd.d/lvp_icd.x86_64.json", "llvmpipe (LLVM 19)", "llvmpipe", false},
+         "Intel open-source Mesa driver", false, true, ""},
+        {"/usr/share/vulkan/icd.d/lvp_icd.x86_64.json", "llvmpipe (LLVM 19)", "llvmpipe", false,
+         true, ""},
     };
     const int intel = protekt::render::match_device(reported, "INTEL");
     ASSERT_GE(intel, 0);
@@ -150,4 +155,53 @@ TEST(GpuIcd, ManifestsAreFoundInTheLoadersOrderWhateverTheArchitectureSuffix) {
     EXPECT_NE(files[0].find("mine.json"), std::string::npos) << "the user's own directory first";
     EXPECT_NE(files[1].find("intel_hasvk_icd"), std::string::npos);
     EXPECT_NE(files[2].find("intel_icd.x86_64"), std::string::npos);
+}
+
+// G96: a vendor driver that segfaults inside the loader must become a message, not our crash.
+TEST(GpuIcd, ADriverThatCrashesIsReportedNotSuffered) {
+    std::string output;
+    const std::string failure = protekt::render::run_isolated(
+        []() -> std::string {
+            std::raise(SIGSEGV);
+            return "unreached";
+        },
+        output);
+    EXPECT_NE(failure.find("crashed"), std::string::npos) << failure;
+    EXPECT_NE(failure.find("11"), std::string::npos) << failure;
+}
+
+TEST(GpuIcd, AnIsolatedChildReturnsItsAnswerAndAHangIsCutOff) {
+    std::string output;
+    EXPECT_EQ(protekt::render::run_isolated([]() { return std::string("hello"); }, output), "");
+    EXPECT_EQ(output, "hello");
+    const std::string hung = protekt::render::run_isolated(
+        []() -> std::string {
+            pause();
+            return {};
+        },
+        output, 200);
+    EXPECT_NE(hung.find("did not answer"), std::string::npos) << hung;
+}
+
+TEST(GpuIcd, AnIcdThatOffersNoDevicesIsListedWithAReasonAndNothingCrashes) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "g96_icd";
+    fs::remove_all(root);
+    fs::create_directories(root);
+    std::ofstream(root / "empty.json")
+        << R"({"file_format_version":"1.0.0","ICD":{"library_path":"/nonexistent/libnone.so","api_version":"1.1.0"}})";
+    std::string why;
+    const auto devices
+        = protekt::render::probe_icd_isolated((root / "empty.json").string(), {}, why);
+    EXPECT_TRUE(devices.empty()) << "no device, and no crash";
+    EXPECT_FALSE(why.empty());
+}
+
+TEST(GpuIcd, AnUnreadableDeviceIsNeverChosen) {
+    const std::vector<IcdDevice> reported{
+        {"a.json", "", "", true, false, "the driver died"},
+        {"b.json", "llvmpipe", "llvmpipe", false, true, ""},
+    };
+    EXPECT_EQ(protekt::render::default_device(reported), 1);
+    EXPECT_EQ(protekt::render::match_device(reported, ""), 1);
 }

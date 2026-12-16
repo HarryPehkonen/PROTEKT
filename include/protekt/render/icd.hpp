@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <iosfwd>
 #include <span>
 #include <string>
@@ -30,7 +31,25 @@ struct IcdDevice {
     std::string name;   ///< VkPhysicalDeviceProperties::deviceName
     std::string driver; ///< the driver's own name ("radv", "NVK", "llvmpipe"), "" if it gave none
     bool discrete{false};
+    /// G96: false when the driver listed a device whose properties could not be read, or died while
+    /// being asked. `why` says what happened. Such an entry is shown, never chosen.
+    bool readable{true};
+    std::string why;
 };
+
+/// G96: runs `work` in a forked child and hands back what it returned in `output`. Returns "" when
+/// the child finished; otherwise the reason it did not (killed by a signal, exited non-zero, timed
+/// out, could not fork). A vendor driver that segfaults inside the Vulkan loader takes the child
+/// with it, and the parent can still say so. POSIX only, and it must be called before any thread
+/// exists (the game's CLI does).
+[[nodiscard]] std::string run_isolated(const std::function<std::string()>& work,
+                                       std::string& output, int timeout_ms = 20000);
+
+/// `probe_icd` inside `run_isolated`: a driver that crashes yields one unreadable entry that names
+/// it, never a crash of this process. `manifest` empty means the loader as the environment has it.
+[[nodiscard]] std::vector<IcdDevice>
+probe_icd_isolated(const std::string& manifest, std::span<const char* const> instance_extensions,
+                   std::string& why);
 
 /// Every `*.json` in the loader's driver directories, in the loader's own order. Pure of Vulkan;
 /// `getenv` is passed in so the order is testable.
@@ -61,7 +80,7 @@ struct IcdDevice {
 
 /// `--gpu list`: every device of every driver, one per line, the one that would be chosen marked
 /// with `*`. Needs no window and no surface. Returns the process exit code (0, or 4 with no
-/// device at all).
+/// readable device: it lists devices it could not read as UNREADABLE).
 int list_gpus(std::string_view program, std::string_view name, std::ostream& out,
               std::ostream& err);
 
