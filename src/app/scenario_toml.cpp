@@ -246,7 +246,8 @@ constexpr std::array<TableSpec, 12> kTables{{
     {kAlienHeader, "how the ALIEN side opens; at most once; the same keys as [human]", 1,
      kSideKeys},
     {kScriptHeader,
-     "opens the alien script; it has no keys of its own, the tables below hold them",
+     "opens a script (written [script.alien] or [script.human] for one side each; plain [script] "
+     "is the older spelling); it has no keys of its own, the tables below hold them",
      1,
      {}},
     {kPointsHeader,
@@ -507,7 +508,9 @@ private:
     std::string economy_assignment(int number, std::string_view key, std::string_view raw);
     std::string layout_header(int number, std::string_view name);
     std::string layout_assignment(int number, std::string_view key, std::string_view raw);
+    std::string enter_section(int number, std::size_t section, std::string_view shown);
     std::string check_script_names();
+    std::string check_one_script_names();
     std::string fog_assignment(int number, std::string_view key, std::string_view raw);
     int fog_line_{0};
 
@@ -522,7 +525,7 @@ private:
         Wave,
         Economy,
         Hold,
-        Layout, ///< G85: the last of `data_.script.layouts` is the one being read
+        Layout, ///< G85: the last of `script().layouts` is the one being read
         Fog     ///< G86: `[fog]`
     };
 
@@ -536,17 +539,36 @@ private:
     std::array<std::array<bool, 3>, 2> side_seen_{};
     PendingWave wave_{};
     PendingHold hold_{};
-    std::vector<int> hold_lines_{}; ///< the line each finished hold opened on
-    std::vector<int> wave_lines_{}; ///< the line each finished wave opened on
-    std::vector<int> point_lines_{};
-    std::vector<int> layout_lines_{};                ///< the line each layout opened on
-    std::vector<std::array<bool, 3>> layout_seen_{}; ///< recycler, turrets, tanks said
-    int script_line_{0};
-    std::array<int, 3> points_line_{}; ///< G93: where each frame's table opened, by PointFrame
+    /// G97: what is read of ONE script section -- the lines its things opened on and which keys
+    /// they have said. There are three sections (`[script]`, `[script.alien]`, `[script.human]`),
+    /// each read exactly as `[script]` always was, so each keeps its own.
+    struct ScriptPart {
+        std::vector<int> hold_lines{}; ///< the line each finished hold opened on
+        std::vector<int> wave_lines{}; ///< the line each finished wave opened on
+        std::vector<int> point_lines{};
+        std::vector<int> layout_lines{};                ///< the line each layout opened on
+        std::vector<std::array<bool, 3>> layout_seen{}; ///< recycler, turrets, tanks said
+        int script_line{0};
+        std::array<int, 3> points_line{}; ///< G93: where each frame's table opened, by PointFrame
+        int economy_line{0};
+        int deploy_line{0};
+        std::array<bool, 3> economy_seen{};
+    };
+    std::array<ScriptPart, 3> parts_{};
+    /// G97: the section being read: 0 is `[script]`, 1 `[script.alien]`, 2 `[script.human]`.
+    std::size_t section_{0};
+    /// G97: the first header of each spelling, so a file that uses both is refused by name.
+    int legacy_line_{0};
+    int sided_line_{0};
+    std::string legacy_name_{};
+    std::string sided_name_{};
     sim::PointFrame points_frame_{sim::PointFrame::Absolute}; ///< the points table being read
-    int economy_line_{0};
-    int deploy_line_{0};
-    std::array<bool, 3> economy_seen_{};
+
+    [[nodiscard]] ScriptPart& part() { return parts_.at(section_); }
+    [[nodiscard]] sim::Script& script() {
+        return section_ == 0 ? data_.script
+                             : (section_ == 1 ? data_.script_alien : data_.script_human);
+    }
 
     [[nodiscard]] sim::SideStart& side_start() {
         return open_ == Open::Player ? data_.player : data_.enemy;
@@ -562,8 +584,34 @@ std::string Reader::line(int number, std::string_view text) {
     return text.front() == '[' ? header(number, text) : assignment(number, text);
 }
 
+/// G97: `[script.alien.points]` is `[script.points]` of the alien section. Returns the section
+/// (0: not a sided spelling, 1: alien, 2: human) and writes the header as `[script]` spells it.
+std::size_t sided_section(std::string_view name, std::string& canon) {
+    std::size_t lead = 0;
+    while (lead < name.size() && name[lead] == '[') {
+        ++lead;
+    }
+    const std::string_view rest = name.substr(lead);
+    constexpr std::array<std::string_view, 2> kSides{"script.alien", "script.human"};
+    for (std::size_t i = 0; i < kSides.size(); ++i) {
+        const std::string_view side = kSides.at(i);
+        if (rest.starts_with(side)
+            && (rest.size() == side.size() || rest[side.size()] == '.'
+                || rest[side.size()] == ']')) {
+            canon = std::string(name.substr(0, lead)) + "script"
+                    + std::string(rest.substr(side.size()));
+            return i + 1;
+        }
+    }
+    canon = std::string(name);
+    return 0;
+}
+
 std::string Reader::header(int number, std::string_view text) {
-    const std::string_view name = trim(text.substr(0, text.find('#')));
+    const std::string_view shown = trim(text.substr(0, text.find('#')));
+    std::string canon;
+    const std::size_t section = sided_section(shown, canon);
+    const std::string_view name = canon;
     const bool group = name == kGroupHeader;
     const bool player = name == kHumanHeader; // the side the sim calls Player
     const bool script = name == kScriptHeader;
@@ -581,6 +629,9 @@ std::string Reader::header(int number, std::string_view text) {
             return error;
         }
         if (std::string error = close_group(); !error.empty()) {
+            return error;
+        }
+        if (std::string error = enter_section(number, section, shown); !error.empty()) {
             return error;
         }
         return layout_header(number, name);
@@ -602,7 +653,7 @@ std::string Reader::header(int number, std::string_view text) {
                                    "alien and human in a scenario file");
         }
         return at_line(number,
-                       "unknown table '" + std::string(name) + "': the tables are " + tables);
+                       "unknown table '" + std::string(shown) + "': the tables are " + tables);
     }
     if (std::string error = close_wave(); !error.empty()) {
         return error;
@@ -612,6 +663,11 @@ std::string Reader::header(int number, std::string_view text) {
     }
     if (std::string error = close_group(); !error.empty()) {
         return error;
+    }
+    if (script || points || wave || economy || hold) {
+        if (std::string error = enter_section(number, section, shown); !error.empty()) {
+            return error;
+        }
     }
     if (group) {
         pending_ = Pending{};
@@ -644,9 +700,9 @@ std::string Reader::header(int number, std::string_view text) {
         points_frame_ = name == kAlienPointsHeader   ? sim::PointFrame::Alien
                         : name == kHumanPointsHeader ? sim::PointFrame::Human
                                                      : sim::PointFrame::Absolute;
-        int& first = points_line_.at(static_cast<std::size_t>(points_frame_));
+        int& first = part().points_line.at(static_cast<std::size_t>(points_frame_));
         if (first != 0) {
-            return at_line(number, "'" + std::string(name) + "' is given twice (first on line "
+            return at_line(number, "'" + std::string(shown) + "' is given twice (first on line "
                                        + std::to_string(first) + ")");
         }
         first = number;
@@ -654,9 +710,9 @@ std::string Reader::header(int number, std::string_view text) {
         return {};
     }
     if (script || economy) {
-        int& first = script ? script_line_ : economy_line_;
+        int& first = script ? part().script_line : part().economy_line;
         if (first != 0) {
-            return at_line(number, "'" + std::string(name) + "' is given twice (first on line "
+            return at_line(number, "'" + std::string(shown) + "' is given twice (first on line "
                                        + std::to_string(first) + ")");
         }
         first = number;
@@ -672,6 +728,30 @@ std::string Reader::header(int number, std::string_view text) {
     return {};
 }
 
+/// G97: a header of a script table. A file spells its script ONE way -- `[script]` (the side the
+/// player is not driving) or `[script.alien]` / `[script.human]` (one section per side) -- and
+/// the header that makes it both is refused, by name, with the line of the first.
+std::string Reader::enter_section(int number, std::size_t section, std::string_view shown) {
+    int& first = section == 0 ? legacy_line_ : sided_line_;
+    std::string& first_name = section == 0 ? legacy_name_ : sided_name_;
+    if (first == 0) {
+        first = number;
+        first_name = std::string(shown);
+    }
+    const int other = section == 0 ? sided_line_ : legacy_line_;
+    if (other != 0) {
+        return at_line(number,
+                       "'" + std::string(shown) + "' cannot share a file with '"
+                           + (section == 0 ? sided_name_ : legacy_name_) + "' (line "
+                           + std::to_string(other)
+                           + "): write the script as [script] (the side you are not driving) or "
+                             "as [script.alien] and [script.human] (one section for each side)");
+    }
+    section_ = section;
+    data_.script_sided = data_.script_sided || section != 0;
+    return {};
+}
+
 std::string Reader::assignment(int number, std::string_view text) {
     const std::size_t equals = text.find('=');
     if (equals == std::string_view::npos) {
@@ -683,9 +763,10 @@ std::string Reader::assignment(int number, std::string_view text) {
     }
     const std::string_view key = trim(text.substr(0, equals));
     if (open_ == Open::Script) {
-        return at_line(number, "'[script]' has no keys of its own: the points go under "
-                               "[script.points], the economy under [script.economy] and each "
-                               "wave under [[script.waves]]");
+        return at_line(number, "'[script]' (and '[script.alien]', '[script.human]') has no keys of "
+                               "its own: the points go under [script.points], the economy "
+                               "under [script.economy] and each wave under [[script.waves]] "
+                               "(or the same with .alien or .human after 'script')");
     }
     if (open_ == Open::Fog) {
         return fog_assignment(number, key, text.substr(equals + 1));
@@ -771,8 +852,8 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
                                "be a point's name");
     }
     const std::string_view this_table = frame_header(points_frame_);
-    for (std::size_t i = 0; i < data_.script.points.size(); ++i) {
-        const sim::ScriptPoint& point = data_.script.points[i];
+    for (std::size_t i = 0; i < script().points.size(); ++i) {
+        const sim::ScriptPoint& point = script().points[i];
         if (point.name != key) {
             continue;
         }
@@ -781,9 +862,10 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
         }
         // G93: one name, one frame. Both places are named, so neither has to be hunted for.
         return at_line(number,
-                       "point '" + std::string(key) + "' is in two frames: "
-                           + std::string(frame_header(point.frame)) + " (line "
-                           + std::to_string(point_lines_.at(i)) + ") and " + std::string(this_table)
+                       "point '" + std::string(key)
+                           + "' is in two frames: " + std::string(frame_header(point.frame))
+                           + " (line " + std::to_string(part().point_lines.at(i)) + ") and "
+                           + std::string(this_table)
                            + "; a name has one frame, and waves, holds and layouts could not "
                              "tell which is meant");
     }
@@ -815,25 +897,24 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
                                    + std::to_string(1 - sim::kMapTiles) + ".."
                                    + std::to_string(sim::kMapTiles - 1));
     }
-    data_.script.points.push_back(
-        sim::ScriptPoint{std::string(key), tile[0], tile[1], points_frame_});
-    point_lines_.push_back(number);
+    script().points.push_back(sim::ScriptPoint{std::string(key), tile[0], tile[1], points_frame_});
+    part().point_lines.push_back(number);
     return {};
 }
 
 /// A key of `[script.economy]` (G82): deploy, mine, build.
 std::string Reader::economy_assignment(int number, std::string_view key, std::string_view raw) {
     const std::string who = "'" + std::string(key) + "'";
-    sim::ScriptEconomy& economy = data_.script.economy;
+    sim::ScriptEconomy& economy = script().economy;
     const std::size_t index = key_index(kEconomyKeys, key); // deploy 0, mine 1, build 2
     if (index == kEconomyKeys.size()) {
         return at_line(number, "unknown key " + who + " in [script.economy]: it has "
                                    + key_list(kEconomyKeys));
     }
-    if (economy_seen_.at(index)) {
+    if (part().economy_seen.at(index)) {
         return at_line(number, who + " is given twice in [script.economy]");
     }
-    economy_seen_.at(index) = true;
+    part().economy_seen.at(index) = true;
     if (index == 2) {
         std::vector<Value> items;
         if (const std::string error = read_array(raw, items); !error.empty()) {
@@ -875,7 +956,7 @@ std::string Reader::economy_assignment(int number, std::string_view key, std::st
                        "'deploy' wants the double-quoted name of a point, got " + describe(value));
     }
     economy.deploy = std::string(value.text);
-    deploy_line_ = number;
+    part().deploy_line = number;
     return {};
 }
 
@@ -964,7 +1045,7 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
         if (std::string error = once(wave_.has_name); !error.empty()) {
             return error;
         }
-        for (const sim::ScriptWave& done : data_.script.waves) {
+        for (const sim::ScriptWave& done : script().waves) {
             if (done.name == value.text) {
                 return at_line(number, "a wave called \"" + std::string(value.text)
                                            + "\" is already written");
@@ -1067,8 +1148,8 @@ std::string Reader::close_wave() {
     if (wave_.has_delay && !wave_.has_after) {
         return at_line(line, label + " has a 'delay' but no 'after' to be late after");
     }
-    data_.script.waves.push_back(wave);
-    wave_lines_.push_back(line);
+    script().waves.push_back(wave);
+    part().wave_lines.push_back(line);
     open_ = Open::Nothing;
     return {};
 }
@@ -1088,23 +1169,23 @@ std::string Reader::layout_header(int number, std::string_view name) {
         return at_line(number, "a layout's name is letters, digits, '_' and '-', got '"
                                    + std::string(layout) + "'");
     }
-    for (std::size_t i = 0; i < data_.script.layouts.size(); ++i) {
-        if (data_.script.layouts.at(i).name == layout) {
+    for (std::size_t i = 0; i < script().layouts.size(); ++i) {
+        if (script().layouts.at(i).name == layout) {
             return at_line(number, "layout '" + std::string(layout)
                                        + "' is given twice (first on line "
-                                       + std::to_string(layout_lines_.at(i)) + ")");
+                                       + std::to_string(part().layout_lines.at(i)) + ")");
         }
     }
-    data_.script.layouts.push_back(sim::ScriptLayout{std::string(layout), {}, {}, {}});
-    layout_lines_.push_back(number);
-    layout_seen_.push_back({});
+    script().layouts.push_back(sim::ScriptLayout{std::string(layout), {}, {}, {}});
+    part().layout_lines.push_back(number);
+    part().layout_seen.push_back({});
     open_ = Open::Layout;
     return {};
 }
 
 /// A key of a layout (G85): recycler, turrets, tanks -- each names POINTS, never tiles.
 std::string Reader::layout_assignment(int number, std::string_view key, std::string_view raw) {
-    sim::ScriptLayout& layout = data_.script.layouts.back();
+    sim::ScriptLayout& layout = script().layouts.back();
     const std::string who = "'" + std::string(key) + "'";
     const std::string in = " in layout '" + layout.name + "'";
     const std::size_t index = key_index(kLayoutKeys, key); // recycler 0, turrets 1, tanks 2
@@ -1112,10 +1193,10 @@ std::string Reader::layout_assignment(int number, std::string_view key, std::str
         return at_line(number,
                        "unknown key " + who + in + ": a layout has " + key_list(kLayoutKeys));
     }
-    if (layout_seen_.back().at(index)) {
+    if (part().layout_seen.back().at(index)) {
         return at_line(number, who + " is given twice" + in);
     }
-    layout_seen_.back().at(index) = true;
+    part().layout_seen.back().at(index) = true;
     if (index == 0) {
         Value value;
         if (const std::string error = read_value(raw, value); !error.empty()) {
@@ -1203,20 +1284,32 @@ std::string Reader::close_hold() {
     if (!hold_.has_units) {
         return at_line(hold_.header_line, "the hold at \"" + hold_.hold.at + "\" has no 'units'");
     }
-    data_.script.holds.push_back(hold_.hold);
-    hold_lines_.push_back(hold_.header_line);
+    script().holds.push_back(hold_.hold);
+    part().hold_lines.push_back(hold_.header_line);
     open_ = Open::Nothing;
     return {};
 }
 
 /// The cross-checks that need the whole file: every `to` is a point or "human", every `after`
 /// names an EARLIER wave, and the alien units still fit.
+/// G97: each of the three sections is checked as `[script]` always was; a name is looked for in
+/// its own section only.
 std::string Reader::check_script_names() {
-    const sim::Script& script = data_.script;
+    for (section_ = 0; section_ < parts_.size(); ++section_) {
+        if (std::string error = check_one_script_names(); !error.empty()) {
+            return error;
+        }
+    }
+    section_ = 0;
+    return {};
+}
+
+std::string Reader::check_one_script_names() {
+    const sim::Script& script = this->script();
     int wave_units = 0;
     for (std::size_t i = 0; i < script.waves.size(); ++i) {
         const sim::ScriptWave& wave = script.waves.at(i);
-        const int line = wave_lines_.at(i);
+        const int line = part().wave_lines.at(i);
         if (!wave.built) {
             wave_units += static_cast<int>(wave.units.size());
         } else {
@@ -1268,7 +1361,7 @@ std::string Reader::check_script_names() {
     }
     for (std::size_t i = 0; i < script.layouts.size(); ++i) {
         const sim::ScriptLayout& layout = script.layouts.at(i);
-        const int line = layout_lines_.at(i);
+        const int line = part().layout_lines.at(i);
         if (layout.recycler.empty() && layout.turrets.empty() && layout.tanks.empty()) {
             return at_line(line, "layout '" + layout.name
                                      + "' places nothing: it needs a recycler, turrets or tanks");
@@ -1288,7 +1381,7 @@ std::string Reader::check_script_names() {
     }
     for (std::size_t i = 0; i < script.holds.size(); ++i) {
         const sim::ScriptHold& hold = script.holds.at(i);
-        const int line = hold_lines_.at(i);
+        const int line = part().hold_lines.at(i);
         if (!std::any_of(script.points.begin(), script.points.end(),
                          [&](const sim::ScriptPoint& p) { return p.name == hold.at; })) {
             return at_line(line, "the hold is 'at' \"" + hold.at
@@ -1308,8 +1401,8 @@ std::string Reader::check_script_names() {
             script.points.begin(), script.points.end(),
             [&](const sim::ScriptPoint& p) { return p.name == script.economy.deploy; });
         if (!named) {
-            return at_line(deploy_line_, "'deploy' names \"" + script.economy.deploy
-                                             + "\", which is no point in [script.points]");
+            return at_line(part().deploy_line, "'deploy' names \"" + script.economy.deploy
+                                                   + "\", which is no point in [script.points]");
         }
     }
     if (side_units_ + wave_units > sim::kMaxSideUnits) {
@@ -1319,9 +1412,9 @@ std::string Reader::check_script_names() {
     const std::vector<sim::Tick> ticks = sim::wave_ticks(script);
     for (std::size_t i = 0; i < ticks.size(); ++i) {
         if (ticks.at(i) > sim::kMaxScriptTick) {
-            return at_line(wave_lines_.at(i), "wave \"" + script.waves.at(i).name
-                                                  + "\" is sent after tick "
-                                                  + std::to_string(sim::kMaxScriptTick));
+            return at_line(part().wave_lines.at(i), "wave \"" + script.waves.at(i).name
+                                                        + "\" is sent after tick "
+                                                        + std::to_string(sim::kMaxScriptTick));
         }
     }
     return {};
@@ -1690,7 +1783,20 @@ std::string preamble() {
            "# REFUSED, by name and line; nothing is skipped, guessed or defaulted. Only [[group]] "
            "is\n"
            "# required, once or more; every other table may be left out.\n#\n";
-    out += "# VALUES\n";
+    out += "# TWO SCRIPTS IN ONE FILE (G97)\n";
+    comment(out, "#   ",
+            "A script tells the side you are not driving what to do. Write one for each side: "
+            "[script.alien] and [script.human], each with its own points, economy, waves, holds "
+            "and layouts (a table is spelled with .alien or .human after `script`: "
+            "[script.alien.points], [[script.human.waves]]). The section for the side you "
+            "DRIVE is ignored -- playing human, [script.human] does nothing; with --alien, "
+            "[script.alien] does nothing. "
+            "A name (a point, a wave) belongs to its own section: the two may reuse a name. The "
+            "older spelling [script], [script.points], ... still works and scripts whichever side "
+            "is not driven; a file uses it OR the two sections, never both (that is refused). "
+            "Below, the tables are written once for the alien side and a small human section "
+            "follows.");
+    out += "#\n# VALUES\n";
     comment(out, "#   ",
             "TOML has no bareword values: a string is always double-quoted (no escapes), so "
             "kind = tank is refused and kind = \"tank\" is not. The only unquoted values are whole "
@@ -1736,6 +1842,34 @@ std::string header_line(const TableSpec& table) {
     return std::string(table.header);
 }
 
+/// G97: a script table's header spelled for one side's section: `[[script.waves]]` becomes
+/// `[[script.alien.waves]]`. Any other table is returned as it is.
+std::string sided_header(std::string header, std::string_view side) {
+    const std::size_t at = header.find("script");
+    if (at == std::string::npos || header.find("[script", 0) == std::string::npos) {
+        return header;
+    }
+    header.insert(at + 6, "." + std::string(side));
+    return header;
+}
+
+/// G97: the human side's section of the template: small, and it parses beside the alien's.
+constexpr std::string_view kHumanSectionExample = "[script.human]\n"
+                                                  "[script.human.points]\n"
+                                                  "ridge = [180, 170]\n"
+                                                  "[script.human.points.of.human]\n"
+                                                  "camp = [0, 0]\n"
+                                                  "[script.human.economy]\n"
+                                                  "mine = true\n"
+                                                  "[[script.human.waves]]\n"
+                                                  "name = \"human probe\"\n"
+                                                  "to = \"ridge\"\n"
+                                                  "units = [\"tank\"]\n"
+                                                  "at = 1800\n"
+                                                  "[[script.human.holds]]\n"
+                                                  "at = \"camp\"\n"
+                                                  "units = [\"turret\"]\n";
+
 } // namespace
 
 std::span<const TableSpec> scenario_tables() { return kTables; }
@@ -1748,7 +1882,7 @@ std::string scenario_template() {
         comment(out, "# ", table.what);
         std::array<bool, 64> documented{};
         for (int instance = 0; instance < table.instances; ++instance) {
-            out += header_line(table) + "\n";
+            out += sided_header(header_line(table), "alien") + "\n";
             if (table.header == kPointsHeader) {
                 comment(out, "# ",
                         "NAME = [x, y]: a tile of the map, each 0.."
@@ -1795,6 +1929,14 @@ std::string scenario_template() {
             }
         }
     }
+    out += "\n# " + std::string(60, '-') + "\n";
+    out += "# [script.human]\n";
+    comment(out, "# ",
+            "G97: the human side's script, the same tables again with `human` after `script`. The "
+            "script tables above are the ALIEN's (`[script.alien...]`); this is the other one. "
+            "Only the section of the side you are NOT driving runs: playing human, "
+            "[script.alien] does and this does nothing; with --alien it is the other way round.");
+    out += kHumanSectionExample;
     return out;
 }
 

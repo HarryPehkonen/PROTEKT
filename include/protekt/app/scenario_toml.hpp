@@ -60,6 +60,13 @@ struct ScenarioParse {
 /// it: it takes what the factory makes, and a `build` list that makes its kinds is required) and
 /// `every = TICKS` (a built wave that repeats). Without these keys the parser is what it was.
 ///
+/// G97, TWO SCRIPTS IN ONE FILE: `[script.alien]` and `[script.human]` (and
+/// `[script.alien.points]`,
+/// `[[script.human.waves]]`, ... -- `.alien` / `.human` after `script`) are two sections of one
+/// file, each read as `[script]` is and kept apart in `ScenarioData::script_alien` /
+/// `script_human`. A file spells its script one way: `[script]` OR the two sections, never both
+/// (refused, naming both lines). Which one runs is `sim::choose_script`'s to say, not the parser's.
+///
 /// G81, A RELOADED SCRIPT: `known_waves` are the names of waves an earlier version of the script
 /// already SENT; a wave of this file may come `after` one of them. Empty (the default) is the
 /// parser exactly as it was: `after` must name a wave written before it in the file.

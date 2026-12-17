@@ -48,12 +48,14 @@ struct ScriptApply {
 /// (`resolve_layout`, `layout` being the forced name or empty for the seed's pick). G93: a point
 /// written relative to a base (`[script.points.of.alien]`) is resolved against `bases`, the
 /// battle's own (`sim::base_tiles`); with none given, such a point is refused by name. On any
-/// refusal the commander is untouched. Pure: no file, no clock.
+/// refusal the commander is untouched. G97: `playing_alien` picks the live section of a file with
+/// `[script.alien]` / `[script.human]` (`sim::choose_script`). Pure: no file, no clock.
 [[nodiscard]] ScriptApply apply_script_version(std::string_view text,
                                                ai::ScriptedCommander& commander,
                                                const sim::Observation& now, std::uint64_t seed,
                                                int width, int height, std::string_view layout = {},
-                                               const sim::Bases* bases = nullptr);
+                                               const sim::Bases* bases = nullptr,
+                                               bool playing_alien = false);
 
 /// Watches ONE file for a newer script. THE COST: one `last_write_time` and one `file_size`
 /// (two stat calls, no read) every `kScriptPollTicks` ticks -- about two syscalls a second, and
@@ -77,6 +79,8 @@ public:
 
     /// G93: the battle's bases, for a newer script's relative points (`resolve_points`).
     void set_bases(const sim::Bases& bases) noexcept { bases_ = bases; }
+    /// G97: the side the player drives, which picks the live section of a newer script.
+    void set_alien(bool playing_alien) noexcept { alien_ = playing_alien; }
 
     [[nodiscard]] const std::vector<ScriptVersion>& versions() const noexcept { return versions_; }
 
@@ -92,6 +96,7 @@ private:
     std::string live_text_;
     std::optional<Stamp> seen_{};
     std::optional<sim::Bases> bases_{};
+    bool alien_{false};
     sim::Tick next_poll_{0};
     std::vector<ScriptVersion> versions_{};
 };

@@ -13,13 +13,15 @@ namespace protekt::app {
 
 ScriptApply apply_script_version(std::string_view text, ai::ScriptedCommander& commander,
                                  const sim::Observation& now, std::uint64_t seed, int width,
-                                 int height, std::string_view layout, const sim::Bases* bases) {
+                                 int height, std::string_view layout, const sim::Bases* bases,
+                                 bool playing_alien) {
     ScriptApply result;
     ScenarioParse parse = load_scenario_data(text, commander.sent_wave_names());
     if (!parse.ok) {
         result.error = parse.error;
         return result;
     }
+    sim::choose_script(parse.data, playing_alien); // G97: the one place the driven side decides
     // G93: where a relative point becomes a tile; refused by name when it lands off the map.
     const bool relative = std::any_of(
         parse.data.script.points.begin(), parse.data.script.points.end(),
@@ -80,8 +82,9 @@ bool ScriptWatch::poll(const sim::Observation& now, ai::ScriptedCommander& comma
     if (!read_file(path_, text) || text == live_text_) {
         return false; // a touch with the same bytes is not a new version
     }
-    const ScriptApply applied = apply_script_version(
-        text, commander, now, seed, width, height, layout, bases_.has_value() ? &*bases_ : nullptr);
+    const ScriptApply applied
+        = apply_script_version(text, commander, now, seed, width, height, layout,
+                               bases_.has_value() ? &*bases_ : nullptr, alien_);
     if (!applied.ok) {
         // Said once: `seen_` already holds this stamp, so the next poll is silent until the file
         // changes again. The live version is untouched.

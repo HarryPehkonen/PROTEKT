@@ -683,6 +683,7 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
+    sim::choose_script(data, dump.alien); // G97: its wave units spawn from the live script
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
     if (trace) {
         battle.trace(trace, only, from);
@@ -736,6 +737,7 @@ DumpReplay rederive_dump(const Dump& dump) {
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
+    sim::choose_script(data, dump.alien); // G97: the driven side decides the live script
     const sim::Bases bases = sim::base_tiles(dump.seed, data);
     // G93: relative points become tiles, here as in the battle (before the layout folds them in).
     if (std::string refusal = sim::resolve_points(data.script, bases, width, height);
@@ -773,7 +775,7 @@ DumpReplay rederive_dump(const Dump& dump) {
                && dump.script_versions[next_version].tick <= t) {
             const ScriptApply applied
                 = apply_script_version(dump.script_versions[next_version].text, enemy, view,
-                                       dump.seed, width, height, dump.layout, &bases);
+                                       dump.seed, width, height, dump.layout, &bases, dump.alien);
             if (!applied.ok) {
                 result.error = "script version " + std::to_string(next_version + 2) + " at tick "
                                + std::to_string(dump.script_versions[next_version].tick)

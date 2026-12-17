@@ -221,6 +221,33 @@ std::size_t layout_index(std::uint64_t seed, std::size_t count) noexcept {
     return static_cast<std::size_t>(h % count);
 }
 
+void choose_script(ScenarioData& data, bool playing_alien) {
+    if (!data.script_sided) {
+        return;
+    }
+    data.script = playing_alien ? data.script_human : data.script_alien;
+}
+
+namespace {
+bool blank(const Script& script) { return script.empty() && script.layouts.empty(); }
+} // namespace
+
+std::string script_live_line(const ScenarioData& data, bool playing_alien) {
+    const std::string driven = playing_alien ? "alien" : "human";
+    const std::string scripted = playing_alien ? "human" : "alien";
+    const std::string suffix = " (you are playing " + driven + ")";
+    if (!data.script_sided) {
+        return std::string("script: ")
+               + (blank(data.script) ? "none written"
+                                     : "[script] scripts the " + scripted + " side")
+               + suffix;
+    }
+    const Script& ignored = playing_alien ? data.script_alien : data.script_human;
+    const Script& live = playing_alien ? data.script_human : data.script_alien;
+    return "script: " + scripted + " side " + (blank(live) ? "has no script" : "scripted") + ", "
+           + driven + " side " + (blank(ignored) ? "not scripted" : "ignored") + suffix;
+}
+
 ResolvedScript resolve_layout(const Script& script, std::uint64_t seed, std::string_view forced) {
     ResolvedScript result;
     result.script = script;

@@ -196,8 +196,8 @@ TEST(ScriptFrames, AnOffsetNoBaseCouldBringOntoTheMapIsRefusedWhileReading) {
 
 TEST(ScriptFrames, TheTemplateTeachesAllThreeTablesAndSaysWhichIsWhich) {
     const std::string text = protekt::app::scenario_template();
-    for (const char* header :
-         {"\n[script.points]\n", "\n[script.points.of.alien]\n", "\n[script.points.of.human]\n"}) {
+    for (const char* header : {"\n[script.alien.points]\n", "\n[script.alien.points.of.alien]\n",
+                               "\n[script.alien.points.of.human]\n"}) {
         EXPECT_NE(text.find(header), std::string::npos) << header;
     }
     EXPECT_NE(text.find("ABSOLUTE"), std::string::npos);
@@ -206,7 +206,7 @@ TEST(ScriptFrames, TheTemplateTeachesAllThreeTablesAndSaysWhichIsWhich) {
     const auto parse = protekt::app::load_scenario_data(text);
     ASSERT_TRUE(parse.ok) << parse.error;
     int relative = 0;
-    for (const ScriptPoint& point : parse.data.script.points) {
+    for (const ScriptPoint& point : parse.data.script_alien.points) {
         relative += point.frame == PointFrame::Absolute ? 0 : 1;
     }
     EXPECT_EQ(relative, 4);

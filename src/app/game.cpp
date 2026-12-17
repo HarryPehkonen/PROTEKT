@@ -740,15 +740,18 @@ public:
     void watch_script(std::string path, std::string live_text, int width, int height,
                       const sim::Bases& bases) {
         script_watch_.emplace(std::move(path), std::move(live_text));
-        script_watch_->set_bases(bases); // G93: a newer script's relative points
+        script_watch_->set_bases(bases);          // G93: a newer script's relative points
+        script_watch_->set_alien(options_.alien); // G97: and its live section
 
         world_width_ = width;
         world_height_ = height;
     }
     /// G90: write the enemy commander's script trace to `path` (`-`: `err`). False when the file
     /// cannot be opened.
-    [[nodiscard]] bool trace_script(const std::string& path, std::ostream& err) {
+    [[nodiscard]] bool trace_script(const std::string& path, std::ostream& err,
+                                    const std::string& live_line) {
         if (path == "-") {
+            err << live_line << '\n';
             enemy_.set_trace(&err);
             return true;
         }
@@ -756,6 +759,7 @@ public:
         if (!trace_file_) {
             return false;
         }
+        trace_file_ << live_line << '\n';
         enemy_.set_trace(&trace_file_);
         return true;
     }
@@ -1670,6 +1674,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     std::optional<game::Camera> eye_to_edit; // G73: the battle's eye as F12 left it
     std::string capture_note;                // what the capture line says about the frame it wrote
     sim::Bases battle_bases{};               // G93: the bases the battle was built from
+    std::string script_live_note;            // G97: which script is live, for the trace
     const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
         std::optional<world::ScopedGround> map_ground_guard;
         sim::ScenarioData scenario_data = base_data;
@@ -1682,6 +1687,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         // G93: WHERE A RELATIVE POINT BECOMES A TILE -- here, once, with the map's spawns merged in
         // and the map's ground installed, so the bases are the ones the battle is played from. A
         // point that lands off the map is refused by name, before any window, as a bad site is.
+        // G97: THE DRIVEN SIDE DECIDES WHICH SCRIPT IS LIVE -- here, once, before anything is
+        // built from the data (`sim::choose_script`).
+        script_live_note = sim::script_live_line(scenario_data, options.alien);
+        sim::choose_script(scenario_data, options.alien);
         battle_bases = sim::base_tiles(options.seed, scenario_data);
         if (const std::string refusal
             = sim::resolve_points(scenario_data.script, battle_bases,
@@ -1811,7 +1820,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         if (map.has_value()) {
             game.set_scenery(scenery_plants(map->map));
         }
-        if (!options.script_trace.empty() && !game.trace_script(options.script_trace, err)) {
+        if (!options.script_trace.empty()
+            && !game.trace_script(options.script_trace, err, script_live_note)) {
             err << "protekt-game: cannot write script trace '" << options.script_trace << "'\n";
             return 3;
         }

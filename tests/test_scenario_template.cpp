@@ -39,11 +39,21 @@ bool has_key_line(const std::string& text, std::string_view key) {
     return std::regex_search(text, line);
 }
 
+/// G97: the template spells every script table for the alien section: `[script.points]` is
+/// written `[script.alien.points]`.
+std::string alien_spelling(std::string header) {
+    const std::size_t at = header.find("script");
+    if (at != std::string::npos) {
+        header.insert(at + 6, ".alien");
+    }
+    return header;
+}
+
 TEST(ScenarioTemplate, ParsesWithoutRefusal) {
     const auto parse = load_scenario_data(scenario_template());
     EXPECT_TRUE(parse.ok) << parse.error;
     EXPECT_FALSE(parse.data.groups.empty());
-    EXPECT_FALSE(parse.data.script.waves.empty());
+    EXPECT_FALSE(parse.data.script_alien.waves.empty()); // G97: the template spells [script.alien]
 }
 
 TEST(ScenarioTemplate, ParsesThroughTheFileLoadTheGameUses) {
@@ -61,9 +71,9 @@ TEST(ScenarioTemplate, ParsesThroughTheFileLoadTheGameUses) {
 TEST(ScenarioTemplate, EveryTableAndEveryKeyTheParserAcceptsIsInIt) {
     const std::string text = scenario_template();
     for (const auto& table : scenario_tables()) {
-        const std::string header = table.header == "[script.layouts.NAME]"
-                                       ? "[script.layouts."
-                                       : std::string(table.header);
+        std::string header = table.header == "[script.layouts.NAME]" ? "[script.layouts."
+                                                                     : std::string(table.header);
+        header = alien_spelling(header);
         EXPECT_NE(text.find("\n" + header), std::string::npos) << header << " is not written";
         for (const auto& key : table.keys) {
             EXPECT_TRUE(has_key_line(text, key.key))
@@ -93,9 +103,9 @@ TEST(ScenarioTemplate, EveryKeyIsRefusedByNameInItsOwnTableWhenItIsNotThere) {
         if (table.keys.empty()) {
             continue;
         }
-        const std::string header = table.header == "[script.layouts.NAME]"
-                                       ? "[script.layouts.yard]"
-                                       : std::string(table.header);
+        std::string header = table.header == "[script.layouts.NAME]" ? "[script.layouts.yard]"
+                                                                     : std::string(table.header);
+        header = alien_spelling(header);
         const std::size_t at = text.find("\n" + header + "\n");
         ASSERT_NE(at, std::string::npos) << header;
         std::string bad = text;

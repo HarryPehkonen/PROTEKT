@@ -305,6 +305,13 @@ struct ScenarioData {
     /// THE ENEMY'S SCRIPT (G80). Empty is the enemy it always was; otherwise the wave units spawn
     /// at the enemy base AFTER every other enemy spawn, so no existing unit's id or tile moves.
     Script script{};
+    /// G97: TWO SCRIPTS IN ONE FILE. What `[script.alien]` and `[script.human]` wrote; `script`
+    /// above is what `[script]` wrote (a file spells one way or the other, never both). The sim
+    /// reads only `script`: `choose_script` puts the live section there, once, before anything
+    /// is built from the data.
+    Script script_alien{};
+    Script script_human{};
+    bool script_sided{false}; ///< the file wrote `[script.alien]` / `[script.human]` tables
     /// THE MAP SAYS NONE (G29): no pools at all, and the seed lays none. Empty `pools` alone is
     /// still "the seed's lay"; this is the one way to say "no pools".
     bool no_pools{false};
@@ -312,6 +319,18 @@ struct ScenarioData {
     /// battle, byte for byte; carried to `Scenario::sight`.
     bool sight{false};
 };
+
+/// G97: WHERE THE DRIVEN SIDE DECIDES WHICH SCRIPT IS LIVE -- the one place. A file that wrote
+/// `[script.alien]` / `[script.human]` has the section of the side the player is NOT driving
+/// copied into `data.script` (which the sim and the commander read) and the other ignored: playing
+/// human, `[script.alien]` runs and `[script.human]` does nothing; `--alien`, the reverse. A file
+/// that wrote `[script]` (or none) is left exactly as it is. Safe to call twice.
+void choose_script(ScenarioData& data, bool playing_alien);
+
+/// G97: the one line the script trace opens with, naming which script is live, e.g.
+/// `script: alien side scripted, human side ignored (you are playing human)`. Asked of the data
+/// BEFORE `choose_script`.
+[[nodiscard]] std::string script_live_line(const ScenarioData& data, bool playing_alien);
 
 inline constexpr int kMaxGroupCount = 64; ///< units in one group, at least 1
 inline constexpr int kMaxSideUnits = 64;  ///< units a side spawns with, over all its groups
