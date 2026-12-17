@@ -110,7 +110,7 @@ float hit_box(const Ray& ray, const std::array<float, 3>& lo, const std::array<f
 } // namespace
 
 bool hidden_by_reach(const sim::Sim& sim, const SceneOptions& options, const sim::Unit& unit) {
-    if (unit.side == options.viewer_side) {
+    if (options.see_all || unit.side == options.viewer_side) { // G98: the observer sees all
         return false;
     }
     // G86: WITH THE KNOWLEDGE MODEL ON, the viewer sees what its whole side's radars reach this

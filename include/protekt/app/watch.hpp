@@ -1,0 +1,117 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "protekt/ai/scripted.hpp"
+#include "protekt/app/fly_camera.hpp"
+#include "protekt/game/building_cache.hpp"
+#include "protekt/game/climate.hpp"
+#include "protekt/game/scene.hpp"
+#include "protekt/game/terrain_bake.hpp"
+#include "protekt/game/terrain_cache.hpp"
+#include "protekt/game/time_of_day.hpp"
+#include "protekt/input/input.hpp"
+#include "protekt/sim/scenario.hpp"
+#include "protekt/sim/sim.hpp"
+
+namespace protekt::app {
+
+/// THE WATCH (G98). Harri, 2026-12-16: "Could there even be the ability to WATCH as both sides do
+/// battle based on the script? I could be in a mode similar to the editing mode. I don't have any
+/// interactivity. I should be able to move around very quickly." and "If you are watching the two
+/// sides play against each other, you, the watcher, don't have fog of war."
+///
+/// BOTH SIDES ARE SCRIPTED COMMANDERS, and the hands reach nothing but the camera:
+///   - the Enemy side runs one `ai::ScriptedCommander` and the Player side another, each on ITS OWN
+///     `sim::observe(sim, side)` -- so with the knowledge model on (`--fog`) each keeps its own
+///     fog, exactly as in a game. Neither is told what the other cannot see;
+///   - THE WATCHER HAS NO FOG BECAUSE NO ONE FILTERS FOR IT: the picture is `game::build_scene` fed
+///     the `sim::Sim` itself -- every living unit, every shot -- not an `Observation` (the only
+///     things the model hides, a commander's `known_enemies` and the picker's fog rule, are not
+///     asked here: nothing is picked, nobody commands). That is the whole of "a third point of
+///     view": the third point is the sim.
+///   - the camera is the edit mode's own `FlyCamera` (WASD, Q/E, Shift, the mouse), faster by
+///     `kWatchFlyScale` because a battle is 100 tiles across and a tank outruns the editor's pace.
+///
+/// A TICK is: each commander thinks on its side's observation and its orders are enqueued, Player
+/// first, then the sim steps. Per TICK, never per frame, so what is stepped does not depend on how
+/// fast the window draws: a watch with the same seed reaches the same `state_hash` at the same tick
+/// whether it is drawn at 5 frames a second or 500, and as the same two scripts run with no window
+/// at all (`tests/test_watch.cpp`).
+///
+/// HOW IT ENDS: when the war has a verdict (`Sim::war_outcome`: a recycler is gone, or the
+/// scenario's own conditions) or one side has no living unit at all. The sim is then FROZEN (it
+/// steps no more), the verdict is said, and the camera stays free until he quits.
+inline constexpr float kWatchFlyScale = 4.0F;
+
+struct WatchSetup {
+    std::uint64_t seed{};
+    int width_tiles{sim::kMapTiles};
+    int height_tiles{sim::kMapTiles};
+    game::Climate climate{game::Climate::Temperate};
+    game::TimeOfDay time_of_day{game::TimeOfDay::Noon};
+    int day_length_minutes{0};
+    bool alien{
+        false}; ///< the Player side wears the alien kit (names and shapes only); a watch: never
+    sim::Bases bases{};
+    std::vector<game::SceneryPlant> scenery{};
+};
+
+/// Why a watch is over.
+enum class WatchEnd : std::uint8_t { Running, PlayerSideWon, EnemySideWon, BothGone };
+
+class Watcher {
+public:
+    /// `player_script` runs on the Player side, `enemy_script` on the Enemy side. The world's
+    /// ground must be installed (as for `skirmish`).
+    Watcher(sim::Sim sim, const sim::Script& player_script, const sim::Script& enemy_script,
+            WatchSetup setup);
+
+    /// One frame of hands: the keys fly the camera and NOTHING ELSE; clicks, the wheel and every
+    /// other key are dropped. True to keep watching, false when Escape or Ctrl+Q asks to leave.
+    [[nodiscard]] bool frame(const input::InputFrame& hands, game::Extent extent, float seconds);
+
+    /// Runs up to `ticks` ticks (none once the watch has ended). Returns how many ran.
+    std::uint32_t advance(std::uint32_t ticks);
+
+    /// The picture as it stands: the whole world, nothing hidden.
+    [[nodiscard]] game::Scene scene();
+
+    [[nodiscard]] WatchEnd end() const noexcept { return end_; }
+    [[nodiscard]] bool over() const noexcept { return end_ != WatchEnd::Running; }
+    [[nodiscard]] const sim::Sim& world() const noexcept { return sim_; }
+    [[nodiscard]] const game::Camera& camera() const noexcept { return flyer_.camera; }
+    [[nodiscard]] sim::Tick tick() const noexcept { return sim_.tick(); }
+    [[nodiscard]] std::uint64_t state_hash() const { return sim_.state_hash(); }
+    /// Living units of `side`.
+    [[nodiscard]] std::size_t alive(sim::Side side) const noexcept;
+    /// The plain line saying how the watch stands (the status line the window and the log share).
+    [[nodiscard]] std::string status_line() const;
+    /// The sentence a finished watch ends with, naming the factions; empty while it runs.
+    [[nodiscard]] std::string conclusion() const;
+    /// Where the camera starts, in words's worth of numbers: over the midpoint of the two bases.
+    [[nodiscard]] static game::Camera start_eye(const WatchSetup& setup);
+
+private:
+    void judge();
+    [[nodiscard]] std::string faction_name(sim::Side side) const;
+
+    sim::Sim sim_;
+    WatchSetup setup_;
+    ai::ScriptedCommander player_;
+    ai::ScriptedCommander enemy_;
+    FlyCamera flyer_{};
+    game::TerrainCache terrain_;
+    game::TerrainBake bake_;
+    game::BuildingMeshCache buildings_;
+    game::WakeLog wakes_;
+    game::Headings headings_;
+    game::Strides strides_;
+    WatchEnd end_{WatchEnd::Running};
+    game::Extent extent_{1280, 720};
+};
+
+} // namespace protekt::app

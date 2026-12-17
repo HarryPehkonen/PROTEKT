@@ -135,35 +135,35 @@ MapEditor::MapEditor(MapParse parsed, std::filesystem::path path, std::uint64_t 
     : parsed_(std::move(parsed)), path_(std::move(path)), seed_(seed) {
     const MapDoc& map = parsed_.map;
     plants_ = scenery_plants(map);
-    camera_.x = static_cast<float>(map.width) * 0.5F * game::kMetresPerTile;
-    camera_.z = static_cast<float>(map.height) * game::kMetresPerTile;
-    camera_.y = (static_cast<float>(highest_corner(map)) * game::kMetresPerHeightUnit)
-                + kEditStartAboveMetres;
-    camera_.yaw = 3.14159265F; // north: toward row 0
-    camera_.pitch = kEditStartPitch;
+    flyer_.camera.x = static_cast<float>(map.width) * 0.5F * game::kMetresPerTile;
+    flyer_.camera.z = static_cast<float>(map.height) * game::kMetresPerTile;
+    flyer_.camera.y = (static_cast<float>(highest_corner(map)) * game::kMetresPerHeightUnit)
+                      + kEditStartAboveMetres;
+    flyer_.camera.yaw = 3.14159265F; // north: toward row 0
+    flyer_.camera.pitch = kEditStartPitch;
     ground_changed();
     world_changed();
 }
 
 void MapEditor::place_camera(const game::Camera& camera) {
-    camera_ = camera;
-    camera_.up = math::Vec3{0.0F, 1.0F, 0.0F};
-    const float over = camera_.y
-                       - game::ground_metres(seed_, camera_.x / game::kMetresPerTile,
-                                             camera_.z / game::kMetresPerTile);
-    eye_clearance_ = std::clamp(over, 0.0F, kEditEyeClearanceMetres);
+    flyer_.camera = camera;
+    flyer_.camera.up = math::Vec3{0.0F, 1.0F, 0.0F};
+    const float over = flyer_.camera.y
+                       - game::ground_metres(seed_, flyer_.camera.x / game::kMetresPerTile,
+                                             flyer_.camera.z / game::kMetresPerTile);
+    flyer_.eye_clearance = std::clamp(over, 0.0F, kEditEyeClearanceMetres);
 }
 
 void MapEditor::start_over(const game::Camera& battle_eye) {
     // KEPT from the battle: x, z, yaw. RESTORED to the editor's own start: y, pitch, up.
-    camera_.x = battle_eye.x;
-    camera_.z = battle_eye.z;
-    camera_.yaw = battle_eye.yaw;
-    camera_.y = (static_cast<float>(highest_corner(parsed_.map)) * game::kMetresPerHeightUnit)
-                + kEditStartAboveMetres;
-    camera_.pitch = kEditStartPitch;
-    camera_.up = math::Vec3{0.0F, 1.0F, 0.0F};
-    eye_clearance_ = kEditEyeClearanceMetres;
+    flyer_.camera.x = battle_eye.x;
+    flyer_.camera.z = battle_eye.z;
+    flyer_.camera.yaw = battle_eye.yaw;
+    flyer_.camera.y = (static_cast<float>(highest_corner(parsed_.map)) * game::kMetresPerHeightUnit)
+                      + kEditStartAboveMetres;
+    flyer_.camera.pitch = kEditStartPitch;
+    flyer_.camera.up = math::Vec3{0.0F, 1.0F, 0.0F};
+    flyer_.eye_clearance = kEditEyeClearanceMetres;
 }
 
 MapEditor::~MapEditor() { world::clear_ground(); }
@@ -214,7 +214,7 @@ game::SceneOptions MapEditor::options() const {
     // Still world: the clock does not run in the editor, so what is shown is the preset itself.
     options.day_time = game::preset_time(look_as_.value_or(game::TimeOfDay::Noon));
     options.fog = false;
-    options.camera = camera_;
+    options.camera = flyer_.camera;
     options.extent = extent_;
     options.radius_tiles = kEditViewRadiusTiles;
     options.aim = crosshair_;
@@ -244,8 +244,9 @@ std::optional<EditAim> MapEditor::aim() const {
     if (!hit.has_tile() || hit.tile_x >= parsed_.map.width || hit.tile_y >= parsed_.map.height) {
         return std::nullopt;
     }
-    const game::RayPoint point = game::ray_point(camera_, extent_, crosshair_->x, crosshair_->y,
-                                                 hit.distance_tiles * game::kMetresPerTile);
+    const game::RayPoint point
+        = game::ray_point(flyer_.camera, extent_, crosshair_->x, crosshair_->y,
+                          hit.distance_tiles * game::kMetresPerTile);
     const int corner_x = static_cast<int>(std::lround(point.x / game::kMetresPerTile));
     const int corner_y = static_cast<int>(std::lround(point.z / game::kMetresPerTile));
     return EditAim{hit.tile_x, hit.tile_y,
@@ -254,41 +255,8 @@ std::optional<EditAim> MapEditor::aim() const {
 }
 
 void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
-    switch (key.scancode) {
-    case input::kKeyW:
-        held_.forward = key.pressed;
+    if (flyer_.key(key)) {
         return;
-    case input::kKeyS:
-        if (!key.ctrl) {
-            held_.back = key.pressed;
-            return;
-        }
-        break;
-    case input::kKeyA:
-        held_.left = key.pressed;
-        return;
-    case input::kKeyD:
-        held_.right = key.pressed;
-        return;
-    case input::kKeyE:
-        held_.up = key.pressed;
-        return;
-    case input::kKeyQ:
-        if (!key.ctrl) {
-            held_.down = key.pressed;
-            return;
-        }
-        break;
-    case input::kKeyLShift:
-    case input::kKeyRShift:
-        held_.shift = key.pressed;
-        return;
-    case input::kKeyLCtrl:
-    case input::kKeyRCtrl:
-        held_.ctrl = key.pressed;
-        return;
-    default:
-        break;
     }
     if (!key.pressed) {
         return;
@@ -354,32 +322,7 @@ void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
 }
 
 void MapEditor::fly(const input::InputFrame& hands, float seconds) {
-    camera_.yaw
-        = game::Camera::wrap_angle(camera_.yaw + (hands.mouse_dx * game::kLookRadiansPerPixel));
-    camera_.pitch = std::clamp(camera_.pitch - (hands.mouse_dy * game::kLookRadiansPerPixel),
-                               -game::kLookPitchLimit, game::kLookPitchLimit);
-    const float pace
-        = kEditFlyMetresPerSecond * (held_.shift ? kEditFlyFastFactor : 1.0F) * seconds;
-    const float ahead = (held_.forward ? 1.0F : 0.0F) - (held_.back ? 1.0F : 0.0F);
-    const float aside = (held_.right ? 1.0F : 0.0F) - (held_.left ? 1.0F : 0.0F);
-    const float rise = (held_.up ? 1.0F : 0.0F) - (held_.down ? 1.0F : 0.0F);
-    // Level along the view, and level across it: forward (sin yaw, cos yaw), right (cos, -sin).
-    const float sine = std::sin(camera_.yaw);
-    const float cosine = std::cos(camera_.yaw);
-    camera_.x += pace * ((ahead * sine) + (aside * cosine));
-    camera_.z += pace * ((ahead * cosine) - (aside * sine));
-    camera_.y += pace * rise;
-    // Never far off the map, and never into the ground.
-    const float margin = static_cast<float>(kEditViewRadiusTiles) * game::kMetresPerTile * 0.5F;
-    camera_.x = std::clamp(camera_.x, -margin,
-                           (static_cast<float>(parsed_.map.width) * game::kMetresPerTile) + margin);
-    camera_.z
-        = std::clamp(camera_.z, -margin,
-                     (static_cast<float>(parsed_.map.height) * game::kMetresPerTile) + margin);
-    const float floor = game::ground_metres(seed_, camera_.x / game::kMetresPerTile,
-                                            camera_.z / game::kMetresPerTile)
-                        + eye_clearance_;
-    camera_.y = std::max(camera_.y, floor);
+    flyer_.fly(hands, seconds, seed_, parsed_.map.width, parsed_.map.height, kEditViewRadiusTiles);
 }
 
 Corner MapEditor::centre(const EditAim& at) const noexcept {
@@ -604,9 +547,9 @@ EditRequest MapEditor::frame(const input::InputFrame& hands, game::Extent extent
                 = static_cast<world::Terrain>(turn(static_cast<std::size_t>(terrain_kind_),
                                                    static_cast<std::size_t>(world::kTerrainCount)));
         } else {
-            flatten_height_
-                = std::clamp(flatten_height_ + (hands.wheel * step(held_.shift, held_.ctrl)),
-                             world::kMinHeight, world::kMaxHeight);
+            flatten_height_ = std::clamp(
+                flatten_height_ + (hands.wheel * step(flyer_.held.shift, flyer_.held.ctrl)),
+                world::kMinHeight, world::kMaxHeight);
         }
     }
     fly(hands, seconds);
@@ -641,7 +584,7 @@ std::string MapEditor::status_line(const std::optional<EditAim>& at) const {
     } else if (tool_ == EditTool::Scenery) {
         status += "  " + plant_name(plant_kind_) + "  PLANTS " + std::to_string(plants_.size());
     } else if (tool_ != EditTool::Smooth) {
-        status += "  STEP " + std::to_string(step(held_.shift, held_.ctrl));
+        status += "  STEP " + std::to_string(step(flyer_.held.shift, flyer_.held.ctrl));
     }
     if (at.has_value()) {
         // G91: the number he types into a script is the one a file holds. A spawn, a pool, a plant

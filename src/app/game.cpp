@@ -33,6 +33,7 @@
 #include "protekt/app/situation_report.hpp"
 #include "protekt/app/slow_frame.hpp"
 #include "protekt/app/time_accumulator.hpp"
+#include "protekt/app/watch.hpp"
 #include "protekt/audio/mixer.hpp"
 #include "protekt/game/aim.hpp"
 #include "protekt/game/deploy_aim.hpp"
@@ -206,6 +207,9 @@ struct Options {
     /// battle in it, a free camera, and the mouse as a brush (`MapEditor`). F12 leaves it, saving,
     /// into a battle on the saved file; F12 in a battle on a map file goes back into it.
     bool edit{false};
+    /// `--watch` (G98): BOTH sides run their script (`[script.alien]` and `[script.human]`), no
+    /// orders are taken from anyone, and the hands only fly the camera (`Watcher`).
+    bool watch{false};
     /// `--click FRAME left|right` (repeatable): that mouse button clicked on that frame (1-based),
     /// so a capture can show the edit mode's brush with nobody at the mouse.
     struct ClickPress {
@@ -298,7 +302,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 46> kGameOptions{{
+constexpr std::array<OptionSpec, 47> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -322,6 +326,9 @@ constexpr std::array<OptionSpec, 46> kGameOptions{{
      "enabled = true, from the command line)"},
     {"--alien", "", "play the alien side: names, build lists and kit follow"},
     {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
+    {"--watch", "",
+     "G98: watch --scenario's [script.alien] and [script.human] fight each other: no orders, no "
+     "fog for you, a free camera (WASD, Q/E, Shift, mouse; Esc leaves)"},
     {"--headless", "", "render offscreen, no window"},
     {"--frames", "N", "run exactly N frames, unpaced (default 0: until the window closes)"},
     {"--width", "N", "window or frame width in pixels (default 1280)"},
@@ -628,6 +635,8 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             options.log_spawns = true;
         } else if (arg == "--edit") {
             options.edit = true;
+        } else if (arg == "--watch") {
+            options.watch = true;
         } else if (arg == "--click") {
             std::string_view button;
             Options::ClickPress press;
@@ -1469,6 +1478,76 @@ constexpr float kScriptedEditSeconds = 1.0F / static_cast<float>(sim::kTicksPerS
 /// The longest wall-clock frame the free camera flies by, so a stall does not throw it off the map.
 constexpr float kLongestEditSeconds = 0.1F;
 
+/// THE WATCH's loop (G98): frames from `frame` until the count runs out, the window closes, or he
+/// quits (Escape, Ctrl+Q). The hands reach the camera and nothing else. A windowed watch whose war
+/// is decided FREEZES the sim and stays open, the camera free, until he quits; a scripted one
+/// (`--frames N`) ends on the frame the war is decided, having drawn it.
+constexpr sim::Tick kWatchReportTicks = 900; ///< one progress line per 30 s of battle
+
+PhaseEnd watch_play(Watcher& watcher, GamePresenter& presenter, const Options& options,
+                    std::uint32_t& frame, std::ostream& out, std::ostream& err) {
+    using Clock = std::chrono::steady_clock;
+    TimeAccumulator play_clock(std::chrono::nanoseconds{1'000'000'000LL / 30},
+                               std::chrono::nanoseconds{250'000'000LL},
+                               TimeAccumulator::Clock::now());
+    Clock::time_point last = Clock::now();
+    out << "protekt-game: watch: both sides run their script, nobody is commanded, nobody is "
+           "hidden "
+           "from you; the camera starts at "
+        << describe_eye(watcher.camera()) << '\n';
+    out << "protekt-game: " << watcher.status_line() << '\n';
+    sim::Tick next_report = kWatchReportTicks;
+    bool said_over = false;
+    for (; options.frames == 0 || frame < options.frames; ++frame) {
+        input::InputFrame hands{};
+        if (!presenter.poll(hands, options.autodrive)) {
+            out << "protekt-game: window closed after " << frame << " frames, tick "
+                << watcher.tick() << '\n';
+            return PhaseEnd::Done;
+        }
+        script_hands(options, frame, hands);
+        const game::Extent extent = presenter.follow(hands);
+        float seconds = kScriptedEditSeconds;
+        if (options.frames == 0) {
+            const Clock::time_point now = Clock::now();
+            seconds
+                = std::min(std::chrono::duration<float>(now - last).count(), kLongestEditSeconds);
+            last = now;
+        }
+        if (!watcher.frame(hands, extent, seconds)) {
+            out << "protekt-game: quitting the watch at frame " << frame << ", tick "
+                << watcher.tick() << '\n';
+            return PhaseEnd::Done;
+        }
+        watcher.advance(options.frames == 0 ? play_clock.steps_at(TimeAccumulator::Clock::now())
+                                            : options.ticks_per_frame);
+        while (watcher.tick() >= next_report) {
+            out << "protekt-game: " << watcher.status_line() << '\n';
+            next_report += kWatchReportTicks;
+        }
+        if (watcher.over() && !said_over) {
+            said_over = true;
+            out << "protekt-game: " << watcher.status_line() << '\n';
+            out << "protekt-game: watch: " << watcher.conclusion() << ", hash "
+                << watcher.state_hash() << '\n';
+        }
+        const bool last_frame = watcher.over() && options.frames != 0;
+        ask_for_the_capture(presenter, options, frame);
+        if (last_frame && !options.capture.empty()) {
+            presenter.request_pixels();
+        }
+        if (!presenter.present(watcher.scene(), options.seed, watcher.tick())) {
+            err << "protekt-game: frame " << frame << " could not be rendered\n";
+            return PhaseEnd::Failed;
+        }
+        if (last_frame) {
+            ++frame;
+            return PhaseEnd::Done;
+        }
+    }
+    return PhaseEnd::Done;
+}
+
 /// THE EDIT MODE's loop (G21): frames from `frame` until the count runs out, the window closes, the
 /// editor asks to quit, or F12 saved and asks for a battle. Nothing here steps a sim.
 PhaseEnd edit(MapEditor& editor, GamePresenter& presenter, const Options& options,
@@ -1572,6 +1651,33 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return 2;
         }
         base_data = std::move(parsed.data);
+    }
+    // G98: A WATCH IS TWO SCRIPTS. Refused before any window, naming what is missing: a watch with
+    // one side scripted is a game, and a file with no script has nobody to watch.
+    if (options.watch) {
+        if (options.scenario.empty()) {
+            err << "protekt-game: --watch plays the two scripts of a --scenario file, and none was "
+                   "given\n";
+            return 2;
+        }
+        if (const std::string refusal = sim::watch_refusal(base_data); !refusal.empty()) {
+            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
+            return 2;
+        }
+        const std::array<std::pair<bool, std::string_view>, 5> unwatched = {
+            {{options.edit, "--edit"},
+             {options.alien, "--alien (nobody is driven in a watch: [script.human] is the player "
+                             "side's, [script.alien] the enemy's)"},
+             {options.watch_script, "--watch-script"},
+             {!options.script_trace.empty(), "--script-trace"},
+             {!options.situation_report.empty(), "--situation-report"}}};
+        for (const auto& [given, name] : unwatched) {
+            if (given) {
+                err << "protekt-game: --watch takes no " << name
+                    << ": a watch has no one to drive and two commanders to report on\n";
+                return 2;
+            }
+        }
     }
     // The edit mode edits a FILE and saves to it, so it needs one; there is no new-map verb here
     // (`protekt-map gen` makes one).
@@ -1688,51 +1794,77 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         // and the map's ground installed, so the bases are the ones the battle is played from. A
         // point that lands off the map is refused by name, before any window, as a bad site is.
         // G97: THE DRIVEN SIDE DECIDES WHICH SCRIPT IS LIVE -- here, once, before anything is
-        // built from the data (`sim::choose_script`).
-        script_live_note = sim::script_live_line(scenario_data, options.alien);
-        sim::choose_script(scenario_data, options.alien);
+        // built from the data (`sim::choose_script`). G98: a watch has no driven side: BOTH are
+        // live, one on each (`sim::choose_watch_scripts`).
+        if (options.watch) {
+            sim::choose_watch_scripts(scenario_data);
+        } else {
+            script_live_note = sim::script_live_line(scenario_data, options.alien);
+            sim::choose_script(scenario_data, options.alien);
+        }
         battle_bases = sim::base_tiles(options.seed, scenario_data);
-        if (const std::string refusal
-            = sim::resolve_points(scenario_data.script, battle_bases,
-                                  map.has_value() ? map->map.width : sim::kMapTiles,
-                                  map.has_value() ? map->map.height : sim::kMapTiles);
-            !refusal.empty()) {
-            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
-            return 2;
-        }
-        // G80: a script point is checked against the ground the battle is played on, before any
-        // window: a typo in a hand-written name must read as the typo it is, not as a bug in the
-        // AI.
-        if (const std::string refusal
-            = sim::check_script(scenario_data.script, options.seed,
-                                map.has_value() ? map->map.width : sim::kMapTiles,
-                                map.has_value() ? map->map.height : sim::kMapTiles);
-            !refusal.empty()) {
-            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
-            return 2;
-        }
-        // G85: the layout the seed picks (or `--layout` forces) is folded into the script, so
-        // everything below -- the checks, the commander -- sees ONE script. Refused by name.
-        {
-            sim::ResolvedScript resolved
-                = sim::resolve_layout(scenario_data.script, options.seed, options.layout);
-            if (!resolved.error.empty()) {
-                err << "protekt-game: --scenario " << options.scenario << ": " << resolved.error
+        const int map_width = map.has_value() ? map->map.width : sim::kMapTiles;
+        const int map_height = map.has_value() ? map->map.height : sim::kMapTiles;
+        // One script's three checks before any window (G80, G85, G93), for the Enemy side's script
+        // and, in a watch, the Player side's: `label` says whose when there are two.
+        const auto prepare
+            = [&](sim::Script& script, sim::Script& layouts, std::string_view label) -> int {
+            const std::string whose = label.empty() ? std::string{} : std::string(label) + ": ";
+            // G93: WHERE A RELATIVE POINT BECOMES A TILE -- here, once, with the map's spawns
+            // merged in and the map's ground installed, so the bases are the ones the battle is
+            // played from. A point that lands off the map is refused by name, before any window.
+            if (const std::string refusal
+                = sim::resolve_points(script, battle_bases, map_width, map_height);
+                !refusal.empty()) {
+                err << "protekt-game: --scenario " << options.scenario << ": " << whose << refusal
                     << "\n";
                 return 2;
             }
-            if (!scenario_data.script.layouts.empty()) {
+            // G80: a script point is checked against the ground the battle is played on, before
+            // any window: a typo in a hand-written name must read as the typo it is, not as a bug
+            // in the AI.
+            if (const std::string refusal
+                = sim::check_script(script, options.seed, map_width, map_height);
+                !refusal.empty()) {
+                err << "protekt-game: --scenario " << options.scenario << ": " << whose << refusal
+                    << "\n";
+                return 2;
+            }
+            // G85: the layout the seed picks (or `--layout` forces) is folded into the script, so
+            // everything below -- the checks, the commander -- sees ONE script. Refused by name.
+            sim::ResolvedScript resolved
+                = sim::resolve_layout(script, options.seed, options.layout);
+            if (!resolved.error.empty()) {
+                err << "protekt-game: --scenario " << options.scenario << ": " << whose
+                    << resolved.error << "\n";
+                return 2;
+            }
+            if (!script.layouts.empty()) {
                 std::string names;
-                for (const sim::ScriptLayout& layout : scenario_data.script.layouts) {
+                for (const sim::ScriptLayout& layout : script.layouts) {
                     names += (names.empty() ? "" : ", ") + layout.name;
                 }
-                out << "protekt-game: layout " << resolved.script.layout << " (of "
-                    << scenario_data.script.layouts.size() << ": " << names << "; "
+                out << "protekt-game: " << whose << "layout " << resolved.script.layout << " (of "
+                    << script.layouts.size() << ": " << names << "; "
                     << (options.layout.empty() ? "the seed's pick" : "forced by --layout") << ")\n"
                     << std::flush;
             }
-            scenario_layouts = std::move(scenario_data.script);
-            scenario_data.script = std::move(resolved.script);
+            layouts = std::move(script);
+            script = std::move(resolved.script);
+            return 0;
+        };
+        if (const int code
+            = prepare(scenario_data.script, scenario_layouts, options.watch ? "enemy side" : "");
+            code != 0) {
+            return code;
+        }
+        sim::Script player_layouts; // G98: the Player side's script as written, in a watch
+        if (options.watch) {
+            if (const int code
+                = prepare(scenario_data.player_script, player_layouts, "player side");
+                code != 0) {
+                return code;
+            }
         }
         sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
         // G85: every layout's recycler spot and holds, not only the chosen one's.
@@ -1758,6 +1890,27 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
+        if (options.watch) { // G98: the Player side's script, asked what the Enemy's is asked
+            const std::string refusal = [&]() -> std::string {
+                if (std::string why = sim::check_layouts(player_layouts, options.seed, sim.units(),
+                                                         sim.volumes(), sim::Side::Player);
+                    !why.empty()) {
+                    return why;
+                }
+                if (std::string why = sim::check_script_sites(scenario_data.player_script,
+                                                              options.seed, sim.units());
+                    !why.empty()) {
+                    return why;
+                }
+                return sim::check_script_holds(scenario_data.player_script, options.seed,
+                                               sim.units(), sim.volumes(), sim::Side::Player);
+            }();
+            if (!refusal.empty()) {
+                err << "protekt-game: --scenario " << options.scenario
+                    << ": player side: " << refusal << "\n";
+                return 2;
+            }
+        }
         // G43: say the size of the world, always: nobody should infer it from where a unit stops.
         const int world_width = map.has_value() ? map->map.width : sim::kMapTiles;
         const int world_height = map.has_value() ? map->map.height : sim::kMapTiles;
@@ -1772,7 +1925,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             << '\n'
             << std::flush; // flushed: a killed piped run must still have said this
         const sim::UnitId player_id = player_tank(sim);
-        if (!player_id.valid()) {
+        if (!options.watch && !player_id.valid()) { // a watch drives nothing
             err << "protekt-game: the scenario has no player tank to drive\n";
             return 1;
         }
@@ -1815,6 +1968,25 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return code;
         }
 
+        if (options.watch) {
+            WatchSetup setup;
+            setup.seed = options.seed;
+            setup.width_tiles = world_width;
+            setup.height_tiles = world_height;
+            setup.climate = options.climate;
+            setup.time_of_day = options.time_of_day;
+            setup.day_length_minutes = options.day_length_minutes;
+            setup.bases = battle_bases;
+            if (map.has_value()) {
+                setup.scenery = scenery_plants(map->map);
+            }
+            Watcher watcher{std::move(sim), scenario_data.player_script, scenario_data.script,
+                            std::move(setup)};
+            end = watch_play(watcher, *presenter, options, frame, out, err);
+            capture_note = ", tick " + std::to_string(watcher.tick()) + ", hash "
+                           + std::to_string(watcher.state_hash());
+            return end == PhaseEnd::Failed ? 1 : 0;
+        }
         Game game{options, std::move(sim), game::Session{player_id},
                   AudioPipeline{audio_sink ? &*audio_sink : nullptr}};
         if (map.has_value()) {

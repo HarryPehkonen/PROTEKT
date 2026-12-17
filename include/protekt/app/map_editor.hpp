@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "protekt/app/fly_camera.hpp"
 #include "protekt/app/map_edit.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/game/scene.hpp"
@@ -114,11 +115,7 @@ enum class EditRequest : std::uint8_t {
 /// sim and no frame rate to hold.
 inline constexpr int kEditViewRadiusTiles = 64;
 
-/// The free camera's pace, level, in metres a second; Shift multiplies it.
-inline constexpr float kEditFlyMetresPerSecond = 16.0F;
-inline constexpr float kEditFlyFastFactor = 3.0F;
-/// The least height of the eye over the ground under it.
-inline constexpr float kEditEyeClearanceMetres = 2.0F;
+// The free camera's pace and clearance are `FlyCamera`'s (fly_camera.hpp), shared with the watch.
 /// Where the camera starts: this high over the map's highest corner, at its south edge, looking
 /// north this far down.
 inline constexpr float kEditStartAboveMetres = 30.0F;
@@ -186,7 +183,7 @@ public:
 
     [[nodiscard]] const MapDoc& doc() const noexcept { return parsed_.map; }
     [[nodiscard]] const sim::Sim& world() const noexcept { return *world_; }
-    [[nodiscard]] const game::Camera& camera() const noexcept { return camera_; }
+    [[nodiscard]] const game::Camera& camera() const noexcept { return flyer_.camera; }
     [[nodiscard]] EditTool tool() const noexcept { return tool_; }
     [[nodiscard]] int radius() const noexcept { return radius_; }
     [[nodiscard]] int flatten_height() const noexcept { return flatten_height_; }
@@ -224,9 +221,7 @@ private:
     /// made again from it.
     std::vector<game::SceneryPlant> plants_{};
     game::SceneryKind plant_kind_{game::SceneryKind::Bush};
-    game::Camera camera_{};
-    /// The least height of the eye over the ground under it, now (G73).
-    float eye_clearance_{kEditEyeClearanceMetres};
+    FlyCamera flyer_{}; ///< the camera and its keys (G98: one flyer, the watch's too)
     game::Extent extent_{1280, 720};
     std::optional<game::Aim> crosshair_{};
     EditTool tool_{EditTool::Ground};
@@ -235,16 +230,6 @@ private:
     world::Terrain terrain_kind_{world::Terrain::Rough};
     bool unsaved_{false};
     bool quit_warned_{false};
-    struct Held {
-        bool forward{};
-        bool back{};
-        bool left{};
-        bool right{};
-        bool up{};
-        bool down{};
-        bool shift{};
-        bool ctrl{};
-    } held_{};
     std::string message_{};
     std::vector<game::TileBeacon> beacons_{};
     /// A ground brush whose button is down (G25): which button, the step its press chose, how long

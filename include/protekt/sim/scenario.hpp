@@ -209,7 +209,8 @@ struct Script {
 /// the recycler's wall later.
 [[nodiscard]] std::string check_script_holds(const Script& script, std::uint64_t seed,
                                              std::span<const Unit> units,
-                                             std::span<const PlacedVolume> volumes);
+                                             std::span<const PlacedVolume> volumes,
+                                             Side side = Side::Enemy);
 
 /// G85: the salt and the multiplier of the layout draw. The salt is the ASCII of "layout85", so the
 /// layout's number is not the map's generation seed; the multiplier is the 64-bit golden-ratio odd
@@ -243,7 +244,8 @@ struct ResolvedScript {
 /// the point -- so a typo in a layout the seed did not pick still reads as the typo it is.
 [[nodiscard]] std::string check_layouts(const Script& script, std::uint64_t seed,
                                         std::span<const Unit> units,
-                                        std::span<const PlacedVolume> volumes);
+                                        std::span<const PlacedVolume> volumes,
+                                        Side side = Side::Enemy);
 
 /// A base centre, in whole tiles.
 struct BaseTile {
@@ -312,6 +314,11 @@ struct ScenarioData {
     Script script_alien{};
     Script script_human{};
     bool script_sided{false}; ///< the file wrote `[script.alien]` / `[script.human]` tables
+    /// G98: THE PLAYER SIDE'S SCRIPT, for `--watch` only (`choose_watch_scripts`): both sides are
+    /// scripted, so `script` is the Enemy side's and this is the Player side's. Its wave units
+    /// stand at the player's base AFTER every other spawn, so no existing unit's id or tile
+    /// moves; empty (every game there ever was) spawns nothing.
+    Script player_script{};
     /// THE MAP SAYS NONE (G29): no pools at all, and the seed lays none. Empty `pools` alone is
     /// still "the seed's lay"; this is the one way to say "no pools".
     bool no_pools{false};
@@ -326,6 +333,20 @@ struct ScenarioData {
 /// human, `[script.alien]` runs and `[script.human]` does nothing; `--alien`, the reverse. A file
 /// that wrote `[script]` (or none) is left exactly as it is. Safe to call twice.
 void choose_script(ScenarioData& data, bool playing_alien);
+
+/// G98: WHERE `--watch` DECIDES WHICH SECTION RUNS ON WHICH SIDE -- the one place, beside
+/// `choose_script`. BOTH are live, and the names mean what the sim's sides have always meant for a
+/// file's points: `[script.human]` is the Player side's (`data.player_script`, at the base
+/// `[script.points.of.human]` is relative to) and `[script.alien]` the Enemy side's
+/// (`data.script`). No one is driven, so `--alien` has no meaning here and `--watch` refuses it.
+/// Needs a file that wrote both sections (`watch_refusal` is the check); otherwise leaves `data` as
+/// it was.
+void choose_watch_scripts(ScenarioData& data);
+
+/// G98: WHY A FILE CANNOT BE WATCHED, or empty when it can. A watch needs BOTH `[script.alien]`
+/// and `[script.human]`, each with something in it; the reason names which is missing, because a
+/// watch with one side scripted is a game. Pure; asked of the data BEFORE `choose_*`.
+[[nodiscard]] std::string watch_refusal(const ScenarioData& data);
 
 /// G97: the one line the script trace opens with, naming which script is live, e.g.
 /// `script: alien side scripted, human side ignored (you are playing human)`. Asked of the data

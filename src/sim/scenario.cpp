@@ -232,6 +232,32 @@ namespace {
 bool blank(const Script& script) { return script.empty() && script.layouts.empty(); }
 } // namespace
 
+void choose_watch_scripts(ScenarioData& data) {
+    if (!data.script_sided) {
+        return;
+    }
+    data.script = data.script_alien;
+    data.player_script = data.script_human;
+}
+
+std::string watch_refusal(const ScenarioData& data) {
+    const bool has_alien = data.script_sided && !blank(data.script_alien);
+    const bool has_human = data.script_sided && !blank(data.script_human);
+    if (has_alien && has_human) {
+        return {};
+    }
+    std::string missing = !has_alien ? "[script.alien]" : "[script.human]";
+    if (!has_alien && !has_human) {
+        missing = "[script.alien] and [script.human]";
+    }
+    std::string why
+        = "--watch plays two scripts against each other and the scenario is missing " + missing;
+    if (!data.script_sided && !blank(data.script)) {
+        why += " (it has a plain [script], which scripts one side: a one-sided watch is a game)";
+    }
+    return why;
+}
+
 std::string script_live_line(const ScenarioData& data, bool playing_alien) {
     const std::string driven = playing_alien ? "alien" : "human";
     const std::string scripted = playing_alien ? "human" : "alien";
@@ -312,7 +338,7 @@ ResolvedScript resolve_layout(const Script& script, std::uint64_t seed, std::str
 }
 
 std::string check_layouts(const Script& script, std::uint64_t seed, std::span<const Unit> units,
-                          std::span<const PlacedVolume> volumes) {
+                          std::span<const PlacedVolume> volumes, Side side) {
     for (const ScriptLayout& layout : script.layouts) {
         const ResolvedScript resolved = resolve_layout(script, seed, layout.name);
         std::string reason = resolved.error;
@@ -320,7 +346,7 @@ std::string check_layouts(const Script& script, std::uint64_t seed, std::span<co
             reason = check_script_sites(resolved.script, seed, units);
         }
         if (reason.empty()) {
-            reason = check_script_holds(resolved.script, seed, units, volumes);
+            reason = check_script_holds(resolved.script, seed, units, volumes, side);
         }
         if (!reason.empty()) {
             return resolved.error.empty() ? "layout '" + layout.name + "': " + reason : reason;
@@ -437,7 +463,8 @@ std::string check_script_sites(const Script& script, std::uint64_t seed,
 }
 
 std::string check_script_holds(const Script& script, std::uint64_t seed,
-                               std::span<const Unit> units, std::span<const PlacedVolume> volumes) {
+                               std::span<const Unit> units, std::span<const PlacedVolume> volumes,
+                               Side side) {
     for (const ScriptHold& hold : script.holds) {
         const auto point = std::find_if(script.points.begin(), script.points.end(),
                                         [&](const ScriptPoint& p) { return p.name == hold.at; });
@@ -461,15 +488,17 @@ std::string check_script_holds(const Script& script, std::uint64_t seed,
         for (const UnitKind kind : hold.units) {
             bool asked = false;
             for (const Unit& unit : units) {
-                if (!unit.alive || unit.side != Side::Enemy || unit.kind != kind) {
+                if (!unit.alive || unit.side != side || unit.kind != kind) {
                     continue;
                 }
                 asked = true;
                 const HoldGround verdict
                     = hold_ground(seed, units, volumes, unit, point->x, point->y);
                 if (verdict != HoldGround::Ok) {
-                    return "the hold at " + where + ": the enemy " + std::string(spec_of(kind).name)
-                           + " at (" + std::to_string(unit.x.floor_int()) + ", "
+                    return "the hold at " + where + ": the "
+                           + std::string(side == Side::Enemy ? "enemy" : "player") + ' '
+                           + std::string(spec_of(kind).name) + " at ("
+                           + std::to_string(unit.x.floor_int()) + ", "
                            + std::to_string(unit.y.floor_int()) + ") "
                            + (verdict == HoldGround::NoRoute
                                   ? "has no route to it over this ground"
@@ -552,6 +581,17 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         for (const UnitKind kind : wave.units) {
             scenario.spawns.push_back(place(seed, scenario.spawns, kind, Side::Enemy,
                                             enemy_x - kWaveDx, enemy_y - kWaveDy));
+        }
+    }
+
+    // G98: `--watch`'s Player-side script, the same, at the player's base: after everything.
+    for (const ScriptWave& wave : data.player_script.waves) {
+        if (wave.built) {
+            continue;
+        }
+        for (const UnitKind kind : wave.units) {
+            scenario.spawns.push_back(place(seed, scenario.spawns, kind, Side::Player,
+                                            player_x + kWaveDx, player_y + kWaveDy));
         }
     }
 
