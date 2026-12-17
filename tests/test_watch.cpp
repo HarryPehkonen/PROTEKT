@@ -113,10 +113,12 @@ TEST(Watch, ADrawnBattleIsTheBattlePlayedWhateverTheFramePace) {
     // all: one hash. What is stepped is per TICK, never per frame.
     constexpr sim::Tick kTicks = 450;
     app::Watcher slow = make_watcher();
+    slow.run_to(kTicks);
     while (slow.tick() < kTicks) {
         (void)slow.advance(1);
     }
     app::Watcher quick = make_watcher();
+    quick.run_to(kTicks);
     while (quick.tick() < kTicks) {
         (void)quick.advance(8);
     }

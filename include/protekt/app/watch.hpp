@@ -77,6 +77,11 @@ public:
     /// Runs up to `ticks` ticks (none once the watch has ended). Returns how many ran.
     std::uint32_t advance(std::uint32_t ticks);
 
+    /// STOP AT `target`: a frame that would run past it runs only the ticks that remain, so a
+    /// watch reaches its end exactly whatever the frame pace -- the pace must never change which
+    /// battle was fought (G98). Zero means no target: run what `advance` was asked for.
+    void run_to(sim::Tick target) noexcept { target_ = target; }
+
     /// The picture as it stands: the whole world, nothing hidden.
     [[nodiscard]] game::Scene scene();
 
@@ -99,6 +104,7 @@ private:
     void judge();
     [[nodiscard]] std::string faction_name(sim::Side side) const;
 
+    sim::Tick target_{};
     sim::Sim sim_;
     WatchSetup setup_;
     ai::ScriptedCommander player_;

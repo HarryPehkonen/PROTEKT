@@ -1982,6 +1982,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             }
             Watcher watcher{std::move(sim), scenario_data.player_script, scenario_data.script,
                             std::move(setup)};
+            // A run of N frames at P ticks a frame must total EXACTLY N*P ticks, whatever P is:
+            // the end belongs to the battle, not to the pace (G98). `frames == 0` is unbounded.
+            watcher.run_to(options.frames == 0 ? 0 : options.frames * options.ticks_per_frame);
             end = watch_play(watcher, *presenter, options, frame, out, err);
             capture_note = ", tick " + std::to_string(watcher.tick()) + ", hash "
                            + std::to_string(watcher.state_hash());

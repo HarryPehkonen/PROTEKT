@@ -76,9 +76,16 @@ bool Watcher::frame(const input::InputFrame& hands, game::Extent extent, float s
 std::uint32_t Watcher::advance(std::uint32_t ticks) {
     const sim::UnitSnapshot before = sim_.units();
     const sim::Tick stamp = sim_.tick();
+    // The end is a fact about the BATTLE, the pace a request about a FRAME: when only part of the
+    // requested steps remain before `target_`, run that part, so 450 is reached at a pace of 8.
+    std::uint32_t want = ticks;
+    if (target_ != 0 && sim_.tick() + ticks > target_) {
+        const sim::Tick left = target_ > sim_.tick() ? target_ - sim_.tick() : 0;
+        want = static_cast<std::uint32_t>(left);
+    }
     std::uint32_t ran = 0;
     std::vector<sim::Order> orders;
-    for (; ran < ticks && !over(); ++ran) {
+    for (; ran < want && !over(); ++ran) {
         orders.clear();
         player_.think(sim::observe(sim_, sim::Side::Player), orders);
         enemy_.think(sim::observe(sim_, sim::Side::Enemy), orders);
