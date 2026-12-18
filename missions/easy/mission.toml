@@ -1,22 +1,22 @@
-# PROTEKT EXPERIENCE "easy" -- the brief, and the light.
+# PROTEKT MISSION "easy" -- the brief, and the light.
 #
 # NOTHING READS THIS FILE YET.  The directory form (`protekt-game --scenario <dir>/`) is
 # designed and not built; this file is written to the agreed shape so the slice that builds
 # the reader has something real to read, and so the shape can be argued with before it is code.
 #
-# An experience is a DIRECTORY.  The directory is the ONLY authority for its map: no
+# An MISSION is a DIRECTORY.  The directory is the ONLY authority for its map: no
 # `--mapfile` beside it, because two answers to "which ground" is how a plan's points end up
 # describing terrain it was never written against.
 #
 # What this file is FOR, and only this:
-#   1. THE LOOK FLOOR -- the light this experience is played under.  The chain is
-#      command line > experience > plan > built-in (noon, still).  A plan that says nothing
+#   1. THE LOOK FLOOR -- the light this mission is played under.  The chain is
+#      command line > mission > plan > built-in (noon, still).  A plan that says nothing
 #      about the light continues with what is live; this file is the floor it cannot drop below.
 #   2. THE BRIEF -- prose for a director (rules or a model) about what each stage is for.  A
 #      model reads prose well and a parser does not, which is the point: no table in this file
 #      is ever executed.  Behaviour belongs in a plan.
 
-[experience]
+[mission]
 about = "The alien stands up a small economy beside its base, keeps two scavengers digging, and does not attack."
 
 [look]
@@ -27,7 +27,7 @@ day_length_minutes = 0
 
 [director]
 # Not executed, ever.  This is what a chooser -- rules first, a model later -- is handed when
-# it asks "what is this experience for?".
+# it asks "what is this mission for?".
 brief = """
 This is the floor, not a fight.
 

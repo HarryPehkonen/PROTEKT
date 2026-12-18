@@ -1,11 +1,11 @@
-# PROTEKT experience "easy" -- plan 1: THE BASE STANDS ITSELF UP.
+# PROTEKT mission "easy" -- plan 1: THE BASE STANDS ITSELF UP.
 #
 # What this plan asks for, in his words: a recycler that deploys beside the alien base, two
 # scavengers built and sent to dig.  Nothing attacks.  This is the floor the rest is built on.
 #
-# Play it today (the directory form is not built yet -- see ../experience.toml):
-#   protekt-game --mapfile experiences/easy/map.map \
-#                --scenario experiences/easy/scenarios/1_start.toml \
+# Play it today (the directory form is not built yet -- see ../mission.toml):
+#   protekt-game --mapfile missions/easy/map.map \
+#                --scenario missions/easy/scenarios/1_start.toml \
 #                --script-trace -
 #
 # THE COMPOSITION IS WRITTEN OUT because a file must carry one: the parser refuses a scenario
