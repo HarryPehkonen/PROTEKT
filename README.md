@@ -588,6 +588,16 @@ are the wrong way round on your screen, the swap is in the presentation path and
 `C` again returns to the game. It never touches the simulation, so it costs no ticks and cannot change a
 verification run.
 
+### An idle gun defends its ground
+
+A unit with a weapon that is not working an order fires, in place, at the nearest hostile its own gun
+reaches with a line of fire -- a tank, a turret, a tower, no list of kinds. Park one beside a biometal pool
+and an enemy scavenger that walks into range is shot, with nobody pressing anything. Three things outrank
+or exempt it: a named Attack target (a nearer hostile does not steal it), the hull you are driving (its gun
+is your trigger), and a **move order** -- a unit driving to a point fires at nothing on the way and
+shoots again once it has arrived (shooting what it passes is attack-move, which is not built). With the
+fog of war on, only an enemy your side currently sees is a target.
+
 ### Friendly fire
 
 **Your units will not fire on your own side on their own initiative.** Auto-engagement only ever picks a

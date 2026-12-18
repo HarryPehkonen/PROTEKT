@@ -151,9 +151,14 @@ TEST(Mount, TanksStillFireOnTheMove) {
         Sim sim
             = field({{Side::Player, kind, 100, 100}, {Side::Enemy, UnitKind::Factory, 96, 104}});
         const UnitId tank = sim.units()[0].id;
+        const UnitId target = sim.units()[1].id;
         sim.enqueue(Order{tank, orders::MoveTo{tile(130), tile(100)}});
         int shots = 0;
         for (int t = 0; t < 60; ++t) {
+            // G100: a unit driving to a point does not pick targets on its own (attack-move is a
+            // separate primitive); the TRIGGER is what fires on the move, and a tank, unlike a
+            // turret, is never unmounted so it always may.
+            sim.enqueue(Order{tank, orders::FocusFire{target}});
             const Tick1 r = step_watch(sim, tank);
             shots += r.fired && r.moved ? 1 : 0;
         }

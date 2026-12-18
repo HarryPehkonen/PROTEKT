@@ -3153,6 +3153,28 @@ void service_repair_step(std::vector<Unit>& units) {
 
 } // namespace
 
+namespace {
+
+/// G100: WHETHER A GUN MAY PICK ITS OWN TARGET. The line is drawn at the DRIVE: a unit on its way
+/// to a point (`MoveTo`, and the scavenger's own trip to a pile, `Fetch`) is working an order whose
+/// whole content is the arrival, and it fires at nothing on the way -- shooting what it passes is
+/// ATTACK-MOVE, a separate primitive. A MoveTo does not end on arrival (it holds the point: the
+/// stance stays), so "working it" is "not yet within the arrival radius of the goal"; once there
+/// the unit is a guard on its post like any other, and fires. Derived from the unit alone, so no
+/// state is added. Every other post (idle, guard, patrol, follow, a target dead or out of reach)
+/// is open, so the sentry needs no kind list: a turret is just the armed unit that never leaves
+/// the post. The driven unit is a different test (`driven_`), and so is the named target of an
+/// `Attack`, which outranks this before it is asked.
+[[nodiscard]] bool auto_engages(const Unit& unit) noexcept {
+    if (unit.stance != Stance::MoveTo && unit.stance != Stance::Fetch) {
+        return true;
+    }
+    const std::int64_t arrive = kArriveRadiusRaw;
+    return dist2(unit.x, unit.y, unit.guard_x, unit.guard_y) <= arrive * arrive;
+}
+
+} // namespace
+
 Sim Sim::create(const Scenario& scenario) {
     Sim sim;
     sim.scenario_ = scenario;
@@ -3569,10 +3591,23 @@ void Sim::step(StepTimings* timings) {
                 best = named;
             }
         }
-        if (best == nullptr && on_beat && unit.id != driven_) {
+        // G100: what the side KNOWS. With the knowledge model off every living hostile is known,
+        // as it always was; with it on only a `Seen` one is -- never a memory, never an unseen
+        // unit. (A gun's reach is always inside its own side's radar, so this refuses nothing a
+        // living gun could have chosen; it is the rule written down where the choice is made.)
+        const auto known = [&](const Unit& other) {
+            return !scenario_.sight
+                   || knowledge_.at(static_cast<std::size_t>(unit.side))
+                              .sighting(other.id, tick_)
+                              .sight
+                          == Sight::Seen;
+        };
+        const bool free_to_choose = unit.id != driven_ && auto_engages(unit);
+        if (best == nullptr && on_beat && free_to_choose) {
             std::int64_t best_d2 = range * range + 1;
             for (Unit& other : units_) {
-                if (!other.alive || other.side == unit.side || other.kind == UnitKind::PowerLung) {
+                if (!other.alive || other.side == unit.side || other.kind == UnitKind::PowerLung
+                    || !known(other)) {
                     continue; // (a Lung is shot only when it is NAMED: pointed at, never picked)
                 }
                 const std::int64_t d2 = dist2(unit.x, unit.y, other.x, other.y);
@@ -3593,8 +3628,8 @@ void Sim::step(StepTimings* timings) {
             // friend probe IS asked again, because a friend can wander into the lane and it costs
             // one flight per shot, not per tick. A target gone, out of reach or now shielded is
             // dropped, and the next beat chooses.
-            Unit* kept = unit.id == driven_ ? nullptr : find_mut(units_, unit.fire_target);
-            if (kept != nullptr && kept->alive
+            Unit* kept = free_to_choose ? find_mut(units_, unit.fire_target) : nullptr;
+            if (kept != nullptr && kept->alive && known(*kept)
                 && dist2(unit.x, unit.y, kept->x, kept->y) <= range * range
                 && !hurts_friend(unit, *kept, prof.damage)) {
                 best = kept;

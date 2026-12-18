@@ -300,6 +300,9 @@ TEST(Observer, EveryShotTheSimReportsAppearsAsOneFiredEvent) {
             sim.enqueue(Order{field.tank, orders::MoveTo{hostile.x, hostile.y}});
             sim.enqueue(Order{field.tank, kShotAtNothing});
         }
+        // G100: a unit driving to a point picks no target of its own; the trigger (spent by each
+        // bolt) is what keeps it shooting on the way in.
+        sim.enqueue(Order{field.tank, orders::FocusFire{field.hostile}});
         const UnitSnapshot before = sim.units();
         sim.step();
         const std::size_t first = fired.size();
