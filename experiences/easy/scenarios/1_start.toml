@@ -1,0 +1,103 @@
+# PROTEKT experience "easy" -- plan 1: THE BASE STANDS ITSELF UP.
+#
+# What this plan asks for, in his words: a recycler that deploys beside the alien base, two
+# scavengers built and sent to dig.  Nothing attacks.  This is the floor the rest is built on.
+#
+# Play it today (the directory form is not built yet -- see ../experience.toml):
+#   protekt-game --mapfile experiences/easy/map.map \
+#                --scenario experiences/easy/scenarios/1_start.toml \
+#                --script-trace -
+#
+# THE COMPOSITION IS WRITTEN OUT because a file must carry one: the parser refuses a scenario
+# with no [[group]] ("a scenario needs units, 1..64 a side") -- there is no "use the built-in
+# composition" form yet.  These thirteen lines ARE the built-in composition, copied from
+# `sim::default_data`, so this plan starts from exactly the usual base and only changes the
+# ORDER of work.  Offsets are from each side's base centre and are mirrored for the alien.
+#
+# Points are ABSOLUTE map tiles.  The map is the proving ground, 64x64: human base in the
+# north-west at (6,6), the alien's in the south-east at (57,57).
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 8
+dy = 2
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 8
+dy = 8
+
+[[group]]
+kind = "tank"
+count = 1
+dx = 2
+dy = 8
+
+[[group]]
+kind = "hover_tank"
+count = 1
+dx = 5
+dy = 5
+
+[[group]]
+kind = "factory"
+count = 1
+dx = 0
+dy = 0
+
+[[group]]
+kind = "turret"
+count = 1
+dx = 5
+dy = -3
+
+[[group]]
+kind = "turret"
+count = 1
+dx = -3
+dy = 5
+
+[[group]]
+kind = "mortar_bike"
+count = 1
+dx = -4
+dy = -1
+
+[[group]]
+kind = "rocket_tank"
+count = 1
+dx = -1
+dy = -4
+
+[[group]]
+kind = "scavenger"
+count = 1
+dx = 1
+dy = -3
+
+[[group]]
+kind = "recycler"
+count = 1
+dx = -3
+dy = -3
+
+[script]
+
+[script.points]
+# The north-west corner of the 8x8 patch of open ground beside the alien base -- the yard
+# `assets/scenarios/alien_economy.toml` already deploys on, so it is known ground.
+yard = [48, 40]
+
+[script.economy]
+# 1. DEPLOY: the recycler drives there and stands.
+deploy = "yard"
+# 2. MINE: each idle scavenger takes the nearest free biometal pool and deploys on it.  A pool
+#    another scavenger already holds is not taken, and a spot with no room is refused and
+#    retried -- so "they deploy when the space around them is clear" is the sim's own rule.
+mine = true
+# 3. BUILD: scavengers, round and round, out of the scrap the digging banks -- so two come
+#    first, and one that is killed is replaced.  (The list loops for ever: there is no count
+#    in the format yet, which is written down as an open gap rather than pretended away.)
+build = ["scavenger"]

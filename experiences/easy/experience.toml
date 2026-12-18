@@ -1,0 +1,48 @@
+# PROTEKT EXPERIENCE "easy" -- the brief, and the light.
+#
+# NOTHING READS THIS FILE YET.  The directory form (`protekt-game --scenario <dir>/`) is
+# designed and not built; this file is written to the agreed shape so the slice that builds
+# the reader has something real to read, and so the shape can be argued with before it is code.
+#
+# An experience is a DIRECTORY.  The directory is the ONLY authority for its map: no
+# `--mapfile` beside it, because two answers to "which ground" is how a plan's points end up
+# describing terrain it was never written against.
+#
+# What this file is FOR, and only this:
+#   1. THE LOOK FLOOR -- the light this experience is played under.  The chain is
+#      command line > experience > plan > built-in (noon, still).  A plan that says nothing
+#      about the light continues with what is live; this file is the floor it cannot drop below.
+#   2. THE BRIEF -- prose for a director (rules or a model) about what each stage is for.  A
+#      model reads prose well and a parser does not, which is the point: no table in this file
+#      is ever executed.  Behaviour belongs in a plan.
+
+[experience]
+about = "The alien stands up a small economy beside its base, keeps two scavengers digging, and does not attack."
+
+[look]
+# dawn | morning | noon | afternoon | dusk | night
+time_of_day = "morning"
+# minutes of play for one whole day; 0 is a day that stands still (the command line may say 0 too)
+day_length_minutes = 0
+
+[director]
+# Not executed, ever.  This is what a chooser -- rules first, a model later -- is handed when
+# it asks "what is this experience for?".
+brief = """
+This is the floor, not a fight.
+
+The alien should establish itself and then hold: a recycler down on the yard, two scavengers
+digging, and its starting tanks standing guard at its own base.  It should not send anything
+at the human for the first several minutes, and when it does, the first probe should be small
+enough to be survivable.
+
+What I want to watch here is whether the economy stands up on its own: does the recycler reach
+the yard, do the scavengers find pools, does the scrap rise, do the two scavengers get built.
+If any of that stalls, that is the finding -- not a reason to send tanks.
+"""
+
+# THE PLANS, in the order they are meant to be played.  A plan is a complete, playable file:
+# it can be run on its own with `--scenario <file>`, and the directory form makes it the live
+# one with a rename.  `scenarios/1_start.toml` is the opening plan.
+#
+# NOT YET: the doctrine (event -> plan rules) and `active.toml`.  They are designed, not built.
