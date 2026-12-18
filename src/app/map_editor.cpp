@@ -56,6 +56,26 @@ namespace {
     return {};
 }
 
+/// A number right-aligned in `width` characters. THE FIXED WIDTH IS THE POINT: his ruling is that
+/// the readout must sit "in a spot that doesn't move when a previous datapoint takes up less
+/// space", so a field never slides when a digit count changes (`9` -> `10`, `-9` -> `-140`).
+[[nodiscard]] std::string num(int value, std::size_t width = 5) {
+    std::string text = std::to_string(value);
+    if (text.size() < width) {
+        text.insert(0, width - text.size(), ' ');
+    }
+    return text;
+}
+
+/// A word left-justified in `width` characters, so the field after it starts in the same place
+/// whatever the tool is called ("PLAYER SPAWN" against "POOL").
+[[nodiscard]] std::string word(std::string text, std::size_t width) {
+    if (text.size() < width) {
+        text.append(width - text.size(), ' ');
+    }
+    return text;
+}
+
 [[nodiscard]] int highest_corner(const MapDoc& map) {
     return map.heights.empty() ? 0 : *std::max_element(map.heights.begin(), map.heights.end());
 }
@@ -578,43 +598,44 @@ MapSave MapEditor::save() {
 
 std::string MapEditor::status_line(const std::optional<EditAim>& at) const {
     // Words and digits the HUD font has (no comma, no slash).
-    std::string status = "EDIT  " + tool_name(tool_) + "  BRUSH " + std::to_string(radius_);
+    std::string status = "EDIT  " + word(tool_name(tool_), 13) + "BRUSH " + num(radius_, 4);
     if (tool_ == EditTool::Terrain) {
         status += "  PAINT " + terrain_name(terrain_kind_);
     } else if (tool_ == EditTool::Scenery) {
-        status += "  " + plant_name(plant_kind_) + "  PLANTS " + std::to_string(plants_.size());
+        status += "  " + plant_name(plant_kind_) + "  PLANTS "
+                  + num(static_cast<int>(plants_.size()), 4);
     } else if (tool_ != EditTool::Smooth) {
-        status += "  STEP " + std::to_string(step(flyer_.held.shift, flyer_.held.ctrl));
+        status += "  STEP " + num(step(flyer_.held.shift, flyer_.held.ctrl), 4);
     }
     if (at.has_value()) {
         // G91: the number he types into a script is the one a file holds. A spawn, a pool, a plant
         // and a paint act on the TILE (the one the crosshair is over, 0-based, as the file writes
         // it); only the height brushes act on a lattice CORNER (the nearest, which is a tile
         // further on in each axis when the crosshair is past the tile's middle). Each tool reads
-        // the one it acts on.
+        // the one it acts on -- and BOTH now carry the offset from each base, because he reads
+        // those numbers while editing HEIGHT as well as while placing a spawn.
         const bool by_tile = tool_ == EditTool::Terrain || tool_ == EditTool::Scenery
                              || tool_ == EditTool::PlayerSpawn || tool_ == EditTool::EnemySpawn
                              || tool_ == EditTool::Pool;
-        if (by_tile) {
-            status += "  TILE " + std::to_string(at->tile_x) + " " + std::to_string(at->tile_y);
-            // G93: the same tile as a script's relative points name it -- tiles FROM each base, the
-            // number to write under [script.points.of.human] / [script.points.of.alien]. A side
-            // the map gives no spawn has no base to measure from: that half is left out, never a
-            // number measured from somewhere else.
-            const std::array<std::optional<sim::BaseTile>, 2> bases = map_bases(parsed_.map);
-            const std::array<const char*, 2> sides{"HUMAN", "ALIEN"};
-            for (std::size_t side = 0; side < 2; ++side) {
-                const std::optional<sim::BaseTile> base = bases.at(side);
-                if (base.has_value()) {
-                    status += std::string("  ") + sides.at(side) + " "
-                              + std::to_string(at->tile_x - base->x) + " "
-                              + std::to_string(at->tile_y - base->y);
-                }
+        const int x = by_tile ? at->tile_x : at->corner.x;
+        const int y = by_tile ? at->tile_y : at->corner.y;
+        // The label is padded to ONE width for both tools, and every number is right-aligned in a
+        // fixed field, so a value losing a digit never slides the fields after it.
+        status += "  " + word(by_tile ? "TILE" : "CORNER", 6) + num(x) + num(y);
+        // G93: the same position as a script's relative points name it -- tiles FROM each base, the
+        // number to write under [script.points.of.human] / [script.points.of.alien]. A side the map
+        // gives no spawn has no base to measure from: that half is left out, never a number
+        // measured from somewhere else.
+        const std::array<std::optional<sim::BaseTile>, 2> bases = map_bases(parsed_.map);
+        const std::array<const char*, 2> sides{"HUMAN", "ALIEN"};
+        for (std::size_t side = 0; side < 2; ++side) {
+            const std::optional<sim::BaseTile> base = bases.at(side);
+            if (base.has_value()) {
+                status += std::string("  ") + sides.at(side) + num(x - base->x) + num(y - base->y);
             }
-        } else {
-            status += "  CORNER " + std::to_string(at->corner.x) + " "
-                      + std::to_string(at->corner.y) + "  HEIGHT "
-                      + std::to_string(corner_height(parsed_.map, at->corner.x, at->corner.y));
+        }
+        if (!by_tile) {
+            status += "  HEIGHT" + num(corner_height(parsed_.map, at->corner.x, at->corner.y));
         }
         status += "  GROUND "
                   + terrain_name(parsed_.map.terrain[parsed_.map.index(at->tile_x, at->tile_y)]);

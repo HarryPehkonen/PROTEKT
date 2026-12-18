@@ -474,6 +474,42 @@ TEST(MapEditorReadout, AfterTheBaseIsMovedHereTheTileReadsZeroZeroFromThatBase) 
     EXPECT_EQ(human.value_or(std::array<int, 2>{9, 9}), (std::array<int, 2>{0, 0})) << line;
 }
 
+// His ruling, 2026-12-17: reading a HEIGHT is when he needs the offsets most ("I only see CORNER
+// 140 160"), and the numbers must not slide when a value loses a digit. Both halves are pinned
+// here: the height tools carry HUMAN and ALIEN, and those fields start on the same character as
+// they do on a placement tool.
+TEST(MapEditorReadout, TheHeightToolSaysTheOffsetFromEachBaseAndNothingSlides) {
+    const ScratchMap scratch{"protekt_corner_offsets.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKey1 + 1), kExtent,
+                       kFrameSeconds); // `2`: FLATTEN, a corner tool
+    const std::string corner_line = editor.status_line();
+    const auto corner = numbers_after(corner_line, "CORNER");
+    const auto human = numbers_after(corner_line, "HUMAN");
+    const auto alien = numbers_after(corner_line, "ALIEN");
+    ASSERT_TRUE(corner.has_value() && human.has_value() && alien.has_value()) << corner_line;
+    const auto bases = app::map_bases(editor.doc());
+    ASSERT_TRUE(bases[0].has_value() && bases[1].has_value());
+    const sim::BaseTile h = bases[0].value_or(sim::BaseTile{});
+    const sim::BaseTile a = bases[1].value_or(sim::BaseTile{});
+    EXPECT_EQ(human.value_or(std::array<int, 2>{}),
+              (std::array<int, 2>{corner.value_or(std::array<int, 2>{})[0] - h.x,
+                                  corner.value_or(std::array<int, 2>{})[1] - h.y}))
+        << corner_line;
+    EXPECT_EQ(alien.value_or(std::array<int, 2>{}),
+              (std::array<int, 2>{corner.value_or(std::array<int, 2>{})[0] - a.x,
+                                  corner.value_or(std::array<int, 2>{})[1] - a.y}))
+        << corner_line;
+    // The same two fields, on a placement tool: the columns must not move between the two.
+    (void)editor.frame(keys(input::kKey1 + 2), kExtent, kFrameSeconds); // `3`: PLAYER SPAWN
+    const std::string tile_line = editor.status_line();
+    EXPECT_EQ(tile_line.find("HUMAN"), corner_line.find("HUMAN"))
+        << corner_line << "  ||  " << tile_line;
+    EXPECT_EQ(tile_line.find("ALIEN"), corner_line.find("ALIEN"))
+        << corner_line << "  ||  " << tile_line;
+}
+
 TEST(MapEditorReadout, ASideWithNoBaseShowsNothingForThatHalf) {
     app::MapDoc doc = app::parse_map(proving_ground_text()).map;
     doc.spawns.erase(std::remove_if(doc.spawns.begin(), doc.spawns.end(),
