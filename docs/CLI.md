@@ -451,6 +451,16 @@ There must be a `tank`: the first one is the one you drive. Up to 64 units a sid
 `tank`, `turret`, `factory`, `hover_tank`, `mortar_bike`, `rocket_tank`, `scavenger`, `recycler`,
 `deployed_recycler`, `scout`.
 
+**Each side its own forces (G99).** Write `[[human.group]]` and `[[alien.group]]` INSTEAD of `[[group]]`
+(never both: the file is refused, naming both lines): the same keys, each side its own list, in
+written order, 1 to 64 a group and 64 a side. A per-side `dx`/`dy` is measured from THAT side's own
+base and is **not** mirrored (the alien's `[[group]]` offsets are). `player = true` marks the unit
+the human drives: at most one a side, `count` left out means 1, and the kind must be a tank or
+`hover_tank` (a `recycler` is refused by name). It marks the seat on both sides in a shared
+`[[group]]`; the alien's seat is an ordinary unit. A side with no mark drives its first tank, and a
+`force` class may not replace a marked `tank` (mark a `hover_tank`). `protekt-map scenario` shows
+the tables as commented examples.
+
 The two sides are named **`alien`** and **`human`** everywhere in a scenario file (G92): the tables
 `[human]` and `[alien]` (how each side opens), and a wave's `to = "human"` (an attack on the nearest
 human unit; `"human"` may not also be a point's name). The old words `[player]`, `[enemy]` and

@@ -28,6 +28,8 @@ namespace {
 [[nodiscard]] sim::Sim still_world(const MapDoc& map, std::uint64_t seed) {
     sim::ScenarioData data = map_scenario_data(map, sim::default_data());
     data.groups.clear();
+    data.human_groups.clear(); // G99: no side's own groups either
+    data.alien_groups.clear();
     data.scrap_per_side = 0;
     data.player = sim::SideStart{};
     data.enemy = sim::SideStart{};

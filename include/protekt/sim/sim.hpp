@@ -72,6 +72,9 @@ struct Scenario {
     /// map's `[[spawn]]` names them -- so a map written from a seed (`protekt-map gen`) can name
     /// the very bases the seed's own game plays. Zero for a battle assembled by hand. Never hashed.
     std::array<std::array<int, 2>, 2> bases{}; ///< [0] the player's (x, y), [1] the enemy's
+    /// G99: the SPAWN (an index into `spawns`, hence a unit's place in the table) each side's file
+    /// marked `player = true`, or -1 for none. [0] the player's, [1] the enemy's. Never hashed.
+    std::array<int, 2> seats{-1, -1};
     /// G86: THE KNOWLEDGE MODEL (`sight.hpp`), `[fog] enabled`. False (the default) is the sim as
     /// it was: no side's knowledge is kept and `observe` marks nothing. It changes no unit, order
     /// or hash either way -- only what `Sim::sighting` and `observe` report -- so it is not
@@ -471,6 +474,10 @@ public:
 
     /// G86: whether the knowledge model is on (`Scenario::sight`).
     [[nodiscard]] bool sight_enabled() const noexcept { return scenario_.sight; }
+    /// G99: the spawn `side`'s scenario marked as its seat, or -1 (`Scenario::seats`).
+    [[nodiscard]] int seat_spawn(Side side) const noexcept {
+        return scenario_.seats.at(static_cast<std::size_t>(side));
+    }
     /// What `side` knows of the enemy unit `id` now. With the model off, nothing is known: callers
     /// ask `sight_enabled` first and treat everything as seen when it is false.
     [[nodiscard]] Sighting sighting(Side side, UnitId id) const noexcept {

@@ -411,6 +411,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_scenario_data.cpp
         tests/test_script.cpp
         tests/test_scenario_template.cpp
+        tests/test_side_groups.cpp
         tests/test_script_economy.cpp
         tests/test_script_trace.cpp
         tests/test_script_when.cpp

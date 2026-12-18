@@ -155,11 +155,14 @@ ScenarioData default_data() {
 
 std::vector<Group> side_groups(const ScenarioData& data, Side side) {
     const SideStart& start = side == Side::Player ? data.player : data.enemy;
+    const std::vector<Group>& composition
+        = !own_groups(data) ? data.groups
+                            : (side == Side::Player ? data.human_groups : data.alien_groups);
     std::vector<Group> groups;
     bool tanks_placed = false;
     if (start.force.has_value()) {
         // A class with no tank group to take the place of goes to the front of the spawn order.
-        const bool has_tanks = std::any_of(data.groups.begin(), data.groups.end(),
+        const bool has_tanks = std::any_of(composition.begin(), composition.end(),
                                            [](const Group& g) { return g.kind == UnitKind::Tank; });
         if (!has_tanks) {
             tanks_placed = true;
@@ -169,7 +172,7 @@ std::vector<Group> side_groups(const ScenarioData& data, Side side) {
             }
         }
     }
-    for (const Group& group : data.groups) {
+    for (const Group& group : composition) {
         if (start.force.has_value() && group.kind == UnitKind::Tank) {
             if (!tanks_placed && force_tank_count(*start.force) > 0) {
                 groups.push_back(Group{UnitKind::Tank, force_tank_count(*start.force), kForceTankDx,
@@ -516,6 +519,23 @@ std::string check_script_holds(const Script& script, std::uint64_t seed,
     return {};
 }
 
+UnitId seat_unit(const Sim& sim, Side side) {
+    const std::span<const Unit> units = sim.units();
+    const int marked = sim.seat_spawn(side);
+    if (marked >= 0 && static_cast<std::size_t>(marked) < units.size()) {
+        const Unit& unit = units[static_cast<std::size_t>(marked)];
+        if (unit.side == side && can_seat(unit.kind)) {
+            return unit.id;
+        }
+    }
+    for (const Unit& unit : units) {
+        if (unit.side == side && unit.kind == UnitKind::Tank) {
+            return unit.id;
+        }
+    }
+    return {};
+}
+
 Scenario skirmish(std::uint64_t seed) { return skirmish(seed, default_data()); }
 
 Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
@@ -533,6 +553,9 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     scenario.objectives = data.objectives; // the mission's conditions travel with its composition
     scenario.volumes = data.volumes;
     for (const Group& group : side_groups(data, Side::Player)) {
+        if (group.player) { // G99: the seat is this group's one unit, the next spawn
+            scenario.seats.at(0) = static_cast<int>(scenario.spawns.size());
+        }
         for (int i = 0; i < group.count; ++i) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Player,
                                             player_x + group.dx, player_y + group.dy));
@@ -566,10 +589,17 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         enemy_x = data.enemy_base->x;
         enemy_y = data.enemy_base->y;
     }
+    // G99: a SHARED group is the same for both sides with the enemy's offsets mirrored; a side's
+    // own group is measured from its own base and is not.
+    const int alien_sign = own_groups(data) ? 1 : -1;
     for (const Group& group : side_groups(data, Side::Enemy)) {
+        if (group.player) {
+            scenario.seats.at(1) = static_cast<int>(scenario.spawns.size());
+        }
         for (int i = 0; i < group.count; ++i) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Enemy,
-                                            enemy_x - group.dx, enemy_y - group.dy));
+                                            enemy_x + alien_sign * group.dx,
+                                            enemy_y + alien_sign * group.dy));
         }
     }
 

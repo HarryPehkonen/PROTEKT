@@ -17,14 +17,23 @@
 namespace protekt::sim {
 
 /// A batch of `count` units of one kind, wished onto the tile (dx, dy) from the side's base
-/// centre. +x,+y is toward the enemy; the enemy's side mirrors the offsets. Units of one batch
-/// share the wish, and the placement rule nudges each to the nearest free passable tile.
+/// centre. +x,+y is toward the enemy; in a SHARED composition (`ScenarioData::groups`) the enemy's
+/// side mirrors the offsets, and in a side's own (`human_groups`, `alien_groups`, G99) they are
+/// measured from that side's own base and are not mirrored. Units of one batch share the wish, and
+/// the placement rule nudges each to the nearest free passable tile.
 struct Group {
     UnitKind kind{};
     int count{1};
     int dx{};
     int dy{};
+    /// G99: THE SEAT. The one unit of this group (count 1) is the one the human drives -- an
+    /// ordinary unit in every other way. At most one a side; `can_seat` kinds only.
+    bool player{false};
 };
+
+/// G99: the kinds the game lets the human drive -- the one answer the parser's refusal and the
+/// app's seat both ask. Today the tanks (`is_tank`).
+[[nodiscard]] constexpr bool can_seat(UnitKind kind) noexcept { return is_tank(kind); }
 
 /// A FORCE CLASS (N4, his ruling "None / Light / Heavy -- no vehicles, two, ten"): how many TANKS a
 /// side opens with. Counts and nothing else -- no balance is carried in a class.
@@ -275,6 +284,12 @@ using Bases = std::array<BaseTile, 2>;
 /// builds one from text, not by skirmish(), which trusts a ScenarioData it is handed.
 struct ScenarioData {
     std::vector<Group> groups{};
+    /// G99: EACH SIDE'S OWN GROUPS (`[[human.group]]`, `[[alien.group]]`), in written order. A file
+    /// writes `groups` OR these (never both): when either is non-empty (`own_groups`), `groups` is
+    /// empty and each side spawns from its own list, its offsets measured from ITS OWN base and not
+    /// mirrored. `human_groups` is the sim's Player side, `alien_groups` its Enemy.
+    std::vector<Group> human_groups{};
+    std::vector<Group> alien_groups{};
     /// How many pieces of scrap each side's base opens with (C0). One piece is one load, so this is
     /// the economy's starting allowance; a composition that asks for none starts on clean ground.
     int scrap_per_side{kInitialScrapPerSide};
@@ -367,8 +382,20 @@ inline constexpr int kMaxOffset = 32;     ///< |dx| and |dy| of a group, in tile
 /// groups of one, because the three tanks and the two turrets each stand at their own offset.
 [[nodiscard]] ScenarioData default_data();
 
-/// The groups `side` spawns with: the composition's, as the side's own start (N4) changes them.
+/// G99: true when the sides have groups of their own, so no offset is mirrored.
+[[nodiscard]] inline bool own_groups(const ScenarioData& data) noexcept {
+    return !data.human_groups.empty() || !data.alien_groups.empty();
+}
+
+/// The groups `side` spawns with: the composition's (or the side's own, G99), as the side's own
+/// start (N4) changes them.
 [[nodiscard]] std::vector<Group> side_groups(const ScenarioData& data, Side side);
+
+/// G99: THE UNIT THE HUMAN DRIVES when `side` is the driven one -- the one place that answers it.
+/// The unit its file marked `player = true` when it marked one; otherwise today's rule, the first
+/// `Tank` of the side. Invalid (`!valid()`) when the side has none. Marked or not, the unit is an
+/// ordinary one: nothing else about it differs.
+[[nodiscard]] UnitId seat_unit(const Sim& sim, Side side);
 
 /// The kinds a side spawns with, in spawn order, each group expanded to `count` entries. With no
 /// side start named, both sides carry the same list: the enemy mirrors the player slot for slot.

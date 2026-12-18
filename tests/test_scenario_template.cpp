@@ -74,10 +74,18 @@ TEST(ScenarioTemplate, EveryTableAndEveryKeyTheParserAcceptsIsInIt) {
         std::string header = table.header == "[script.layouts.NAME]" ? "[script.layouts."
                                                                      : std::string(table.header);
         header = alien_spelling(header);
-        EXPECT_NE(text.find("\n" + header), std::string::npos) << header << " is not written";
+        // G99: a commented table is written behind `# `, and a key no instance says is one
+        // commented line; both are still IN the template, and the tests of the G99 file load them.
+        const std::string lead = table.commented ? "# " : "";
+        std::string written = "\n";
+        written += lead;
+        written += header;
+        EXPECT_NE(text.find(written), std::string::npos) << header << " is not written";
         for (const auto& key : table.keys) {
-            EXPECT_TRUE(has_key_line(text, key.key))
-                << "'" << key.key << "' of " << table.header << " has no live line";
+            const bool says = std::any_of(key.examples.begin(), key.examples.end(),
+                                          [](std::string_view e) { return !e.empty(); });
+            EXPECT_TRUE(has_key_line(text, std::string(says ? lead : "# ") + std::string(key.key)))
+                << "'" << key.key << "' of " << table.header << " has no line";
         }
     }
     EXPECT_TRUE(has_key_line(text, "base")) << "a point is written";
@@ -100,7 +108,7 @@ TEST(ScenarioTemplate, EveryKeyIsRefusedByNameInItsOwnTableWhenItIsNotThere) {
     // The reverse: a key the tables do not hold is refused, by name, in every table that has keys.
     const std::string text = scenario_template();
     for (const auto& table : scenario_tables()) {
-        if (table.keys.empty()) {
+        if (table.keys.empty() || table.commented) { // a commented table has no live line to edit
             continue;
         }
         std::string header = table.header == "[script.layouts.NAME]" ? "[script.layouts.yard]"
@@ -224,7 +232,10 @@ TEST(ScenarioTemplate, TeachesAlienAndHumanAndNeverEnemyOrPlayer) {
     EXPECT_NE(text.find("[human]"), std::string::npos);
     EXPECT_NE(text.find("to = \"human\""), std::string::npos);
     EXPECT_FALSE(has_word(text, "enemy")) << "the template still says enemy";
-    EXPECT_FALSE(has_word(text, "player")) << "the template still says player";
+    // G99: `player` is a KEY (the seat), not a side's name: `player = true`, the one place it is
+    // said.
+    const std::string keyless = std::regex_replace(text, std::regex("player = true"), "");
+    EXPECT_FALSE(has_word(keyless, "player")) << "the template still says player";
 }
 
 TEST(ScenarioTemplate, TheShippedScenariosSpeakOfAlienAndHuman) {

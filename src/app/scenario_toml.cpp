@@ -97,7 +97,7 @@ constexpr std::string_view kOldEnemyName = "enemy";
 // the order the parser's refusals list the keys in, the order of the parser's `index` for the
 // tables that dispatch on it, and the order the template writes. A value of an empty string is
 // "this instance does not say the key".
-constexpr std::array<KeySpec, 4> kGroupKeys{{
+constexpr std::array<KeySpec, 5> kGroupKeys{{
     {"kind", Shape::Kind, "what the group is made of", {"\"tank\"", "\"factory\"", "\"recycler\""}},
     {"count", Shape::Count, "how many of it", {"2", "1", "1"}},
     {"dx",
@@ -108,6 +108,38 @@ constexpr std::array<KeySpec, 4> kGroupKeys{{
      Shape::Offset,
      "where it is wished: tiles from the base centre along y (+ is toward the other side)",
      {"2", "0", "-1"}},
+    {"player",
+     Shape::Seat,
+     "G99: the unit the human drives -- one unit (count left out means 1), a tank or hover_tank, "
+     "at "
+     "most one a side; here it marks the seat on BOTH sides (the alien's mirrored). Nothing else "
+     "about the unit changes",
+     {"", "", ""}},
+}};
+
+/// G99: the keys of `[[human.group]]` and `[[alien.group]]`: the same five as `[[group]]`, in the
+/// same order (the parser reads both by `kGroupKeys`; `same_key_names` below holds them together),
+/// with their own words -- an offset here is from THE SIDE'S OWN base and is not mirrored -- and
+/// their own examples.
+constexpr std::array<KeySpec, 5> kSideGroupKeys{{
+    {"kind", Shape::Kind, "what the group is made of", {"\"hover_tank\"", "\"factory\"", ""}},
+    {"count", Shape::Count, "how many of it (a seat is one unit: leave it out)", {"", "1", ""}},
+    {"dx",
+     Shape::Offset,
+     "where it is wished: tiles from THIS SIDE'S OWN base centre along x (+ is toward the other "
+     "side); NOT mirrored, so the number written is the number the map editor shows for this base",
+     {"8", "0", ""}},
+    {"dy",
+     Shape::Offset,
+     "where it is wished: tiles from THIS SIDE'S OWN base centre along y (+ is toward the other "
+     "side); NOT mirrored",
+     {"2", "0", ""}},
+    {"player",
+     Shape::Seat,
+     "the unit the human drives: one unit (count left out means 1), a tank or hover_tank, at most "
+     "one a side. The alien side's mark is an ordinary unit, so both sides are equal in force. A "
+     "'force' on this side replaces its tank groups, so mark a hover_tank then",
+     {"true", "", ""}},
 }};
 
 constexpr std::array<KeySpec, 3> kSideKeys{{
@@ -226,6 +258,8 @@ constexpr std::string_view kLayoutPrefix = "[script.layouts.";
 static_assert(kLayoutHeader.starts_with(kLayoutPrefix), "one spelling of the layout header");
 
 constexpr std::string_view kGroupHeader = "[[group]]";
+constexpr std::string_view kHumanGroupHeader = "[[human.group]]"; // G99
+constexpr std::string_view kAlienGroupHeader = "[[alien.group]]"; // G99
 constexpr std::string_view kHumanHeader = "[human]";
 constexpr std::string_view kAlienHeader = "[alien]";
 constexpr std::string_view kScriptHeader = "[script]";
@@ -238,9 +272,21 @@ constexpr std::string_view kHoldHeader = "[[script.holds]]";
 constexpr std::string_view kFogHeader = "[fog]";
 
 /// The tables, in the order the parser's refusal lists them.
-constexpr std::array<TableSpec, 12> kTables{{
-    {kGroupHeader, "a batch of units the composition spawns; repeat the table once per batch", 3,
-     kGroupKeys},
+constexpr std::array<TableSpec, 14> kTables{{
+    {kGroupHeader,
+     "a batch of units the composition spawns, for BOTH sides (the alien's offsets are mirrored); "
+     "repeat the table once per batch. Or write [[human.group]] and [[alien.group]] INSTEAD, "
+     "never both",
+     3, kGroupKeys},
+    {kHumanGroupHeader,
+     "G99: a batch of units for the HUMAN side only, offsets from the human base (not mirrored); "
+     "repeat once per batch, in spawn order. Use [[human.group]] and [[alien.group]] INSTEAD of "
+     "[[group]], never both: a file that writes both is refused, naming both lines",
+     2, kSideGroupKeys, true},
+    {kAlienGroupHeader,
+     "G99: a batch of units for the ALIEN side only, offsets from the alien base (not mirrored); "
+     "the same keys as [[human.group]], and the same rule: INSTEAD of [[group]], never both",
+     2, kSideGroupKeys, true},
     {kHumanHeader, "how the HUMAN side opens; at most once; leave a key out to keep the built-in",
      1, kSideKeys},
     {kAlienHeader, "how the ALIEN side opens; at most once; the same keys as [human]", 1,
@@ -290,13 +336,25 @@ constexpr std::size_t table_index(std::string_view header) {
     return kTables.size();
 }
 
-static_assert(table_index(kGroupHeader) == 0 && table_index(kFogHeader) == 11
-                  && table_index(kLayoutHeader) == 10 && table_index(kHoldHeader) == 9
-                  && table_index(kWaveHeader) == 8 && table_index(kEconomyHeader) == 7
-                  && table_index(kHumanPointsHeader) == 6 && table_index(kAlienPointsHeader) == 5
-                  && table_index(kPointsHeader) == 4 && table_index(kScriptHeader) == 3
-                  && table_index(kAlienHeader) == 2 && table_index(kHumanHeader) == 1,
+static_assert(table_index(kGroupHeader) == 0 && table_index(kFogHeader) == 13
+                  && table_index(kLayoutHeader) == 12 && table_index(kHoldHeader) == 11
+                  && table_index(kWaveHeader) == 10 && table_index(kEconomyHeader) == 9
+                  && table_index(kHumanPointsHeader) == 8 && table_index(kAlienPointsHeader) == 7
+                  && table_index(kPointsHeader) == 6 && table_index(kScriptHeader) == 5
+                  && table_index(kAlienHeader) == 4 && table_index(kHumanHeader) == 3
+                  && table_index(kAlienGroupHeader) == 2 && table_index(kHumanGroupHeader) == 1,
               "the header constants are the table's");
+
+constexpr bool same_key_names() {
+    for (std::size_t i = 0; i < kGroupKeys.size(); ++i) {
+        if (kGroupKeys.at(i).key != kSideGroupKeys.at(i).key
+            || kGroupKeys.at(i).shape != kSideGroupKeys.at(i).shape) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(same_key_names(), "a side's own group takes the keys a [[group]] does, in order");
 
 /// A wave's `from` values (G82). The one list; the parser reads it and the template lists it.
 constexpr std::array<std::string_view, 2> kFromNames{"start", "built"};
@@ -325,7 +383,8 @@ std::string key_list(std::span<const KeySpec> keys) {
 constexpr std::size_t kKind = 0;
 constexpr std::size_t kCount = 1;
 constexpr std::size_t kDx = 2;
-/// kind, count, dx and dy. `dy` is the last key and is never compared, so it needs no index.
+constexpr std::size_t kPlayer = 4; ///< G99: the seat; the only key a group may leave out
+/// kind, count, dx, dy and player. `dy` is never compared, so it needs no index.
 constexpr std::size_t kKeyCount = kGroupKeys.size();
 
 std::string_view trim(std::string_view text) {
@@ -455,6 +514,10 @@ struct Pending {
     Group group{};
     std::array<bool, kKeyCount> seen{};
     int header_line{0};
+    int count_line{0};  ///< G99: where `count` was said
+    int player_line{0}; ///< G99: where `player = true` was said
+    std::size_t side{
+        0}; ///< G99: whose: 0 `[[group]]` (both), 1 `[[human.group]]`, 2 `[[alien.group]]`
 };
 
 /// One script wave being read.
@@ -498,6 +561,12 @@ private:
     std::string assignment(int number, std::string_view text);
     std::string store(int number, std::size_t key, const Value& value);
     std::string close_group();
+    std::string enter_groups(int number, std::string_view shown, bool own);
+    std::string check_seat();
+    std::string check_seats();
+    [[nodiscard]] const std::vector<Group>& groups_of(std::size_t side) const {
+        return !own_groups_ ? data_.groups : (side == 0 ? data_.human_groups : data_.alien_groups);
+    }
     std::string side_assignment(int number, std::string_view key, std::string_view raw);
     std::string standing(int number, const Value& value, sim::SideStart& start);
     std::string point_assignment(int number, std::string_view key, std::string_view raw);
@@ -534,6 +603,16 @@ private:
     Pending pending_{};
     Open open_{Open::Nothing};
     int side_units_{0};
+    /// G99: the groups of one side's own, totalled; the file writes `[[group]]` OR these.
+    std::array<int, 2> own_units_{};
+    bool own_groups_{false};
+    int shared_group_line_{0}; ///< the first `[[group]]`, and the first per-side group header
+    int own_group_line_{0};
+    std::string shared_group_name_{};
+    std::string own_group_name_{};
+    std::array<int, 2> own_first_line_{}; ///< the first `[[human.group]]`, `[[alien.group]]`
+    std::array<int, 2> seat_line_{};      ///< where each side's `player = true` was said
+    std::array<int, 2> force_line_{};     ///< where each side's `force` was said
     /// A side table opens once; where it did, and the keys it has said.
     std::array<int, 2> side_header_{};
     std::array<std::array<bool, 3>, 2> side_seen_{};
@@ -612,7 +691,8 @@ std::string Reader::header(int number, std::string_view text) {
     std::string canon;
     const std::size_t section = sided_section(shown, canon);
     const std::string_view name = canon;
-    const bool group = name == kGroupHeader;
+    const bool group
+        = name == kGroupHeader || name == kHumanGroupHeader || name == kAlienGroupHeader;
     const bool player = name == kHumanHeader; // the side the sim calls Player
     const bool script = name == kScriptHeader;
     const bool points
@@ -670,8 +750,12 @@ std::string Reader::header(int number, std::string_view text) {
         }
     }
     if (group) {
+        if (std::string error = enter_groups(number, shown, name != kGroupHeader); !error.empty()) {
+            return error;
+        }
         pending_ = Pending{};
         pending_.header_line = number;
+        pending_.side = name == kGroupHeader ? 0 : (name == kHumanGroupHeader ? 1 : 2);
         open_ = Open::Group;
         return {};
     }
@@ -725,6 +809,30 @@ std::string Reader::header(int number, std::string_view text) {
                                    + std::to_string(side_header_.at(side_index())) + ")");
     }
     side_header_.at(side_index()) = number;
+    return {};
+}
+
+/// G99: a header of a group table. A file spells its groups ONE way -- `[[group]]` (one list for
+/// both sides, the alien's offsets mirrored) or `[[human.group]]` / `[[alien.group]]` (each side
+/// its own) -- and the header that makes it both is refused, by name, with the line of the first.
+std::string Reader::enter_groups(int number, std::string_view shown, bool own) {
+    int& first = own ? own_group_line_ : shared_group_line_;
+    std::string& first_name = own ? own_group_name_ : shared_group_name_;
+    if (first == 0) {
+        first = number;
+        first_name = std::string(shown);
+    }
+    const int other = own ? shared_group_line_ : own_group_line_;
+    if (other != 0) {
+        return at_line(number,
+                       "'" + std::string(shown) + "' cannot share a file with '"
+                           + (own ? shared_group_name_ : own_group_name_) + "' (line "
+                           + std::to_string(other)
+                           + "): write the groups as [[group]] (one list for both sides, the "
+                             "alien's offsets mirrored) or as [[human.group]] and [[alien.group]] "
+                             "(each side its own, from its own base), not both");
+    }
+    own_groups_ = own;
     return {};
 }
 
@@ -1405,8 +1513,9 @@ std::string Reader::check_one_script_names() {
                                                    + "\", which is no point in [script.points]");
         }
     }
-    if (side_units_ + wave_units > sim::kMaxSideUnits) {
-        return "the alien groups and waves total " + std::to_string(side_units_ + wave_units)
+    const int alien_units = own_groups_ ? own_units_.at(1) : side_units_;
+    if (alien_units + wave_units > sim::kMaxSideUnits) {
+        return "the alien groups and waves total " + std::to_string(alien_units + wave_units)
                + " units, and the most is " + std::to_string(sim::kMaxSideUnits);
     }
     const std::vector<sim::Tick> ticks = sim::wave_ticks(script);
@@ -1472,6 +1581,9 @@ std::string Reader::side_assignment(int number, std::string_view key, std::strin
         }
     }
     side_seen_.at(side_index()).at(index) = true;
+    if (index == 0) {
+        force_line_.at(side_index()) = number;
+    }
     return {};
 }
 
@@ -1516,9 +1628,21 @@ std::string Reader::store(int number, std::size_t key, const Value& value) {
         return at_line(number, "unknown kind '" + std::string(value.text) + "': the kinds are "
                                    + kind_names());
     }
+    if (key == kPlayer) {
+        if (value.quoted || (value.text != "true" && value.text != "false")) {
+            return at_line(number, "'player' wants true or false, got " + describe(value));
+        }
+        pending_.group.player = value.text == "true";
+        pending_.player_line = number;
+        pending_.seen.at(key) = true;
+        return {};
+    }
     int number_value = 0;
     if (value.quoted || !parse_number(value.text, number_value)) {
         return at_line(number, "'" + name + "' wants an integer, got " + describe(value));
+    }
+    if (key == kCount) {
+        pending_.count_line = number;
     }
     const int low = key == kCount ? 1 : -sim::kMaxOffset;
     const int high = key == kCount ? sim::kMaxGroupCount : sim::kMaxOffset;
@@ -1541,20 +1665,103 @@ std::string Reader::close_group() {
         open_ = Open::Nothing;
         return {};
     }
-    for (std::size_t i = 0; i < kKeyCount; ++i) {
+    // `player` may be left out (not a seat), and so may `count` of a seat (one unit): the rest
+    // are said, each group.
+    for (std::size_t i = 0; i < kPlayer; ++i) {
+        if (i == kCount && pending_.group.player) {
+            continue;
+        }
         if (!pending_.seen.at(i)) {
             return at_line(pending_.header_line,
                            "this group has no '" + std::string(kGroupKeys.at(i).key) + "'");
         }
     }
-    side_units_ += pending_.group.count;
-    if (side_units_ > sim::kMaxSideUnits) {
-        return at_line(pending_.header_line,
-                       "this group takes a side to " + std::to_string(side_units_)
-                           + " units, and the most is " + std::to_string(sim::kMaxSideUnits));
+    if (pending_.group.player) {
+        if (std::string error = check_seat(); !error.empty()) {
+            return error;
+        }
     }
-    data_.groups.push_back(pending_.group);
+    int& total = pending_.side == 0 ? side_units_ : own_units_.at(pending_.side - 1);
+    total += pending_.group.count;
+    if (total > sim::kMaxSideUnits) {
+        return at_line(pending_.header_line, "this group takes a side to " + std::to_string(total)
+                                                 + " units, and the most is "
+                                                 + std::to_string(sim::kMaxSideUnits));
+    }
+    if (pending_.side != 0) {
+        own_first_line_.at(pending_.side - 1) = own_first_line_.at(pending_.side - 1) == 0
+                                                    ? pending_.header_line
+                                                    : own_first_line_.at(pending_.side - 1);
+    }
+    (pending_.side == 0 ? data_.groups
+                        : (pending_.side == 1 ? data_.human_groups : data_.alien_groups))
+        .push_back(pending_.group);
     open_ = Open::Nothing;
+    return {};
+}
+
+/// G99: `player = true` on the group just read: one unit, a kind the game lets him drive, and the
+/// first mark of the side (a shared group marks both sides, which are alike by construction).
+std::string Reader::check_seat() {
+    if (pending_.seen.at(kCount) && pending_.group.count != 1) {
+        return at_line(pending_.count_line,
+                       "'count' is " + std::to_string(pending_.group.count)
+                           + " on a 'player = true' group: the seat is the one unit he drives, so "
+                             "leave 'count' out or say 1");
+    }
+    if (!sim::can_seat(pending_.group.kind)) {
+        std::string seats;
+        std::string named;
+        for (const KindName& entry : kKindNames) {
+            if (sim::can_seat(entry.kind)) {
+                seats += seats.empty() ? "" : ", ";
+                seats += entry.name;
+            }
+            if (entry.kind == pending_.group.kind) {
+                named = std::string(entry.name);
+            }
+        }
+        return at_line(pending_.player_line, "'player = true' is on a '" + named
+                                                 + "', which the game does not let him drive: the "
+                                                   "kinds that can be the seat are "
+                                                 + seats);
+    }
+    // Both sides of a shared group, the one side of a side's own.
+    const std::size_t first = pending_.side == 2 ? 1 : 0;
+    const std::size_t last = pending_.side == 1 ? 0 : 1;
+    for (std::size_t side = first; side <= last; ++side) {
+        if (seat_line_.at(side) != 0) {
+            return at_line(pending_.player_line, "a second 'player = true' on the "
+                                                     + std::string(side == 0 ? "human" : "alien")
+                                                     + " side (the first is " + "on line "
+                                                     + std::to_string(seat_line_.at(side))
+                                                     + "): a side has one seat");
+        }
+    }
+    for (std::size_t side = first; side <= last; ++side) {
+        seat_line_.at(side) = pending_.player_line;
+    }
+    return {};
+}
+
+/// G99: a seat must survive its side's start: a `force` replaces every `tank` group of the side, so
+/// a marked tank would be dropped in silence. Refused by name instead.
+std::string Reader::check_seats() {
+    const std::array<const sim::SideStart*, 2> starts{&data_.player, &data_.enemy};
+    for (std::size_t side = 0; side < 2; ++side) {
+        if (seat_line_.at(side) == 0 || !starts.at(side)->force.has_value()) {
+            continue;
+        }
+        for (const Group& group : groups_of(side)) {
+            if (group.player && group.kind == UnitKind::Tank) {
+                return at_line(seat_line_.at(side),
+                               "'player = true' marks a 'tank', and the 'force' on line "
+                                   + std::to_string(force_line_.at(side))
+                                   + " replaces every tank group of this side: mark a "
+                                     "'hover_tank', or leave 'force' out");
+            }
+        }
+    }
     return {};
 }
 
@@ -1568,11 +1775,25 @@ std::string Reader::finish() {
     if (std::string error = close_group(); !error.empty()) {
         return error;
     }
-    if (data_.groups.empty()) {
+    if (!own_groups_ && data_.groups.empty()) {
         return "the file has no [[group]]: a scenario needs units, 1.."
                + std::to_string(sim::kMaxSideUnits) + " a side";
     }
+    if (own_groups_) { // G99: a side's own groups: each side has some
+        for (std::size_t side = 0; side < 2; ++side) {
+            if (own_first_line_.at(side) == 0) {
+                return "the file has " + own_group_name_ + " (line "
+                       + std::to_string(own_group_line_) + ") but no "
+                       + (side == 0 ? "[[human.group]]" : "[[alien.group]]")
+                       + ": a scenario needs units for each side, 1.."
+                       + std::to_string(sim::kMaxSideUnits) + " a side";
+            }
+        }
+    }
     if (std::string error = check_script_names(); !error.empty()) {
+        return error;
+    }
+    if (std::string error = check_seats(); !error.empty()) {
         return error;
     }
     // A building cannot be asked to stand when the composition does not carry it: there would be
@@ -1584,15 +1805,19 @@ std::string Reader::finish() {
             continue;
         }
         for (const UnitKind kind : standing_kinds.value()) {
-            const bool carried = std::any_of(data_.groups.begin(), data_.groups.end(),
+            const std::vector<Group>& carrying = groups_of(side);
+            const bool carried = std::any_of(carrying.begin(), carrying.end(),
                                              [kind](const Group& g) { return g.kind == kind; });
             if (!carried) {
                 const auto named
                     = std::find_if(kKindNames.begin(), kKindNames.end(),
                                    [kind](const KindName& e) { return e.kind == kind; });
-                return at_line(side_header_.at(side), "'standing' names '"
-                                                          + std::string(named->name)
-                                                          + "', which no [[group]] carries");
+                return at_line(side_header_.at(side),
+                               "'standing' names '" + std::string(named->name) + "', which no "
+                                   + (own_groups_
+                                          ? (side == 0 ? "[[human.group]]" : "[[alien.group]]")
+                                          : "[[group]]")
+                                   + " carries");
             }
         }
     }
@@ -1692,6 +1917,10 @@ std::string accepts(Shape shape) {
                + " units";
     case Shape::Offset:
         return "an integer " + range(-sim::kMaxOffset, sim::kMaxOffset);
+    case Shape::Seat:
+        return "true (or false, which marks nothing), bare; at most once a side; the kind must be "
+               "one the game lets him drive: "
+               + kinds_where(sim::can_seat);
     case Shape::Scrap:
         return "an integer " + range(0, sim::kMaxSideScrap);
     case Shape::Force: {
@@ -1878,11 +2107,20 @@ std::string scenario_template() {
     std::string out = preamble();
     for (const TableSpec& table : kTables) {
         out += "\n# " + std::string(60, '-') + "\n";
-        out += "# " + std::string(table.header) + "\n";
+        // G99: a table that cannot share a file with the live ones above is written COMMENTED OUT,
+        // each line behind `# `: take the comment marks off (and the other spelling out) to use it.
+        const std::string live = table.commented ? "# " : "";
+        out += "# " + std::string(table.header)
+               + (table.commented ? "  (written commented out)" : "") + "\n";
         comment(out, "# ", table.what);
+        if (table.commented) {
+            comment(out, "# ",
+                    "use these INSTEAD of [[group]], never both: delete the [[group]] tables above "
+                    "and take the `# ` off these lines");
+        }
         std::array<bool, 64> documented{};
         for (int instance = 0; instance < table.instances; ++instance) {
-            out += sided_header(header_line(table), "alien") + "\n";
+            out += live + sided_header(header_line(table), "alien") + "\n";
             if (table.header == kPointsHeader) {
                 comment(out, "# ",
                         "NAME = [x, y]: a tile of the map, each 0.."
@@ -1925,7 +2163,18 @@ std::string scenario_template() {
                     comment(out, "# ", key.what);
                     comment(out, "#   takes: ", accepts(key.shape));
                 }
-                out += std::string(key.key) + " = " + std::string(value) + "\n";
+                out += live + std::string(key.key) + " = " + std::string(value) + "\n";
+            }
+        }
+        // A key no instance says (a shared group's seat, which no live example can use) is shown as
+        // one commented line, with its words.
+        for (const KeySpec& key : table.keys) {
+            if (key.shape == Shape::Seat
+                && std::all_of(key.examples.begin(), key.examples.end(),
+                               [](std::string_view example) { return example.empty(); })) {
+                comment(out, "# ", key.what);
+                comment(out, "#   takes: ", accepts(key.shape));
+                out += "# " + std::string(key.key) + " = true\n";
             }
         }
     }

@@ -1323,14 +1323,9 @@ void script_hands(const Options& options, std::uint32_t frame, input::InputFrame
     }
 }
 
-sim::UnitId player_tank(const sim::Sim& sim) {
-    for (const sim::Unit& unit : sim.units()) {
-        if (unit.side == sim::Side::Player && unit.kind == sim::UnitKind::Tank) {
-            return unit.id;
-        }
-    }
-    return {};
-}
+/// The unit the human drives: the one the scenario file marked `player = true`, else the first
+/// tank of the side (G99: `sim::seat_unit` is the one place that answers it).
+sim::UnitId player_tank(const sim::Sim& sim) { return sim::seat_unit(sim, sim::Side::Player); }
 
 /// How one phase of a run ended: a run is a battle, or the edit mode, or one and then the other --
 /// F12 is the door between them (G21).

@@ -22,8 +22,14 @@ struct ScenarioParse {
 /// Reads a scenario from TOML text. This is a small, STRICT SUBSET of TOML, not a TOML parser:
 ///
 ///   * `#` comments and blank lines, anywhere;
-///   * the one table header `[[group]]`, repeated once per group; groups spawn in the order
+///   * the table header `[[group]]`, repeated once per group; groups spawn in the order
 ///   written;
+///   * G99: or, INSTEAD, `[[human.group]]` and `[[alien.group]]` (the same keys, each side its own
+///     list, offsets measured from that side's own base and NOT mirrored); a file writes one
+///     spelling, never both (refused, naming both lines), and each side needs a group of its own;
+///   * G99: `player = true` marks the unit the human drives -- at most one a side, `count` left out
+///     means 1 (a seat of more is refused), a kind `sim::can_seat` allows (a tank or hover tank),
+///     and not a tank group a side's `force` would replace. In a `[[group]]` it marks both sides;
 ///   * the keys `kind` (a double-quoted string, no escapes), and `count`, `dx`, `dy` (bare integers
 ///     with an optional leading `-`), one per line as `key = value`, each exactly once per group;
 ///   * `kind` is a UnitKind in lower case with underscores: tank, turret, factory, hover_tank,
@@ -84,6 +90,7 @@ enum class Shape : std::uint8_t {
     Kind,         ///< a unit kind, any (a group's `kind`)
     Count,        ///< a group's `count`
     Offset,       ///< a group's `dx` / `dy`
+    Seat,         ///< a group's `player` (G99): the unit the human drives
     Scrap,        ///< a side's `scrap`
     Force,        ///< a side's `force`
     Standing,     ///< a side's `standing`
@@ -124,6 +131,9 @@ struct TableSpec {
     std::string_view what;
     int instances;
     std::span<const KeySpec> keys;
+    /// G99: written as COMMENTED examples, not live ones: a table that cannot share a file with
+    /// another the template writes live (`[[human.group]]` beside `[[group]]`).
+    bool commented{false};
 };
 
 /// Every table the parser accepts, in the order the parser's refusal lists them.
