@@ -24,54 +24,6 @@ dx = 8
 dy = 2
 
 [[group]]
-kind = "tank"
-count = 1
-dx = 8
-dy = 8
-
-[[group]]
-kind = "tank"
-count = 1
-dx = 2
-dy = 8
-
-[[group]]
-kind = "hover_tank"
-count = 1
-dx = 5
-dy = 5
-
-[[group]]
-kind = "factory"
-count = 1
-dx = 0
-dy = 0
-
-[[group]]
-kind = "turret"
-count = 1
-dx = 5
-dy = -3
-
-[[group]]
-kind = "turret"
-count = 1
-dx = -3
-dy = 5
-
-[[group]]
-kind = "mortar_bike"
-count = 1
-dx = -4
-dy = -1
-
-[[group]]
-kind = "rocket_tank"
-count = 1
-dx = -1
-dy = -4
-
-[[group]]
 kind = "scavenger"
 count = 1
 dx = 1
