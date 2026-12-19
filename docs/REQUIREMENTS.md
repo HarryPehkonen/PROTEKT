@@ -526,7 +526,7 @@ pixels at a 720-high frame, and a glyph is 5 cells tall.
 - [DECIDED — not built] Real ammo capacity. Harri 2026-10-23, `scene.hpp:425-431` (AMMO-2).
 - [SHIPPED bd32f0b] HUD panels are rounded (5 px corners at 720) with a 65% translucent face and an
   opaque frame and ink, like BZ2's.
-- [SHIPPED 341fbb3] The ship instrument's hull reading is the driven unit's hp, from the sim. With no
+- [SHIPPED 341fbb3] The ship instrument's hull reading is the driven unit's hp from the sim, shown as a PERCENTAGE of that kind's full hull (0..100, rounded up; G106) -- a full scout and a full tank both read 100. With no
   driven unit it draws no number at all, because "a number the sim never produced is the lie the ammo
   placeholder exists to avoid".
 

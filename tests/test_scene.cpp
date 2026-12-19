@@ -6905,6 +6905,29 @@ TEST(ShipGauge, TheHullNumberChangesInkAtTheHealthThresholds) {
     }
 }
 
+TEST(ShipGauge, TheHullReadingIsAPercentageOfTheKindsOwnHull) {
+    using protekt::game::hull_percent;
+    using protekt::sim::spec_of;
+    using protekt::sim::UnitKind;
+    const std::uint32_t tank = spec_of(UnitKind::Tank).hp;
+    const std::uint32_t scout = spec_of(UnitKind::Scout).hp;
+    // The two cases that made this visible: full is 100 for BOTH, not the raw hit points.
+    EXPECT_EQ(hull_percent(tank, tank), 100U);
+    EXPECT_EQ(hull_percent(scout, scout), 100U);
+    // One point is never 0 (0 is dead): 1 on a 100 or 200 hull, 2 on the scout's 50.
+    EXPECT_EQ(hull_percent(1U, tank), 1U);
+    EXPECT_EQ(hull_percent(1U, spec_of(UnitKind::Scavenger).hp), 1U);
+    EXPECT_EQ(hull_percent(1U, scout), 2U);
+    for (const UnitKind kind : {UnitKind::Tank, UnitKind::Scout, UnitKind::Scavenger}) {
+        EXPECT_EQ(hull_percent(0U, spec_of(kind).hp), 0U);
+        EXPECT_EQ(hull_percent(spec_of(kind).hp / 2U, spec_of(kind).hp), 50U);
+    }
+    // Never above 100, even for an hp past the spec's.
+    EXPECT_EQ(hull_percent(scout + 7U, scout), 100U);
+    EXPECT_EQ(hull_percent(scout - 1U, scout), 98U); // one hit off a scout is below 100
+    EXPECT_EQ(hull_percent(5U, 0U), 0U);
+}
+
 TEST(ShipGauge, TheAmmoReadingIsThePlaceholder) {
     // AMMO-2 replaces both halves of this: a fraction the sim owns and a number it produces. Today
     // the sim has no magazine, so the constant is exactly 1 and the string is exactly "100".

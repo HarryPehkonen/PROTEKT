@@ -5106,7 +5106,7 @@ void append_ship_gauge(std::vector<SceneVertex>& out, const SceneOptions& option
     const std::string_view ammo_reading = ammo_placeholder_percent();
     std::string hull_reading;
     if (viewer != nullptr) {
-        hull_reading = std::to_string(hp);
+        hull_reading = std::to_string(hull_percent(hp, max_hp));
     }
     const float right_edge = cx + (kShipGaugeNumberRight * frame_h);
     const float hull_middle = cy - (kShipGaugeHullNumberAbove * frame_h);

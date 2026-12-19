@@ -1239,6 +1239,20 @@ inline constexpr float kLetterPlatePadPixels = 2.0F;
 inline constexpr float kAmmoPlaceholderFraction = 1.0F;
 [[nodiscard]] constexpr std::string_view ammo_placeholder_percent() noexcept { return "100"; }
 
+/// THE HULL READING IS A PERCENTAGE (G106) of the kind's own full hull, 0..100, so a healthy scout
+/// (spec hp 50) reads 100 exactly as a healthy tank (100) does. Rounded UP so a single point of a
+/// big hull is 1, never 0 (0 means dead), and clamped so it can never read 101. The BAR and the
+/// ink are fractions already and do not use this.
+[[nodiscard]] constexpr std::uint32_t hull_percent(std::uint32_t hp,
+                                                   std::uint32_t max_hp) noexcept {
+    if (max_hp == 0U) {
+        return 0U;
+    }
+    const std::uint32_t held = hp < max_hp ? hp : max_hp;
+    return static_cast<std::uint32_t>((static_cast<std::uint64_t>(held) * 100U + max_hp - 1U)
+                                      / max_hp);
+}
+
 /// A PIECE OF WRECKAGE, DRAWN (C5). C1 scatters four pieces of a dead unit's hull on the ground
 /// around it and settles them onto ground a vehicle can stand on -- and until now nothing drew
 /// them, so a battle that littered the field looked exactly like one that had not. The mark is a
