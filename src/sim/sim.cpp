@@ -369,15 +369,19 @@ void centre_on_footprint(Unit& unit, const Footprint& site) noexcept {
     unit.y = Fixed::from_raw(unit.y.raw + (site.height % 2 != 0 ? kHalf : 0));
 }
 
-void place_building(std::vector<Unit>& units, std::uint32_t& next_id,
-                    std::array<std::uint16_t, 2>& ore, UnitId builder,
+void place_building(std::vector<Unit>& units, std::vector<Scrap>& scraps, std::uint64_t seed,
+                    std::uint32_t& next_id, std::array<std::uint16_t, 2>& ore, UnitId builder,
                     const orders::Place& order) noexcept;
+
+void sweep_deploy_ground(std::vector<Scrap>& scraps, std::uint64_t seed,
+                         const std::vector<Unit>& units, const Footprint& site) noexcept;
 
 void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
                  std::vector<Sim::Shot>& shots, UnitId& driven, std::uint32_t& lone_batches,
                  std::uint32_t& next_id, std::array<std::uint16_t, 2>& ore,
-                 const std::vector<Pool>& pools, std::span<const PlacedVolume> terrain,
-                 const Order& order, std::uint64_t seed) noexcept {
+                 std::vector<Scrap>& scraps, const std::vector<Pool>& pools,
+                 std::span<const PlacedVolume> terrain, const Order& order,
+                 std::uint64_t seed) noexcept {
     // Re-validated here: the unit may have died between enqueue and the tick it takes effect.
     if (!order_is_valid(units, pools, order, seed)) {
         return;
@@ -610,7 +614,7 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
     case OrderKind::Place:
         if (const auto* o = std::get_if<orders::Place>(&order.payload)) {
             // `unit` is not touched again: pushing the building may move the table.
-            place_building(units, next_id, ore, unit.id, *o);
+            place_building(units, scraps, seed, next_id, ore, unit.id, *o);
         }
         break;
     case OrderKind::Jump:
@@ -1192,8 +1196,8 @@ Unit fresh_unit(std::uint32_t id, UnitKind kind, Side side, Coord tile) noexcept
     return unit;
 }
 
-void place_building(std::vector<Unit>& units, std::uint32_t& next_id,
-                    std::array<std::uint16_t, 2>& ore, UnitId builder,
+void place_building(std::vector<Unit>& units, std::vector<Scrap>& scraps, std::uint64_t seed,
+                    std::uint32_t& next_id, std::array<std::uint16_t, 2>& ore, UnitId builder,
                     const orders::Place& order) noexcept {
     const Side side = find_const(units, builder)->side;
     std::uint16_t& bank = ore.at(static_cast<std::size_t>(side));
@@ -1218,6 +1222,9 @@ void place_building(std::vector<Unit>& units, std::uint32_t& next_id,
                                             : footprint_of(order.kind);
     const Footprint site = footprint_at(size, order.tile_x, order.tile_y);
     bank = static_cast<std::uint16_t>(bank - cost);
+    // G103: the footprint is solid from this tick, so the litter on it goes NOW -- the one rule
+    // every deploy follows (nearest tile a unit may enter, destroyed when there is none).
+    sweep_deploy_ground(scraps, seed, units, site);
     Unit built = fresh_unit(next_id++, order.kind, side, Coord{site.centre_x(), site.centre_y()});
     centre_on_footprint(built, site);
     built.turned = order.turned;
@@ -3223,6 +3230,15 @@ Sim Sim::create(const Scenario& scenario) {
     // it settles here because settling needs the units that now stand on the map (a piece under a
     // hull is invisible and unfetchable at once).
     sim.scraps_ = scenario.scrap;
+    // G103: a building a scenario spawns is solid from the first tick, so what lies under it is
+    // swept by the deploy rule (`sweep_deploy_ground`), in spawn order, before the settle. A piece
+    // with no tile within reach is destroyed, as under a deploy; the settle after only deals with
+    // craters.
+    for (const Unit& built : sim.units_) {
+        if (has_footprint(built.kind) && !sim.scraps_.empty()) {
+            sweep_deploy_ground(sim.scraps_, scenario.seed, sim.units_, footprint_around(built));
+        }
+    }
     settle_litter(sim.scraps_, 0, scenario.seed, sim.units_, -1, -1);
     sim.refresh_sight();
     return sim;
@@ -3349,7 +3365,7 @@ void Sim::step(StepTimings* timings) {
         before_orders.push_back(Before{unit.id, unit.x.raw, unit.y.raw});
     }
     for (const Order& order : pending_) {
-        apply_order(units_, projectiles_, shots_, driven_, lone_batches_, next_id_, ore_,
+        apply_order(units_, projectiles_, shots_, driven_, lone_batches_, next_id_, ore_, scraps_,
                     scenario_.pools, scenario_.volumes, order, scenario_.seed);
     }
     pending_.clear();

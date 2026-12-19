@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -367,6 +368,145 @@ TEST(DeployClear, ADeployOnClearGroundTakesExactlyTheCountdownAndMovesNoLitter) 
     EXPECT_EQ(sim.scraps().at(0).y.raw, outside.y.raw);
     EXPECT_EQ(sim.scraps().at(1).x.raw, far.x.raw);
     EXPECT_EQ(sim.scraps().at(1).y.raw, far.y.raw);
+}
+
+// --- G103: ANYTHING THAT TAKES REAL ESTATE SWEEPS THE LITTER UNDER IT
+// Harri: "Anything that takes up real estate should sweep away scrap biometal from where it's going
+// to be." A building a Constructor raises, and one a scenario spawns, is solid from the tick it
+// exists: litter under it would be buried for good. A tank driving over litter takes no ground.
+
+/// A Constructor well clear of the site, with the scrap to raise a Factory; it is unit 0.
+[[nodiscard]] Sim placing_rig(Level at, std::vector<Scrap> scrap, std::vector<Spawn> more = {}) {
+    std::vector<Spawn> spawns{spawn(UnitKind::Constructor, Side::Player, at.x + 28, at.y + 28)};
+    spawns.insert(spawns.end(), more.begin(), more.end());
+    Scenario scenario{};
+    scenario.seed = kSeed;
+    scenario.start_ore = 500;
+    scenario.store_capacity = 1000;
+    scenario.spawns = std::move(spawns);
+    scenario.spawns.push_back(spawn(UnitKind::Factory, Side::Enemy, 200, 200));
+    scenario.scrap = std::move(scrap);
+    return Sim::create(scenario);
+}
+
+void raise_factory(Sim& sim, const Level& site) {
+    sim.enqueue(
+        Order{sim.units().at(0).id, orders::Place{UnitKind::Factory, site.x, site.y, false}});
+    sim.step();
+}
+
+[[nodiscard]] bool factory_stands(const Sim& sim, const Level& site) {
+    return std::any_of(sim.units().begin(), sim.units().end(), [&](const Unit& u) {
+        return u.kind == UnitKind::Factory && u.side == Side::Player
+               && footprint_around(u).x == site.x && footprint_around(u).y == site.y;
+    });
+}
+
+TEST(DeployClear, ABuildingSiteSweepsItsWholeFootprintTheTickItIsPlaced) {
+    const Level open = find_open();
+    ASSERT_GE(open.x, 0);
+    const Level site{open.x + 12, open.y + 12};
+    const Footprint footprint = footprint_at(footprint_of(UnitKind::Factory), site.x, site.y);
+    // Pieces on all four corners and the middle: the whole 8 x 8, not one tile.
+    Sim sim = placing_rig(site, {piece(site.x, site.y), piece(site.x + 7, site.y),
+                                 piece(site.x, site.y + 7), piece(site.x + 7, site.y + 7),
+                                 piece(site.x + 3, site.y + 4)});
+    ASSERT_EQ(buried(sim, footprint), 5);
+    raise_factory(sim, site);
+    ASSERT_TRUE(factory_stands(sim, site)) << "the site was paid for and stands";
+    EXPECT_EQ(buried(sim, footprint), 0);
+    EXPECT_EQ(sim.scraps().size(), 5U) << "each piece had somewhere to go: moved, not lost";
+}
+
+TEST(DeployClear, ALitterPieceJustOutsideABuildingSiteIsLeftWhereItLies) {
+    const Level open = find_open();
+    ASSERT_GE(open.x, 0);
+    const Level site{open.x + 12, open.y + 12};
+    const Scrap west = piece(site.x - 1, site.y + 3);
+    const Scrap south = piece(site.x + 2, site.y + 8);
+    Sim sim = placing_rig(site, {west, south});
+    raise_factory(sim, site);
+    ASSERT_TRUE(factory_stands(sim, site));
+    ASSERT_EQ(sim.scraps().size(), 2U);
+    EXPECT_EQ(sim.scraps().at(0).x.raw, west.x.raw);
+    EXPECT_EQ(sim.scraps().at(0).y.raw, west.y.raw);
+    EXPECT_EQ(sim.scraps().at(1).x.raw, south.x.raw);
+    EXPECT_EQ(sim.scraps().at(1).y.raw, south.y.raw);
+}
+
+TEST(DeployClear, ABuildingSiteWithNowhereForAPieceToGoDestroysItRatherThanBuryIt) {
+    const Level open = find_open();
+    ASSERT_GE(open.x, 0);
+    const Level site{open.x + 9, open.y + 9};
+    std::vector<Spawn> ring;
+    for (int j = 0; j < 3; ++j) {
+        for (int i = 0; i < 3; ++i) {
+            if (i != 1 || j != 1) {
+                ring.push_back(spawn(UnitKind::BomberBay, Side::Player, open.x + 1 + (8 * i),
+                                     open.y + 1 + (8 * j)));
+            }
+        }
+    }
+    const Footprint footprint = footprint_at(footprint_of(UnitKind::Factory), site.x, site.y);
+    Sim sim
+        = placing_rig(site, {piece(site.x + 2, site.y + 2), piece(site.x + 5, site.y + 6)}, ring);
+    raise_factory(sim, site);
+    ASSERT_TRUE(factory_stands(sim, site));
+    EXPECT_EQ(sim.scraps().size(), 0U) << "no tile to go to: destroyed, banked nowhere";
+    EXPECT_EQ(buried(sim, footprint), 0);
+}
+
+TEST(DeployClear, ASpawnedBuildingSweepsTheLitterUnderItToo) {
+    const Level open = find_open();
+    ASSERT_GE(open.x, 0);
+    const Level site{open.x + 12, open.y + 12};
+    const Footprint footprint = footprint_at(footprint_of(UnitKind::Factory), site.x, site.y);
+    const Scrap outside = piece(site.x - 1, site.y + 3);
+    Scenario scenario{};
+    scenario.seed = kSeed;
+    scenario.spawns = {spawn(UnitKind::Factory, Side::Player, site.x, site.y)};
+    scenario.scrap = {piece(site.x, site.y), piece(site.x + 7, site.y + 7),
+                      piece(site.x + 3, site.y + 4), outside};
+    const Sim sim = Sim::create(scenario);
+    const Footprint stands = footprint_around(sim.units().at(0));
+    ASSERT_EQ(stands.x, footprint.x) << "the building stands where it was asked";
+    ASSERT_EQ(stands.y, footprint.y);
+    EXPECT_EQ(buried(sim, footprint), 0);
+    ASSERT_EQ(sim.scraps().size(), 4U);
+    EXPECT_EQ(sim.scraps().at(3).x.raw, outside.x.raw) << "a piece beside it is not touched";
+    EXPECT_EQ(sim.scraps().at(3).y.raw, outside.y.raw);
+}
+
+TEST(DeployClear, ASpawnedBuildingWithNowhereForAPieceToGoDestroysIt) {
+    const Level open = find_open();
+    ASSERT_GE(open.x, 0);
+    const Level site{open.x + 9, open.y + 9};
+    Scenario scenario{};
+    scenario.seed = kSeed;
+    for (int j = 0; j < 3; ++j) {
+        for (int i = 0; i < 3; ++i) {
+            scenario.spawns.push_back(
+                spawn(i == 1 && j == 1 ? UnitKind::Factory : UnitKind::BomberBay, Side::Player,
+                      open.x + 1 + (8 * i), open.y + 1 + (8 * j)));
+        }
+    }
+    scenario.scrap = {piece(site.x + 2, site.y + 2)};
+    const Sim sim = Sim::create(scenario);
+    EXPECT_EQ(sim.scraps().size(), 0U) << "the same rule as a deploy: destroyed, never buried";
+}
+
+TEST(DeployClear, ATankDrivingOverLitterDoesNotSweepIt) {
+    const Level open = find_open();
+    ASSERT_GE(open.x, 0);
+    const Scrap pile = piece(open.x + 16, open.y + 16);
+    Sim sim = rig({spawn(UnitKind::Tank, Side::Player, open.x + 10, open.y + 16)}, {pile});
+    sim.enqueue(Order{sim.units().at(0).id,
+                      orders::MoveTo{Fixed::from_int(open.x + 22), Fixed::from_int(open.y + 16)}});
+    run(sim, 200);
+    ASSERT_GT(sim.units().at(0).x.floor_int(), open.x + 16) << "it drove past the pile";
+    ASSERT_EQ(sim.scraps().size(), 1U);
+    EXPECT_EQ(sim.scraps().at(0).x.raw, pile.x.raw);
+    EXPECT_EQ(sim.scraps().at(0).y.raw, pile.y.raw);
 }
 
 } // namespace
