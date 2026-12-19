@@ -806,7 +806,7 @@ std::optional<ScootSpot> firing_spot(std::uint64_t seed, std::span<const Unit> u
             // Strict: ties keep the first found. The line is the dear question, so it is asked
             // last, and only of a tile that would beat the best so far.
             if ((best && d2 >= best_d2) || dist2(cx, cy, target.x, target.y) > range * range
-                || !has_line_from(shooter, cx, cy, target, seed)) {
+                || !has_open_lane_from(shooter, cx, cy, target, units, seed)) {
                 continue;
             }
             best = ScootSpot{cx, cy};
@@ -2261,8 +2261,11 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
         }
         // An attacker in range with no line to the target (a hill between) would stand there for
         // ever: it goes to the nearest tile that has one. Loaded or not, it keeps the target.
+        // G107: a FRIEND in the lane is the same "no line" -- the gun would hold fire behind it
+        // for ever -- and `has_open_lane_from` is asked here and in `firing_spot`, so the spot it
+        // picks is clear of both.
         if (dist2(unit.x, unit.y, target->x, target->y) < reach * reach
-            && !has_line(unit, *target, ground.seed)) {
+            && !has_open_lane_from(unit, unit.x, unit.y, *target, units, ground.seed)) {
             if (const std::optional<ScootSpot> spot
                 = firing_spot(ground.seed, units, unit, *target)) {
                 goal_x = spot->x;

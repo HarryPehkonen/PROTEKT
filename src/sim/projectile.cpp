@@ -545,6 +545,51 @@ bool has_line_from(const Unit& shooter, Fixed from_x, Fixed from_y, const Unit& 
                    Fixed::from_raw(static_cast<std::int32_t>(point_y)), target.kind);
 }
 
+bool friend_in_lane(const Unit& shooter, Fixed from_x, Fixed from_y, const Unit& target,
+                    std::span<const Unit> units) noexcept {
+    // A lob flies over the friends under its arc; a deliberate shot at a friend is not second-
+    // guessed (the same two exemptions `shot_hurts_friend` makes).
+    if (spec_of(shooter.kind).gravity.raw > 0 || target.side == shooter.side) {
+        return false;
+    }
+    // The segment the flat bolt flies: from the muzzle to the aim point `has_line_from` uses.
+    const std::int64_t seg_x
+        = static_cast<std::int64_t>(target.x.raw) + shooter.aim_x.raw - from_x.raw;
+    const std::int64_t seg_y
+        = static_cast<std::int64_t>(target.y.raw) + shooter.aim_y.raw - from_y.raw;
+    const std::int64_t len2 = seg_x * seg_x + seg_y * seg_y;
+    if (len2 == 0) {
+        return false;
+    }
+    const std::int64_t len = isqrt(len2);
+    // |cross| / len is the friend's distance off the line: compared as |cross| <= radius * len, so
+    // there is no square of a cross product (which would not fit 64 bits) and no division.
+    const std::int64_t reach = static_cast<std::int64_t>(kProjectileHitRadius.raw) * len;
+    for (const Unit& other : units) {
+        if (!other.alive || other.side != shooter.side || other.id == shooter.id
+            || has_solid_body(other) || other.kind == UnitKind::PowerLung || airborne(other)) {
+            continue;
+        }
+        const std::int64_t rel_x = static_cast<std::int64_t>(other.x.raw) - from_x.raw;
+        const std::int64_t rel_y = static_cast<std::int64_t>(other.y.raw) - from_y.raw;
+        const std::int64_t along = rel_x * seg_x + rel_y * seg_y;
+        if (along <= 0 || along >= len2) {
+            continue; // behind the gun, or at or beyond the aim point: the target is struck first
+        }
+        if (std::abs(rel_x * seg_y - rel_y * seg_x) <= reach) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool has_open_lane_from(const Unit& shooter, Fixed from_x, Fixed from_y, const Unit& target,
+                        std::span<const Unit> units, std::uint64_t seed) noexcept {
+    // The friend test first: a few multiplies a unit, where the ground test marches a ray.
+    return !friend_in_lane(shooter, from_x, from_y, target, units)
+           && has_line_from(shooter, from_x, from_y, target, seed);
+}
+
 Projectile launch_towards(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed dir_z,
                           UnitId aimed_at, std::uint16_t damage, std::uint64_t seed) noexcept {
     return launch_towards(shooter, dir_x, dir_y, dir_z, aimed_at, damage, seed,

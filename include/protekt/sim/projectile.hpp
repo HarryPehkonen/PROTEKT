@@ -185,6 +185,24 @@ void retarget_aim(Unit& shooter, UnitId target) noexcept;
 [[nodiscard]] bool has_line_from(const Unit& shooter, Fixed from_x, Fixed from_y,
                                  const Unit& target, std::uint64_t seed) noexcept;
 
+/// G107: IS A FRIEND IN THE LANE? Whether a unit of the shooter's own side (a body, not a building;
+/// not the shooter, not in the air) stands within `kProjectileHitRadius` of the straight run from
+/// the muzzle at (`from_x`, `from_y`) to the aim point (`has_line_from`'s), and nearer than that
+/// point -- so a flat bolt would strike it first. Pure geometry, integers only, one pass over
+/// `units` and one square root: no flight is flown (compare `shot_hurts_friend`, which flies a
+/// whole probe). False for a lobbing gun (its shell goes over) and for a target on the shooter's
+/// own side (a deliberate shot). Height is not asked: any friend's body counts, which is the
+/// cautious answer.
+[[nodiscard]] bool friend_in_lane(const Unit& shooter, Fixed from_x, Fixed from_y,
+                                  const Unit& target, std::span<const Unit> units) noexcept;
+
+/// G107: the ONE answer to "may a gun at (`from_x`, `from_y`) shoot `target` from there?" for the
+/// purpose of choosing where to stand: a line over the ground (`has_line_from`) AND no friend in
+/// the lane (`friend_in_lane`). The steering trigger and the spot search both ask exactly this.
+[[nodiscard]] bool has_open_lane_from(const Unit& shooter, Fixed from_x, Fixed from_y,
+                                      const Unit& target, std::span<const Unit> units,
+                                      std::uint64_t seed) noexcept;
+
 /// The bolt `shooter` fires along (`dir_x`, `dir_y`, `dir_z`) and nowhere else: the direction
 /// normalised, times kProjectileSpeed, PLUS the shooter's own velocity (map plane only) exactly as
 /// `launch` does. `dir_z` is up: it is the vertical component of the same world-space direction
