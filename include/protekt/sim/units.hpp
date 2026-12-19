@@ -640,12 +640,19 @@ inline constexpr int kScootSectors = 16;
 /// chosen exactly when a shot is fired and not otherwise.
 inline constexpr std::array<int, 4> kScootSectorSteps{-2, -1, 1, 2};
 
-/// The scavenger (C2). Unarmed, and thickly armoured: the tank's own hull, 100 (Harri, 2026-10-30:
-/// "they should take a beating -- they have thick armour"; it WAS 3/5 of that, 60). The consequence
-/// is the reason to stop there: a scout deals 4 damage a shot, so killing one now takes 25 shots
-/// where it took 15. Above 100 a 20-scrap unarmed vehicle becomes unraidable. Its speed (three
-/// quarters of the tank's), its unarmed state and its 20/300 build row are unchanged.
-inline constexpr std::uint16_t kScavengerHp = kTankHp;
+/// The scavenger (C2). Unarmed, and heavily armoured: TWICE the tank's hull, 200 (Harri,
+/// 2026-12-18: "Let's DOUBLE the armour on scavengers... They should take a heavy pounding"). It
+/// was the tank's own 100 (his 2026-10-30 ruling, "they should take a beating -- they have thick
+/// armour"; before that 3/5 of it, 60). He means them to be shot at and survive: killed scavengers
+/// scatter scrap, more come to pick it up, and the enemy tries to shoot the thick-skinned,
+/// weaponless ones. The arithmetic, so a reader can check the number: a scout deals 4 damage a
+/// shot, so a kill takes 50 shots (it took 25 at 100, 15 at 60); a tank deals 8, so 25 (13 at 100).
+/// THE CONSEQUENCE HE IS CHOOSING: raiding a scavenger with light weapons stops paying -- the
+/// 2026-10-30 worry, that above 100 a 20-scrap unarmed vehicle becomes unraidable, is accepted for
+/// the scout; it still dies when focused. Its speed (three quarters of the tank's), its unarmed
+/// state and its 20/300 build row are unchanged. The deployed scavenger reads the same constant
+/// (`spec.hpp`) and doubles with it.
+inline constexpr std::uint16_t kScavengerHp = 2 * kTankHp;
 inline constexpr std::int32_t kScavengerSpeedRaw = kTankSpeedRaw * 3 / 4;
 /// THE RADAR'S REACH, in tiles: 40 for every kind but the scout, 80 for the scout (VIS, twice as
 /// far). It lives in the sim because the sim reads it too -- a scavenger's collection range IS its

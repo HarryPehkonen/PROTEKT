@@ -487,7 +487,10 @@ TEST_F(GameCliTest, WithNoMapFileTheDefaultBattleIsExactlyWhatItWas) {
     // temporary toggle, removed). In these 40 ticks the columns plan their way out of a base in
     // hill country, and a route over the gentler ground is a different route; routes are hashed.
     // Two runs agree.
-    EXPECT_NE(out.find("tick 40, hash 10545630521772570257"), std::string::npos) << out;
+    // RE-RECORDED, G104 (the scavenger's armour doubles, 100 -> 200 hp; hp is hashed): old value
+    // 10545630521772570257 is the code at 1288a35, restored exactly by setting `kScavengerHp` back
+    // to `kTankHp`.
+    EXPECT_NE(out.find("tick 40, hash 1984134143783957761"), std::string::npos) << out;
     EXPECT_EQ(
         run({"--headless", "--frames", "1", "--width", "32", "--height", "24", "--log-spawns"}, err,
             &out),
@@ -687,7 +690,10 @@ TEST_F(GameCliTest, TheSameMapPlayedTwiceIsTheSameBattleAndIsNotTheDefaultOne) {
     // temporary toggle, removed). In these 40 ticks the columns plan their way out of a base in
     // hill country, and a route over the gentler ground is a different route; routes are hashed.
     // Two runs agree.
-    EXPECT_NE(out.find("tick 40, hash 10545630521772570257"), std::string::npos) << out;
+    // RE-RECORDED, G104 (the scavenger's armour doubles, 100 -> 200 hp; hp is hashed): old value
+    // 10545630521772570257 is the code at 1288a35, restored exactly by setting `kScavengerHp` back
+    // to `kTankHp`.
+    EXPECT_NE(out.find("tick 40, hash 1984134143783957761"), std::string::npos) << out;
 }
 
 // --- --log-spawns: the composition, read back ------------------------------------------------

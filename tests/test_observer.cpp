@@ -463,7 +463,11 @@ TEST(Observer, RenamingTheSupportVehiclesMovedNoRecordedBattle) {
     // 2588353865928634572 is the code at 0051631, restored exactly with the cost compiled out (a
     // temporary toggle, removed). A hill-travel battle: every route over seed 42's slopes now
     // keeps to the gentler ground where it can, and routes are hashed. Two runs agree.
-    EXPECT_EQ(log.final_hash, 12799220118523215333ULL);
+    // RE-RECORDED 2026-12-18, G104 (the scavenger's armour doubles, 100 -> 200 hp): the skirmish
+    // has scavengers under fire, so their longer lives change the battle. Old value
+    // 12799220118523215333 is the code at 1288a35; restored exactly by setting `kScavengerHp` back
+    // to `kTankHp`.
+    EXPECT_EQ(log.final_hash, 15490111716457789917ULL);
 }
 
 TEST(Observer, TheFiredStreamForAScriptedBattleIsUnchanged) {

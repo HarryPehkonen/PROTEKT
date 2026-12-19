@@ -8,6 +8,9 @@
 // bytes they were, its header hash and `state` block are the replay's on this tree (the enemy
 // columns' routes in the first four ticks differ). The old file is restored exactly, and replays
 // to its old hash, with the cost compiled out (a temporary toggle, removed).
+// RE-RECORDED, G104 (the scavenger's armour doubles, 100 -> 200 hp; hp is hashed): the entry's hash
+// 3273017289517403859 became 17057456386355326035, command log and input untouched. The old file
+// is restored exactly by setting `kScavengerHp` back to `kTankHp`.
 #include <gtest/gtest.h>
 
 #include <algorithm>

@@ -99,6 +99,33 @@ TEST(IdleGuns, AnIdleTankShootsTheScavengerThatWalksIntoItsRangeWithNoOrderGiven
     EXPECT_LT(hp_of(sim, prey), before) << "the scavenger's hull did not fall";
 }
 
+TEST(IdleGuns, G104AScavengersHullIsTwiceTheTanksAndItsKillTakesTwiceTheHits) {
+    // HIS RULING (G104): "double the armour on scavengers; they should take a heavy pounding".
+    EXPECT_EQ(profile(UnitKind::Scavenger).hp, 2 * profile(UnitKind::Tank).hp);
+    const Pair at = find_pair(true, 6);
+    ASSERT_GE(at.x, 0);
+    Sim sim = build({{UnitKind::Tank, Side::Player, at.x, at.y},
+                     {UnitKind::Scavenger, Side::Enemy, at.x + at.gap, at.y}});
+    const UnitId prey = nth(sim, Side::Enemy, 0);
+    int hits = 0;
+    std::uint16_t last = hp_of(sim, prey);
+    bool dead = false;
+    for (int tick = 0; tick < 1200 && !dead; ++tick) {
+        sim.step();
+        const Unit* unit = sim.find(prey);
+        if (unit == nullptr || unit->hp == 0) {
+            ++hits; // the killing blow
+            dead = true;
+        } else if (unit->hp < last) {
+            ++hits;
+            last = unit->hp;
+        }
+    }
+    EXPECT_TRUE(dead) << "still dies when focused";
+    // 200 hp at the tank's 8 a hit: 25 hits (it was 13 at 100).
+    EXPECT_EQ(hits, (2 * kTankHp + kTankDamage - 1) / kTankDamage);
+}
+
 TEST(IdleGuns, ADeployedTurretIsTheSameRuleNotAKindListEntry) {
     const Pair at = find_pair(true, 8);
     ASSERT_GE(at.x, 0);

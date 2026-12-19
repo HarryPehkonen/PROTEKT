@@ -274,14 +274,14 @@ TEST(SpecFactoryKinds, EveryNewKindIsDrivableAndNotATank) {
     }
 }
 
-TEST(SpecScavenger, ItHasTheTanksOwnHullAndTakesTwentyFiveScoutShotsToKill) {
-    EXPECT_EQ(spec_of(UnitKind::Scavenger).hp, 100) << "thick armour: the tank's hull, was 60";
-    EXPECT_EQ(spec_of(UnitKind::Scavenger).hp, kTankHp);
+TEST(SpecScavenger, ItHasTwiceTheTanksHullAndTakesFiftyScoutShotsToKill) {
+    EXPECT_EQ(spec_of(UnitKind::Scavenger).hp, 2 * kTankHp)
+        << "heavy armour: twice the tank's hull (G104); it was the tank's, and 60 before";
     const int scout_damage = spec_of(UnitKind::Scout).damage;
     ASSERT_EQ(scout_damage, 4);
-    // Ceiling division: the shots it takes to bring 100 hp to zero or below.
+    // Ceiling division: the shots it takes to bring 200 hp to zero or below.
     const int shots = (spec_of(UnitKind::Scavenger).hp + scout_damage - 1) / scout_damage;
-    EXPECT_EQ(shots, 25) << "it was 15 at 60 hp";
+    EXPECT_EQ(shots, 50) << "it was 25 at 100 hp, 15 at 60";
     // Everything else about it is as it was.
     EXPECT_EQ(spec_of(UnitKind::Scavenger).range().raw, 0) << "still unarmed";
     EXPECT_EQ(spec_of(UnitKind::Scavenger).cost, 20);

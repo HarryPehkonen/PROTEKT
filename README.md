@@ -284,8 +284,8 @@ speed), the **APC** (the fastest ground vehicle; it carries no troops yet, so it
 the **bomber** (a wide, flat hull that is an aircraft that drops the mortar's splash shell, 14 tiles, with the mortar's own muzzle speed and fixed-speed lob -- Harri: "The flying bomber just drops the mortar") and the **MSL
 Scout** (the scout's hull carrying the rocket tank's rocket; a vehicle of its own, not the Scout
 at a second price). Every number here is a first proposal, **provisional** until it has been
-played, and the new machines are placeholder shapes. The **scavenger** has 100 hp (it was 60) -- 25 scout shots to kill instead of 15 -- because a hauler should take a
-beating.
+played, and the new machines are placeholder shapes. The **scavenger** has 200 hp (it was 100, and 60 before that) -- 50 scout shots to kill instead of 25 -- because a hauler
+should take a heavy pounding.
 
 **Names follow the faction, never the side.** A Scavenger and a Harvester are the same machine:
 the sim has one kind for the pair, and the menu names it by whether the producer's faction is
