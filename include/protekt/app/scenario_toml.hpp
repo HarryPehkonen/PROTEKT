@@ -63,6 +63,14 @@ struct ScenarioParse {
 /// built), and the function key follows the order of the groups. Nothing is skipped, guessed or
 /// defaulted.
 ///
+/// G109, NEUTRAL SCRAP: `[[scrap]]` (repeated, one pile an entry) with `x` and `y` (ABSOLUTE map
+/// tiles, 0..kMapTiles-1 -- the table has no side, so no base to measure from and no frame) and
+/// `count` (pieces, default 1, 1..kMaxPileCount: one to a tile of the 5 x 5 square a wreck's pieces
+/// fall in; a file's piles total at most kMaxPilePieces). Off the map is REFUSED with its line, not
+/// clamped. Whether the tile is ground and free of a footprint is the battle's to say, once built
+/// (`sim::check_scrap_piles`), and is refused by line too. `[human]`/`[alien]` `litter` is the
+/// ground round a base; these are anywhere, and either side's scavengers may take them.
+///
 /// G82, THE ENEMY'S ECONOMY: a `[script.economy]` table (once) with `deploy = "point"` (the
 /// recycler drives to that `[script.points]` tile and deploys), `mine = true|false` (scavengers
 /// deploy on the nearest free biometal pool) and `build = ["tank", ...]` (kinds a producer queues,
@@ -112,7 +120,9 @@ enum class Shape : std::uint8_t {
     Destination,  ///< `to`: a point or "human"
     FromMode,     ///< a wave's `from`
     WhenCause,    ///< a wave's `when` (G95)
-    Enabled       ///< `[fog] enabled`
+    Enabled,      ///< `[fog] enabled`
+    PileTile,     ///< a `[[scrap]]`'s `x` / `y` (G109): an ABSOLUTE tile
+    PileCount     ///< a `[[scrap]]`'s `count` (G109)
 };
 
 /// Which of a repeated table's example instances (1, 2, 3 -- bit 0, 1, 2) say a key.

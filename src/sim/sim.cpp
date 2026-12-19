@@ -3244,6 +3244,15 @@ Sim Sim::create(const Scenario& scenario) {
         }
     }
     settle_litter(sim.scraps_, 0, scenario.seed, sim.units_, -1, -1);
+    // G109: a neutral pile is laid after everything above (so a file with none is untouched) and
+    // settled ALONE, from its own tile: each piece lands where a hauler could drive to from the
+    // pile, the rule a wreck's pieces keep, so no piece is left on an island of craters.
+    for (std::size_t i = 0; i < scenario.piles.size(); ++i) {
+        const ScrapPile& pile = scenario.piles.at(i);
+        const std::size_t first = sim.scraps_.size();
+        lay_pile(sim.scraps_, scenario.seed, static_cast<int>(i), pile.x, pile.y, pile.count);
+        settle_litter(sim.scraps_, first, scenario.seed, sim.units_, pile.x, pile.y);
+    }
     sim.refresh_sight();
     return sim;
 }

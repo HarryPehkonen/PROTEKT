@@ -247,6 +247,24 @@ constexpr std::array<KeySpec, 4> kHoldKeys{{
      {"\"probe\"", "", ""}},
 }};
 
+/// G109: the keys of `[[scrap]]`. `x` and `y` are required; `count` defaults to 1. Three instances:
+/// three piles, the first leaving `count` out.
+constexpr std::array<KeySpec, 3> kPileKeys{{
+    {"x",
+     Shape::PileTile,
+     "required: the tile along x, ABSOLUTE (the map's own tiles, not measured from any base)",
+     {"92", "104", "112"}},
+    {"y",
+     Shape::PileTile,
+     "required: the tile along y, ABSOLUTE; the pile belongs to no side, and either side's "
+     "scavengers may take its pieces",
+     {"88", "96", "70"}},
+    {"count",
+     Shape::PileCount,
+     "how many pieces: the first on the tile and the rest on the ground round it (default 1)",
+     {"", "6", "12"}},
+}};
+
 constexpr std::array<KeySpec, 3> kLayoutKeys{{
     {"recycler",
      Shape::PointName,
@@ -279,9 +297,10 @@ constexpr std::string_view kEconomyHeader = "[script.economy]";
 constexpr std::string_view kWaveHeader = "[[script.waves]]";
 constexpr std::string_view kHoldHeader = "[[script.holds]]";
 constexpr std::string_view kFogHeader = "[fog]";
+constexpr std::string_view kScrapHeader = "[[scrap]]"; // G109
 
 /// The tables, in the order the parser's refusal lists them.
-constexpr std::array<TableSpec, 14> kTables{{
+constexpr std::array<TableSpec, 15> kTables{{
     {kGroupHeader,
      "a batch of units the composition spawns, for BOTH sides (the alien's offsets are mirrored); "
      "repeat the table once per batch. Or write [[human.group]] and [[alien.group]] INSTEAD, "
@@ -333,6 +352,10 @@ constexpr std::array<TableSpec, 14> kTables{{
      kLayoutKeys},
     {kFogHeader, "the knowledge model: what a side knows is what it has seen; at most once", 1,
      kFogKeys},
+    {kScrapHeader,
+     "G109: a NEUTRAL pile of scrap at a map tile, ABSOLUTE and with no side (the ground round a "
+     "base is [human]/[alien] `litter`; this is anywhere); repeat once per pile",
+     3, kPileKeys},
 }};
 
 /// The table with this header (`[[group]]`, ...), by index into `kTables`, or `kTables.size()`.
@@ -345,13 +368,14 @@ constexpr std::size_t table_index(std::string_view header) {
     return kTables.size();
 }
 
-static_assert(table_index(kGroupHeader) == 0 && table_index(kFogHeader) == 13
-                  && table_index(kLayoutHeader) == 12 && table_index(kHoldHeader) == 11
-                  && table_index(kWaveHeader) == 10 && table_index(kEconomyHeader) == 9
-                  && table_index(kHumanPointsHeader) == 8 && table_index(kAlienPointsHeader) == 7
-                  && table_index(kPointsHeader) == 6 && table_index(kScriptHeader) == 5
-                  && table_index(kAlienHeader) == 4 && table_index(kHumanHeader) == 3
-                  && table_index(kAlienGroupHeader) == 2 && table_index(kHumanGroupHeader) == 1,
+static_assert(table_index(kGroupHeader) == 0 && table_index(kScrapHeader) == 14
+                  && table_index(kFogHeader) == 13 && table_index(kLayoutHeader) == 12
+                  && table_index(kHoldHeader) == 11 && table_index(kWaveHeader) == 10
+                  && table_index(kEconomyHeader) == 9 && table_index(kHumanPointsHeader) == 8
+                  && table_index(kAlienPointsHeader) == 7 && table_index(kPointsHeader) == 6
+                  && table_index(kScriptHeader) == 5 && table_index(kAlienHeader) == 4
+                  && table_index(kHumanHeader) == 3 && table_index(kAlienGroupHeader) == 2
+                  && table_index(kHumanGroupHeader) == 1,
               "the header constants are the table's");
 
 constexpr bool same_key_names() {
@@ -395,6 +419,11 @@ constexpr std::size_t kDx = 2;
 constexpr std::size_t kPlayer = 4; ///< G99: the seat; the only key a group may leave out
 /// kind, count, dx, dy and player. `dy` is never compared, so it needs no index.
 constexpr std::size_t kKeyCount = kGroupKeys.size();
+
+/// "a..b", for a refusal that names a range.
+std::string range_text(int low, int high) {
+    return std::to_string(low) + ".." + std::to_string(high);
+}
 
 std::string_view trim(std::string_view text) {
     constexpr std::string_view kBlank = " \t\r";
@@ -552,6 +581,15 @@ struct PendingHold {
     int header_line{0};
 };
 
+/// One neutral pile being read (G109).
+struct PendingPile {
+    sim::ScrapPile pile{};
+    bool has_x{false};
+    bool has_y{false};
+    bool has_count{false};
+    int header_line{0};
+};
+
 /// Reading state for one file. Each member function returns an empty string on success, otherwise
 /// the whole error, line number included.
 class Reader {
@@ -583,6 +621,8 @@ private:
     std::string close_wave();
     std::string hold_assignment(int number, std::string_view key, std::string_view raw);
     std::string close_hold();
+    std::string pile_assignment(int number, std::string_view key, std::string_view raw);
+    std::string close_pile();
     std::string economy_assignment(int number, std::string_view key, std::string_view raw);
     std::string layout_header(int number, std::string_view name);
     std::string layout_assignment(int number, std::string_view key, std::string_view raw);
@@ -603,6 +643,7 @@ private:
         Wave,
         Economy,
         Hold,
+        Scrap,  ///< G109: `[[scrap]]`
         Layout, ///< G85: the last of `script().layouts` is the one being read
         Fog     ///< G86: `[fog]`
     };
@@ -627,6 +668,8 @@ private:
     std::array<std::array<bool, 4>, 2> side_seen_{};
     PendingWave wave_{};
     PendingHold hold_{};
+    PendingPile pile_{};
+    int pile_pieces_{0}; ///< pieces in the piles read so far, against `kMaxPilePieces`
     /// G97: what is read of ONE script section -- the lines its things opened on and which keys
     /// they have said. There are three sections (`[script]`, `[script.alien]`, `[script.human]`),
     /// each read exactly as `[script]` always was, so each keeps its own.
@@ -710,11 +753,15 @@ std::string Reader::header(int number, std::string_view text) {
     const bool economy = name == kEconomyHeader;
     const bool hold = name == kHoldHeader;
     const bool fog = name == kFogHeader;
+    const bool scrap = name == kScrapHeader;
     if (name.starts_with(kLayoutPrefix)) {
         if (std::string error = close_wave(); !error.empty()) {
             return error;
         }
         if (std::string error = close_hold(); !error.empty()) {
+            return error;
+        }
+        if (std::string error = close_pile(); !error.empty()) {
             return error;
         }
         if (std::string error = close_group(); !error.empty()) {
@@ -725,7 +772,7 @@ std::string Reader::header(int number, std::string_view text) {
         }
         return layout_header(number, name);
     }
-    if (!group && !player && !script && !points && !wave && !economy && !hold && !fog
+    if (!group && !player && !script && !points && !wave && !economy && !hold && !fog && !scrap
         && name != kAlienHeader) {
         std::string tables;
         for (std::size_t i = 0; i < kTables.size(); ++i) {
@@ -750,6 +797,9 @@ std::string Reader::header(int number, std::string_view text) {
     if (std::string error = close_hold(); !error.empty()) {
         return error;
     }
+    if (std::string error = close_pile(); !error.empty()) {
+        return error;
+    }
     if (std::string error = close_group(); !error.empty()) {
         return error;
     }
@@ -766,6 +816,13 @@ std::string Reader::header(int number, std::string_view text) {
         pending_.header_line = number;
         pending_.side = name == kGroupHeader ? 0 : (name == kHumanGroupHeader ? 1 : 2);
         open_ = Open::Group;
+        return {};
+    }
+    if (scrap) {
+        pile_ = PendingPile{};
+        pile_.header_line = number;
+        pile_.pile.line = number;
+        open_ = Open::Scrap;
         return {};
     }
     if (fog) {
@@ -899,6 +956,9 @@ std::string Reader::assignment(int number, std::string_view text) {
     }
     if (open_ == Open::Wave) {
         return wave_assignment(number, key, text.substr(equals + 1));
+    }
+    if (open_ == Open::Scrap) {
+        return pile_assignment(number, key, text.substr(equals + 1));
     }
     if (open_ == Open::Hold) {
         return hold_assignment(number, key, text.substr(equals + 1));
@@ -1407,6 +1467,75 @@ std::string Reader::close_hold() {
     return {};
 }
 
+/// A key of `[[scrap]]` (G109): `x`, `y`, `count`, each at most once.
+std::string Reader::pile_assignment(int number, std::string_view key, std::string_view raw) {
+    const std::string who = "'" + std::string(key) + "'";
+    if (key_index(kPileKeys, key) == kPileKeys.size()) {
+        return at_line(number,
+                       "unknown key " + who + " in [[scrap]]: a pile has " + key_list(kPileKeys));
+    }
+    bool& seen = key == "x" ? pile_.has_x : (key == "y" ? pile_.has_y : pile_.has_count);
+    if (seen) {
+        return at_line(number, who + " is given twice in one pile");
+    }
+    seen = true;
+    Value value;
+    if (const std::string error = read_value(raw, value); !error.empty()) {
+        return at_line(number, who + ": " + error);
+    }
+    int amount = 0;
+    if (value.quoted || !parse_number(value.text, amount)) {
+        return at_line(number, who + " wants an integer, got " + describe(value));
+    }
+    if (key == "count") {
+        if (amount < 1 || amount > sim::kMaxPileCount) {
+            return at_line(number,
+                           "'count' is " + std::to_string(amount) + ", outside "
+                               + range_text(1, sim::kMaxPileCount)
+                               + " (one piece to a tile of the 5 x 5 square a pile lies in)");
+        }
+        if (pile_pieces_ + amount > sim::kMaxPilePieces) {
+            return at_line(number, "the piles total " + std::to_string(pile_pieces_ + amount)
+                                       + " pieces, over " + std::to_string(sim::kMaxPilePieces)
+                                       + ": the ground holds " + std::to_string(sim::kMaxScrap)
+                                       + " and each side's litter may take "
+                                       + std::to_string(sim::kMaxSideLitter));
+        }
+        pile_.pile.count = amount;
+        return {};
+    }
+    // The map is `kMapTiles` wide at most; a smaller map's edge is the battle's to refuse
+    // (`sim::check_scrap_piles`, with this line), since it is not known here. Off the map is a
+    // refusal, never a clamp.
+    if (amount < 0 || amount >= sim::kMapTiles) {
+        return at_line(number, who + " is " + std::to_string(amount) + ", off the map: tiles run "
+                                   + range_text(0, sim::kMapTiles - 1));
+    }
+    (key == "x" ? pile_.pile.x : pile_.pile.y) = amount;
+    return {};
+}
+
+std::string Reader::close_pile() {
+    if (open_ != Open::Scrap) {
+        return {};
+    }
+    if (!pile_.has_x || !pile_.has_y) {
+        return at_line(pile_.header_line, std::string("this [[scrap]] has no '")
+                                              + (pile_.has_x ? "y" : "x")
+                                              + "': a pile is placed at an x and a y, and has no "
+                                                "side to be placed relative to");
+    }
+    pile_pieces_ += pile_.pile.count;
+    if (pile_pieces_ > sim::kMaxPilePieces) {
+        return at_line(pile_.header_line, "the piles total " + std::to_string(pile_pieces_)
+                                              + " pieces, over "
+                                              + std::to_string(sim::kMaxPilePieces));
+    }
+    data_.piles.push_back(pile_.pile);
+    open_ = Open::Nothing;
+    return {};
+}
+
 /// The cross-checks that need the whole file: every `to` is a point or "human", every `after`
 /// names an EARLIER wave, and the alien units still fit.
 /// G97: each of the three sections is checked as `[script]` always was; a name is looked for in
@@ -1793,6 +1922,9 @@ std::string Reader::finish() {
     if (std::string error = close_hold(); !error.empty()) {
         return error;
     }
+    if (std::string error = close_pile(); !error.empty()) {
+        return error;
+    }
     if (std::string error = close_group(); !error.empty()) {
         return error;
     }
@@ -1938,6 +2070,15 @@ std::string accepts(Shape shape) {
                + " units";
     case Shape::Offset:
         return "an integer " + range(-sim::kMaxOffset, sim::kMaxOffset);
+    case Shape::PileTile:
+        return "an integer " + range(0, sim::kMapTiles - 1)
+               + ", off the map is refused, not clamped (a smaller map's edge, a crater and a "
+                 "building's footprint are refused when the battle is built, naming the line)";
+    case Shape::PileCount:
+        return "an integer " + range(1, sim::kMaxPileCount)
+               + " (one piece to a tile of the 5 x 5 square the pile lies in); a file's piles "
+                 "total at most "
+               + std::to_string(sim::kMaxPilePieces);
     case Shape::Seat:
         return "true (or false, which marks nothing), bare; at most once a side; the kind must be "
                "one that can move: "

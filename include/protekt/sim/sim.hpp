@@ -48,6 +48,10 @@ struct Scenario {
     /// lays a field near each base. Empty for a battle assembled by hand, so a rig starts on clean
     /// ground exactly as it did before there was a field at all.
     std::vector<Scrap> scrap{};
+    /// G109: NEUTRAL PILES at map tiles (`[[scrap]]`), laid by `Sim::create` AFTER the litter above
+    /// has settled, each by the wreck's rule and then settled where a hauler can reach it from the
+    /// pile's own tile. No side. Empty (every battle there ever was) lays nothing.
+    std::vector<ScrapPile> piles{};
     /// The biometal pools the map has: fixed places, laid by whoever built the scenario (`skirmish`
     /// lays them from the seed). Empty for a battle assembled by hand, which then has nowhere for a
     /// scavenger to deploy. Scenario data, never hashed.

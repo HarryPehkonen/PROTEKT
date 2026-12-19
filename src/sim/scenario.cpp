@@ -519,6 +519,31 @@ std::string check_script_holds(const Script& script, std::uint64_t seed,
     return {};
 }
 
+std::string check_scrap_piles(std::span<const ScrapPile> piles, std::uint64_t seed,
+                              std::span<const Unit> units, int width, int height) {
+    for (const ScrapPile& pile : piles) {
+        const std::string where
+            = "[[scrap]] at (" + std::to_string(pile.x) + ", " + std::to_string(pile.y) + ")"
+              + (pile.line > 0 ? " (line " + std::to_string(pile.line) + ")" : std::string{});
+        if (pile.x < 0 || pile.y < 0 || pile.x >= width || pile.y >= height) {
+            return where + " is off the map: tiles run 0.." + std::to_string(width - 1) + " by 0.."
+                   + std::to_string(height - 1);
+        }
+        if (!tile_passable(seed, pile.x, pile.y)) {
+            return where + " is on ground no unit may enter (a crater): no scavenger could take it";
+        }
+        for (const Unit& unit : units) {
+            if (unit.alive && has_footprint(unit.kind)
+                && footprint_around(unit).covers(pile.x, pile.y)) {
+                return where + " is inside the footprint of the "
+                       + std::string(spec_of(unit.kind).name) + " (unit "
+                       + std::to_string(unit.id.value) + "): no scavenger could take it";
+            }
+        }
+    }
+    return {};
+}
+
 UnitId seat_unit(const Sim& sim, Side side) {
     const std::span<const Unit> units = sim.units();
     const int marked = sim.seat_spawn(side);
@@ -631,6 +656,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     // G108: what each side HOLDS at tick 0 -- zero unless the file said `bank`.
     scenario.start_ore = static_cast<std::uint16_t>(data.player.bank.value_or(0));
     scenario.start_ore_enemy = static_cast<std::uint16_t>(data.enemy.bank.value_or(0));
+    scenario.piles = data.piles; // G109: neutral, laid by the sim after the litter has settled
     if (player_scrap > 0) {
         seed_field(scenario.scrap, seed, player_scrap, player_x, player_y);
     }

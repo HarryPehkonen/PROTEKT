@@ -1864,6 +1864,14 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             }
         }
         sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
+        // G109: a neutral pile on a tile nothing can drive to (off a smaller map, a crater, a
+        // building's footprint) is refused by name and line, before any window.
+        if (const std::string refusal = sim::check_scrap_piles(scenario_data.piles, options.seed,
+                                                               sim.units(), map_width, map_height);
+            !refusal.empty()) {
+            err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
+            return 2;
+        }
         // G85: every layout's recycler spot and holds, not only the chosen one's.
         if (const std::string refusal
             = sim::check_layouts(scenario_layouts, options.seed, sim.units(), sim.volumes());

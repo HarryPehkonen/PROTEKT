@@ -34,9 +34,32 @@ inline constexpr int kScrapSpan = (2 * kScrapScatterRadius) + 1;
 /// footprint, so the reach is a ring as wide as the building.
 inline constexpr int kSweepReachTiles = 8;
 
+/// G109: A NEUTRAL PILE a scenario file puts at a map tile (`[[scrap]]`): `count` pieces on and
+/// round (`x`, `y`). NO SIDE: it is laid into the same `Scrap` list as everything else, and a
+/// scavenger of whichever side reaches a piece first banks it. `line` is where the file wrote it,
+/// kept so a refusal made later (the ground is known only once the battle is built) can name it;
+/// 0 for a pile made in code.
+struct ScrapPile {
+    int x{};
+    int y{};
+    int count{1};
+    int line{0};
+};
+
+/// THE BOUND ON ONE PILE'S `count`: one piece to a tile of the scatter square (5 x 5 = 25), the
+/// same square a wreck's pieces fall in, where no two pieces of one pile share a tile. More would
+/// have to stack, and a stack of pieces is not "a pile on and around a tile" but one spot.
+inline constexpr int kMaxPileCount = kScrapSpan * kScrapSpan;
+
 /// The ground stops collecting litter here. Four pieces a wreck is 128 wrecks' worth, so a war that
 /// never ends leaves a bounded amount of state behind it; the cap is a dial, not a promise.
 inline constexpr std::size_t kMaxScrap = 512;
+
+/// G109: THE BOUND ON ALL A FILE'S PILES TOGETHER: what is left of the ground's `kMaxScrap` once
+/// both sides have laid their fullest litter (64 each, `kMaxSideLitter`). A file whose piles add up
+/// to more is REFUSED at the pile that crosses it, rather than having its last piles quietly not
+/// laid when the ground fills.
+inline constexpr int kMaxPilePieces = static_cast<int>(kMaxScrap) - (2 * 64);
 
 /// THE FIELD A BATTLE OPENS WITH (C0). His words for instant action: *"each side gets a
 /// non-deployed recycler, some scrap, some vehicles."* Scrap began as wreck litter and a second
@@ -60,6 +83,15 @@ inline constexpr int kInitialScrapRadius = 12;
 /// the hash, so nothing is random and a replay lays the same field.
 void seed_field(std::vector<Scrap>& out, std::uint64_t seed, int pieces, int centre_x,
                 int centre_y) noexcept;
+
+/// G109: lays pile number `index` (its place in the file) of `count` pieces: the FIRST on the
+/// pile's own tile -- the coordinate the author wrote has biometal on it -- and the rest by the
+/// wreck's rule (a hash of the seed, the pile and the piece picks a free tile of the scatter
+/// square, never one twice), appended in a fixed order, stopping at `kMaxScrap`. A pure function
+/// of its arguments. Where the pieces END UP is `settle_litter`'s: a piece on a crater or under a
+/// building moves to the nearest tile a hauler can reach.
+void lay_pile(std::vector<Scrap>& out, std::uint64_t seed, int index, int x, int y,
+              int count) noexcept;
 
 /// Scatters `kScrapPerWreck` pieces around (x, y): the wreck's own tile plus a whole-tile offset
 /// each way, appended to `out` in a fixed order, stopping at `kMaxScrap`.

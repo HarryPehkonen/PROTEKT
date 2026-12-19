@@ -266,6 +266,14 @@ struct ResolvedScript {
                                         std::span<const PlacedVolume> volumes,
                                         Side side = Side::Enemy);
 
+/// G109: WHETHER EVERY NEUTRAL PILE'S TILE IS GROUND A HAULER CAN STAND ON, asked of the battle
+/// as built (`units` at tick 0, the ground installed). Empty when all are; otherwise the first
+/// refusal, NAMING THE PILE, its tile and its LINE: off the `width` x `height` map (a refusal, not
+/// a clamp), a crater, or inside a building's footprint (naming the building). The parser checks
+/// the bound it can; this is the half that needs the ground and the buildings.
+[[nodiscard]] std::string check_scrap_piles(std::span<const ScrapPile> piles, std::uint64_t seed,
+                                            std::span<const Unit> units, int width, int height);
+
 /// A base centre, in whole tiles.
 struct BaseTile {
     int x{};
@@ -304,6 +312,9 @@ struct ScenarioData {
     /// load a scavenger must haul home; this is NOT money in the bank (that is `SideStart::bank`,
     /// which starts at zero). A composition that asks for none starts on clean ground.
     int scrap_per_side{kInitialScrapPerSide};
+    /// G109: NEUTRAL PILES (`[[scrap]]`), at ABSOLUTE tiles, in written order. No side: the table
+    /// has no frame, so there is no base to be relative to. Carried to `Scenario::piles`.
+    std::vector<ScrapPile> piles{};
     /// The conditions this composition plays under (OBJ). A composition that says nothing about
     /// them plays the built-in rule -- the war still has to be winnable when the file only lists
     /// units -- and a mission is a composition with its own list.

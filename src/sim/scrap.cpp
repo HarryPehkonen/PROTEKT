@@ -94,6 +94,37 @@ void seed_field(std::vector<Scrap>& out, std::uint64_t seed, int pieces, int cen
     }
 }
 
+void lay_pile(std::vector<Scrap>& out, std::uint64_t seed, int index, int x, int y,
+              int count) noexcept {
+    // A pile's hash id lives above every unit id (a unit id is a small counter), so the pile does
+    // not draw the picks of a wreck that happens to share its number.
+    constexpr std::uint32_t kPileIdBase = 0x80000000U;
+    std::array<Offset, kSpanTiles> free_tiles = scatter_square();
+    int free_count = kSpanTiles;
+    for (int piece = 0; piece < count; ++piece) {
+        if (out.size() >= kMaxScrap || free_count == 0) {
+            return;
+        }
+        int pick = 0;
+        if (piece == 0) {
+            // The first piece is ON the pile's own tile: the offset (0, 0) of the square.
+            while (free_tiles.at(static_cast<std::size_t>(pick)).dx != 0
+                   || free_tiles.at(static_cast<std::size_t>(pick)).dy != 0) {
+                ++pick;
+            }
+        } else {
+            const std::uint64_t h
+                = piece_hash(seed, kPileIdBase + static_cast<std::uint32_t>(index), piece);
+            pick = static_cast<int>(h % static_cast<std::uint64_t>(free_count));
+        }
+        const Offset offset = free_tiles.at(static_cast<std::size_t>(pick));
+        free_tiles.at(static_cast<std::size_t>(pick))
+            = free_tiles.at(static_cast<std::size_t>(free_count - 1));
+        --free_count;
+        out.push_back(Scrap{tile_centre(x + offset.dx), tile_centre(y + offset.dy)});
+    }
+}
+
 void scatter(std::vector<Scrap>& out, std::uint64_t seed, UnitId id, Fixed x, Fixed y,
              int pieces) noexcept {
     const int wreck_x = x.floor_int();
