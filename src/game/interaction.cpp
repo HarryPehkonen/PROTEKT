@@ -467,8 +467,9 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
                 go_here(*go);
                 continue;
             }
-            // Otherwise follow a vehicle of ours under the mark.
-            if (hit_is_ours && sim::is_tank(hit->kind)) {
+            // Otherwise follow ANY unit of ours under the mark (G105): no kind list. The sim takes
+            // any living unit as a followee; following a building simply means holding at it.
+            if (hit_is_ours) {
                 follow_crosshair_unit(sim, options);
                 message_ = "SPACE Follow";
             }

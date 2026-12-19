@@ -337,6 +337,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_motes.cpp
         tests/test_repair_order.cpp
         tests/test_repair_offer.cpp
+        tests/test_follow_anything.cpp
         tests/test_repair_list.cpp
         tests/test_repair_list_parts.cpp
         tests/test_construct_panel.cpp

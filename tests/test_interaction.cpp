@@ -183,8 +183,9 @@ TEST(Interaction, ShiftSpaceDoesNotAddToTheSelection) {
     choose(rig, player, rig.tank_b, true);
     EXPECT_EQ(selected(player), (std::vector<sim::UnitId>{rig.tank_b}));
     choose(rig, player, rig.turret, true);
-    EXPECT_EQ(selected(player), (std::vector<sim::UnitId>{rig.tank_b}))
-        << "Shift+Space over a turret does not add it to the selection";
+    EXPECT_TRUE(selected(player).empty())
+        << "Shift+Space over a turret does not add it to the selection: it is a Follow (G105), "
+           "and a finished command closes the menu";
 }
 
 // ---------------------------------------------------------------- the trigger
@@ -585,13 +586,17 @@ TEST(Interaction, SpaceSelectsAFriendlyUnitWhenNothingIsSelected) {
     player.handle(with_key(input::kKeySpace), rig.sim, rig.options);
     EXPECT_EQ(selected(player), (std::vector<sim::UnitId>{rig.tank_b}));
 
-    // Over a turret with a selection up: turret is neither a tank (follow) nor hostile (attack),
-    // so Space does nothing and the selection is untouched.
+    // Over a turret with a selection up: anything friendly can be followed (G105), so Space
+    // follows it -- it never ADDS the turret to the selection -- and the finished command closes
+    // the menu.
     static_cast<void>(at(rig, rig.turret));
     player.handle(with_key(input::kKeySpace), rig.sim, rig.options);
-    EXPECT_EQ(selected(player), (std::vector<sim::UnitId>{rig.tank_b}))
-        << "Space does not add a turret to the selection";
-    EXPECT_TRUE(player.message().empty());
+    EXPECT_TRUE(selected(player).empty()) << "Space does not add a turret to the selection";
+    EXPECT_EQ(player.message(), "SPACE Follow");
+    static_cast<void>(player.take_orders());
+    static_cast<void>(at(rig, rig.tank_b));
+    player.handle(with_key(input::kKeySpace), rig.sim, rig.options);
+    ASSERT_EQ(selected(player), (std::vector<sim::UnitId>{rig.tank_b}));
 
     // Over the already-selected tank: Space follows it (it is a tank). A follow is a finished
     // command, so the selection closes with it (Harri, 2026-11-01).
