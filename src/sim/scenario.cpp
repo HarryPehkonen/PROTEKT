@@ -626,8 +626,11 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     }
 
     // C0: the field each side opens with, around ITS OWN base, once both bases are known.
-    const int player_scrap = data.player.scrap.value_or(data.scrap_per_side);
-    const int enemy_scrap = data.enemy.scrap.value_or(data.scrap_per_side);
+    const int player_scrap = data.player.litter.value_or(data.scrap_per_side);
+    const int enemy_scrap = data.enemy.litter.value_or(data.scrap_per_side);
+    // G108: what each side HOLDS at tick 0 -- zero unless the file said `bank`.
+    scenario.start_ore = static_cast<std::uint16_t>(data.player.bank.value_or(0));
+    scenario.start_ore_enemy = static_cast<std::uint16_t>(data.enemy.bank.value_or(0));
     if (player_scrap > 0) {
         seed_field(scenario.scrap, seed, player_scrap, player_x, player_y);
     }

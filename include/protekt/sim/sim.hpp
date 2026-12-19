@@ -57,13 +57,15 @@ struct Scenario {
     /// the same shape. Empty for every battle assembled by hand and for `skirmish`, so those play
     /// exactly as before. Scenario data, never hashed.
     std::vector<PlacedVolume> volumes{};
-    /// What each side's scrap store holds before any scavenger has deployed
-    /// (`kStoreStartCapacity`).
+    /// How much each side's scrap store CAN hold before any scavenger has deployed
+    /// (`kStoreStartCapacity`): the ceiling, not the contents (that is `start_ore`).
     std::uint16_t store_capacity{kStoreStartCapacity};
-    /// What the PLAYER's bank holds at tick 0. Zero for every real battle (the economy starts dry);
-    /// a rig that tests a press against the bank sets it, so it need not farm scrap first. Never
+    /// What the PLAYER's bank holds at tick 0. Zero unless a scenario file says `bank` (G108); a
+    /// rig that tests a press against the bank sets it, so it need not farm scrap first. Never
     /// above `store_capacity`: the store clamps the bank to that each tick.
     std::uint16_t start_ore{0};
+    /// G108: the same for the ENEMY (alien) side's bank.
+    std::uint16_t start_ore_enemy{0};
     /// The conditions the war is decided by (OBJ), in the order they are asked. Defaulted to the
     /// built-in rule so that a battle assembled by hand is the war the game ships with, and a
     /// mission is a battle that names its own.

@@ -142,19 +142,28 @@ constexpr std::array<KeySpec, 5> kSideGroupKeys{{
      {"true", "", ""}},
 }};
 
-constexpr std::array<KeySpec, 3> kSideKeys{{
+/// G108: `litter` is what LIES ON THE GROUND (it was called `scrap`, which a file may no longer
+/// say); `bank` is what the side HOLDS. The ORDER is the parser's `index`: force 0, litter 1,
+/// standing 2, bank 3.
+constexpr std::string_view kOldLitterKey = "scrap";
+constexpr std::array<KeySpec, 4> kSideKeys{{
     {"force",
      Shape::Force,
      "the TANKS this side opens with; replaces the [[group]] tanks",
      {"\"light\"", "", ""}},
-    {"scrap",
-     Shape::Scrap,
-     "pieces of litter round this side's base (its starting scrap)",
+    {"litter",
+     Shape::Litter,
+     "pieces of scrap lying ON THE GROUND round this side's base, for its scavengers to haul home",
      {"8", "", ""}},
     {"standing",
      Shape::Standing,
      "the BUILDINGS that start standing; the rest are dropped, and the Constructor builds them",
      {"\"factory\"", "", ""}},
+    {"bank",
+     Shape::Bank,
+     "scrap this side HOLDS in its store at tick 0, before anything is mined (absent is 0; "
+     "'litter' is the pieces on the ground, 'bank' is the money)",
+     {"40", "", ""}},
 }};
 
 constexpr std::array<KeySpec, 1> kFogKeys{{
@@ -615,7 +624,7 @@ private:
     std::array<int, 2> force_line_{};     ///< where each side's `force` was said
     /// A side table opens once; where it did, and the keys it has said.
     std::array<int, 2> side_header_{};
-    std::array<std::array<bool, 3>, 2> side_seen_{};
+    std::array<std::array<bool, 4>, 2> side_seen_{};
     PendingWave wave_{};
     PendingHold hold_{};
     /// G97: what is read of ONE script section -- the lines its things opened on and which keys
@@ -1529,11 +1538,19 @@ std::string Reader::check_one_script_names() {
     return {};
 }
 
-/// `force`, `scrap` or `standing` in a side table (N4).
+/// `force`, `litter`, `standing` or `bank` in a side table (N4, G108).
 std::string Reader::side_assignment(int number, std::string_view key, std::string_view raw) {
-    constexpr std::size_t kScrap = 1;
+    constexpr std::size_t kLitter = 1;
     constexpr std::size_t kStanding = 2;
-    const std::size_t index = key_index(kSideKeys, key); // force 0, scrap 1, standing 2
+    constexpr std::size_t kBank = 3;
+    const std::size_t index = key_index(kSideKeys, key); // force 0, litter 1, standing 2, bank 3
+    if (key == kOldLitterKey) {
+        // G108: refused by name, never read as a bank: an old file's `scrap = 40` meant forty
+        // pieces on the ground, not forty in the store.
+        return at_line(number,
+                       "the key 'scrap' is now 'litter' (the pieces of scrap lying on the "
+                       "ground round the base); 'bank' is what the side holds in its store");
+    }
     if (index == kSideKeys.size()) {
         return at_line(number, "unknown key '" + std::string(key) + "': a side table has "
                                    + key_list(kSideKeys));
@@ -1546,16 +1563,22 @@ std::string Reader::side_assignment(int number, std::string_view key, std::strin
         return at_line(number, "'" + std::string(key) + "': " + error);
     }
     sim::SideStart& start = side_start();
-    if (index == kScrap) {
+    if (index == kLitter || index == kBank) {
         int amount = 0;
+        const std::string name(key);
         if (value.quoted || !parse_number(value.text, amount)) {
-            return at_line(number, "'scrap' wants an integer, got " + describe(value));
+            return at_line(number, "'" + name + "' wants an integer, got " + describe(value));
         }
-        if (amount < 0 || amount > sim::kMaxSideScrap) {
-            return at_line(number, "'scrap' is " + std::to_string(amount) + ", outside 0.."
-                                       + std::to_string(sim::kMaxSideScrap));
+        // A bank above the store's capacity is REFUSED, not clamped: the store would clamp it on
+        // the first tick, so a file that says 60 would quietly play 40.
+        const int most
+            = index == kBank ? static_cast<int>(data_.store_capacity) : sim::kMaxSideLitter;
+        if (amount < 0 || amount > most) {
+            return at_line(number, "'" + name + "' is " + std::to_string(amount) + ", outside 0.."
+                                       + std::to_string(most)
+                                       + (index == kBank ? " (the store's capacity)" : ""));
         }
-        start.scrap = amount;
+        (index == kBank ? start.bank : start.litter) = amount;
     } else {
         if (!value.quoted) {
             return at_line(number, "'" + std::string(key) + "' wants a double-quoted string, got "
@@ -1919,8 +1942,11 @@ std::string accepts(Shape shape) {
         return "true (or false, which marks nothing), bare; at most once a side; the kind must be "
                "one that can move: "
                + kinds_where(sim::can_seat);
-    case Shape::Scrap:
-        return "an integer " + range(0, sim::kMaxSideScrap);
+    case Shape::Litter:
+        return "an integer " + range(0, sim::kMaxSideLitter);
+    case Shape::Bank:
+        return "an integer " + range(0, sim::kStoreStartCapacity)
+               + " (the store's capacity; more is refused, not clamped)";
     case Shape::Force: {
         std::string out = "a double-quoted class: ";
         for (const ForceName& entry : kForceNames) {

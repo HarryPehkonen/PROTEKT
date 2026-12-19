@@ -61,10 +61,10 @@ dx = -3
 dy = -3
 
 [human]
-scrap = 0
+litter = 0
 
 [alien]
-scrap = 0
+litter = 0
 )";
 
 const std::string kEconomy = std::string(kBase) + R"(
@@ -381,9 +381,9 @@ Pool far_pool(const ScenarioData& data) {
 }
 
 TEST(ScriptEconomy, ScrapRisesForTheEnemyWithNoOneLiftingAFinger) {
-    // No litter on the enemy's ground (`scrap = 0`), so the scavenger has nothing to carry, and the
-    // one pool is beyond its radar, so the sim's own idle rule never finds it: the bank can only
-    // grow by the script's order. The control is the same battle with `mine` off.
+    // No litter on the enemy's ground (`litter = 0`), so the scavenger has nothing to carry, and
+    // the one pool is beyond its radar, so the sim's own idle rule never finds it: the bank can
+    // only grow by the script's order. The control is the same battle with `mine` off.
     ScenarioData mining = parsed(kEconomy);
     mining.script.waves.clear();
     mining.script.economy.build.clear();

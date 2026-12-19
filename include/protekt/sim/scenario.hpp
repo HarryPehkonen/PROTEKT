@@ -61,7 +61,7 @@ enum class ForceClass : std::uint8_t { None, Light, Heavy };
 /// middle of the three offsets the built-in tanks use.
 inline constexpr int kForceTankDx = 8;
 inline constexpr int kForceTankDy = 5;
-inline constexpr int kMaxSideScrap = 64; ///< pieces of litter a side may open with
+inline constexpr int kMaxSideLitter = 64; ///< pieces of litter a side may open with, on the ground
 
 /// How ONE side opens (N4). Every field is optional and an absent one leaves the composition and
 /// the data's own defaults exactly as they were, so a scenario that names none of this is the
@@ -71,8 +71,13 @@ struct SideStart {
     /// other kind are untouched) with ONE group of the class's count, in the first tank group's
     /// place in the spawn order (at the front when the composition has none).
     std::optional<ForceClass> force{};
-    /// The pieces of litter round this side's base; absent is `ScenarioData::scrap_per_side`.
-    std::optional<int> scrap{};
+    /// G108: The pieces of LITTER lying on the ground round this side's base (`litter = N`); absent
+    /// is `ScenarioData::scrap_per_side`. Nothing is spent from it: it is scrap to be hauled home.
+    std::optional<int> litter{};
+    /// G108: THE OPENING BANK (`bank = N`): the scrap this side HOLDS at tick 0, before anything is
+    /// mined. Absent is zero (the economy starts dry). Never above the store's capacity: the parser
+    /// REFUSES such a value rather than clamping it, so a file never says a number it will not get.
+    std::optional<int> bank{};
     /// The BUILDINGS standing at the start: a building group (a kind with a footprint) of the
     /// composition is kept only when its kind is listed; an empty list is none standing, and the
     /// Constructor has to build them. Absent is the composition's own buildings.
@@ -295,8 +300,9 @@ struct ScenarioData {
     /// mirrored. `human_groups` is the sim's Player side, `alien_groups` its Enemy.
     std::vector<Group> human_groups{};
     std::vector<Group> alien_groups{};
-    /// How many pieces of scrap each side's base opens with (C0). One piece is one load, so this is
-    /// the economy's starting allowance; a composition that asks for none starts on clean ground.
+    /// How many pieces of LITTER lie on the ground round each side's base (C0). One piece is one
+    /// load a scavenger must haul home; this is NOT money in the bank (that is `SideStart::bank`,
+    /// which starts at zero). A composition that asks for none starts on clean ground.
     int scrap_per_side{kInitialScrapPerSide};
     /// The conditions this composition plays under (OBJ). A composition that says nothing about
     /// them plays the built-in rule -- the war still has to be winnable when the file only lists

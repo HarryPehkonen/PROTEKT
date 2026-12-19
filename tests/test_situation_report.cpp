@@ -59,10 +59,10 @@ dx = -3
 dy = -3
 
 [human]
-scrap = 7
+litter = 7
 
 [alien]
-scrap = 30
+litter = 30
 
 [script]
 

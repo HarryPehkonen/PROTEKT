@@ -44,10 +44,10 @@ dx = 0
 dy = 0
 
 [human]
-scrap = 0
+litter = 0
 
 [alien]
-scrap = 0
+litter = 0
 
 [script]
 

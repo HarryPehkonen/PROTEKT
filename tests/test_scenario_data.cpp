@@ -15,6 +15,7 @@
 
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/sim/scenario.hpp"
+#include "protekt/sim/sim.hpp"
 
 namespace {
 
@@ -527,9 +528,59 @@ TEST(StartingConditions, AStandingListNamesWhatStandsAndTheRestOfTheBuildingsAre
 
 TEST(StartingConditions, ScrapIsPerSide) {
     const Scenario s
-        = scenario_from("[human]\nscrap = 0\n[alien]\nscrap = 5\n" + base_composition());
+        = scenario_from("[human]\nlitter = 0\n[alien]\nlitter = 5\n" + base_composition());
     // Each side's litter lies round its own base; compare the nearer base's pieces.
     ASSERT_EQ(s.scrap.size(), 5U);
+}
+
+// --- G108: what a side opens with: the BANK is money, the LITTER lies on the ground ------------
+
+TEST(StartingBank, ComesFromTheKeyWhenGivenAndIsZeroWhenNot) {
+    const Scenario with = scenario_from("[alien]\nbank = 40\n" + base_composition());
+    const Sim sim = Sim::create(with);
+    EXPECT_EQ(sim.ore(Side::Enemy), 40) << "the alien opens with forty in the bank";
+    EXPECT_EQ(sim.ore(Side::Player), 0) << "the human, never mentioned, opens dry";
+    const Sim bare = Sim::create(scenario_from(base_composition()));
+    EXPECT_EQ(bare.ore(Side::Enemy), 0) << "absent is zero, not the litter's twelve";
+    EXPECT_EQ(bare.ore(Side::Player), 0);
+}
+
+TEST(StartingBank, TheTwoSidesAreIndependent) {
+    const Sim sim = Sim::create(
+        scenario_from("[human]\nbank = 7\n[alien]\nbank = 25\n" + base_composition()));
+    EXPECT_EQ(sim.ore(Side::Player), 7);
+    EXPECT_EQ(sim.ore(Side::Enemy), 25);
+}
+
+TEST(StartingBank, AboveTheCapacityIsRefusedNotClamped) {
+    const ScenarioParse over = load_scenario_data("[alien]\nbank = 41\n" + base_composition());
+    EXPECT_TRUE(names(over, "line 2", "outside 0..40")) << over.error;
+    EXPECT_TRUE(load_scenario_data("[alien]\nbank = 40\n" + base_composition()).ok);
+    EXPECT_FALSE(load_scenario_data("[alien]\nbank = -1\n" + base_composition()).ok);
+    EXPECT_FALSE(load_scenario_data("[alien]\nbank = \"40\"\n" + base_composition()).ok);
+}
+
+TEST(StartingBank, LitterLaysPiecesOnTheGroundAndLeavesTheBankEmpty) {
+    const Scenario s
+        = scenario_from("[human]\nlitter = 0\n[alien]\nlitter = 8\n" + base_composition());
+    ASSERT_EQ(s.scrap.size(), 8U) << "eight pieces on the ground";
+    const Sim sim = Sim::create(s);
+    EXPECT_EQ(sim.ore(Side::Enemy), 0) << "litter is not money";
+}
+
+TEST(StartingBank, TheOldScrapKeyIsRefusedNamingLitter) {
+    const ScenarioParse old = load_scenario_data("[alien]\nscrap = 40\n" + base_composition());
+    EXPECT_TRUE(names(old, "line 2", "litter")) << old.error;
+    EXPECT_NE(old.error.find("bank"), std::string::npos) << old.error;
+    const ScenarioParse human = load_scenario_data("[human]\nscrap = 8\n" + base_composition());
+    EXPECT_TRUE(names(human, "line 2", "litter")) << human.error;
+}
+
+TEST(StartingBank, AFileThatSaysNeitherKeyPlaysAsItAlwaysDid) {
+    const Scenario s = scenario_from(base_composition());
+    EXPECT_EQ(s.start_ore, 0);
+    EXPECT_EQ(s.start_ore_enemy, 0);
+    EXPECT_EQ(s.scrap.size(), 2U * static_cast<std::size_t>(kInitialScrapPerSide));
 }
 
 TEST(StartingConditions, AnUnmodifiedScenarioIsExactlyWhatItWasBefore) {

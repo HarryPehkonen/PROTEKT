@@ -45,10 +45,10 @@ dx = 0
 dy = 0
 
 [human]
-scrap = 0
+litter = 0
 
 [alien]
-scrap = 0
+litter = 0
 )";
 
 // A choke 8 tiles from the enemy's yard, and a gate a long way off. Two tanks open; the wave takes

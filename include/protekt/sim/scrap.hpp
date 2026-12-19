@@ -44,8 +44,10 @@ inline constexpr std::size_t kMaxScrap = 512;
 /// to fetch until a fight had already happened and the ledger could not move before then. A
 /// skirmish now opens with a field of it near each base.
 ///
-/// ONE PIECE IS ONE LOAD (a recycle returns 2), so this is a dozen loads a side to spend on a
-/// queue: an ECONOMY DIAL, and his to set. The rings start outside the base cluster, which spans
+/// ONE PIECE IS ONE LOAD (a recycle returns 2), so this is a dozen loads a side has to HAUL HOME:
+/// LITTER ON THE GROUND, not money in the bank (G108: the bank opens at zero, and `bank = N` in a
+/// scenario file is what a side holds before anything is mined). An ECONOMY DIAL, and his to set.
+/// The rings start outside the base cluster, which spans
 /// +-3 tiles of a base centre, so no piece opens under a hull, and reach 12 tiles so the ground is
 /// never judged bare before it is walked.
 inline constexpr int kInitialScrapPerSide = 12;

@@ -46,7 +46,10 @@ struct ScenarioParse {
 ///     the composition's `tank` groups with one group of that count; every other kind is untouched.
 ///     A name that is not one of the three is REFUSED, naming the line and the three -- never
 ///     defaulted;
-///   * `scrap = N` -- pieces of litter round the side's base, 0..kMaxSideScrap;
+///   * `litter = N` -- pieces of scrap lying ON THE GROUND round the side's base, 0..kMaxSideLitter
+///     (G108: it was `scrap`, which is now REFUSED naming `litter`);
+///   * `bank = N` -- the scrap the side HOLDS at tick 0, 0..the store's capacity (40), refused
+///     above it, absent is 0 (G108);
 ///   * `standing = "factory, power"` -- the BUILDINGS (kinds with a footprint) that start standing,
 ///     the rest of the composition's buildings being dropped for this side; `""` is none, so the
 ///     Constructor has to build them. Each named kind must be carried by some `[[group]]`.
@@ -92,7 +95,8 @@ enum class Shape : std::uint8_t {
     Count,        ///< a group's `count`
     Offset,       ///< a group's `dx` / `dy`
     Seat,         ///< a group's `player` (G99): the unit the human drives
-    Scrap,        ///< a side's `scrap`
+    Litter,       ///< a side's `litter` (G108; was `scrap`)
+    Bank,         ///< a side's `bank` (G108)
     Force,        ///< a side's `force`
     Standing,     ///< a side's `standing`
     Bool,         ///< `true` or `false`
