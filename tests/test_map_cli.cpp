@@ -5,6 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -212,6 +213,47 @@ TEST(MapCli, SaveOfAFileNotInCanonicalFormNamesTheFirstLineItRewrote) {
         << "the canonical form is a fixed point";
     std::error_code ignored;
     fs::remove(in, ignored);
+}
+
+// G102: with no verb, --size is the CHUNK's side. A request past the chunk says so on stderr (the
+// chunk on stdout stays what a script parses) and names the verb that writes a map document.
+TEST(MapCli, AClampedNoVerbSizeSaysWhyAndWhatToTypeInstead) {
+    const MapRun r = run_map({"--seed", "42", "--size", "256"});
+    EXPECT_EQ(r.code, 0);
+    EXPECT_NE(r.err.find("a chunk is 64 tiles"), std::string::npos) << r.err;
+    EXPECT_NE(r.err.find("protekt-map gen --seed 42 --size 256 --out FILE"), std::string::npos)
+        << r.err;
+    EXPECT_EQ(r.out.rfind("seed 0x000000000000002A  chunk (0,0)  64x64\n", 0), 0U) << r.out;
+    EXPECT_EQ(std::count(r.err.begin(), r.err.end(), '\n'), 1) << "one line";
+}
+
+TEST(MapCli, AnOrdinaryChunkPrintSaysNothingOnStderr) {
+    for (const char* size : {"8", "64"}) {
+        const MapRun r = run_map({"--seed", "42", "--size", size});
+        EXPECT_EQ(r.code, 0);
+        EXPECT_TRUE(r.err.empty()) << "--size " << size << ": " << r.err;
+    }
+}
+
+TEST(MapCli, TheEightWideChunkIsTheSameBytesAsEver) {
+    const MapRun r = run_map({"--seed", "42", "--size", "8"});
+    ASSERT_EQ(r.code, 0);
+    // Header + 8 rows of 8 glyphs + hash line; the rows are the first 8x8 of the 64x64 print.
+    const MapRun wide = run_map({"--seed", "42", "--size", "64"});
+    std::istringstream small_in(r.out);
+    std::istringstream wide_in(wide.out);
+    std::string small_line;
+    std::string wide_line;
+    std::getline(small_in, small_line);
+    EXPECT_EQ(small_line, "seed 0x000000000000002A  chunk (0,0)  8x8");
+    std::getline(wide_in, wide_line);
+    for (int row = 0; row < 8; ++row) {
+        std::getline(small_in, small_line);
+        std::getline(wide_in, wide_line);
+        EXPECT_EQ(small_line, wide_line.substr(0, 8)) << "row " << row;
+    }
+    std::getline(small_in, small_line);
+    EXPECT_EQ(small_line.rfind("hash 0x", 0), 0U);
 }
 
 } // namespace

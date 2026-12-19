@@ -266,6 +266,11 @@ int main(int argc, char** argv) {
         size = 2;
     }
     if (size > protekt::world::kChunkSize) {
+        // On stderr, so the ASCII on stdout stays exactly the chunk a script parses.
+        std::cerr << "protekt-map: a chunk is " << protekt::world::kChunkSize
+                  << " tiles, and --size is the chunk's side, so " << size << " printed "
+                  << protekt::world::kChunkSize << "; to write a map document: protekt-map gen "
+                  << "--seed " << seed << " --size " << size << " --out FILE\n";
         size = protekt::world::kChunkSize;
     }
 

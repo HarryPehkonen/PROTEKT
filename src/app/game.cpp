@@ -310,7 +310,9 @@ constexpr std::array<OptionSpec, 47> kGameOptions{{
     {"--day-length", "MINUTES",
      "let the day pass: MINUTES of play (1..1440) for midnight to midnight, starting from the "
      "map's time of day or --time-of-day (default: the map's day_length_minutes, 0 = fixed)"},
-    {"--scenario", "FILE", "play the composition in this TOML file instead of the built-in one"},
+    {"--scenario", "FILE",
+     "play the composition in this TOML file instead of the built-in one (make a template with "
+     "protekt-map scenario --out FILE)"},
     {"--layout", "NAME",
      "G85: play this layout of the --scenario script's [script.layouts.NAME] (default: the "
      "seed's pick)"},

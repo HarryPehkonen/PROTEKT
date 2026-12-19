@@ -166,4 +166,24 @@ TEST(Help, TheHelpNamesEveryOptionTheParserAccepts) {
     }
 }
 
+// G102: the --scenario row names where a scenario file comes from. The help wraps rows, so the
+// phrase is looked for with its whitespace collapsed.
+TEST(Help, TheGameHelpNamesTheScenarioGenerator) {
+    const std::string out = run_tool(PROTEKT_GAME, {"--help"}).out;
+    std::string flat;
+    bool space = false;
+    for (const char c : out) {
+        if (c == ' ' || c == '\n') {
+            space = true;
+        } else {
+            if (space && !flat.empty()) {
+                flat += ' ';
+            }
+            space = false;
+            flat += c;
+        }
+    }
+    EXPECT_NE(flat.find("protekt-map scenario --out FILE"), std::string::npos) << out;
+}
+
 } // namespace
