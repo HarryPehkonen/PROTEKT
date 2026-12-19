@@ -28,8 +28,9 @@ struct ScenarioParse {
 ///     list, offsets measured from that side's own base and NOT mirrored); a file writes one
 ///     spelling, never both (refused, naming both lines), and each side needs a group of its own;
 ///   * G99: `player = true` marks the unit the human drives -- at most one a side, `count` left out
-///     means 1 (a seat of more is refused), a kind `sim::can_seat` allows (a tank or hover tank),
-///     and not a tank group a side's `force` would replace. In a `[[group]]` it marks both sides;
+///     means 1 (a seat of more is refused), a kind `sim::can_seat` allows (any that can move; no
+///     building), and not a tank group a side's `force` would replace. In a `[[group]]` it marks
+///     both sides;
 ///   * the keys `kind` (a double-quoted string, no escapes), and `count`, `dx`, `dy` (bare integers
 ///     with an optional leading `-`), one per line as `key = value`, each exactly once per group;
 ///   * `kind` is a UnitKind in lower case with underscores: tank, turret, factory, hover_tank,

@@ -455,8 +455,9 @@ There must be a `tank`: the first one is the one you drive. Up to 64 units a sid
 (never both: the file is refused, naming both lines): the same keys, each side its own list, in
 written order, 1 to 64 a group and 64 a side. A per-side `dx`/`dy` is measured from THAT side's own
 base and is **not** mirrored (the alien's `[[group]]` offsets are). `player = true` marks the unit
-the human drives: at most one a side, `count` left out means 1, and the kind must be a tank or
-`hover_tank` (a `recycler` is refused by name). It marks the seat on both sides in a shared
+the human drives: at most one a side, `count` left out means 1, and the kind must be one that can
+move (G101: a `scout`, `scavenger`, `turret`, `recycler`, `rocket_tank`... -- an unarmed seat moves
+and does not shoot; a `factory` or `deployed_recycler` is refused by name). It marks the seat on both sides in a shared
 `[[group]]`; the alien's seat is an ordinary unit. A side with no mark drives its first tank, and a
 `force` class may not replace a marked `tank` (mark a `hover_tank`). `protekt-map scenario` shows
 the tables as commented examples.

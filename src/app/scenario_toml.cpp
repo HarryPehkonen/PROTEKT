@@ -110,9 +110,9 @@ constexpr std::array<KeySpec, 5> kGroupKeys{{
      {"2", "0", "-1"}},
     {"player",
      Shape::Seat,
-     "G99: the unit the human drives -- one unit (count left out means 1), a tank or hover_tank, "
-     "at "
-     "most one a side; here it marks the seat on BOTH sides (the alien's mirrored). Nothing else "
+     "G99: the unit the human drives -- one unit (count left out means 1), any kind that can "
+     "move (a scout, a scavenger, a turret, a recycler; not a building), at most one a side; here "
+     "it marks the seat on BOTH sides (the alien's mirrored). Nothing else "
      "about the unit changes",
      {"", "", ""}},
 }};
@@ -1710,21 +1710,19 @@ std::string Reader::check_seat() {
                              "leave 'count' out or say 1");
     }
     if (!sim::can_seat(pending_.group.kind)) {
-        std::string seats;
         std::string named;
         for (const KindName& entry : kKindNames) {
-            if (sim::can_seat(entry.kind)) {
-                seats += seats.empty() ? "" : ", ";
-                seats += entry.name;
-            }
             if (entry.kind == pending_.group.kind) {
                 named = std::string(entry.name);
             }
         }
-        return at_line(pending_.player_line, "'player = true' is on a '" + named
-                                                 + "', which the game does not let him drive: the "
-                                                   "kinds that can be the seat are "
-                                                 + seats);
+        return at_line(pending_.player_line,
+                       "'player = true' is on a '" + named
+                           + "', which cannot be the seat: the seat "
+                             "is a unit that can move, and a '"
+                           + named
+                           + "' never moves (it is a "
+                             "building, or a unit already deployed into one)");
     }
     // Both sides of a shared group, the one side of a side's own.
     const std::size_t first = pending_.side == 2 ? 1 : 0;
@@ -1919,7 +1917,7 @@ std::string accepts(Shape shape) {
         return "an integer " + range(-sim::kMaxOffset, sim::kMaxOffset);
     case Shape::Seat:
         return "true (or false, which marks nothing), bare; at most once a side; the kind must be "
-               "one the game lets him drive: "
+               "one that can move: "
                + kinds_where(sim::can_seat);
     case Shape::Scrap:
         return "an integer " + range(0, sim::kMaxSideScrap);

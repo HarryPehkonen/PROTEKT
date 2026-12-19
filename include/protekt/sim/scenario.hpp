@@ -31,9 +31,14 @@ struct Group {
     bool player{false};
 };
 
-/// G99: the kinds the game lets the human drive -- the one answer the parser's refusal and the
-/// app's seat both ask. Today the tanks (`is_tank`).
-[[nodiscard]] constexpr bool can_seat(UnitKind kind) noexcept { return is_tank(kind); }
+/// G99/G101: the kinds the game lets the human drive -- the one answer the parser's refusal, the
+/// spawner's seat (`seat_unit`) and the app's `player_tank` all ask. A PROPERTY, not a list:
+/// anything that can move. A building (the factory, the deployed recycler, scavenger and turret,
+/// every structure) cannot, and that is the only exclusion. Unarmed kinds are seats too: he moves
+/// and does not shoot. (`is_tank` keeps its other meanings -- the tank rules and the swap.)
+[[nodiscard]] constexpr bool can_seat(UnitKind kind) noexcept {
+    return spec_of(kind).max_speed.raw > 0;
+}
 
 /// A FORCE CLASS (N4, his ruling "None / Light / Heavy -- no vehicles, two, ten"): how many TANKS a
 /// side opens with. Counts and nothing else -- no balance is carried in a class.

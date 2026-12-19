@@ -9,6 +9,7 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "protekt/app/scenario_toml.hpp"
@@ -219,9 +220,12 @@ TEST(SideGroups, TwoSeatsOnOneSideAreRefusedNamingBothLines) {
 
 TEST(SideGroups, ASeatMustBeAKindTheGameLetsHimDriveAndIsRefusedByName) {
     const ScenarioParse parse
-        = load_scenario_data(group("[[human.group]]", "recycler", 1, 0, 0, "player = true")
+        = load_scenario_data(group("[[human.group]]", "deployed_recycler", 1, 0, 0, "player = true")
                              + group("[[alien.group]]", "tank", 1, 0, 0));
-    EXPECT_TRUE(refused_at(parse, {"line 6", "recycler", "player"}));
+    EXPECT_TRUE(refused_at(parse, {"line 6", "deployed_recycler", "player", "unit that can move"}));
+    EXPECT_FALSE(
+        load_scenario_data(group("[[human.group]]", "deployed_turret", 1, 0, 0, "player = true"))
+            .ok);
     // Shared, it is the same refusal.
     EXPECT_TRUE(
         refused_at(load_scenario_data(group("[[group]]", "factory", 1, 0, 0, "player = true")),
@@ -304,6 +308,60 @@ TEST(SideGroups, ASeatThatAForceClassWouldReplaceIsRefusedNotQuietlyDropped) {
                            + group("[[human.group]]", "hover_tank", 1, 8, 2, "player = true")
                            + group("[[alien.group]]", "tank", 1, 8, 2))
             .ok);
+}
+
+// --- G101: anything that can move is a seat ---------------------------------------------------
+
+TEST(SideGroups, CanSeatIsWhetherTheKindMovesNotWhetherItIsATank) {
+    for (const UnitKind kind :
+         {UnitKind::Scout, UnitKind::Scavenger, UnitKind::Recycler, UnitKind::Turret,
+          UnitKind::RocketTank, UnitKind::HoverTank, UnitKind::Tank, UnitKind::MortarBike}) {
+        EXPECT_TRUE(can_seat(kind)) << spec_of(kind).name;
+    }
+    for (const UnitKind kind : {UnitKind::Factory, UnitKind::DeployedRecycler,
+                                UnitKind::DeployedTurret, UnitKind::DeployedScavenger}) {
+        EXPECT_FALSE(can_seat(kind)) << spec_of(kind).name;
+    }
+}
+
+TEST(SideGroups, PlayerTrueOnAnyMovingKindStartsAndTheDrivenUnitIsThatUnit) {
+    const std::array<std::pair<const char*, UnitKind>, 5> kinds{
+        {{"scout", UnitKind::Scout},
+         {"scavenger", UnitKind::Scavenger},
+         {"turret", UnitKind::Turret},
+         {"rocket_tank", UnitKind::RocketTank},
+         {"recycler", UnitKind::Recycler}}};
+    for (const auto& [name, kind] : kinds) {
+        const ScenarioParse parse
+            = load_scenario_data(group("[[human.group]]", "tank", 1, 8, 2)
+                                 + group("[[human.group]]", name, 1, 2, 8, "player = true")
+                                 + group("[[alien.group]]", "tank", 1, 8, 2));
+        ASSERT_TRUE(parse.ok) << name << ": " << parse.error;
+        const Sim sim = Sim::create(skirmish(kSeed, parse.data));
+        const UnitId seat = seat_unit(sim, Side::Player);
+        ASSERT_TRUE(seat.valid()) << name;
+        EXPECT_EQ(seat, sim.units()[1].id) << name;
+        EXPECT_EQ(sim.find(seat)->kind, kind) << name;
+    }
+}
+
+TEST(SideGroups, AnUnarmedSeatCanStillBeMovedAndNothingAssumesAGun) {
+    const ScenarioParse parse
+        = load_scenario_data(group("[[human.group]]", "scavenger", 1, 8, 2, "player = true")
+                             + group("[[alien.group]]", "tank", 1, 8, 2));
+    ASSERT_TRUE(parse.ok) << parse.error;
+    Sim sim = Sim::create(skirmish(kSeed, parse.data));
+    const UnitId seat = seat_unit(sim, Side::Player);
+    ASSERT_TRUE(seat.valid());
+    const Unit before = *sim.find(seat);
+    sim.enqueue(Order{seat, orders::TakeControl{}}); // the app does this for the seat
+    for (int tick = 0; tick < 60; ++tick) {
+        sim.enqueue(Order{seat, orders::Strafe{Fixed::from_int(1), Fixed{}}});
+        sim.step();
+    }
+    const Unit& after = *sim.find(seat);
+    EXPECT_TRUE(after.alive);
+    EXPECT_TRUE(after.x != before.x || after.y != before.y) << "the unarmed seat did not move";
 }
 
 // --- the template ----------------------------------------------------------------------------
