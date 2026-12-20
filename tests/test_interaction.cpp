@@ -383,7 +383,7 @@ TEST(Trigger, AManualShotAtAHostileInRangeEmitsNoFiredEvent) {
         const sim::UnitId hostile = field.units().at(1).id;
         reload(field);
         const sim::Unit& target = *field.find(hostile);
-        // G100: a unit driving to a point picks no target of its own, so the CONTROL closes with
+        // G100 (reversed by G111; kept as written): so the CONTROL closes with
         // an Attack (its gun's shot is the sim's own decision); the manual case still drives.
         field.enqueue(manual ? Order{tank, sim::orders::MoveTo{target.x, target.y}}
                              : Order{tank, sim::orders::Attack{hostile}});

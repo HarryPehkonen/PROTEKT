@@ -204,30 +204,116 @@ TEST(IdleGuns, AnAttackOrderKeepsItsNamedTargetWhenANearerHostileAppears) {
     EXPECT_EQ(aimed_at.front(), named) << "the nearer hostile stole the named target";
 }
 
-TEST(IdleGuns, AUnitWithAMoveOrderFiresAtNothingOnTheWay) {
+/// G111: the tank at (x, y) is sent 30 tiles west; `prey_side` is who stands `gap` tiles east of
+/// it. Returns where the tank stood after every tick of the first `ticks`, the tick it first came
+/// within the arrival radius (-1: never), and whether it ever fired.
+struct Drive {
+    std::vector<std::pair<std::int64_t, std::int64_t>> path;
+    int arrived = -1;
+    bool fired = false;
+    bool route_kept = true;
+    std::uint16_t prey_hp_before = 0;
+    std::uint16_t prey_hp_after = 0;
+};
+[[nodiscard]] Drive drive_past(const Pair& at, Side prey_side, UnitKind mover, int ticks) {
+    Sim sim = build(
+        {{mover, Side::Player, at.x, at.y}, {UnitKind::Scavenger, prey_side, at.x + at.gap, at.y}});
+    const UnitId tank = nth(sim, Side::Player, 0);
+    const UnitId prey
+        = prey_side == Side::Player ? nth(sim, Side::Player, 1) : nth(sim, Side::Enemy, 0);
+    Drive out;
+    out.prey_hp_before = hp_of(sim, prey);
+    const Fixed gx = Fixed::from_int(at.x - 30);
+    const Fixed gy = Fixed::from_int(at.y);
+    sim.enqueue(Order{tank, orders::MoveTo{gx, gy}});
+    for (int tick = 0; tick < ticks; ++tick) {
+        sim.step();
+        const Unit& unit = *sim.find(tank);
+        out.path.emplace_back(unit.x.raw, unit.y.raw);
+        out.route_kept = out.route_kept && unit.stance == Stance::MoveTo && unit.guard_x == gx
+                         && unit.guard_y == gy;
+        const std::int64_t dx = unit.x.raw - gx.raw;
+        const std::int64_t dy = unit.y.raw - gy.raw;
+        if (out.arrived < 0
+            && dx * dx + dy * dy <= std::int64_t{kArriveRadiusRaw} * kArriveRadiusRaw) {
+            out.arrived = tick;
+        }
+        for (const Sim::Shot& shot : sim.shots()) {
+            out.fired = out.fired || shot.shooter == tank;
+        }
+    }
+    out.prey_hp_after = hp_of(sim, prey);
+    return out;
+}
+
+TEST(IdleGuns, G111AUnitWithAMoveOrderShootsWhatItPassesAndArrivesOnTheSameTick) {
     const Pair at = find_pair(true, 5);
     ASSERT_GE(at.x, 0);
-    // The prey is 5 tiles off the tank's line; the tank is told to drive on, 40 tiles west, away.
+    // Control: the same "prey" on the tank's OWN side -- never a target, so the tank just drives.
+    const Drive control = drive_past(at, Side::Player, UnitKind::Tank, 600);
+    const Drive real = drive_past(at, Side::Enemy, UnitKind::Tank, 600);
+    ASSERT_GE(control.arrived, 0) << "the control never arrived: the setup is wrong";
+    EXPECT_FALSE(control.fired);
+    EXPECT_TRUE(real.fired) << "a unit driving to a point shot at nothing it passed";
+    EXPECT_LT(real.prey_hp_after, real.prey_hp_before);
+    EXPECT_EQ(real.arrived, control.arrived) << "firing changed when it arrived";
+    EXPECT_EQ(real.path, control.path) << "firing moved the unit off its route";
+    EXPECT_TRUE(real.route_kept) << "stance or destination changed while it fired";
+}
+
+TEST(IdleGuns, G111AScoutSentToASpotShootsTheScavengerThatCrossesItsPath) {
+    const Pair at = find_pair(true, 3);
+    ASSERT_GE(at.x, 0);
+    const Drive real = drive_past(at, Side::Enemy, UnitKind::Scout, 600);
+    EXPECT_TRUE(real.fired);
+    EXPECT_LT(real.prey_hp_after, real.prey_hp_before);
+    EXPECT_TRUE(real.route_kept);
+    EXPECT_GE(real.arrived, 0);
+}
+
+TEST(IdleGuns, G111ADrivingUnitStillRefusesAFriendAndAHill) {
+    const Pair clear = find_pair(true, 5);
+    ASSERT_GE(clear.x, 0);
+    EXPECT_FALSE(drive_past(clear, Side::Player, UnitKind::Tank, 300).fired);
+    const Pair hill = find_pair(false, 8);
+    ASSERT_GE(hill.x, 0);
+    const Drive behind = drive_past(hill, Side::Enemy, UnitKind::Tank, 30);
+    EXPECT_EQ(behind.prey_hp_after, behind.prey_hp_before) << "it shot through a hill";
+}
+
+TEST(IdleGuns, G111AFollowerShootsWhatItPassesAndKeepsFollowing) {
+    const Pair at = find_pair(true, 5);
+    ASSERT_GE(at.x, 0);
+    Sim sim = build({{UnitKind::Tank, Side::Player, at.x, at.y},
+                     {UnitKind::Tank, Side::Player, at.x - 4, at.y},
+                     {UnitKind::Scavenger, Side::Enemy, at.x + at.gap, at.y}});
+    const UnitId follower = nth(sim, Side::Player, 0);
+    const UnitId lead = nth(sim, Side::Player, 1);
+    const UnitId prey = nth(sim, Side::Enemy, 0);
+    const std::uint16_t before = hp_of(sim, prey);
+    sim.enqueue(Order{lead, orders::MoveTo{Fixed::from_int(at.x - 34), Fixed::from_int(at.y)}});
+    sim.enqueue(Order{follower, orders::Follow{lead}});
+    bool fired = false;
+    for (int tick = 0; tick < 120; ++tick) {
+        sim.step();
+        for (const Sim::Shot& shot : sim.shots()) {
+            fired = fired || shot.shooter == follower;
+        }
+    }
+    EXPECT_TRUE(fired);
+    EXPECT_LT(hp_of(sim, prey), before);
+    EXPECT_EQ(sim.find(follower)->stance, Stance::Follow);
+}
+
+TEST(IdleGuns, G111TheDrivenUnitWithAMoveOrderStillDoesNotAutoFire) {
+    const Pair at = find_pair(true, 5);
+    ASSERT_GE(at.x, 0);
     Sim sim = build({{UnitKind::Tank, Side::Player, at.x, at.y},
                      {UnitKind::Scavenger, Side::Enemy, at.x + at.gap, at.y}});
     const UnitId tank = nth(sim, Side::Player, 0);
-    const UnitId prey = nth(sim, Side::Enemy, 0);
-    const std::uint16_t before = hp_of(sim, prey);
+    sim.enqueue(Order{tank, orders::TakeControl{}});
     sim.enqueue(Order{tank, orders::MoveTo{Fixed::from_int(at.x - 30), Fixed::from_int(at.y)}});
-    sim.step();
-    ASSERT_EQ(sim.find(tank)->stance, Stance::MoveTo);
-    bool fired = false;
-    for (int tick = 0; tick < 60; ++tick) { // while it is still on its way and in reach
-        sim.step();
-        if (sim.find(tank)->stance != Stance::MoveTo) {
-            break;
-        }
-        for (const Sim::Shot& shot : sim.shots()) {
-            fired = fired || shot.shooter == tank;
-        }
-    }
-    EXPECT_FALSE(fired) << "a unit driving to a point shot at what it passed";
-    EXPECT_EQ(hp_of(sim, prey), before);
+    EXPECT_FALSE(fires_within(sim, tank, kWindow));
 }
 
 TEST(IdleGuns, AnUndeployedTurretFiresOnceItHasStoodStillLongEnoughToMount) {

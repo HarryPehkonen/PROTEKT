@@ -323,7 +323,7 @@ TEST(Projectile, AMovingTankSendsItsOwnVelocityWithTheBolt) {
     Sim moving = make(
         {{Side::Player, UnitKind::Tank, 100, 100}, {Side::Enemy, UnitKind::Recycler, 108, 97}});
     moving.enqueue(Order{kFirst, orders::MoveTo{Fixed::from_int(100), Fixed::from_int(20)}});
-    // G100: a unit driving to a point picks no target of its own, so the trigger fires it.
+    // G100 (reversed by G111; kept as written): the trigger fires it.
     moving.enqueue(Order{kFirst, orders::FocusFire{kSecond}});
     ASSERT_GT(step_until_fired(moving), 0);
     const Projectile& shot = moving.projectiles().front();
