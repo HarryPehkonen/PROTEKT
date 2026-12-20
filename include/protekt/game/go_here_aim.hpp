@@ -35,4 +35,14 @@ struct GoHereOffer {
                                                        std::span<const sim::UnitId> selected,
                                                        sim::UnitId driven) noexcept;
 
+/// The friendly SPACE would follow, or an invalid id (G110): the living unit of the player's the
+/// crosshair is on, when at least one selected unit can take the order (anything but the `driven`
+/// hull). ANY kind of friendly, no list (G105). It is the last of SPACE's meanings -- the caller
+/// asks the attack, repair, deploy and go-here offers first -- and the one function the key and the
+/// menu's `SPACE Follow` row both read. An enemy under the mark is the attack, never this. Needs
+/// `options.aim`.
+[[nodiscard]] sim::UnitId follow_target(const sim::Sim& sim, const SceneOptions& options,
+                                        std::span<const sim::UnitId> selected,
+                                        sim::UnitId driven) noexcept;
+
 } // namespace protekt::game

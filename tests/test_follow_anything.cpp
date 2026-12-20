@@ -4,12 +4,18 @@
 // order (the sim already accepts any living target); an enemy under the mark is still the attack.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <string>
 #include <variant>
 #include <vector>
 
+#include "protekt/app/player_view.hpp"
+#include "protekt/game/go_here_aim.hpp"
 #include "protekt/game/interaction.hpp"
+#include "protekt/game/menu.hpp"
 #include "protekt/game/row.hpp"
 #include "protekt/game/scene.hpp"
+#include "protekt/game/session.hpp"
 #include "protekt/input/bindings.hpp"
 #include "protekt/input/input.hpp"
 #include "protekt/sim/sim.hpp"
@@ -116,6 +122,62 @@ TEST(FollowAnything, AnEnemyUnderTheMarkIsTheAttackNotAFollow) {
         EXPECT_NE(order.kind(), sim::OrderKind::Follow);
     }
     EXPECT_EQ(player.message(), "SPACE Attack");
+}
+
+// G110: THE PROMPT HE NEVER SAW. The order worked; the row never named it. Harri: "There is no
+// 'SPACE Follow' or anything similar." The row and the key read ONE function, `follow_target`.
+namespace {
+
+/// The state row's verb with the follower selected (F2), as the app draws it.
+[[nodiscard]] std::string row_verb(Field& f, Session& session) {
+    std::vector<sim::Order> orders;
+    session.frame(key_frame(input::kKeyF1 + 1), f.sim, f.options, orders);
+    EXPECT_EQ(session.selection().size(), 1U);
+    const std::vector<MenuRow> rows = app::menu_for(f.sim, session, f.options, false);
+    return rows.empty() ? std::string{} : rows.front().verb;
+}
+
+} // namespace
+
+TEST(FollowOffer, ATruckOverAFriendlyTurretIsOfferedFollowBeforeAnyPress) {
+    Field f = make_field(UnitKind::ServiceTruck, UnitKind::DeployedTurret);
+    Session session{f.driven};
+    EXPECT_EQ(row_verb(f, session), "Follow");
+    EXPECT_EQ(app::follow_offer(f.sim, session, f.options), f.subject);
+}
+
+TEST(FollowOffer, AScoutOverAFriendlyIsOfferedFollow) {
+    Field f = make_field(UnitKind::Tank, UnitKind::DeployedTurret);
+    Session session{f.driven};
+    EXPECT_EQ(row_verb(f, session), "Follow");
+}
+
+TEST(FollowOffer, AnEnemyUnderTheMarkIsOfferedAttackNeverFollow) {
+    Field f = make_field(UnitKind::Tank, UnitKind::Tank, Side::Enemy);
+    Session session{f.driven};
+    EXPECT_EQ(row_verb(f, session), "Attack");
+    EXPECT_FALSE(app::follow_offer(f.sim, session, f.options).valid());
+}
+
+TEST(FollowOffer, BareGroundStillOffersGoHere) {
+    Field f = make_field(UnitKind::Tank, UnitKind::Tank);
+    f.options.camera.yaw = 1.2F; // away from the subject, onto ground
+    Session session{f.driven};
+    EXPECT_EQ(row_verb(f, session), "Go Here");
+    EXPECT_FALSE(app::follow_offer(f.sim, session, f.options).valid());
+}
+
+TEST(FollowOffer, TheRowAndTheKeyAgree) {
+    Field f = make_field(UnitKind::ServiceTruck, UnitKind::DeployedTurret);
+    Session session{f.driven};
+    ASSERT_EQ(row_verb(f, session), "Follow");
+    std::vector<sim::Order> orders;
+    session.frame(key_frame(input::kKeySpace), f.sim, f.options, orders);
+    // `Session::frame` also lets the wingmen `tend`, so look for the Follow rather than count.
+    const auto follow = std::find_if(orders.begin(), orders.end(), [&f](const sim::Order& order) {
+        return order.unit == f.follower && order.kind() == sim::OrderKind::Follow;
+    });
+    EXPECT_TRUE(follow != orders.end());
 }
 
 } // namespace protekt::game

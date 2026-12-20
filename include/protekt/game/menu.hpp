@@ -276,6 +276,10 @@ struct MenuInput {
     /// last in line: ignored while a command is armed, an attack is offered or the deploy is
     /// offered.
     bool go_here{false};
+    /// SPACE would follow the friendly the crosshair is on (`follow_target`, G110): the state row
+    /// reads `SPACE Follow`. The last contextual prompt, after go here -- ignored wherever any of
+    /// the offers before it, or an armed command, owns SPACE.
+    bool follow{false};
     /// A selected turret is DEPLOYED: `7 Undeploy` applies. False draws the row dimmed
     /// (`DoesNotApply`), like `5 Pick Me Up` when you are not outside a vehicle.
     bool deployed{false};
@@ -455,6 +459,7 @@ inline constexpr std::string_view kVerbHold{"Hold"};
 inline constexpr std::string_view kVerbDeploy{"Deploy"};
 /// The state row's verb when SPACE would send the selection to the ground it is pointed at.
 inline constexpr std::string_view kVerbGoHere{"Go Here"};
+inline constexpr std::string_view kVerbFollow{"Follow"};
 /// The nav chain's state row's verb while the player is choosing where the beacon would go.
 inline constexpr std::string_view kVerbGetNav{"GET NAV"};
 /// The selected-vehicle rows that act (RECYCLE and its neighbours), written once so the table and

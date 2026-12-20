@@ -255,6 +255,9 @@ constexpr std::array kConstructorRows{
     if (in.go_here) {
         return std::string{kVerbGoHere};
     }
+    if (in.follow) {
+        return std::string{kVerbFollow};
+    }
     return in.target == MenuTarget::Selectable ? std::string{kVerbSelect} : std::string{};
 }
 
@@ -834,7 +837,7 @@ std::vector<MenuRow> menu_rows(const MenuInput& in) {
     }
     // Nothing selected: no menu, so nothing is drawn and a frame without a menu stays
     // byte-identical to one that never heard of this model.
-    if (in.subject == MenuSubject::None && !in.attack && !in.repair && !in.go_here) {
+    if (in.subject == MenuSubject::None && !in.attack && !in.repair && !in.go_here && !in.follow) {
         return rows;
     }
     rows.push_back(state_row(in));

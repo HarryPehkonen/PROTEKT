@@ -34,4 +34,22 @@ std::optional<GoHereOffer> go_here_offer(const sim::Sim& sim, const SceneOptions
     return GoHereOffer{picked.tile_x, picked.tile_y};
 }
 
+sim::UnitId follow_target(const sim::Sim& sim, const SceneOptions& options,
+                          std::span<const sim::UnitId> selected, sim::UnitId driven) noexcept {
+    if (!options.aim.has_value()) {
+        return sim::UnitId{};
+    }
+    const bool someone_can = std::any_of(selected.begin(), selected.end(),
+                                         [driven](sim::UnitId id) { return id != driven; });
+    if (!someone_can) {
+        return sim::UnitId{};
+    }
+    const Pick picked = pick(sim, options, options.aim->x, options.aim->y);
+    const sim::Unit* hit = picked.has_unit() ? sim.find(picked.unit) : nullptr;
+    if (hit == nullptr || !hit->alive || hit->side != sim::Side::Player) {
+        return sim::UnitId{};
+    }
+    return hit->id;
+}
+
 } // namespace protekt::game

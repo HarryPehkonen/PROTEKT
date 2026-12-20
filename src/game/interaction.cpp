@@ -469,7 +469,8 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
             }
             // Otherwise follow ANY unit of ours under the mark (G105): no kind list. The sim takes
             // any living unit as a followee; following a building simply means holding at it.
-            if (hit_is_ours) {
+            // The same `follow_target` the menu's `SPACE Follow` row is drawn from (G110).
+            if (follow_target(sim, options, selection_.units(), driven_).valid()) {
                 follow_crosshair_unit(sim, options);
                 message_ = "SPACE Follow";
             }

@@ -178,6 +178,18 @@ std::optional<game::GoHereOffer> go_here_offer_now(const sim::Sim& sim,
 
 } // namespace
 
+sim::UnitId follow_offer(const sim::Sim& sim, const game::Session& session,
+                         const game::SceneOptions& options) {
+    if (session.deploy_armed() || session.attack_armed() || session.repair_armed()
+        || session.nav_list_armed() || attack_offer(sim, session, options).valid()
+        || repair_offer(sim, session, options).valid()
+        || deploy_offer_now(sim, session, options).has_value()
+        || go_here_offer_now(sim, session, options).has_value()) {
+        return sim::UnitId{};
+    }
+    return game::follow_target(sim, options, session.selection().units(), session.driven());
+}
+
 std::optional<game::DeployLineTarget> deploy_line_target(const sim::Sim& sim,
                                                          const game::Session& session,
                                                          const game::SceneOptions& options) {
@@ -251,6 +263,7 @@ std::vector<game::MenuRow> menu_for(const sim::Sim& sim, const game::Session& se
     // command, which own SPACE (the same order `Interaction` takes them in).
     in.deploy = deploy_offer_now(sim, session, options).has_value();
     in.go_here = go_here_offer_now(sim, session, options).has_value();
+    in.follow = follow_offer(sim, session, options).valid();
     if (session.deploy_armed()) {
         // `un-deployed recycler menu -> 3`: the state row names the deploy and reads the distance
         // to the ground under the reticle, by the nav chain's own rule (`nav_metres`).

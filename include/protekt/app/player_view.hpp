@@ -143,6 +143,12 @@ inline constexpr float kEyeGroundClearanceMetres = 0.5F;
 [[nodiscard]] sim::UnitId repair_offer(const sim::Sim& sim, const game::Session& session,
                                        const game::SceneOptions& options);
 
+/// The friendly SPACE would follow this frame, or an invalid id (G110): `game::follow_target`,
+/// withheld wherever the attack, repair, deploy or go-here offer, or an armed command, owns SPACE
+/// -- the order `Interaction` takes them in. The menu's `SPACE Follow` row is drawn from this.
+[[nodiscard]] sim::UnitId follow_offer(const sim::Sim& sim, const game::Session& session,
+                                       const game::SceneOptions& options);
+
 /// The tile the white deploy line points at this frame, or nothing: the tile `SPACE Deploy` would
 /// send the selection to -- a pool's tile for the scavenger, the bare-ground spot for turrets (G79:
 /// that spot is the turret's go-to order, and had no line). Present exactly when the menu's state
