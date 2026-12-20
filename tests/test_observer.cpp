@@ -468,7 +468,12 @@ TEST(Observer, RenamingTheSupportVehiclesMovedNoRecordedBattle) {
     // has scavengers under fire, so their longer lives change the battle. Old value
     // 12799220118523215333 is the code at 1288a35; restored exactly by setting `kScavengerHp` back
     // to `kTankHp`.
-    EXPECT_EQ(log.final_hash, 15490111716457789917ULL);
+    // RE-RECORDED, G117 (UNITS TAKE THEIR OWN ROOM, `body_radius`): old value 15490111716457789917
+    // is restored exactly with the turret's and the scavenger's radii set back to the tank's (a
+    // temporary toggle, removed). The skirmish's scavengers and turrets now keep a tile between
+    // their centres, not three quarters of one, so they stand and step aside differently. The
+    // turret-only and scavenger-only splits were not run. Two runs agree.
+    EXPECT_EQ(log.final_hash, 1765036515580362595ULL);
 }
 
 TEST(Observer, TheFiredStreamForAScriptedBattleIsUnchanged) {

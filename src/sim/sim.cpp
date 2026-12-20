@@ -875,10 +875,10 @@ inline constexpr int kFriendPlanTiles = 3;
 /// The tiles a route planned for `unit` goes round because a FRIEND's body is on them (G13): for
 /// every living mobile STANDING friend within `kFriendPlanTiles` of `unit` (and `also`, the friend
 /// in its way, wherever it is), every tile whose CENTRE is inside the friend's body
-/// (`kBodyRadiusRaw`). A route is followed through tile centres, and a unit spawns on a tile's
-/// corner, where its body covers the four tiles round it -- the one tile its corner floors to would
-/// leave three open that no unit can drive through. `unit`'s own tile is never in the list (it is
-/// where a plan starts).
+/// (`clearance(unit.kind, friend.kind)`, G117). A route is followed through tile centres, and a
+/// unit spawns on a tile's corner, where its body covers the four tiles round it -- the one tile
+/// its corner floors to would leave three open that no unit can drive through. `unit`'s own tile is
+/// never in the list (it is where a plan starts).
 [[nodiscard]] std::vector<TileXY> friend_tiles(std::span<const Unit> units, const Unit& unit,
                                                const Unit* also) {
     const TileXY start = tile_of(unit.x, unit.y);
@@ -888,6 +888,9 @@ inline constexpr int kFriendPlanTiles = 3;
             || other.deploy_ticks != 0 || !profile(other.kind).mobile || !standing(other)) {
             continue;
         }
+        // G117: how far a tile's centre must be from THIS friend for `unit` to stand on it -- the
+        // two kinds' radii together, not one number for every pair.
+        const std::int64_t keep = clearance(unit.kind, other.kind);
         const TileXY at = tile_of(other.x, other.y);
         const int reach = std::max(std::abs(static_cast<int>(at.x) - start.x),
                                    std::abs(static_cast<int>(at.y) - start.y));
@@ -904,8 +907,7 @@ inline constexpr int kFriendPlanTiles = 3;
                                         + (Fixed::kOne / 2) - other.x.raw;
                 const std::int64_t cy = (static_cast<std::int64_t>(ty) << Fixed::kShift)
                                         + (Fixed::kOne / 2) - other.y.raw;
-                if ((cx * cx) + (cy * cy)
-                    < static_cast<std::int64_t>(kBodyRadiusRaw) * kBodyRadiusRaw) {
+                if ((cx * cx) + (cy * cy) < keep * keep) {
                     tiles.push_back(
                         TileXY{static_cast<std::uint8_t>(tx), static_cast<std::uint8_t>(ty)});
                 }
@@ -916,7 +918,7 @@ inline constexpr int kFriendPlanTiles = 3;
 }
 
 /// Whether `unit` can drive in a straight line from where it stands to the centre of tile (`tx`,
-/// `ty`) without coming inside the body (`kBodyRadiusRaw`) of any friend. In 1/256 tile, as
+/// `ty`) without coming inside the body (`clearance`, G117) of any friend. In 1/256 tile, as
 /// `point_segment_dist2` is asked elsewhere.
 [[nodiscard]] bool clear_of_friends(std::span<const Unit> units, const Unit& unit, int tx,
                                     int ty) noexcept {
@@ -924,14 +926,13 @@ inline constexpr int kFriendPlanTiles = 3;
     const std::int64_t ay = unit.y.raw >> 8;
     const std::int64_t bx = (static_cast<std::int64_t>(tx) << 8) + 128;
     const std::int64_t by = (static_cast<std::int64_t>(ty) << 8) + 128;
-    constexpr std::int64_t kBody = kBodyRadiusRaw >> 8;
     for (const Unit& other : units) {
         if (!other.alive || other.id == unit.id || other.side != unit.side
             || other.deploy_ticks != 0 || !profile(other.kind).mobile) {
             continue;
         }
-        if (point_segment_dist2(other.x.raw >> 8, other.y.raw >> 8, ax, ay, bx, by)
-            < kBody * kBody) {
+        const std::int64_t body = clearance(unit.kind, other.kind) >> 8;
+        if (point_segment_dist2(other.x.raw >> 8, other.y.raw >> 8, ax, ay, bx, by) < body * body) {
             return false;
         }
     }
@@ -2542,25 +2543,28 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
 enum class Whose : std::uint8_t { Any, Friend, Foe };
 
 /// The vehicle a step would run into, or null: the first living MOBILE unit (by id) that the step
-/// brings inside `kBodyRadiusRaw` of `unit` AND closer than it was, so two vehicles already
-/// overlapping can always drive apart. A building is not a vehicle -- the ground already refuses
-/// it -- and a unit in the middle of deploying is a site, not a body: it is not moved. `whose`
-/// narrows the question to friends or to foes.
+/// brings inside `clearance(unit.kind, other.kind)` (G117: the two radii together) of `unit` AND
+/// closer than it was, so two vehicles already overlapping can always drive apart. A building is
+/// not a vehicle -- the ground already refuses it -- and a unit in the middle of deploying is a
+/// site, not a body: it is not moved. `whose` narrows the question to friends or to foes.
 [[nodiscard]] Unit* vehicle_in_the_way(std::vector<Unit>& units, const Unit& unit, std::int64_t dx,
                                        std::int64_t dy, Whose whose = Whose::Any) noexcept {
     // G26: a WHEELED RECYCLER is a solid in the ground (`has_solid_body`), so it is not a vehicle
     // anyone runs into -- the ground refuses it first, and nothing shoves it. When it is the one
     // MOVING, what it runs into is met at the edge of its body, not three quarters of a tile from
     // its centre, so it does not drive its body over a vehicle.
-    const std::int64_t radius
-        = unit.kind == UnitKind::Recycler
-              ? (static_cast<std::int64_t>(kRecyclerBodyRadiusTiles) * Fixed::kOne) + kBodyRadiusRaw
-              : kBodyRadiusRaw;
     for (Unit& other : units) {
         if (!other.alive || other.id == unit.id || other.deploy_ticks != 0
             || !profile(other.kind).mobile || other.kind == UnitKind::Recycler) {
             continue;
         }
+        // G117: the recycler's body is still met at its own edge plus the old whole-tank
+        // clearance (not changed); every other pair keeps the sum of the two kinds' radii.
+        const std::int64_t radius
+            = unit.kind == UnitKind::Recycler
+                  ? (static_cast<std::int64_t>(kRecyclerBodyRadiusTiles) * Fixed::kOne)
+                        + kBodyRadiusRaw
+                  : clearance(unit.kind, other.kind);
         if ((whose == Whose::Friend && other.side != unit.side)
             || (whose == Whose::Foe && other.side == unit.side)) {
             continue;

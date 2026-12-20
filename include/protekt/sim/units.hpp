@@ -612,6 +612,40 @@ inline constexpr std::int32_t kArriveRadiusRaw = 1 << 16; ///< 1 tile
 /// How close two vehicle centres may come before one is "in" the other: three quarters of a tile.
 /// Spawn placement keeps units a whole tile apart, so a fresh battle starts with nobody touching.
 inline constexpr std::int32_t kBodyRadiusRaw = (3 << 16) / 4;
+
+/// G117, THE BODY RADIUS IS A PROPERTY OF THE KIND. `kBodyRadiusRaw` above is what two TANKS keep
+/// between their centres; it was the one number for every kind, so ten turrets (a 2 m barrel) and
+/// ten scavengers (a 1.88 m scoop out front) were packed as close as ten tanks. Each kind now has
+/// its own `body_radius`, and two vehicles keep `clearance` -- the SUM of their two radii --
+/// between their centres. Two tanks therefore keep exactly `kBodyRadiusRaw`, as they always did.
+///
+/// WHERE THE NUMBERS COME FROM: THE DRAWING, as `body_height_of` does. A kind's radius is HALF of
+/// the farthest it is drawn to reach from its centre in plan, rounded UP to an eighth of a tile (a
+/// tile is 2 m, so 0.25 m) -- so two of a kind stand a whole reach apart. `game::shape_extent` and
+/// the turret's gun numbers are the reference; test_body_radius.cpp measures the drawing and fails
+/// when a model is redrawn past its radius.
+/// The tank's is the hull's corner, sqrt(1.3^2 + 0.6^2) = 1.432 m = 0.716 tile, so 0.75 tile and
+/// a radius of 0.375. The turret's is the barrel's tip, `game::kTurretBarrelTip` = 2.0 m = 1.0
+/// tile, so a radius of 0.5. The scavenger's is the scoop's corner, sqrt(1.88^2 + 0.62^2) = 1.98 m
+/// = 0.99 tile, so 1.0 tile and a radius of 0.5.
+/// Every other kind is as it was: the tank's. (Each is drawn to a reach of its own -- the walker's
+/// 1.0 m, the apc's 1.5 m; reported in G117, not changed.)
+[[nodiscard]] constexpr std::int32_t body_radius(UnitKind kind) noexcept {
+    switch (kind) {
+    case UnitKind::Turret:
+    case UnitKind::DeployedTurret:
+    case UnitKind::Scavenger:
+        return 1 << 15; // half a tile
+    default:
+        return kBodyRadiusRaw / 2; // three eighths of a tile
+    }
+}
+/// How far apart two vehicles' centres must stay: the sum of their radii.
+[[nodiscard]] constexpr std::int32_t clearance(UnitKind a, UnitKind b) noexcept {
+    return body_radius(a) + body_radius(b);
+}
+static_assert(clearance(UnitKind::Tank, UnitKind::Tank) == kBodyRadiusRaw,
+              "two tanks keep what they always kept");
 /// THE COST OF A SHOVE: a unit pushing another moves at this fraction of its speed (2/3) -- the
 /// number "with difficulty" is. The shoved vehicle is carried the pusher's step, so the pair moves
 /// at two thirds of the pusher's free speed.
