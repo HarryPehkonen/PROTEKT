@@ -1,0 +1,365 @@
+// G114: A BUILDER BUILDS ONE SITE AT A TIME, and a cancelled site gives its scrap back.
+//
+// Harri: "A builder builds one site at a time. If I have two builders, one is building something,
+// and another builder walks by, there is no difference when compared to having just the one builder
+// build." And: "If a build is cancelled, ALL of the scrap is refunded, except if it exceeds my
+// storage, that extra scrap is lost. For example, if I have room for 40 units and I hold 20, and I
+// get a refund of 60, I only get 20 of it so I possess 40, which is my maximum at the time -- I
+// lose the 40."
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "protekt/game/interaction.hpp"
+#include "protekt/game/menu.hpp"
+#include "protekt/game/row.hpp"
+#include "protekt/game/scene.hpp"
+#include "protekt/input/bindings.hpp"
+#include "protekt/input/input.hpp"
+#include "protekt/sim/orders.hpp"
+#include "protekt/sim/pool.hpp"
+#include "protekt/sim/scenario.hpp"
+#include "protekt/sim/sim.hpp"
+#include "protekt/sim/spec.hpp"
+#include "protekt/sim/units.hpp"
+
+namespace protekt {
+namespace {
+
+using sim::Fixed;
+using sim::Side;
+using sim::UnitKind;
+
+constexpr std::uint64_t kSeed = 42;
+constexpr int kBlockW = 16;
+constexpr int kBlockH = 14;
+const std::uint16_t kPowerTicks = sim::spec_of(UnitKind::Power).build_ticks;
+const std::uint16_t kPowerCost = sim::spec_of(UnitKind::Power).cost;
+
+struct Block {
+    int x{};
+    int y{};
+};
+
+[[nodiscard]] Block open_block() {
+    for (int by = 20; by < 200; by += 2) {
+        for (int bx = 20; bx < 200; bx += 2) {
+            bool clear = true;
+            for (int dy = 0; dy < kBlockH && clear; ++dy) {
+                for (int dx = 0; dx < kBlockW && clear; ++dx) {
+                    clear = sim::tile_passable(kSeed, bx + dx, by + dy);
+                }
+            }
+            if (clear) {
+                return Block{bx, by};
+            }
+        }
+    }
+    return Block{-1, -1};
+}
+
+/// TWO POWER SITES, ONE TILE APART: A on x 5..8, B on x 10..13 (a Power is 4x4), the gap column
+/// x = 9 between them. A unit standing in the gap is within one tile of BOTH.
+constexpr int kAx = 5;
+constexpr int kBx = 10;
+constexpr int kRow = 5;
+constexpr int kGapX = 9;
+
+struct Yard {
+    sim::Sim sim;
+    Block block;
+    std::vector<sim::UnitId> builders;
+};
+
+[[nodiscard]] Yard make_yard(int builders, std::uint16_t ore = 100, std::uint16_t cap = 400,
+                             bool recycler = false, bool scavenger = false) {
+    Yard y{};
+    y.block = open_block();
+    sim::Scenario scenario{kSeed, {}};
+    for (int i = 0; i < builders; ++i) {
+        scenario.spawns.push_back(
+            sim::Spawn{UnitKind::Constructor, Side::Player, y.block.x + kGapX, y.block.y + 6 + i});
+    }
+    if (recycler) {
+        scenario.spawns.push_back(
+            sim::Spawn{UnitKind::Recycler, Side::Player, y.block.x + 1, y.block.y + 12});
+    }
+    if (scavenger) {
+        scenario.pools.push_back(sim::Pool{y.block.x + 1, y.block.y + 1});
+        scenario.spawns.push_back(
+            sim::Spawn{UnitKind::Scavenger, Side::Player, y.block.x + 1, y.block.y + 1});
+    }
+    scenario.spawns.push_back(sim::Spawn{UnitKind::Factory, Side::Enemy, 220, 220});
+    scenario.store_capacity = cap;
+    scenario.start_ore = ore;
+    y.sim = sim::Sim::create(scenario);
+    for (int i = 0; i < builders; ++i) {
+        y.builders.push_back(y.sim.units().at(static_cast<std::size_t>(i)).id);
+    }
+    return y;
+}
+
+[[nodiscard]] sim::Order place_at(sim::UnitId who, const Block& b, int x) {
+    return sim::Order{who, sim::orders::Place{UnitKind::Power, b.x + x, b.y + kRow, false}};
+}
+
+[[nodiscard]] std::vector<const sim::Unit*> sites(const sim::Sim& s) {
+    std::vector<const sim::Unit*> out;
+    for (const sim::Unit& u : s.units()) {
+        if (u.alive && u.kind == UnitKind::Power && sim::under_construction(u)) {
+            out.push_back(&u);
+        }
+    }
+    return out;
+}
+
+[[nodiscard]] int progress(const sim::Unit& site) { return kPowerTicks - site.build_left; }
+
+void run(sim::Sim& s, int ticks) {
+    for (int i = 0; i < ticks; ++i) {
+        s.step();
+    }
+}
+
+} // namespace
+
+// ------------------------------------------------------------------------- one builder, one site
+
+TEST(OneSite, ABuilderSentToTheSecondSiteRaisesOnlyThatOneWithBothInReach) {
+    Yard y = make_yard(1);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    y.sim.enqueue(
+        place_at(y.builders.at(0), y.block, kBx)); // the last one placed: it is SENT there
+    run(y.sim, 100);
+    const auto s = sites(y.sim);
+    ASSERT_EQ(s.size(), 2U);
+    EXPECT_EQ(progress(*s.at(0)), 0) << "site A was in reach but is not the one it was sent to";
+    EXPECT_GT(progress(*s.at(1)), 80) << "site B is the one it works";
+}
+
+TEST(OneSite, ABuilderSentToTheFirstSiteRaisesOnlyThatOne) {
+    Yard y = make_yard(1);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kBx)); // placed first: the lower id
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx)); // placed last: where it is sent
+    run(y.sim, 100);
+    const auto s = sites(y.sim);
+    ASSERT_EQ(s.size(), 2U);
+    EXPECT_EQ(progress(*s.at(0)), 0) << "the other site, in reach, waits";
+    EXPECT_GT(progress(*s.at(1)), 80);
+}
+
+TEST(OneSite, AnIdleBuilderBetweenTwoSitesHelpsOnlyTheNearerOne) {
+    Yard y = make_yard(1);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kBx));
+    y.sim.enqueue(sim::Order{y.builders.at(0), sim::orders::Stop{}}); // no errand: just standing
+    run(y.sim, 100);
+    const auto s = sites(y.sim);
+    ASSERT_EQ(s.size(), 2U);
+    // The gap column touches A's east edge (distance 0) and is one tile off B's west edge.
+    EXPECT_GT(progress(*s.at(0)), 80) << "the nearer site";
+    EXPECT_EQ(progress(*s.at(1)), 0) << "the other waits for a builder of its own";
+}
+
+// ------------------------------------------------------------------------------ no stacking
+
+TEST(OneSite, TwoBuildersOnOneSiteAreNoFasterThanOne) {
+    Yard one = make_yard(1);
+    Yard two = make_yard(2);
+    one.sim.enqueue(place_at(one.builders.at(0), one.block, kAx));
+    two.sim.enqueue(place_at(two.builders.at(0), two.block, kAx));
+    run(one.sim, 200);
+    run(two.sim, 200);
+    ASSERT_EQ(sites(one.sim).size(), 1U);
+    ASSERT_EQ(sites(two.sim).size(), 1U);
+    EXPECT_GT(progress(*sites(one.sim).at(0)), 150);
+    EXPECT_EQ(progress(*sites(two.sim).at(0)), progress(*sites(one.sim).at(0)))
+        << "stacking is deliberately off";
+}
+
+// -------------------------------------------------------------------------- the refund's number
+
+TEST(OneSite, HarrisExampleRoomForFortyHoldingTwentyRefundOfSixtyLeavesFortyAndLosesForty) {
+    const std::uint16_t after = sim::store_credit(20, 60, 40);
+    EXPECT_EQ(after, 40U) << "he possesses his maximum";
+    EXPECT_EQ(20 + 60 - after, 40) << "the forty that did not fit is lost";
+    EXPECT_EQ(sim::store_credit(10, 30, 40), 40U) << "it fits exactly: nothing lost";
+    EXPECT_EQ(sim::store_credit(0, 30, 40), 30U) << "it fits with room to spare";
+    EXPECT_EQ(sim::store_credit(50, 30, 40), 50U) << "a bank over capacity is not raised";
+}
+
+// ----------------------------------------------------------------------------- cancelling a site
+
+TEST(OneSite, CancellingAFreshSiteReturnsTheWholeCostAndFreesTheFootprint) {
+    Yard y = make_yard(1, 100, 400);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    y.sim.step();
+    ASSERT_EQ(y.sim.ore(Side::Player), 100U - kPowerCost);
+    ASSERT_TRUE(sim::building_blocks(y.sim.units(), y.block.x + kAx, y.block.y + kRow));
+    const sim::UnitId site = sites(y.sim).at(0)->id;
+    y.sim.enqueue(sim::Order{site, sim::orders::CancelSite{}});
+    y.sim.step();
+    EXPECT_EQ(y.sim.ore(Side::Player), 100U) << "ALL of it comes back";
+    EXPECT_FALSE(y.sim.find(site)->alive);
+    EXPECT_TRUE(sites(y.sim).empty());
+    EXPECT_FALSE(sim::building_blocks(y.sim.units(), y.block.x + kAx, y.block.y + kRow))
+        << "the footprint is free";
+    // and free to build on again
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    y.sim.step();
+    EXPECT_EQ(sites(y.sim).size(), 1U);
+}
+
+TEST(OneSite, CancellingAHalfBuiltSiteReturnsTheWholeCostNotWhatIsLeft) {
+    Yard y = make_yard(1, 100, 400);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    run(y.sim, 300);
+    const sim::Unit* site = sites(y.sim).at(0);
+    ASSERT_GT(progress(*site), 200);
+    ASSERT_LT(progress(*site), kPowerTicks);
+    const sim::UnitId id = site->id;
+    y.sim.enqueue(sim::Order{id, sim::orders::CancelSite{}});
+    y.sim.step();
+    EXPECT_EQ(y.sim.ore(Side::Player), 100U);
+}
+
+TEST(OneSite, ARefundThatExceedsTheStoreIsClampedAndTheRestIsLost) {
+    // The store holds 40 (the default). 40 scrap, a Power paid for: 10 left. The recycler's
+    // trickle brings the bank up while the site waits (the builder is sent away), and the cancel
+    // then refunds the whole cost into a store with room for less.
+    Yard y = make_yard(1, 40, 40, /*recycler=*/true);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    y.sim.enqueue(sim::Order{y.builders.at(0), sim::orders::MoveTo{Fixed::from_int(y.block.x),
+                                                                   Fixed::from_int(y.block.y)}});
+    y.sim.step();
+    ASSERT_EQ(sites(y.sim).size(), 1U) << "ore " << y.sim.ore(Side::Player);
+    int guard = 0;
+    while (y.sim.ore(Side::Player) < 25U && guard++ < 20000) {
+        y.sim.step();
+    }
+    ASSERT_GE(y.sim.ore(Side::Player), 25U);
+    ASSERT_GT(sites(y.sim).at(0)->build_left, kPowerTicks / 2) << "it is still a site, unbuilt";
+    const unsigned held = y.sim.ore(Side::Player);
+    ASSERT_GT(held + kPowerCost, 40U) << "the refund must not fit";
+    y.sim.enqueue(sim::Order{sites(y.sim).at(0)->id, sim::orders::CancelSite{}});
+    y.sim.step();
+    EXPECT_EQ(y.sim.ore(Side::Player), 40U)
+        << "held " << held << " + " << kPowerCost << " refund, capped at the store";
+}
+
+TEST(OneSite, TheCapacityThatCountsIsTheOneAtTheTickOfTheCancel) {
+    // Placed with a store of 40; a scavenger deploys afterwards and the store becomes 60. The
+    // refund is judged against 60: with 40 it would have been cut short.
+    Yard y = make_yard(1, 40, 40, /*recycler=*/false, /*scavenger=*/true);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    y.sim.enqueue(sim::Order{y.builders.at(0), sim::orders::MoveTo{Fixed::from_int(y.block.x),
+                                                                   Fixed::from_int(y.block.y)}});
+    int guard = 0;
+    while (y.sim.capacity(Side::Player) < 60U && guard++ < 3000) {
+        y.sim.step();
+    }
+    ASSERT_EQ(y.sim.capacity(Side::Player), 60U) << "the scavenger deployed";
+    guard = 0;
+    while (y.sim.ore(Side::Player) < 40U && guard++ < 6000) {
+        y.sim.step();
+    }
+    ASSERT_GE(y.sim.ore(Side::Player), 40U);
+    y.sim.enqueue(sim::Order{sites(y.sim).at(0)->id, sim::orders::CancelSite{}});
+    y.sim.step();
+    EXPECT_EQ(y.sim.ore(Side::Player), 60U) << "40 + 30 refund, capped at the store AS IT IS NOW";
+}
+
+TEST(OneSite, AFinishedBuildingCannotBeCancelledAndStillRecyclesForHalf) {
+    Yard y = make_yard(1, 100, 400);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    run(y.sim, kPowerTicks + 200);
+    const sim::Unit* power = nullptr;
+    for (const sim::Unit& u : y.sim.units()) {
+        if (u.alive && u.kind == UnitKind::Power) {
+            power = &u;
+        }
+    }
+    ASSERT_NE(power, nullptr);
+    ASSERT_FALSE(sim::under_construction(*power));
+    const unsigned bank = y.sim.ore(Side::Player);
+    const sim::UnitId id = power->id;
+    y.sim.enqueue(sim::Order{id, sim::orders::CancelSite{}});
+    y.sim.step();
+    EXPECT_TRUE(y.sim.find(id)->alive) << "a finished building is not a site";
+    EXPECT_EQ(y.sim.ore(Side::Player), bank);
+    // The recycle rule is untouched: half the cost, as it was.
+    EXPECT_EQ(sim::recycle_refund(UnitKind::Power),
+              std::max<int>(kPowerCost / sim::kRecycleRefundDivisor, sim::kRecycleOre));
+}
+
+// ------------------------------------------------------------------------------ the key
+
+namespace {
+
+[[nodiscard]] input::InputFrame key_frame(std::int32_t scancode) {
+    input::InputFrame frame{};
+    frame.keys.push_back(input::KeyEvent{scancode, true, false});
+    return frame;
+}
+
+} // namespace
+
+TEST(OneSite, ASelectedSiteOffersCancelSiteOnKeyOneAndNotRecycle) {
+    // A Power site 40 m ahead of the camera, a tank to drive, a Constructor held far away.
+    sim::Scenario scenario{kSeed,
+                           {{UnitKind::Tank, Side::Player, 36, 44},
+                            {UnitKind::Constructor, Side::Player, 36, 58},
+                            {UnitKind::Factory, Side::Enemy, 150, 150}}};
+    scenario.start_ore = 40;
+    sim::Sim sim = sim::Sim::create(scenario);
+    sim.enqueue(
+        sim::Order{sim.units().at(1).id, sim::orders::Place{UnitKind::Power, 38, 58, false}});
+    sim.enqueue(sim::Order{sim.units().at(1).id, sim::orders::Stop{}});
+    sim.step();
+    ASSERT_EQ(sites(sim).size(), 1U);
+    const sim::UnitId site = sites(sim).at(0)->id;
+
+    game::SceneOptions options;
+    options.seed = kSeed;
+    options.extent = game::Extent{1280, 720};
+    const sim::Unit* s = sim.find(site);
+    options.camera
+        = game::Camera{80.0F, game::ground_metres(kSeed, s->x, s->y) + 0.9F, 80.0F, 0.0F, 0.0F};
+    options.aim = game::Aim{640.0F, 360.0F};
+    game::RowState row;
+    row.update(sim, Side::Player, 0);
+    options.row = &row;
+
+    game::Interaction player{sim.units().at(0).id};
+    player.handle(key_frame(input::kKeySpace), sim, options);
+    ASSERT_EQ(player.selection().size(), 1U) << "SPACE over the site selects it";
+    ASSERT_EQ(player.selection().units().front(), site);
+
+    game::MenuInput in;
+    in.subject = game::menu_subject_of(sim, player.selection().units());
+    ASSERT_EQ(in.subject, game::MenuSubject::Site);
+    bool cancel = false;
+    for (const game::MenuRow& r : game::menu_rows(in)) {
+        EXPECT_NE(r.verb, game::kVerbRecycle) << "a site is not a finished unit";
+        if (r.verb == game::kVerbCancelSite) {
+            cancel = true;
+            EXPECT_EQ(r.key, "1");
+        }
+    }
+    EXPECT_TRUE(cancel) << "the HUD names the row";
+
+    player.handle(key_frame(input::kKey1), sim, options);
+    const std::vector<sim::Order> orders = player.take_orders();
+    ASSERT_EQ(orders.size(), 1U);
+    EXPECT_EQ(orders.front().unit, site);
+    EXPECT_EQ(orders.front().kind(), sim::OrderKind::CancelSite);
+    sim.enqueue(orders.front());
+    sim.step();
+    EXPECT_FALSE(sim.find(site)->alive);
+    EXPECT_TRUE(player.selection().empty()) << "a completed command closes the menu";
+}
+
+} // namespace protekt

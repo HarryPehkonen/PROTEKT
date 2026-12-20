@@ -248,6 +248,15 @@ struct Boost {
     bool held{};
 };
 
+/// CANCEL A SITE (G114, Harri: "if a build is cancelled, ALL of the scrap is refunded, except if it
+/// exceeds my storage, that extra scrap is lost"). The order addresses the SITE -- a building still
+/// under construction (`under_construction`) -- and removes it: its footprint is free from the next
+/// tick and the whole cost it was paid at placement goes back into its side's bank, as far as the
+/// store can hold AT THE TICK OF THE CANCEL (`store_capacity`); what does not fit is lost, not
+/// scattered. Empty. Refused for anything that is not a living site: a FINISHED building is
+/// recycled for half, never cancelled. Not `CancelBuild`, which empties a producer's unit queue.
+struct CancelSite {};
+
 } // namespace orders
 
 using OrderPayload
@@ -256,7 +265,7 @@ using OrderPayload
                    orders::FireLob, orders::Deploy, orders::Recycle, orders::FireFan,
                    orders::FireRocket, orders::TakeControl, orders::Build, orders::Undeploy,
                    orders::Defend, orders::CancelBuild, orders::Repair, orders::Place, orders::Jump,
-                   orders::Boost>;
+                   orders::Boost, orders::CancelSite>;
 
 /// How each payload alternative is named and reported. This is the payload's index, in the
 /// payload's order, and the assertions below make that true rather than intended.
@@ -295,9 +304,11 @@ enum class OrderKind : std::uint8_t {
     Jump = 21,
     /// Appended after Jump, never inserted, for the reason every value above was.
     Boost = 22,
+    /// Appended after Boost, never inserted, for the reason every value above was.
+    CancelSite = 23,
 };
 
-inline constexpr std::size_t kOrderKindCount = static_cast<std::size_t>(OrderKind::Boost) + 1;
+inline constexpr std::size_t kOrderKindCount = static_cast<std::size_t>(OrderKind::CancelSite) + 1;
 
 static_assert(std::variant_size_v<OrderPayload> == kOrderKindCount,
               "every alternative needs a kind, and every kind an alternative");
@@ -331,6 +342,7 @@ static_assert(std::is_same_v<PayloadOf<OrderKind::Repair>, orders::Repair>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::Place>, orders::Place>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::Jump>, orders::Jump>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::Boost>, orders::Boost>);
+static_assert(std::is_same_v<PayloadOf<OrderKind::CancelSite>, orders::CancelSite>);
 
 /// The kind is the payload's own index. There is no second field that can disagree with it, which
 /// is precisely what the flat record could not promise.

@@ -598,6 +598,22 @@ is your trigger), and a **move order** -- a unit driving to a point fires at not
 shoots again once it has arrived (shooting what it passes is attack-move, which is not built). With the
 fog of war on, only an enemy your side currently sees is a target.
 
+### One builder, one site; cancelling a site (G114)
+
+A Constructor builds **one site at a time**. The site it was sent to (placing a building sends it) is
+the one it works: while it stands there it advances no other site in reach, and on the way it advances
+nothing it passes. A Constructor with no errand (idle, or moving) that has sites in reach works the
+**nearest** one -- the least distance to the footprint, a tie to the lowest id. A site nobody is working
+waits. **Stacking is deliberately off:** a second builder at the same site is no faster than one
+(Harri: "there is no difference when compared to having just the one builder build").
+
+**Cancelling a site:** point at a site and press `SPACE` to select it (as for any of your units); its
+menu is one row, **`1 Cancel Site`**. The site is removed, its footprint is free at once and **all** of
+its price goes back into your store -- as far as the store holds it **at that moment** (40 plus 20 per
+deployed scavenger); what does not fit is lost, not scattered. Room for 40, holding 20, a refund of 60:
+you hold 40 and 40 are gone. A destroyed site still loses its scrap, and a *finished* building is not
+cancelled -- `Recycle` is a different row and refunds half. Replays carry it as `cancelsite <site>`.
+
 ### Friendly fire
 
 **Your units will not fire on your own side on their own initiative.** Auto-engagement only ever picks a

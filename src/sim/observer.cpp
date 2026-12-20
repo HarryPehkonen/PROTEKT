@@ -424,6 +424,8 @@ const char* to_string(OrderKind kind) noexcept {
         return "jump";
     case OrderKind::Boost:
         return "boost";
+    case OrderKind::CancelSite:
+        return "cancelsite";
     }
     return "unknown";
 }

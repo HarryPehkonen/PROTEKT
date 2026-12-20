@@ -849,6 +849,8 @@ void Interaction::menu_digit(const sim::Sim& sim, const SceneOptions& options, i
         arm_construct();
     } else if (row->verb == kVerbRecycle) {
         recycle_selection(sim);
+    } else if (row->verb == kVerbCancelSite) {
+        cancel_selected_sites(sim);
     } else if (row->verb == kVerbDefend) {
         defend_selection(sim, options);
     } else if (row->verb == kVerbUndeploy) {
@@ -940,6 +942,27 @@ void Interaction::cancel_selected_builds(const sim::Sim& sim) {
             pending_.push_back(sim::Order{id, sim::orders::CancelBuild{}});
         }
     }
+}
+
+void Interaction::cancel_selected_sites(const sim::Sim& sim) {
+    const std::span<const sim::UnitId> held = selection_.units();
+    std::vector<sim::UnitId> chosen(held.begin(), held.end());
+    std::sort(chosen.begin(), chosen.end());
+    int cancelled = 0;
+    for (const sim::UnitId id : chosen) {
+        const sim::Unit* unit = sim.find(id);
+        if (unit != nullptr && unit->alive && unit->side == sim::Side::Player
+            && sim::under_construction(*unit)) {
+            pending_.push_back(sim::Order{id, sim::orders::CancelSite{}});
+            ++cancelled;
+        }
+    }
+    if (cancelled == 0) {
+        refuse("There is no site to cancel.");
+        return;
+    }
+    message_ = "site cancelled: its scrap is back, as far as the store holds it.";
+    selection_.clear(); // the sequence is complete: the menu closes (see `menu_digit`)
 }
 
 void Interaction::bring_up_building(const sim::Sim& sim, int key) {

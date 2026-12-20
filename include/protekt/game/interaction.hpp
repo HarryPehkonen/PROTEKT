@@ -375,6 +375,8 @@ private:
     /// `0 RECYCLE`: order every orderable selected unit to the side's own recycler. Refused when
     /// the side has no living recycler, or when nothing but the driven craft is selected.
     void recycle_selection(const sim::Sim& sim);
+    /// `1 Cancel Site` on a selected site (G114): a `CancelSite` order for each own site selected.
+    void cancel_selected_sites(const sim::Sim& sim);
     /// A key pressed while the deploy is armed. True when the deployment menu took it and nothing
     /// else may act on it; false lets it through to its usual meaning.
     bool deploy_key(const input::KeyEvent& key, const sim::Sim& sim, const SceneOptions& options);

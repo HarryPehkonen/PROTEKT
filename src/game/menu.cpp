@@ -225,6 +225,12 @@ constexpr std::array kConstructorRows{
     FixedRow{"0", kVerbRecycle, MenuDim::None},
 };
 
+/// A SITE under construction (G114): one row. `1 Cancel Site` -- the whole price back, up to what
+/// the store holds. `Recycle` is not offered: a site is not a finished unit, and that refunds half.
+constexpr std::array kSiteRows{
+    FixedRow{"1", kVerbCancelSite, MenuDim::None},
+};
+
 /// The item's name and the cost the row shows, as one string: the cost is drawn ON the build row,
 /// so it rides in the verb and there is no second place for the number to drift to.
 [[nodiscard]] std::string named_cost(std::string_view label, int cost) {
@@ -728,6 +734,7 @@ std::span<const BuildItem> build_items(Faction faction, MenuSubject subject) noe
     case MenuSubject::Vehicle:
     case MenuSubject::ServiceTruck:
     case MenuSubject::Constructor:
+    case MenuSubject::Site:
         break;
     }
     return {};
@@ -794,7 +801,8 @@ MenuSubject menu_subject_of(const sim::Sim& sim, std::span<const sim::UnitId> se
         }
         // One subject per menu -- compared as SUBJECTS, not kinds, so a group of turrets of which
         // some are deployed is still a group of turrets and owns the turret menu.
-        const MenuSubject mine = menu_subject_of_kind(unit->kind);
+        const MenuSubject mine
+            = sim::under_construction(*unit) ? MenuSubject::Site : menu_subject_of_kind(unit->kind);
         if (any && mine != subject) {
             return MenuSubject::None;
         }
@@ -870,6 +878,9 @@ std::vector<MenuRow> menu_rows(const MenuInput& in) {
     case MenuSubject::Constructor:
         rows.push_back(select_unit_row(in));
         append_fixed(rows, kConstructorRows);
+        break;
+    case MenuSubject::Site:
+        append_fixed(rows, kSiteRows);
         break;
     case MenuSubject::Turret:
         rows.push_back(select_unit_row(in));

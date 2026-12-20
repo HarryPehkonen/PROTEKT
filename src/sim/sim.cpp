@@ -196,6 +196,11 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
                && build->batch <= kMaxBatchToken
                && build_fits(unit->queue, build->kind, build->batch);
     }
+    // CANCELLING A SITE (G114) is the site's own: the order addresses the building under
+    // construction. A finished building takes none (it is recycled, for half).
+    if (std::holds_alternative<orders::CancelSite>(order.payload)) {
+        return under_construction(*unit);
+    }
     // CANCELLING a queue is a producer's, whatever the queue holds (an empty one takes it and is
     // unchanged), so an order laid down in the same tick as a build is never judged against a
     // queue it has not seen yet.
@@ -380,8 +385,8 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
                  std::vector<Sim::Shot>& shots, UnitId& driven, std::uint32_t& lone_batches,
                  std::uint32_t& next_id, std::array<std::uint16_t, 2>& ore,
                  std::vector<Scrap>& scraps, const std::vector<Pool>& pools,
-                 std::span<const PlacedVolume> terrain, const Order& order,
-                 std::uint64_t seed) noexcept {
+                 std::span<const PlacedVolume> terrain, const Order& order, std::uint64_t seed,
+                 std::uint16_t base_capacity) noexcept {
     // Re-validated here: the unit may have died between enqueue and the tick it takes effect.
     if (!order_is_valid(units, pools, order, seed)) {
         return;
@@ -617,6 +622,21 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
             place_building(units, scraps, seed, next_id, ore, unit.id, *o);
         }
         break;
+    case OrderKind::CancelSite: {
+        // G114. The site goes quietly -- no impact, so step 6 scatters no wreck -- and the WHOLE
+        // price it was paid at placement comes back into the side's bank as far as the store
+        // holds NOW: the capacity of THIS tick (`store_capacity`, scavengers included), not the
+        // one the site was placed under. What does not fit is lost (`store_credit`).
+        std::uint16_t& bank = ore.at(static_cast<std::size_t>(unit.side));
+        bank = store_credit(bank, spec_of(unit.kind).cost,
+                            store_capacity(units, unit.side, base_capacity));
+        unit.alive = false;
+        unit.hp = 0;
+        unit.stance = Stance::Dead;
+        unit.target = UnitId{};
+        unit.build_left = 0;
+        break;
+    }
     case OrderKind::Jump:
         // Off the ground at the launch speed. The route is dropped: a jump is a hop along the line
         // it was begun on, so the unit steers straight at its goal while it is in the air
@@ -1735,7 +1755,7 @@ void store_step(const std::vector<Unit>& units, std::array<std::uint16_t, 2>& or
 /// Whether `unit` stands within `kBuildReachTiles` of `site`'s footprint: the distance from the
 /// unit to the NEAREST POINT of the rectangle, so a unit touching the building is at zero and one a
 /// whole tile off its edge is at exactly one. Integers only.
-[[nodiscard]] bool within_build_reach(const Unit& unit, const Unit& site) noexcept {
+[[nodiscard]] std::int64_t build_gap_squared(const Unit& unit, const Unit& site) noexcept {
     const Footprint rect = footprint_around(site);
     const auto nearest = [](std::int64_t at, int low, int size) {
         const std::int64_t lo = static_cast<std::int64_t>(low) * Fixed::kOne;
@@ -1744,8 +1764,48 @@ void store_step(const std::vector<Unit>& units, std::array<std::uint16_t, 2>& or
     };
     const std::int64_t dx = unit.x.raw - nearest(unit.x.raw, rect.x, rect.width);
     const std::int64_t dy = unit.y.raw - nearest(unit.y.raw, rect.y, rect.height);
+    return dx * dx + dy * dy;
+}
+
+[[nodiscard]] bool within_build_reach(const Unit& unit, const Unit& site) noexcept {
     const std::int64_t reach = static_cast<std::int64_t>(kBuildReachTiles) * Fixed::kOne;
-    return dx * dx + dy * dy <= reach * reach;
+    return build_gap_squared(unit, site) <= reach * reach;
+}
+
+/// THE ONE SITE A BUILDER WORKS (G114, Harri: "a builder builds one site at a time"). A Constructor
+/// on a BUILD errand works the site it was sent to (`Unit::target`) and no other: in reach of it,
+/// it builds it; not yet there, it builds nothing on the way, whatever it passes. Any other
+/// Constructor (idle, moving, holding) that has sites of its own side in reach works the NEAREST
+/// one -- the least distance to the footprint, a tie to the lowest id (the table is in id order,
+/// and only a strictly nearer site replaces the one held). Null when there is none. Deterministic,
+/// integers.
+[[nodiscard]] const Unit* site_worked_by(std::span<const Unit> units,
+                                         const Unit& builder) noexcept {
+    if (!builder.alive || builder.kind != UnitKind::Constructor) {
+        return nullptr;
+    }
+    if (builder.stance == Stance::Build) {
+        const auto sent = std::find_if(units.begin(), units.end(), [&builder](const Unit& unit) {
+            return unit.id == builder.target;
+        });
+        if (sent != units.end() && sent->alive && under_construction(*sent)) {
+            return within_build_reach(builder, *sent) ? &*sent : nullptr;
+        }
+    }
+    const Unit* best = nullptr;
+    std::int64_t best_gap = 0;
+    for (const Unit& site : units) {
+        if (!site.alive || site.side != builder.side || !under_construction(site)
+            || !within_build_reach(builder, site)) {
+            continue;
+        }
+        const std::int64_t gap = build_gap_squared(builder, site);
+        if (best == nullptr || gap < best_gap) {
+            best = &site;
+            best_gap = gap;
+        }
+    }
+    return best;
 }
 
 /// THE DEPLOY RULE, for anything that deploys: whatever litter lies on the ground `site` the
@@ -1838,8 +1898,9 @@ bool deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scraps, Uni
 /// its journey -- the sim's own steering, no player needed); within `kBuildReachTiles` of the
 /// footprint it stands, and the site's countdown (`build_site_step`) is what runs. Once the site
 /// stands, or is gone, the errand ends and the Constructor is idle. Nothing here counts anything:
-/// the progress is the SITE's, so any friendly Constructor that comes near builds it, whoever was
-/// sent.
+/// the progress is the SITE's -- but a Constructor works ONE site (`site_worked_by`), the one it
+/// was sent to, so a builder passing by helps only the nearest, and two builders are no faster than
+/// one.
 bool build_step(const std::vector<Unit>& units, Unit& unit) noexcept {
     if (unit.stance != Stance::Build) {
         return false;
@@ -3403,7 +3464,8 @@ void Sim::step(StepTimings* timings) {
     }
     for (const Order& order : pending_) {
         apply_order(units_, projectiles_, shots_, driven_, lone_batches_, next_id_, ore_, scraps_,
-                    scenario_.pools, scenario_.volumes, order, scenario_.seed);
+                    scenario_.pools, scenario_.volumes, order, scenario_.seed,
+                    scenario_.store_capacity);
     }
     pending_.clear();
     std::vector<Step> strafed(units_.size());
@@ -3978,9 +4040,14 @@ bool structure_disabled(std::span<const Unit> units, const Unit& structure) noex
 }
 
 const Unit* site_builder(std::span<const Unit> units, const Unit& site) noexcept {
+    // A SITE is built by a Constructor that is WORKING it (`site_worked_by`: one site a builder);
+    // a standing structure (a Lung's restore asks the same question of its host) by any
+    // Constructor of its side within reach, as it always was.
+    const bool is_site = site.alive && under_construction(site);
     for (const Unit& unit : units) {
         if (unit.alive && unit.kind == UnitKind::Constructor && unit.side == site.side
-            && within_build_reach(unit, site)) {
+            && within_build_reach(unit, site)
+            && (!is_site || site_worked_by(units, unit) == &site)) {
             return &unit;
         }
     }

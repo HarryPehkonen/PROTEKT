@@ -62,4 +62,15 @@ inline constexpr int kPoolSpacingTiles = 24;
 [[nodiscard]] std::uint16_t store_capacity(std::span<const Unit> units, Side side,
                                            std::uint16_t base) noexcept;
 
+/// What a bank holds after `amount` is paid INTO it with a store of `capacity` (G114, Harri: "if I
+/// have room for 40 units and I hold 20, and I get a refund of 60, I only get 20 of it so I possess
+/// 40, which is my maximum at the time -- I lose the 40"). The bank rises by `amount` as far as the
+/// capacity allows and no further; the rest is LOST, not scattered. A bank already above the
+/// capacity is not lowered here (the store's own clamp does that). Pure integer arithmetic.
+[[nodiscard]] constexpr std::uint16_t store_credit(std::uint16_t bank, std::uint16_t amount,
+                                                   std::uint16_t capacity) noexcept {
+    const int room = capacity > bank ? static_cast<int>(capacity) - static_cast<int>(bank) : 0;
+    return static_cast<std::uint16_t>(bank + (static_cast<int>(amount) < room ? amount : room));
+}
+
 } // namespace protekt::sim

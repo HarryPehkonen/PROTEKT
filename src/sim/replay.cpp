@@ -47,6 +47,7 @@ constexpr std::array<VerbInfo, kOrderKindCount> kVerbs{{
     {"place", OrderKind::Place},
     {"jump", OrderKind::Jump},
     {"boost", OrderKind::Boost},
+    {"cancelsite", OrderKind::CancelSite},
 }};
 
 const VerbInfo* find_verb(OrderKind kind) {
@@ -108,6 +109,8 @@ OrderPayload blank_payload(OrderKind kind) {
         return orders::Jump{};
     case OrderKind::Boost:
         return orders::Boost{};
+    case OrderKind::CancelSite:
+        return orders::CancelSite{};
     }
     return orders::Stop{};
 }
@@ -168,6 +171,8 @@ OrderPayload payload_from(OrderKind kind, const OrderFields& f) {
         return orders::Jump{};
     case OrderKind::Boost:
         return orders::Boost{f.positions.at(0).floor_int() != 0};
+    case OrderKind::CancelSite:
+        return orders::CancelSite{};
     }
     return orders::Stop{};
 }

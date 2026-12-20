@@ -82,6 +82,12 @@ enum class MenuSubject : std::uint8_t {
     /// `3 Build`, and ours reads `Construct` to match the panel's heading and to keep `Build` for
     /// the producers' queue rows.
     Constructor,
+    /// A selected SITE: a building still under construction (G114), pointed at and picked with
+    /// SPACE like any own unit. It takes one command, `1 Cancel Site`, which removes it and returns
+    /// what it cost. It is chosen from the unit's STATE (`under_construction`), not its kind, so a
+    /// Factory site gets this menu and not the Factory's build list; the finished building is
+    /// whatever its kind says. Not `Recycle`, which is a unit's `0` and refunds half.
+    Site,
 };
 
 /// The command that is currently armed, if any. Arming is a two-key flow: the menu's own row picks
@@ -474,6 +480,9 @@ inline constexpr std::string_view kVerbRepair{"Repair"};
 /// show up in the list"): named as his, not as one more tank among the patients.
 inline constexpr std::string_view kVerbMyVehicle{"My Vehicle"};
 inline constexpr std::string_view kVerbRecycle{"Recycle"};
+/// A selected SITE's one row (G114): the whole price back, as far as the store holds it. Named so
+/// it cannot be taken for `Recycle`, which refunds HALF of a finished unit.
+inline constexpr std::string_view kVerbCancelSite{"Cancel Site"};
 /// Drawn on a vehicle's menu; `Pick Me Up` and `Bailout` are inert in this slice: the row is the
 /// reference's, the behaviour is not built. (`Scavenge` acts: see `Interaction`.) Written here so
 /// the table reads as one list and not a run of literals.
