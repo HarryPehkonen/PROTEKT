@@ -67,6 +67,39 @@ int viewer_radar_radius(const sim::Sim& sim, sim::UnitId viewer) noexcept {
     return sim::radar_radius_tiles(unit->kind);
 }
 
+bool side_radar_reaches(std::span<const sim::Unit> units, sim::Side side,
+                        const sim::Unit& other) noexcept {
+    return std::any_of(units.begin(), units.end(), [&](const sim::Unit& mine) {
+        return mine.side == side && sim::radar_reaches(mine, other);
+    });
+}
+
+bool side_sees(const sim::Sim& sim, sim::Side side, const sim::Unit& unit) {
+    if (unit.side == side) {
+        return true;
+    }
+    if (sim.sight_enabled()) {
+        return sim.sighting(side, unit.id).sight == sim::Sight::Seen;
+    }
+    return side_radar_reaches(sim.units(), side, unit);
+}
+
+std::vector<RadarDetection> side_detections(const sim::Sim& sim, sim::Side side, sim::Tick tick,
+                                            const RadarActivity* activity) {
+    std::vector<RadarDetection> detections;
+    for (const sim::Unit& unit : sim.units()) {
+        if (!unit.alive || unit.side == side || unit.kind == sim::UnitKind::PowerLung
+            || !side_sees(sim, side, unit)) {
+            continue;
+        }
+        const float alpha = radar_blip_alpha(unit, tick, activity);
+        if (alpha > 0.0F) {
+            detections.push_back(RadarDetection{unit.id, alpha});
+        }
+    }
+    return detections;
+}
+
 RadarPanel radar_panel(Extent extent) noexcept {
     const float width = static_cast<float>(extent.width);
     const float height = static_cast<float>(extent.height);

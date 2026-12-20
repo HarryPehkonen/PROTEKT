@@ -283,7 +283,10 @@ TEST(WorldMap, ResizingTheDotLeavesTheDrivenNeedleItsThreeMillimetres) {
 TEST(WorldMap, AnEnemyBlipOnTheMapIsTheSameSizeDotAsYours) {
     Rig rig = make_rig();
     const WorldMap map = map_of(rig);
-    ASSERT_EQ(map.blips.size(), 1U) << "the tank at 20 tiles";
+    // The tank at 20 tiles is the first blip; the enemy factory at 230,230 is the second, seen
+    // since G115 by the player's mortar bike at 200,220 (30 tiles off) though not by the driven
+    // tank.
+    ASSERT_EQ(map.blips.size(), 2U);
     EXPECT_NEAR(map.blips.front().half, 2.0F, 1.0e-4F) << "at 720, a literal";
 }
 
@@ -904,14 +907,17 @@ TEST(WorldMapBlips, AStationaryEnemyBlipsOnASweepFadesWithinASecondAndIsGoneBetw
 TEST(WorldMapBlips, OnlyWhatTheRadarCanReachAndNeverAnAsset) {
     Rig rig = make_rig();
     const WorldMap map = map_of(rig); // tick 0 is a sweep
-    ASSERT_EQ(map.blips.size(), 1U) << "the tank at 20 tiles; the factory and turret are far off";
+    // The tank at 20 tiles, and (G115) the factory at 230,230 that the mortar bike at 200,220
+    // reaches; the turret at 120,130 is beyond every friendly radar.
+    ASSERT_EQ(map.blips.size(), 2U);
     EXPECT_EQ(map.blips.front().id, rig.enemy.at(0));
     EXPECT_EQ(map.assets.size(), rig.own.size()) << "assets are still your side alone";
     for (const MapAsset& asset : map.assets) {
         EXPECT_NE(asset.id, map.blips.front().id);
     }
-    // No driven unit, no radar, no blips.
-    EXPECT_TRUE(world_map(rig.sim, kExtent, Side::Player, UnitId{}, nullptr).blips.empty());
+    // G115: no driven unit no longer means no blips -- the map is the SIDE's, so it still lists
+    // what the side's living radars reach (the same two).
+    EXPECT_EQ(world_map(rig.sim, kExtent, Side::Player, UnitId{}, nullptr).blips.size(), 2U);
 }
 
 TEST(WorldMapBlips, AMovingEnemyIsOnTheMapBetweenSweepsToo) {
@@ -996,6 +1002,31 @@ void look_at_unit(SceneOptions& options, const sim::Sim& world, UnitId id) {
     options.radius_tiles = 60;
     options.camera.yaw = std::atan2(x - options.camera.x, z - options.camera.z);
     options.aim = Aim{640.0F, 360.0F};
+}
+
+// ---- G115: RADARS ARE SHARED. The map draws what the SIDE's radars reach, wherever the driven
+// craft stands. The rig's driven tank is at 40,40 and the enemy turret at 120,130 (107 tiles off).
+
+TEST(SharedRadar, AFarSightingByAFriendlyScavengerIsOnTheMapAndTheTargetDiamond) {
+    const Rig lone = make_rig();
+    const WorldMap lone_map = map_of(lone);
+    EXPECT_TRUE(std::none_of(lone_map.blips.begin(), lone_map.blips.end(), [&](const MapBlip& b) {
+        return b.id == lone.enemy.back();
+    })) << "control: the tank alone does not reach it";
+    Rig rig = make_rig({{UnitKind::Scavenger, Side::Player, 100, 110}});
+    const UnitId turret = rig.enemy.back();
+    bool shown = false;
+    for (int tick = 0; tick < static_cast<int>(kRadarSweepIntervalTicks) && !shown; ++tick) {
+        const WorldMap map = map_of(rig);
+        shown = std::any_of(map.blips.begin(), map.blips.end(),
+                            [&](const MapBlip& b) { return b.id == turret; });
+        rig.sim.step();
+    }
+    EXPECT_TRUE(shown) << "a still turret appears as a sweep passes";
+    EXPECT_TRUE(
+        world_map(rig.sim, kExtent, Side::Player, rig.options.viewer_unit, nullptr, nullptr, turret)
+            .target.has_value())
+        << "a marked target the side sees gets its diamond";
 }
 
 TEST(TargetMark, TheRadarDrawsADiamondRoundTheTarget) {

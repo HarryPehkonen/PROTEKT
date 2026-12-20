@@ -180,9 +180,12 @@ WorldMap world_map(const sim::Sim& sim, Extent extent, sim::Side own, sim::UnitI
                                       blip_half(unit, scale, unit.id == driven),
                                       unit.id == driven});
     }
-    // THE ENEMY, as the radar sees it and no more: the driven unit's detections, at its reach.
-    const std::vector<RadarDetection> seen = radar_detections(
-        sim.units(), driven, viewer_radar_radius(sim, driven), sim.tick(), activity);
+    // THE ENEMY, as the side's radars see it and no more (G115: RADARS ARE SHARED): what ANY of
+    // `own`'s living units reaches -- a scavenger's sighting over the hill is on the map though the
+    // driven craft is far outside it. The panel has no radius of its own to widen: it is the whole
+    // world, so the driven craft's reach no longer limits what it lists. The sweep still sets how
+    // strongly a still blip shows.
+    const std::vector<RadarDetection> seen = side_detections(sim, own, sim.tick(), activity);
     map.blips.reserve(seen.size());
     for (const RadarDetection& detection : seen) {
         const sim::Unit* enemy = sim.find(detection.unit);
@@ -193,16 +196,14 @@ WorldMap world_map(const sim::Sim& sim, Extent extent, sim::Side own, sim::UnitI
         map.blips.push_back(
             MapBlip{enemy->id, at.x, at.y, blip_half(*enemy, scale), detection.alpha});
     }
-    // THE TARGET DIAMOND: the radar's own question (`radar_target`: a living hostile in reach), so
-    // the two views can never disagree about whether there is a target. It is NOT one of `blips`:
-    // those come and go with the sweep, this lasts as long as the player's mark.
-    if (radar_target(sim.units(), driven, 0.0F, radar_panel(extent),
-                     viewer_radar_radius(sim, driven), target)
-            .has_value()) {
-        if (const sim::Unit* marked = sim.find(target); marked != nullptr) {
-            const MapPoint at = map_point(map.layout, tiles(marked->x), tiles(marked->y));
-            map.target = MapTarget{at.x, at.y, blip_half(*marked, scale) * kMapTargetFit};
-        }
+    // THE TARGET DIAMOND: a living hostile the side sees (the same test as the blips), so the two
+    // views can never disagree about whether there is a target. It is NOT one of `blips`: those
+    // come and go with the sweep, this lasts as long as the player's mark.
+    const sim::Unit* marked = target.valid() ? sim.find(target) : nullptr;
+    if (marked != nullptr && marked->alive && marked->side != own
+        && marked->kind != sim::UnitKind::PowerLung && side_sees(sim, own, *marked)) {
+        const MapPoint at = map_point(map.layout, tiles(marked->x), tiles(marked->y));
+        map.target = MapTarget{at.x, at.y, blip_half(*marked, scale) * kMapTargetFit};
     }
     for (const sim::Pool& pool : sim.pools()) {
         const MapPoint at = map_point(map.layout, static_cast<float>(pool.tile_x) + 0.5F,

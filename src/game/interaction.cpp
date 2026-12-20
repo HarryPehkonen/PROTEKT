@@ -1377,10 +1377,11 @@ void Interaction::arm_attack_list(const sim::Sim& sim, const SceneOptions& optio
     // Captured once, here: the numbers on the screen are the numbers the next key means, however
     // the board moves in between. The driven tank is the centre, as it is the radar's, and the
     // reach is the radar's too -- and nothing the world view does not draw is named (VIS).
-    // G86: with the knowledge model on the list is whatever the side's radars reach (the filter in
-    // `available_to_viewer`), nearest the driven craft first, so a scout's find is on it though the
-    // driven tank's own radar is shorter; the reach is then the map's width and no bound at all.
-    const int reach = sim.sight_enabled() ? sim::kMapTiles : viewer_radar_radius(sim, driven_);
+    // G86/G115: the list is whatever the side's radars reach (the filter in `available_to_viewer`,
+    // which asks every friendly radar in either mode), nearest the driven craft first, so a scout's
+    // or a scavenger's find is on it though the driven tank's own radar is shorter; the reach is
+    // then the map's width and no bound at all.
+    const int reach = sim::kMapTiles;
     std::vector<TargetRow> rows = nearest_enemies(sim, sim::Side::Player, driven_, reach, &options);
     if (rows.empty()) {
         refuse(sim.sight_enabled() ? "no enemies in sight." : "no enemies within radar range.");

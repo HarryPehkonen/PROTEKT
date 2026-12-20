@@ -55,7 +55,9 @@ inline constexpr float kPickBoxFloorMetres = 1.8F;
 /// every draw path culls at) AND not hidden by the viewer's radar reach. The scene's draw paths and
 /// the interaction both ask these, so they cannot drift apart.
 ///
-/// A HOSTILE farther from the viewer than `viewer_radar_radius` is hidden; your own side never is,
+/// A HOSTILE that no friendly radar reaches is hidden (G115: the union over the viewer's side, the
+/// driven craft's own `viewer_radar_radius` included; with the knowledge model on, `Sight::Seen`);
+/// your own side never is,
 /// wherever it stands. The boundary is INSIDE (`<=`), in the same float arithmetic as
 /// `radar_marks`. With no viewer unit in `options` (an observer frame) there is no radar to be
 /// limited by, and nothing is hidden. Pure functions of `(sim, options, unit)`.

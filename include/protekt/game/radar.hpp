@@ -46,6 +46,17 @@ inline constexpr int kScoutRadarRadiusTiles = sim::kScoutRadarRadiusTiles;
 /// reader of the driven unit's reach (the panel, its mesh and nav marks, Space's pick and the
 /// attack list) asks this, so they cannot disagree about how far the player can see.
 [[nodiscard]] int viewer_radar_radius(const sim::Sim& sim, sim::UnitId viewer) noexcept;
+/// G115, RADARS ARE SHARED: whether any LIVING unit of `side` has `other` inside its own radar
+/// (`sim::radar_reaches`, the sim's integer test, so a vehicle's 40, a scout's 80, a sentry's 20
+/// and a building's none). The union over the whole side, not the driven craft's alone -- a
+/// scavenger that tops a hill lends its sighting to the player's map and world. Pure; a view
+/// helper, no state anywhere.
+[[nodiscard]] bool side_radar_reaches(std::span<const sim::Unit> units, sim::Side side,
+                                      const sim::Unit& other) noexcept;
+/// Whether `side` can see `unit` right now, in either mode: its own units always; with the
+/// knowledge model on, exactly `Sight::Seen` (never a Stale memory); with it off,
+/// `side_radar_reaches`.
+[[nodiscard]] bool side_sees(const sim::Sim& sim, sim::Side side, const sim::Unit& unit);
 /// The corner inset is shared with the world map, which swaps into this panel: see
 /// `kPanelMarginPixels` in `scene_data.hpp`.
 /// The panel is BZ2's wide shallow oval: a circular ground disc seen from `kRadarElevationRadians`
@@ -227,6 +238,10 @@ struct RadarDetection {
     float alpha{};
 };
 
+/// The enemies `side` sees, with the sweep's blip alpha (`radar_blip_alpha`), in unit order: the
+/// map panel's list. A power lung is never listed, as in `radar_detections`.
+[[nodiscard]] std::vector<RadarDetection>
+side_detections(const sim::Sim& sim, sim::Side side, sim::Tick tick, const RadarActivity* activity);
 /// Every living hostile of `viewer_unit` that is within `radius_tiles` (the same reach and the
 /// same boundary as `radar_marks`) and has a non-zero `radar_blip_alpha` at `tick`, in unit-table
 /// order. THE list the world map draws its enemy blips from; the radar's marks are filtered by the

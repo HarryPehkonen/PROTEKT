@@ -8662,6 +8662,72 @@ TEST(WorldReach, TheRadarPanelIsTheSameWithOrWithoutTheCull) {
     }
 }
 
+// ---- G115: RADARS ARE SHARED. With the knowledge model off, a unit is visible when ANY living
+// friendly radar reaches it -- not only the driven craft's. The driven tank stands at kX; a
+// friendly scavenger (radar 40) stands `scav_east` tiles east and an enemy tank `enemy_east` tiles
+// east.
+
+Sim shared_battle(int scav_east, int enemy_east, bool fog = false) {
+    std::vector<Spawn> spawns{{UnitKind::Tank, Side::Player, kX, kY}};
+    if (scav_east > 0) {
+        spawns.push_back({UnitKind::Scavenger, Side::Player, kX + scav_east, kY});
+    }
+    spawns.push_back({UnitKind::Tank, Side::Enemy, kX + enemy_east, kY});
+    Scenario scenario{kSeed, spawns};
+    scenario.sight = fog;
+    Sim sim = Sim::create(scenario);
+    for (std::size_t i = 1; i < sim.units().size(); ++i) {
+        const bool is_enemy = sim.units().at(i).side == Side::Enemy;
+        EXPECT_EQ(sim.units().at(i).x,
+                  protekt::sim::Fixed::from_int(kX + (is_enemy ? enemy_east : scav_east)))
+            << "moved off its tile";
+    }
+    if (fog) {
+        sim.step(); // the knowledge is rebuilt each tick
+    }
+    return sim;
+}
+
+const protekt::sim::Unit& the_enemy(const Sim& sim) { return sim.units().back(); }
+
+TEST(SharedRadar,
+     AnEnemyAFriendlyScavengersRadarReachesIsVisibleAndPickableBeyondTheDrivenCraftsRadius) {
+    const Sim sim = shared_battle(55, 85); // 85 from the tank (40), 30 from the scavenger (40)
+    const SceneOptions options = frame_options(sim);
+    ASSERT_GT(85, viewer_radar_radius(sim, sim.units().front().id));
+    EXPECT_FALSE(protekt::game::hidden_by_reach(sim, options, the_enemy(sim)));
+    EXPECT_TRUE(protekt::game::available_to_viewer(sim, options, the_enemy(sim)));
+    const Sim alone = shared_battle(0, 85);
+    EXPECT_EQ(frame(sim, options).vertices.size()
+                  > frame(alone, frame_options(alone)).vertices.size() + kTankVertices,
+              true)
+        << "and the world draws its hull";
+}
+
+TEST(SharedRadar, AnEnemyNoFriendlyRadarReachesIsStillHidden) {
+    const Sim sim = shared_battle(55, 97); // 42 from the scavenger, 77 from the tank
+    EXPECT_TRUE(protekt::game::hidden_by_reach(sim, frame_options(sim), the_enemy(sim)));
+    const Sim none = shared_battle(0, 97);
+    EXPECT_TRUE(protekt::game::hidden_by_reach(none, frame_options(none), the_enemy(none)));
+}
+
+TEST(SharedRadar, ADeadFriendlyRadarSharesNothing) {
+    Sim sim = shared_battle(55, 85);
+    std::vector<protekt::sim::Unit> units(sim.units().begin(), sim.units().end());
+    EXPECT_TRUE(protekt::game::side_radar_reaches(units, Side::Player, units.back()));
+    units.at(1).alive = false; // the scavenger dies: the tank alone cannot reach 85 tiles
+    EXPECT_FALSE(protekt::game::side_radar_reaches(units, Side::Player, units.back()));
+}
+
+TEST(SharedRadar, FogOnIsTheKnowledgeModelAsBefore) {
+    const Sim seen = shared_battle(55, 85, true);
+    ASSERT_EQ(seen.sighting(Side::Player, the_enemy(seen).id).sight, protekt::sim::Sight::Seen);
+    EXPECT_FALSE(protekt::game::hidden_by_reach(seen, frame_options(seen), the_enemy(seen)));
+    const Sim unseen = shared_battle(55, 97, true);
+    ASSERT_NE(unseen.sighting(Side::Player, the_enemy(unseen).id).sight, protekt::sim::Sight::Seen);
+    EXPECT_TRUE(protekt::game::hidden_by_reach(unseen, frame_options(unseen), the_enemy(unseen)));
+}
+
 TEST(WorldReach, TheRadarOverlayInTheFrameStillShowsTheBlipInsideAndNoneBeyond) {
     // The same frame, hostile in versus hostile out: the radar's tail grows by exactly the blip
     // inside the reach and by nothing beyond it, so the cull did not eat the panel.

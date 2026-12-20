@@ -221,9 +221,14 @@ TEST(Sight, AScoutOutRevealsWhatTheDrivenTankCannotReach) {
         game::available_to_viewer(away, viewer_of(away, away.units()[0].id), away.units()[2]));
     EXPECT_TRUE(game::available_to_viewer(forward, viewer_of(forward, forward.units()[0].id),
                                           forward.units()[2]));
-    // Off, the driven tank's own radar alone decides, exactly as it did: 70 > 40, hidden.
-    EXPECT_FALSE(game::available_to_viewer(home_off, viewer_of(home_off, home_off.units()[0].id),
-                                           home_off.units()[2]));
+    // G115: off, the radars are SHARED too -- the forward scout's 80 reaches the enemy 20 tiles off
+    // though the driven tank (70 away) does not; a scout that has stayed 85 tiles off lends
+    // nothing.
+    EXPECT_TRUE(game::available_to_viewer(home_off, viewer_of(home_off, home_off.units()[0].id),
+                                          home_off.units()[2]));
+    const Sim away_off = build(false, 35);
+    EXPECT_FALSE(game::available_to_viewer(away_off, viewer_of(away_off, away_off.units()[0].id),
+                                           away_off.units()[2]));
 }
 
 TEST(Sight, ARememberedEnemyIsNotDrawnWhereItNowStands) {

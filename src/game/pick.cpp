@@ -125,12 +125,19 @@ bool hidden_by_reach(const sim::Sim& sim, const SceneOptions& options, const sim
     if (viewer == nullptr) {
         return false;
     }
+    // G115, RADARS ARE SHARED, in this mode too: the viewer sees what ANY living friendly radar
+    // reaches (a scavenger's sighting forty tiles away is his), plus -- as before -- what the
+    // driven craft's own reach covers, which keeps a dead craft's last view
+    // (`viewer_radar_radius`).
     const auto tiles = [](const sim::Fixed& value) {
         return static_cast<float>(value.raw) / static_cast<float>(sim::Fixed::kOne);
     };
     const float distance
         = std::hypot(tiles(unit.x) - tiles(viewer->x), tiles(unit.y) - tiles(viewer->y));
-    return distance > static_cast<float>(viewer_radar_radius(sim, options.viewer_unit));
+    if (distance <= static_cast<float>(viewer_radar_radius(sim, options.viewer_unit))) {
+        return false;
+    }
+    return !side_radar_reaches(sim.units(), options.viewer_side, unit);
 }
 
 bool outside_drawn_radius(const SceneOptions& options, const sim::Unit& unit) noexcept {
