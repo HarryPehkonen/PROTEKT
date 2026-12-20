@@ -2207,6 +2207,30 @@ void scale_heading(std::int64_t vx, std::int64_t vy, std::int32_t& out_x,
     return false;
 }
 
+/// THE TRUCK'S NEXT PATIENT (G112): the nearest living, hurt unit of `truck`'s own side, other than
+/// the truck, within `kServiceRepairSearchTiles` of the truck -- by squared distance, ties to the
+/// lower id -- or null when nothing near is hurt. "Hurt" is the repair list's own test (below the
+/// kind's full hit points), and a unit is measured from where it stands now. Units are in id order
+/// and only a strictly nearer one replaces the best, so the lower id keeps a tie. Two trucks that
+/// finish together choose alike and go on together: their mending adds.
+const Unit* next_patient(const std::vector<Unit>& units, const Unit& truck) noexcept {
+    const std::int64_t reach = static_cast<std::int64_t>(kServiceRepairSearchTiles) * Fixed::kOne;
+    const Unit* best = nullptr;
+    std::int64_t best_d = reach * reach;
+    for (const Unit& other : units) {
+        if (!other.alive || other.id == truck.id || other.side != truck.side
+            || other.hp >= profile(other.kind).hp) {
+            continue;
+        }
+        const std::int64_t d = dist2(truck.x, truck.y, other.x, other.y);
+        if (d < best_d || (d == best_d && best == nullptr)) {
+            best = &other;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
 void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const WorldGround& ground,
            PlanMeter& meter, bool helm) noexcept {
     unit.vx = Fixed::zero();
@@ -2297,9 +2321,16 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
         // `service_repair_step`'s. A patient that is whole or gone ends the errand.
         const Unit* target = find_const(units, unit.target);
         if (target == nullptr || !target->alive || target->hp >= profile(target->kind).hp) {
-            unit.stance = Stance::Idle;
-            unit.target = UnitId{};
-            return;
+            // THE TRUCK KEEPS WORKING (G112): the errand he gave is over, so the truck chooses the
+            // next hurt friend near it; only when there is none does it idle.
+            target = next_patient(units, unit);
+            if (target == nullptr) {
+                unit.stance = Stance::Idle;
+                unit.target = UnitId{};
+                return;
+            }
+            unit.target = target->id;
+            unit.route.age = kRouteAgeFresh; // a new goal re-plans at once
         }
         goal_x = target->x;
         goal_y = target->y;

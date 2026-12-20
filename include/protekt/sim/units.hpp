@@ -534,6 +534,13 @@ inline constexpr int kServiceRepairRadiusTiles = 6; ///< a truck mends only what
 /// How near a truck SENT to a patient (`orders::Repair`) comes before it holds: well inside the
 /// radius, so it mends at over four fifths of the full rate, and clear of a 2x2 building's edge.
 inline constexpr int kServiceRepairApproachTiles = 3;
+/// THE TRUCK KEEPS WORKING (G112, Harri: "once it has been repaired, or completely destroyed, the
+/// service trucks will go to another asset nearby and fix it automatically"). A truck holding a
+/// Repair order whose patient is whole or gone looks for the nearest OTHER hurt friend within this
+/// many tiles of ITSELF and goes on to that. Twelve: twice the six tiles it mends across, so what
+/// it picks is a short drive off, not the next tile along, and no more than a screen's width, so
+/// it never crosses the map on its own. Past it the truck idles where it stands.
+inline constexpr int kServiceRepairSearchTiles = 12;
 /// How hard one truck mends at distance `d`, in 65536ths of the full rate: the full rate at
 /// d = 0, falling LINEARLY IN d^2 (integers all the way; no square root) to `kServiceRepairEdge`
 /// at the radius. Closer is faster, and a truck on the very edge still mends, half as quickly.
