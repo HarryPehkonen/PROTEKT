@@ -59,7 +59,9 @@ constexpr std::uint64_t kSeed = 42;
 ScenarioData parsed(const std::string& text) {
     const auto parse = load_scenario_data(text);
     EXPECT_TRUE(parse.ok) << parse.error;
-    return parse.data;
+    ScenarioData data = parse.data;
+    data.sight = false; // G116: these tests time the script's own orders, not what a side knows
+    return data;
 }
 
 TEST(Script, ParsesPointsAndWaves) {

@@ -490,7 +490,18 @@ TEST_F(GameCliTest, WithNoMapFileTheDefaultBattleIsExactlyWhatItWas) {
     // RE-RECORDED, G104 (the scavenger's armour doubles, 100 -> 200 hp; hp is hashed): old value
     // 10545630521772570257 is the code at 1288a35, restored exactly by setting `kScavengerHp` back
     // to `kTankHp`.
-    EXPECT_NE(out.find("tick 40, hash 1984134143783957761"), std::string::npos) << out;
+    // RE-RECORDED, G116 (FOG IS ON BY DEFAULT): old value 1984134143783957761 is the same code with
+    // the knowledge model off -- `--no-fog` below still prints it, byte for byte, so the default
+    // is the only thing that moved. With it on the scripted enemy sees less and the picture
+    // shows less. (Per toggle: `--no-fog` -> old value, no flag -> the value below.)
+    EXPECT_NE(out.find("tick 40, hash 10908062780726912826"), std::string::npos) << out;
+    std::string nofog_out;
+    EXPECT_EQ(run({"--headless", "--frames", "40", "--width", "64", "--height", "48", "--no-fog",
+                   "--capture", temp_path("default-nofog.ppm")},
+                  err, &nofog_out),
+              0)
+        << err;
+    EXPECT_NE(nofog_out.find("tick 40, hash 1984134143783957761"), std::string::npos) << nofog_out;
     EXPECT_EQ(
         run({"--headless", "--frames", "1", "--width", "32", "--height", "24", "--log-spawns"}, err,
             &out),
@@ -693,7 +704,11 @@ TEST_F(GameCliTest, TheSameMapPlayedTwiceIsTheSameBattleAndIsNotTheDefaultOne) {
     // RE-RECORDED, G104 (the scavenger's armour doubles, 100 -> 200 hp; hp is hashed): old value
     // 10545630521772570257 is the code at 1288a35, restored exactly by setting `kScavengerHp` back
     // to `kTankHp`.
-    EXPECT_NE(out.find("tick 40, hash 1984134143783957761"), std::string::npos) << out;
+    // RE-RECORDED, G116 (FOG IS ON BY DEFAULT): old value 1984134143783957761 is the same code with
+    // the knowledge model off -- `--no-fog` below still prints it, byte for byte, so the default
+    // is the only thing that moved. With it on the scripted enemy sees less and the picture
+    // shows less. (Per toggle: `--no-fog` -> old value, no flag -> the value below.)
+    EXPECT_NE(out.find("tick 40, hash 10908062780726912826"), std::string::npos) << out;
 }
 
 // --- --log-spawns: the composition, read back ------------------------------------------------

@@ -146,6 +146,9 @@ struct Dump {
     DumpSource map{};
     DumpSource scenario{};
     std::string layout{}; ///< G85: the forced layout; empty is the seed's pick
+    /// G116: the mode the battle played under (`fog 1` / `fog 0`), or empty for a dump written
+    /// before the line existed.
+    std::optional<bool> fog{};
     std::string state{};  ///< the `state` block, verbatim
     std::string input{};  ///< the `input` block, verbatim: for a reader, not replayed
     sim::Replay commands; ///< the `commands` block, parsed

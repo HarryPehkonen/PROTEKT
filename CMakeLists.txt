@@ -430,6 +430,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_replay.cpp
         tests/test_observer.cpp
         tests/test_sight.cpp
+        tests/test_fog_default.cpp
         tests/test_scout.cpp
         tests/test_reveal.cpp
         tests/test_search.cpp

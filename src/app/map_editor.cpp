@@ -27,6 +27,7 @@ namespace {
 /// and the pools are left, which is everything the scene and the picker read.
 [[nodiscard]] sim::Sim still_world(const MapDoc& map, std::uint64_t seed) {
     sim::ScenarioData data = map_scenario_data(map, sim::default_data());
+    data.sight = false; // G116: no battle, so no knowledge model, whatever the default is
     data.groups.clear();
     data.human_groups.clear(); // G99: no side's own groups either
     data.alien_groups.clear();

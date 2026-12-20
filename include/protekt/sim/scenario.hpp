@@ -359,9 +359,10 @@ struct ScenarioData {
     /// THE MAP SAYS NONE (G29): no pools at all, and the seed lays none. Empty `pools` alone is
     /// still "the seed's lay"; this is the one way to say "no pools".
     bool no_pools{false};
-    /// G86: `[fog] enabled = true` -- the knowledge model (`sight.hpp`). Default false is today's
-    /// battle, byte for byte; carried to `Scenario::sight`.
-    bool sight{false};
+    /// G86: `[fog] enabled` -- the knowledge model (`sight.hpp`). G116: ON BY DEFAULT: a battle
+    /// that says nothing about fog is played under it; `[fog] enabled = false` (or `--no-fog`)
+    /// is how a battle turns it off. Carried to `Scenario::sight`.
+    bool sight{true};
 };
 
 /// G97: WHERE THE DRIVEN SIDE DECIDES WHICH SCRIPT IS LIVE -- the one place. A file that wrote

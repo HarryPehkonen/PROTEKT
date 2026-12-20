@@ -596,7 +596,7 @@ and an enemy scavenger that walks into range is shot, with nobody pressing anyth
 or exempt it: a named Attack target (a nearer hostile does not steal it), the hull you are driving (its gun
 is your trigger), and a **move order** -- a unit driving to a point fires at nothing on the way and
 shoots again once it has arrived (shooting what it passes is attack-move, which is not built). With the
-fog of war on, only an enemy your side currently sees is a target.
+fog of war on (the default since G116; `--no-fog` or a scenario's `[fog] enabled = false` turns it off), only an enemy your side currently sees is a target.
 
 ### One builder, one site; cancelling a site (G114)
 

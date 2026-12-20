@@ -169,8 +169,11 @@ struct Options {
     /// Off, the battle is bit-identical to one with no such flag.
     bool watch_script{false};
     /// G86 `--fog`: the knowledge model on, whatever the scenario's `[fog]` says. Off, the
-    /// scenario decides (and its default is off).
+    /// scenario decides (and, G116, its default is on).
     bool fog{false};
+    /// G116 `--no-fog`: the knowledge model off, whatever the scenario's `[fog]` says. Never
+    /// together with `--fog`.
+    bool no_fog{false};
     /// G83 `--situation-report PATH`: every `kSituationPeriodTicks` ticks (and on the first),
     /// write what the enemy commander knows and plans to PATH, replacing it. Empty is off, and
     /// then nothing is written and nothing differs: a report only reads.
@@ -302,7 +305,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 47> kGameOptions{{
+constexpr std::array<OptionSpec, 48> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -324,8 +327,11 @@ constexpr std::array<OptionSpec, 47> kGameOptions{{
      "G90: one plain line per script wave/hold/economy thing per think, saying what it waits for "
      "(- is stderr; costs about one short line per thing per 30 ticks, nothing when off)"},
     {"--fog", "",
-     "G86: fog of war on: you see only what your units' radars reach (the scenario's [fog] "
-     "enabled = true, from the command line)"},
+     "G86: fog of war ON (the default since G116): you see only what your units' radars reach; "
+     "forces it on over a scenario's [fog] enabled = false"},
+    {"--no-fog", "",
+     "G116: fog of war OFF for this battle: every enemy is seen and known, as before G86 (the "
+     "scenario's [fog] enabled = false, from the command line)"},
     {"--alien", "", "play the alien side: names, build lists and kit follow"},
     {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
     {"--watch", "",
@@ -602,8 +608,12 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.script_trace = std::string(value);
-        } else if (arg == "--fog") {
-            options.fog = true;
+        } else if (arg == "--fog" || arg == "--no-fog") {
+            (arg == "--fog" ? options.fog : options.no_fog) = true;
+            if (options.fog && options.no_fog) {
+                err << "protekt-game: --fog and --no-fog contradict each other: give one\n";
+                return 2;
+            }
         } else if (arg == "--watch-script") {
             options.watch_script = true;
         } else if (arg == "--mapfile") {
@@ -1781,7 +1791,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
         std::optional<world::ScopedGround> map_ground_guard;
         sim::ScenarioData scenario_data = base_data;
-        scenario_data.sight = scenario_data.sight || options.fog; // G86
+        // G86/G116: the scenario's `[fog]` (on when it says nothing), then the flag over it.
+        scenario_data.sight = options.fog || (scenario_data.sight && !options.no_fog);
         sim::Script scenario_layouts; // G85: the script as written, before a layout is folded in
         if (map.has_value()) {
             map_ground_guard.emplace(map_ground(map->map));

@@ -116,7 +116,7 @@ TEST(Cli, TheUtilityCommanderFightsFromTheCommandLine) {
     // run is a commander nobody can judge. The enemy is the utility one; the player stays scripted,
     // so this is a real battle rather than two identical armies.
     const CliResult r = run(
-        {"--seed", "42", "--ticks", "1800", "--commander", "utility", "--status-period", "0"});
+        {"--seed", "42", "--ticks", "3600", "--commander", "utility", "--status-period", "0"});
     EXPECT_EQ(r.code, 0) << r.err;
     EXPECT_NE(r.out.find(" killed unit "), std::string::npos)
         << "the fight has to resolve, not just start";

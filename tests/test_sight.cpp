@@ -248,9 +248,9 @@ TEST(Sight, ARememberedEnemyIsNotDrawnWhereItNowStands) {
 
 // ------------------------------------------------------------------------------- the scenario
 
-TEST(Sight, TheScenarioKeyIsOffByDefaultAndSaysOnWhenAsked) {
+TEST(Sight, TheScenarioKeyIsOnByDefaultAndSaysOffWhenAsked) {
     const std::string groups = "[[group]]\nkind = \"tank\"\ncount = 1\ndx = 0\ndy = 0\n";
-    EXPECT_FALSE(app::load_scenario_data(groups).data.sight);
+    EXPECT_TRUE(app::load_scenario_data(groups).data.sight); // G116: on by default
     EXPECT_TRUE(app::load_scenario_data(groups + "[fog]\nenabled = true\n").data.sight);
     EXPECT_FALSE(app::load_scenario_data(groups + "[fog]\nenabled = false\n").data.sight);
     EXPECT_FALSE(app::load_scenario_data(groups + "[fog]\nenabled = yes\n").ok);
@@ -258,7 +258,7 @@ TEST(Sight, TheScenarioKeyIsOffByDefaultAndSaysOnWhenAsked) {
     EXPECT_FALSE(app::load_scenario_data(groups + "[fog]\n[fog]\n").ok);
     EXPECT_TRUE(
         skirmish(1, app::load_scenario_data(groups + "[fog]\nenabled = true\n").data).sight);
-    EXPECT_FALSE(skirmish(1).sight);
+    EXPECT_TRUE(skirmish(1).sight);
 }
 
 } // namespace protekt::sim

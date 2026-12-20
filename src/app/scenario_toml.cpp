@@ -169,7 +169,8 @@ constexpr std::array<KeySpec, 4> kSideKeys{{
 constexpr std::array<KeySpec, 1> kFogKeys{{
     {"enabled",
      Shape::Enabled,
-     "true: units are only known where a side's own units can see (the knowledge model)",
+     "false turns the knowledge model OFF for this battle (it is ON when the table is left out): "
+     "with it on, a side knows only what its own units' radars reach",
      {"false", "", ""}},
 }};
 

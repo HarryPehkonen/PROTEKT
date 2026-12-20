@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "fogless.hpp"
 #include "protekt/ai/scripted.hpp"
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/observer.hpp"
@@ -80,7 +81,7 @@ TEST(Commander, TheScriptedCommanderIsSilentExceptOnItsPeriod) {
 }
 
 TEST(Commander, IssuesOneOrderPerOwnCombatUnitAndNeverForAFactory) {
-    Sim sim = Sim::create(skirmish(42));
+    Sim sim = Sim::create(protekt::testing::fogless_skirmish(42));
     ScriptedCommander commander(30);
     std::vector<Order> orders;
     commander.think(observe(sim, Side::Player), orders);
@@ -142,11 +143,16 @@ TEST(Commander, AttacksTheNearestEnemyAndBreaksTiesByLowestId) {
 
 TEST(Commander, ACommandedBattleIsReproducibleAndDifferentFromAnUncommandedOne) {
     const Scenario scenario = skirmish(42);
-    ScriptedCommander a(30);
-    ScriptedCommander b(30);
-    const std::uint64_t commanded = run_battle(scenario, {}, 900, &a, &b).final_hash;
-    EXPECT_EQ(commanded, run_battle(scenario, {}, 900, &a, &b).final_hash)
-        << "a commanded battle must be reproducible";
+    // G116: FRESH commanders for each run. A commander under the knowledge model remembers what
+    // it has seen (and where it was sent to look), so one reused across two battles carries the
+    // first into the second -- that is not the battle being irreproducible.
+    const auto commanded_run = [&] {
+        ScriptedCommander a(30);
+        ScriptedCommander b(30);
+        return run_battle(scenario, {}, 900, &a, &b).final_hash;
+    };
+    const std::uint64_t commanded = commanded_run();
+    EXPECT_EQ(commanded, commanded_run()) << "a commanded battle must be reproducible";
     EXPECT_NE(commanded, run_battle(scenario, {}, 900, nullptr, nullptr).final_hash)
         << "orders must change the battle, or the commander is not connected to anything";
 
@@ -253,7 +259,7 @@ struct Field {
 }
 
 TEST(ScriptedRoles, EveryCombatKindOfTheRosterReceivesAnOrderAndTheMortarBikeAndRocketTankAttack) {
-    Sim sim = Sim::create(skirmish(42));
+    Sim sim = Sim::create(protekt::testing::fogless_skirmish(42));
     ScriptedCommander commander(30);
     std::vector<Order> orders;
     commander.think(observe(sim, Side::Player), orders);
@@ -418,7 +424,7 @@ TEST(ScriptedRoles, AHurtMortarBikeAndRocketTankKeepFightingBecauseThePlanHasNoR
 TEST(ScriptedRoles, TheLiveEnemyPathOrdersItsMortarBikeAndRocketTankOverRealTicks) {
     // The seam Game drives (src/app/game.cpp: enemy_.think(observe(sim, Enemy), orders) each frame,
     // then sim.enqueue) rebuilt over real ticks: the shipped bug was a unit parked at spawn.
-    Sim sim = Sim::create(skirmish(42));
+    Sim sim = Sim::create(protekt::testing::fogless_skirmish(42));
     const UnitId mortar_bike = first_of(sim, UnitKind::MortarBike, Side::Enemy);
     const UnitId rocket_tank = first_of(sim, UnitKind::RocketTank, Side::Enemy);
     ASSERT_TRUE(mortar_bike.valid());

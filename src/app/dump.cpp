@@ -364,6 +364,7 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
         out += "day-time " + std::string(buffer.data(), written.ptr) + '\n'; // G66: a look
     }
     out += "alien " + std::string(context.alien ? "1" : "0") + '\n';
+    out += "fog " + std::string(sim.sight_enabled() ? "1" : "0") + '\n'; // G116: the mode played
     // G43: how big the world was, said rather than inferred -- the map's own size, read from the
     // very bytes the dump carries, or the whole world when there is no map.
     int width = sim::kMapTiles;
@@ -567,6 +568,9 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
         } else if (key == "alien") {
             ok = value == "0" || value == "1";
             dump.alien = value == "1";
+        } else if (key == "fog") {
+            ok = value == "0" || value == "1";
+            dump.fog = value == "1";
         } else if (key == "day-time") {
             double parsed = -1.0;
             const auto read = std::from_chars(value.data(), value.data() + value.size(), parsed);
@@ -683,7 +687,8 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
-    sim::choose_script(data, dump.alien); // G97: its wave units spawn from the live script
+    sim::choose_script(data, dump.alien);  // G97: its wave units spawn from the live script
+    data.sight = dump.fog.value_or(false); // G116: the mode it played; none said: before G116
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
     if (trace) {
         battle.trace(trace, only, from);
@@ -737,7 +742,8 @@ DumpReplay rederive_dump(const Dump& dump) {
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
-    sim::choose_script(data, dump.alien); // G97: the driven side decides the live script
+    sim::choose_script(data, dump.alien);  // G97: the driven side decides the live script
+    data.sight = dump.fog.value_or(false); // G116: the mode it played; none said: before G116
     const sim::Bases bases = sim::base_tiles(dump.seed, data);
     // G93: relative points become tiles, here as in the battle (before the layout folds them in).
     if (std::string refusal = sim::resolve_points(data.script, bases, width, height);

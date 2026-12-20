@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "fogless.hpp"
 #include "haze.hpp"
 #include "protekt/game/assist.hpp"
 #include "protekt/game/atlas.hpp"
@@ -804,7 +805,7 @@ TEST(Reticle, AnAimPointAddsExactlyTheReticleAndNothingElse) {
 }
 
 TEST(Reticle, TurnsRedOverAHostileAndGreenOverYourOwn) {
-    const auto sim = protekt::sim::Sim::create(protekt::sim::skirmish(42));
+    const auto sim = protekt::sim::Sim::create(protekt::testing::fogless_skirmish(42));
     SceneOptions options = options_at(60.0F, 60.0F);
     options.viewer_side = protekt::sim::Side::Player;
 
@@ -1399,7 +1400,7 @@ AimScenes scenes_for(const protekt::sim::Sim& state, SceneOptions& options,
 }
 
 TEST(AimCue, TheUnitUnderTheCrosshairIsTintedAndTheSameUnitElsewhereIsNot) {
-    const auto sim = protekt::sim::Sim::create(protekt::sim::skirmish(42));
+    const auto sim = protekt::sim::Sim::create(protekt::testing::fogless_skirmish(42));
     for (const auto side : {protekt::sim::Side::Player, protekt::sim::Side::Enemy}) {
         SceneOptions options = options_at(60.0F, 60.0F);
         const protekt::sim::Unit* unit = first_aimable(sim, options, side);
@@ -1413,7 +1414,7 @@ TEST(AimCue, TheUnitUnderTheCrosshairIsTintedAndTheSameUnitElsewhereIsNot) {
 }
 
 TEST(AimCue, AnOwnUnitAndAHostileAreMarkedDifferently) {
-    const auto sim = protekt::sim::Sim::create(protekt::sim::skirmish(42));
+    const auto sim = protekt::sim::Sim::create(protekt::testing::fogless_skirmish(42));
     // The rig parks the camera 8 m behind whichever unit it aims at, so each mark is drawn from its
     // own camera -- and that is the camera the ink must be read back from.
     SceneOptions options = options_at(60.0F, 60.0F);
@@ -2610,7 +2611,7 @@ int hull_tile_of(const std::vector<protekt::game::SceneVertex>& tank) {
 }
 
 TEST(HullVariant, EveryTankWearsItsOwnValidVariantTileAndTheSquadIsNotUniform) {
-    const auto sim = protekt::sim::Sim::create(protekt::sim::skirmish(42));
+    const auto sim = protekt::sim::Sim::create(protekt::testing::fogless_skirmish(42));
     const protekt::game::AtlasManifest& atlas = protekt::game::atlas_manifest();
     std::set<int> worn;
     for (const auto& unit : sim.units()) {

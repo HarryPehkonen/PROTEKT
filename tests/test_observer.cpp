@@ -364,7 +364,8 @@ TEST(Observer, RenamingTheSupportVehiclesMovedNoRecordedBattle) {
     // pools elsewhere and the skirmish's scavengers deploy on different ones. Old value
     // 1105521973134294600 is the code at 8c852b4 (pools drawn from the whole map); no constant
     // restores it, because the placement itself changed.
-    const Scenario scenario = skirmish(42);
+    Scenario scenario = skirmish(42);
+    scenario.sight = false; // G116: played with the knowledge model off, as recorded
     ai::ScriptedCommander player(30);
     ai::ScriptedCommander enemy(30);
     const BattleLog log = run_battle(scenario, {}, 600, &player, &enemy);
@@ -644,7 +645,8 @@ TEST(Observer, TheFiredStreamForAScriptedBattleIsUnchanged) {
         {855, 15, 4, 28},  {866, 4, 15, 76}, {869, 1, 15, 76}, {870, 15, 8, 40}, {877, 8, 19, 8},
         {880, 20, 8, 40},  {881, 19, 8, 40}, {885, 15, 8, 40},
     };
-    const Scenario scenario = skirmish(42);
+    Scenario scenario = skirmish(42);
+    scenario.sight = false; // G116: played with the knowledge model off, as recorded
     ai::ScriptedCommander player(30);
     ai::ScriptedCommander enemy(30);
     const BattleLog log = run_battle(scenario, {}, 900, &player, &enemy);
