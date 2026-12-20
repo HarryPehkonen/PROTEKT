@@ -210,6 +210,10 @@ struct Route {
     std::int32_t anchor_y{};
     std::uint16_t stall_ticks{};
     std::uint8_t stall_replans{}; ///< plans a stall asked for this order (`kStallReplanBudget`)
+    /// G113: the nearest this order has brought the unit to its goal (raw, 1/65536 tile; zero
+    /// means "not yet looked"). A unit that gets `kStallProgressRaw` nearer than this has made real
+    /// progress, and `note_progress` gives it its stall replans back.
+    std::int32_t closest_raw{};
     std::uint8_t strays{}; ///< times this order's route stopped serving the unit (`kReplanBudget`)
     /// G13's FALLBACK: the last plan round a friend in this unit's way found NO way round it (and
     /// no way out). Only then may the unit SHOVE that friend (Harri, 2026-11-25: "If there is no
@@ -904,6 +908,37 @@ inline void shun_leg(Shuns& shuns, TileXY a, TileXY b, TileXY stands, TileXY goa
         return false;
     }
     ++route.stall_replans;
+    return true;
+}
+
+/// REAL PROGRESS REFILLS THE BUDGET (G113). The no-progress circle is fooled by a unit that lurches
+/// a hair over a tile every few hundred ticks (his builder, 54 minutes): it was never "stalled" to
+/// the rule, yet it never got any nearer. So the budget is not spent for good: a unit that comes a
+/// whole tile (`kStallProgressRaw`) nearer its goal than it has ever been this order gets its
+/// replans back. Distance, not the circle -- a wobble, or a lurch to and fro, is not nearer.
+inline constexpr std::int32_t kStallProgressRaw = Fixed::kOne;
+
+/// One tick of it: `dist_raw` is the unit's distance to the goal it serves. The first look sets
+/// the mark; after that the mark only ever moves nearer, a tile at a time.
+inline void note_progress(Route& route, std::int64_t dist_raw) noexcept {
+    const std::int32_t here = static_cast<std::int32_t>(std::max<std::int64_t>(dist_raw, 1));
+    if (route.closest_raw == 0) {
+        route.closest_raw = here;
+    } else if (here + kStallProgressRaw <= route.closest_raw) {
+        route.closest_raw = here;
+        route.stall_replans = 0;
+    }
+}
+
+/// A STALL MUST NOT END IN SILENCE (G113). The replans are spent and the unit has sat in its
+/// circle `kStallReplanTicks` again: nothing it can ask for will move it, and standing there for
+/// ever is the one outcome nobody can notice. The order ends with the failure named `NoRoute`
+/// (what the trace and the log already report). Returns true, and sets the failure, when so.
+[[nodiscard]] inline bool stall_gives_up(Route& route) noexcept {
+    if (route.stall_ticks < kStallReplanTicks || route.stall_replans < kStallReplanBudget) {
+        return false;
+    }
+    route.failure = RouteFailure::NoRoute;
     return true;
 }
 

@@ -1066,6 +1066,7 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
         route.stall_ticks = 0;
         route.strays = 0;
         route.stall_replans = 0;
+        route.closest_raw = 0; // a new order measures its own progress
         replan = route.failure != RouteFailure::None;
     } else if (route.age < kRouteAgeFresh - 1) {
         ++route.age; // never reaches the order marker by counting
@@ -1112,13 +1113,22 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
     // first, and the new plan goes round it. A spent route has no leg to shun: it is planned again
     // anyway (the goal is steered at live; a fresh plan is the only other thing a stall can
     // change).
-    if (!replan && route.has_goal && route.failure == RouteFailure::None
-        && stall_wants_replan(route)) {
-        if (route.following()) {
-            shun_leg(unit.shuns, route.from, route.points.at(route.next), tile_of(unit.x, unit.y),
-                     goal, meter.tick);
+    if (route.has_goal) {
+        // G113: nearer than ever by a whole tile gives the stall replans back, so a unit that is
+        // really getting there is never ended by a budget that an earlier snag spent.
+        note_progress(route, isqrt(dist2(unit.x, unit.y, goal_x, goal_y)));
+    }
+    if (!replan && route.has_goal && route.failure == RouteFailure::None) {
+        if (stall_wants_replan(route)) {
+            if (route.following()) {
+                shun_leg(unit.shuns, route.from, route.points.at(route.next),
+                         tile_of(unit.x, unit.y), goal, meter.tick);
+            }
+            replan = true;
+        } else if (stall_gives_up(route)) {
+            // G113: the replans are spent and the unit sits still again: the order ends, named.
+            return;
         }
-        replan = true;
     }
     if (!replan) {
         return;
@@ -2396,7 +2406,12 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
     }
     while (!hopping && unit.route.following()) {
         const TileXY wp = unit.route.points.at(unit.route.next);
-        if (!unit.route.partial && !ends_beside && unit.route.next + 1 == unit.route.count) {
+        // G113: but only when it IS the goal's tile. A RING goal (a site, a building: a tile no
+        // unit may enter) ends the route on a tile BESIDE it, and that tile is driven to like any
+        // waypoint -- popped unreached, the unit steered at the goal from wherever the one before
+        // had left it, through whatever stood between (his builder, 54 minutes, against a plant).
+        if (!unit.route.partial && !ends_beside && !unit.route.ring_goal
+            && unit.route.next + 1 == unit.route.count) {
             // The last waypoint is the goal's own tile: the live goal (which may have moved, or
             // sit off the tile center) is a better thing to steer at, so the route ends here.
             unit.route.from = wp;
@@ -4187,6 +4202,9 @@ std::uint64_t Sim::state_hash() const noexcept {
         if (u.route.stall_replans
             != 0) { // G33: absent while zero, so a battle with no stall replan hashes as before
             h.u64(u.route.stall_replans);
+        }
+        if (u.route.stall_replans != 0) {
+            h.u64(static_cast<std::uint32_t>(u.route.closest_raw)); // G113: what refills them
         }
         if (u.route.stall_ticks != 0) {
             h.u64(static_cast<std::uint32_t>(u.route.anchor_x));
