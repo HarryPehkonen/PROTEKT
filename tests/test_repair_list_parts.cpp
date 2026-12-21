@@ -317,4 +317,112 @@ TEST(RepairListLeaders, AnAssetThatIsNotInTheSimDrawsNothing) {
     EXPECT_TRUE(green_vertices(build_scene(w.sim, w.options)).empty());
 }
 
+// ------------------------------------------------------------------------ G123: the attack list
+
+namespace {
+
+[[nodiscard]] std::vector<std::size_t> vertices_inked(const Scene& scene,
+                                                      const std::array<float, 3>& ink) {
+    std::vector<std::size_t> found;
+    for (std::size_t i = 0; i < scene.vertices.size(); ++i) {
+        if (scene.vertices.at(i).colour == ink) {
+            found.push_back(i);
+        }
+    }
+    return found;
+}
+
+/// The watch with a hostile tank in front of the camera, and the attack list's rows naming it
+/// (row 1) and a friend (row 2).
+struct Foe {
+    Watch w;
+    UnitId enemy;
+    std::vector<MenuRow> rows;
+};
+
+[[nodiscard]] Foe foe() {
+    Foe f{};
+    f.w = watch();
+    f.w.sim = make({{UnitKind::Tank, Side::Player, 50, 50},
+                    {UnitKind::Tank, Side::Player, 50, 62, kHurt},
+                    {UnitKind::Tank, Side::Enemy, 54, 66}});
+    f.w.near_one = nth(f.w.sim, 1);
+    f.enemy = nth(f.w.sim, 2);
+    const std::vector<TargetRow> list{TargetRow{1, UnitKind::Tank, f.enemy, 24}};
+    MenuInput in;
+    in.subject = MenuSubject::Vehicle;
+    in.attack_list = &list;
+    f.rows = menu_rows(in);
+    f.w.options.show_menu = true;
+    f.w.options.menu = &f.rows;
+    return f;
+}
+
+} // namespace
+
+TEST(AttackListLeaders, EveryAttackRowLeads) {
+    const Foe f = foe();
+    ASSERT_EQ(f.rows.size(), 2U);
+    EXPECT_TRUE(f.rows.at(1).leads) << "the attack list is no longer the one list that does not";
+}
+
+TEST(AttackListLeaders, ARedLineLeavesTheRowAndEndsOnTheTarget) {
+    const Foe f = foe();
+    const Scene scene = build_scene(f.w.sim, f.w.options);
+    const std::vector<std::size_t> red = vertices_inked(scene, kAttackLineInk);
+    ASSERT_GE(red.size(), 6U);
+    const float px = static_cast<float>(kFrame.height) / 720.0F;
+    const float cell = 2.0F * px;
+    const MenuLayout layout
+        = menu_layout(f.rows, 6.0F * px, protekt::game::kMenuTopPixels * px, cell);
+    const std::array<float, 2> origin = row_line_origin(layout, 1, f.rows.at(1).right.size(), cell);
+    const std::array<float, 2> a = pixel_of(f.w.options, scene.vertices.at(red.at(0)));
+    const std::array<float, 2> d = pixel_of(f.w.options, scene.vertices.at(red.at(5)));
+    EXPECT_NEAR((a.at(0) + d.at(0)) * 0.5F, origin.at(0), 0.05F);
+    EXPECT_NEAR((a.at(1) + d.at(1)) * 0.5F, origin.at(1), 0.05F);
+    const std::array<float, 2> b = pixel_of(f.w.options, scene.vertices.at(red.at(1)));
+    const std::array<float, 2> c = pixel_of(f.w.options, scene.vertices.at(red.at(2)));
+    const Projected target = attack_point(f.w.options, *f.w.sim.find(f.enemy));
+    EXPECT_NEAR((b.at(0) + c.at(0)) * 0.5F, target.x, 0.05F);
+    EXPECT_NEAR((b.at(1) + c.at(1)) * 0.5F, target.y, 0.05F);
+    EXPECT_TRUE(vertices_inked(scene, kRepairLineInk).empty()) << "a hostile is never green";
+}
+
+TEST(AttackListLeaders, AFriendInTheSameListKeepsTheGreen) {
+    Foe f = foe();
+    MenuRow friendly = f.rows.at(1);
+    friendly.unit = f.w.near_one;
+    f.rows.push_back(friendly);
+    const Scene scene = build_scene(f.w.sim, f.w.options);
+    EXPECT_FALSE(vertices_inked(scene, kAttackLineInk).empty());
+    EXPECT_FALSE(vertices_inked(scene, kRepairLineInk).empty());
+}
+
+TEST(AttackListLeaders, NoRedOnceTheListIsClosed) {
+    Foe f = foe();
+    MenuInput in;
+    in.subject = MenuSubject::Vehicle;
+    f.rows = menu_rows(in);
+    EXPECT_TRUE(vertices_inked(build_scene(f.w.sim, f.w.options), kAttackLineInk).empty());
+}
+
+TEST(AttackListLeaders, TheSelectionsAmberLeaderIsGoneWhileTheListIsOpenAndBackAfter) {
+    Foe f = foe();
+    const std::vector<UnitId> selected{nth(f.w.sim, 1)};
+    const std::size_t open
+        = vertices_inked(build_scene(f.w.sim, f.w.options, selected), kLedgerInk).size();
+    const std::size_t without
+        = vertices_inked(build_scene(f.w.sim, f.w.options, {}), kLedgerInk).size();
+    EXPECT_EQ(open, without) << "a selection adds no amber dot or run under the attack list";
+    MenuInput in;
+    in.subject = MenuSubject::Vehicle;
+    f.rows = menu_rows(in);
+    f.rows.push_back(MenuRow{kRowKeyTab, std::string{"Go"}, true, MenuDim::None});
+    const std::size_t closed
+        = vertices_inked(build_scene(f.w.sim, f.w.options, selected), kLedgerInk).size();
+    const std::size_t closed_none
+        = vertices_inked(build_scene(f.w.sim, f.w.options, {}), kLedgerInk).size();
+    EXPECT_GT(closed, closed_none) << "the ordinary menu still leads to the selected unit";
+}
+
 } // namespace protekt::game

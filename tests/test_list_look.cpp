@@ -198,9 +198,10 @@ TEST(ListLook, GoToNavGoesThroughTheSharedDrawerAndHasNoUnitToMeasure) {
 
 TEST(ListLook, TheAttackListIsDrawnExactlyAsTheRepairListIs) {
     // The same entries, one list named by `attack_list` and the other by `repair_list`, drawn with
-    // the same names: the frames are byte-identical once the repair list's green leader (which the
-    // attack list does not draw, a hostile not being yours) is switched off. One drawer, so they
-    // cannot drift apart.
+    // the same names: one drawer, so they cannot drift apart. G123: and the ink no longer depends
+    // on the LIST's name -- it is the sim's answer about whose the named unit is -- so both lists
+    // naming these hostile tanks draw their leaders in the attack's red and the frames stay
+    // byte-identical with no switch to turn a leader off.
     Rig rig = make_rig();
     const std::vector<TargetRow> entries{{1, UnitKind::Tank, rig.sim.units().at(4).id, 40},
                                          {2, UnitKind::Tank, rig.sim.units().at(5).id, 30}};
@@ -209,23 +210,26 @@ TEST(ListLook, TheAttackListIsDrawnExactlyAsTheRepairListIs) {
     const std::vector<MenuRow> attack = menu_rows(in);
     in.attack_list = nullptr;
     in.repair_list = &entries;
-    std::vector<MenuRow> repair = menu_rows(in);
+    const std::vector<MenuRow> repair = menu_rows(in);
     ASSERT_EQ(attack.size(), repair.size());
-    for (MenuRow& row : repair) {
-        row.leads = false;
-    }
     const Scene a = draw(rig, attack);
     const Scene b = draw(rig, repair);
     ASSERT_EQ(a.vertices.size(), b.vertices.size());
     EXPECT_EQ(
         std::memcmp(a.vertices.data(), b.vertices.data(), a.vertices.size() * sizeof(SceneVertex)),
         0);
+    // And no leader here is the green that marks what is yours: both lists name hostile tanks, and
+    // the ink is asked of the sim (`AttackListLeaders.AFriendInTheSameListKeepsTheGreen` proves the
+    // other side of that, and that the red line really is drawn).
+    EXPECT_EQ(count_of(a, kRepairLineInk), 0U);
 }
 
 TEST(ListLook, TheAttackListHasNoDrawingOfItsOwnAndTheCrosshairReadoutIsAnotherThing) {
     // A frame with an attack target under the crosshair draws the floating name and bar over it
-    // (`append_attack_readout`) -- that is a readout of ONE target, not the list -- and an armed
-    // attack list adds nothing to a frame but its menu rows.
+    // (`append_attack_readout`) -- that is a readout of ONE target, not the list.  G123: an armed
+    // attack list DOES draw a leader per row now, and in this frame every target is off the camera
+    // with no radar surface to fall back to, so nothing is added here and this stays a test of the
+    // menu rows and the health lines alone.
     Rig rig = make_rig();
     Session session{rig.driven};
     press(session, rig, input::kKeyF1);

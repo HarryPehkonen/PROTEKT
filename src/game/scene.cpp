@@ -6265,32 +6265,52 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
         // map's from the call `append_world_map` makes -- so a dot is where the surface drew the
         // unit and nowhere else. One leader per selected unit; a unit the surface does not show (a
         // friend beyond the radar's range) has none.
+        // G123: WHILE THE ATTACK LIST IS OPEN no selection leader runs to the radar: a row that
+        // names a hostile is the sim's own sign that the list is up (a side is asked of the unit,
+        // nothing is stored on the row), and the amber lines to his own bikes are the ones that
+        // read as the list pointing at them. The gutter still runs; it just ends at no blip.
+        const auto names_hostile = [&](const MenuRow& row) {
+            const sim::Unit* named = row.unit.valid() ? sim.find(row.unit) : nullptr;
+            return named != nullptr && named->alive && named->side != options.viewer_side;
+        };
+        const bool attack_list_open = std::any_of(rows.begin(), rows.end(), names_hostile);
+        // Where the surface in the corner drew a unit, in frame pixels: the radar's mark or the
+        // world map's, the very ones the selection's leaders end on.
         std::optional<float> radar_top;
-        std::vector<std::array<float, 2>> blips;
-        blips.reserve(selected.size());
+        std::vector<RadarMark> marks;
+        WorldMap map;
         if (options.show_world_map) {
-            const WorldMap map
-                = world_map(sim, options.extent, options.viewer_side, options.viewer_unit, nullptr);
+            map = world_map(sim, options.extent, options.viewer_side, options.viewer_unit, nullptr);
             radar_top = map.layout.y;
-            for (const sim::UnitId id : selected) {
+        } else {
+            marks = frame_radar_marks(options, sim);
+            if (!marks.empty()) {
+                radar_top = radar_panel(options.extent).y;
+            }
+        }
+        const auto surface_point = [&](sim::UnitId id) -> std::optional<std::array<float, 2>> {
+            if (options.show_world_map) {
                 const auto asset = std::find_if(map.assets.begin(), map.assets.end(),
                                                 [id](const MapAsset& a) { return a.id == id; });
                 if (asset != map.assets.end()) {
-                    blips.push_back({asset->px, asset->py});
+                    return std::array<float, 2>{asset->px, asset->py};
                 }
+                return std::nullopt;
             }
-        } else {
-            const std::vector<RadarMark> marks = frame_radar_marks(options, sim);
-            if (!marks.empty()) {
-                const RadarPanel panel = radar_panel(options.extent);
-                radar_top = panel.y;
-                for (const sim::UnitId id : selected) {
-                    const auto mark
-                        = std::find_if(marks.begin(), marks.end(),
-                                       [id](const RadarMark& m) { return m.unit == id; });
-                    if (mark != marks.end()) {
-                        blips.push_back({panel.x + mark->px, panel.y + mark->py});
-                    }
+            const auto mark = std::find_if(marks.begin(), marks.end(),
+                                           [id](const RadarMark& m) { return m.unit == id; });
+            if (mark == marks.end()) {
+                return std::nullopt;
+            }
+            const RadarPanel panel = radar_panel(options.extent);
+            return std::array<float, 2>{panel.x + mark->px, panel.y + mark->py};
+        };
+        std::vector<std::array<float, 2>> blips;
+        blips.reserve(selected.size());
+        if (!attack_list_open) {
+            for (const sim::UnitId id : selected) {
+                if (const auto point = surface_point(id)) {
+                    blips.push_back(*point);
                 }
             }
         }
@@ -6389,9 +6409,11 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
                 dot_on(middle, kRepairLineInk);
             }
         }
-        // THE REPAIR LIST'S LEADERS: every list row that names an asset (`MenuRow::unit`) draws the
-        // same green line and dot to that asset, from the right edge of its own row. Green, because
-        // a line says whose the thing is and these are yours.
+        // THE LIST LEADERS: every list row that names an asset (`MenuRow::unit`) draws a line and
+        // a dot to that asset from the right edge of its own row. The ink says whose the thing is,
+        // asked of the sim now: red for a hostile (the attack list), green for what is yours (the
+        // repair and unit lists). A target the world view cannot project (behind the camera) is
+        // led to where the radar or the map drew it instead, a pixel of the surface's own.
         for (std::size_t index = 0; index < rows.size(); ++index) {
             const sim::Unit* named = rows.at(index).unit.valid() && rows.at(index).leads
                                          ? sim.find(rows.at(index).unit)
@@ -6399,10 +6421,19 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
             if (named == nullptr || !named->alive) {
                 continue;
             }
-            const Projected middle = attack_point(options, *named);
+            Projected middle = attack_point(options, *named);
+            if (middle.depth <= math::kNearPlane) {
+                const auto point = surface_point(named->id);
+                if (!point.has_value()) {
+                    continue;
+                }
+                middle = Projected{point->at(0), point->at(1), 1.0F};
+            }
+            const std::array<float, 3>& ink
+                = named->side == options.viewer_side ? kRepairLineInk : kAttackLineInk;
             line_between(row_line_origin(layout, index, rows.at(index).right.size(), cell), middle,
-                         kMenuLineCells * cell, kRepairLineInk);
-            dot_on(middle, kRepairLineInk);
+                         kMenuLineCells * cell, ink);
+            dot_on(middle, ink);
         }
         // THE WHITE GROUND LINES: only while the state row really reads the verb that owns the
         // line and the app named a tile, so each appears and disappears with its prompt. From the

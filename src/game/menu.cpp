@@ -829,7 +829,7 @@ std::vector<MenuRow> menu_rows(const MenuInput& in) {
     // ... and so is an open attack list (AW): `3 Attack`. Any key closes it, as it does the others.
     if (in.attack_list != nullptr && !in.attack_list->empty()) {
         rows.push_back(MenuRow{kRowKeyTab, std::string{kVerbCloseMenu}, true, MenuDim::None});
-        append_unit_rows(rows, in, *in.attack_list, true, false);
+        append_unit_rows(rows, in, *in.attack_list, true, true);
         return rows;
     }
     // ... and so is an open nav list (AX): `2 Go to Nav`.
