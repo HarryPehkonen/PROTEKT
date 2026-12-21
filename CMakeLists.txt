@@ -426,6 +426,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_script_layouts.cpp
         tests/test_script_frames.cpp
         tests/test_script_sides.cpp
+        tests/test_enemy_relative.cpp
         tests/test_watch.cpp
         tests/test_inspect.cpp
         tests/test_situation_report.cpp

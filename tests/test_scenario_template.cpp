@@ -231,7 +231,9 @@ TEST(ScenarioTemplate, TeachesAlienAndHumanAndNeverEnemyOrPlayer) {
     EXPECT_NE(text.find("[alien]"), std::string::npos);
     EXPECT_NE(text.find("[human]"), std::string::npos);
     EXPECT_NE(text.find("to = \"human\""), std::string::npos);
-    EXPECT_FALSE(has_word(text, "enemy")) << "the template still says enemy";
+    // G121: `enemy` is back as a wave's RELATIVE `to` -- and only there: no `[enemy]` table.
+    EXPECT_NE(text.find("to = \"enemy\""), std::string::npos);
+    EXPECT_EQ(text.find("[enemy]"), std::string::npos) << "the template teaches the old table";
     // G99: `player` is a KEY (the seat), not a side's name: `player = true`, the one place it is
     // said.
     const std::string keyless = std::regex_replace(text, std::regex("player = true"), "");

@@ -211,7 +211,7 @@ constexpr std::array<KeySpec, 9> kWaveKeys{{
      "'after'); once per wave, and 900 ticks after any other wave sent this way",
      {"", "", "\"alien_seen\""},
      4},
-    {"to", Shape::Destination, "required: where it goes", {"\"human\"", "\"ridge\"", "\"human\""}},
+    {"to", Shape::Destination, "required: where it goes", {"\"human\"", "\"ridge\"", "\"enemy\""}},
     {"units",
      Shape::UnitKinds,
      "required: the units in it, one entry each",
@@ -1552,7 +1552,10 @@ std::string Reader::check_script_names() {
 }
 
 std::string Reader::check_one_script_names() {
-    const sim::Script& script = this->script();
+    sim::Script& script = this->script();
+    for (std::size_t i = 0; i < script.waves.size(); ++i) {
+        script.waves.at(i).line = part().wave_lines.at(i); // G121: for a refusal made at go-live
+    }
     int wave_units = 0;
     for (std::size_t i = 0; i < script.waves.size(); ++i) {
         const sim::ScriptWave& wave = script.waves.at(i);
@@ -1578,18 +1581,14 @@ std::string Reader::check_one_script_names() {
             }
         }
         const bool known
-            = wave.to == sim::kScriptEnemy
+            = wave.to == sim::kScriptEnemy || wave.to == sim::kScriptAlien
+              || wave.to == sim::kScriptRelativeEnemy
               || std::any_of(script.points.begin(), script.points.end(),
                              [&](const sim::ScriptPoint& p) { return p.name == wave.to; });
         if (!known) {
-            // G92: the old word for the target gets the new one named.
-            const std::string hint = wave.to == kOldEnemyName
-                                         ? " ('enemy' is now \"human\": the side that wave attacks)"
-                                         : "";
             return at_line(line, "wave \"" + wave.name + "\" goes 'to' \"" + wave.to
                                      + "\", which is no point in [script.points] and not "
-                                       "\"human\""
-                                     + hint);
+                                       "\"human\", \"alien\" or \"enemy\"");
         }
         if (!wave.at.has_value() && wave.when == sim::WaveWhen::Tick) {
             bool earlier = std::find(known_waves_.begin(), known_waves_.end(), wave.after)
@@ -1604,6 +1603,15 @@ std::string Reader::check_one_script_names() {
                                                 ? std::string()
                                                 : " and none an earlier script version has sent"));
             }
+        }
+    }
+    // G121: a SIDED section's owner is known now, so "enemy" resolves and a plan that names its own
+    // side is refused here; `[script]`'s owner is the driven side's to decide (`choose_script`).
+    if (section_ != 0) {
+        if (std::string error = sim::resolve_wave_sides(
+                script, section_ == 1, section_ == 1 ? "[script.alien]" : "[script.human]");
+            !error.empty()) {
+            return error;
         }
     }
     for (std::size_t i = 0; i < script.layouts.size(); ++i) {
@@ -2132,8 +2140,10 @@ std::string accepts(Shape shape) {
     case Shape::WaveAny:
         return "a double-quoted name of a wave of this script";
     case Shape::Destination:
-        return "a double-quoted name written under [script.points], or \""
-               + std::string(sim::kScriptEnemy) + "\" (an attack on the nearest human unit)";
+        return "a double-quoted name written under [script.points], or a side: \"human\" or "
+               "\"alien\" (an attack on the nearest unit of that side), or \"enemy\" (the side "
+               "this script is NOT: human in [script.alien], alien in [script.human]). A plan "
+               "cannot attack its own side: that is refused";
     case Shape::FromMode:
         return "\"" + std::string(kFromNames.front()) + "\" (units standing at the base) or \""
                + std::string(kFromNames.back())
@@ -2187,8 +2197,10 @@ std::string preamble() {
             "DRIVE is ignored -- playing human, [script.human] does nothing; with --alien, "
             "[script.alien] does nothing. "
             "A name (a point, a wave) belongs to its own section: the two may reuse a name. The "
-            "older spelling [script], [script.points], ... still works and scripts whichever side "
-            "is not driven; a file uses it OR the two sections, never both (that is refused). "
+            "older spelling [script], [script.points], ... still works: [script] is the side you "
+            "are NOT driving (the alien playing human, the human with --alien), so its side is "
+            "known only once you choose; a file uses it OR the two sections, never both (that is "
+            "refused). "
             "Below, the tables are written once for the alien side and a small human section "
             "follows.");
     out += "#\n# VALUES\n";
@@ -2200,9 +2212,12 @@ std::string preamble() {
     out += "#\n# RESERVED AND NAMED\n";
     comment(
         out, "#   ",
-        "\"" + std::string(sim::kScriptEnemy)
-            + "\" as a wave's `to` means the human side: an attack on the nearest human unit. So "
-              "no point may be named \""
+        "A wave's `to` may be a side: \"human\" or \"alien\" (an attack on the nearest unit of "
+        "that side) or \"enemy\" -- RELATIVE: the side this script is NOT, so it is human in "
+        "[script.alien], alien in [script.human], and in [script] the side you are driving. A plan "
+        "cannot attack its own side (`to = \"human\"` in [script.human], or in a [script] that "
+        "ended up the human's): that is refused, and `to = \"enemy\"` is what to write. So no "
+        "point may be named \""
             + std::string(kScriptEnemyName)
             + "\". A point's or a layout's name is letters, digits, '_' and '-' and nothing "
               "else, so it cannot contain '@'. A wave's name is any double-quoted text, "

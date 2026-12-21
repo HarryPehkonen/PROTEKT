@@ -465,9 +465,15 @@ and does not shoot; a `factory` or `deployed_recycler` is refused by name). It m
 the tables as commented examples.
 
 The two sides are named **`alien`** and **`human`** everywhere in a scenario file (G92): the tables
-`[human]` and `[alien]` (how each side opens), and a wave's `to = "human"` (an attack on the nearest
-human unit; `"human"` may not also be a point's name). The old words `[player]`, `[enemy]` and
-`to = "enemy"` are **refused**, and the refusal says what the word is now:
+`[human]` and `[alien]` (how each side opens), and a wave's `to`: `"human"` or `"alien"` (an attack
+on the nearest unit of that side; `"human"` may not also be a point's name). G121: `to = "enemy"` is
+also a value -- RELATIVE, the side the script's own section is NOT (human in `[script.alien]`, alien
+in `[script.human]`, and in `[script]` -- which is the side you are NOT driving -- the side you
+drive). A wave that names its OWN side (`to = "human"` in `[script.human]`, or in a `[script]` that
+`--alien` made the human's) is **refused** with its line, saying to write `to = "enemy"` or move the
+wave; for `[script]` that happens when the battle is built. A point of the same name still wins the
+word. The old words `[player]` and `[enemy]` (tables) are **refused**, and the refusal says what the
+word is now:
 
 ```
 protekt-game: --scenario old.toml: line 74: the table '[enemy]' is now '[alien]': the sides are called alien and human in a scenario file
@@ -526,9 +532,8 @@ line 9: '[script.alien.points]' cannot share a file with '[script]' (line 7): wr
 Each section is checked as `[script]` is: a wave's `after` names a wave of the same section, a point
 a point of the same section. Both sections are read and checked when the file loads, whichever side
 you drive; the ground checks (a point on the map, a deploy site) are made on the live one. One wart,
-not fixed: a wave's `to = "human"` means "the nearest unit of the OTHER side" wherever it is written,
-so inside `[script.human]` it attacks the alien player, and there is no `to = "alien"`. In
-`[script.human]` send waves to a point. `when = "alien_seen"` is likewise "the scripted side sights
+G121 fixed `to`: "human" and "alien" are absolute, "enemy" is relative, and naming your own side is
+refused. `when = "alien_seen"` is likewise "the scripted side sights
 the other", spelled for the alien.
 
 **When a wave is sent (G95).** A `[[script.waves]]` entry says exactly one of three things, and a

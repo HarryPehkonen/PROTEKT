@@ -224,11 +224,39 @@ std::size_t layout_index(std::uint64_t seed, std::size_t count) noexcept {
     return static_cast<std::size_t>(h % count);
 }
 
-void choose_script(ScenarioData& data, bool playing_alien) {
+std::string resolve_wave_sides(Script& script, bool owner_alien, std::string_view whose) {
+    const std::string_view own = owner_alien ? kScriptAlien : kScriptEnemy;
+    const std::string_view other = owner_alien ? kScriptEnemy : kScriptAlien;
+    for (ScriptWave& wave : script.waves) {
+        const bool is_point = std::any_of(script.points.begin(), script.points.end(),
+                                          [&](const ScriptPoint& p) { return p.name == wave.to; });
+        if (is_point) {
+            continue;
+        }
+        if (wave.to == kScriptRelativeEnemy) {
+            wave.to = std::string(other);
+        } else if (wave.to == own) {
+            return "line " + std::to_string(wave.line) + ": wave \"" + wave.name + "\" goes 'to' \""
+                   + wave.to + "\", but " + std::string(whose) + " is the " + std::string(own)
+                   + " side's own plan, and a plan cannot attack itself: write to = \"enemy\" (the "
+                     "side it is against), or move the wave to the other side's section";
+        }
+    }
+    return {};
+}
+
+std::string choose_script(ScenarioData& data, bool playing_alien) {
     if (!data.script_sided) {
-        return;
+        // `[script]` scripts the side NOT driven; its words are decided here, not at load.
+        const std::string whose = std::string("[script] (the side you are not driving: you are "
+                                              "playing ")
+                                  + (playing_alien ? "alien, so it scripts the human"
+                                                   : "human, so it scripts the alien")
+                                  + ")";
+        return resolve_wave_sides(data.script, !playing_alien, whose);
     }
     data.script = playing_alien ? data.script_human : data.script_alien;
+    return {};
 }
 
 namespace {

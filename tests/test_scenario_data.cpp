@@ -710,9 +710,12 @@ TEST(SideNames, AWaveGoesToHuman) {
     EXPECT_EQ(parse.data.script.waves.at(0).to, "human");
 }
 
-TEST(SideNames, AWaveGoingToEnemyIsRefusedAndTheMessageNamesHuman) {
-    const ScenarioParse parse = load_scenario_data(script_to("enemy"));
+TEST(SideNames, AWaveGoingToEnemyIsRelativeNowAndAnUnknownWordNamesTheSides) {
+    // G121: "enemy" is back, as the side the script is NOT (see test_enemy_relative.cpp).
+    EXPECT_TRUE(load_scenario_data(script_to("enemy")).ok);
+    const ScenarioParse parse = load_scenario_data(script_to("player"));
     EXPECT_TRUE(names(parse, "wave \"w\"", "\"human\"")) << parse.error;
+    EXPECT_NE(parse.error.find("\"enemy\""), std::string::npos) << parse.error;
 }
 
 TEST(SideNames, HumanCannotBeAPointsNameAndEnemyCan) {

@@ -323,7 +323,8 @@ constexpr std::array<OptionSpec, 49> kGameOptions{{
      "map's time of day or --time-of-day (default: the map's day_length_minutes, 0 = fixed)"},
     {"--scenario", "FILE",
      "play the composition in this TOML file instead of the built-in one (make a template with "
-     "protekt-map scenario --out FILE)"},
+     "protekt-map scenario --out FILE). A [script] in it is the side you are NOT driving; a "
+     "wave's to = \"enemy\" is the side its script is against"},
     {"--layout", "NAME",
      "G85: play this layout of the --scenario script's [script.layouts.NAME] (default: the "
      "seed's pick)"},
@@ -1919,7 +1920,13 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             sim::choose_watch_scripts(scenario_data);
         } else {
             script_live_note = sim::script_live_line(scenario_data, options.alien);
-            sim::choose_script(scenario_data, options.alien);
+            // G121: `[script]` going live is where "enemy" resolves and a plan that names its own
+            // side is refused, before any window.
+            if (const std::string refusal = sim::choose_script(scenario_data, options.alien);
+                !refusal.empty()) {
+                err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
+                return 2;
+            }
         }
         battle_bases = sim::base_tiles(options.seed, scenario_data);
         const int map_width = map.has_value() ? map->map.width : sim::kMapTiles;

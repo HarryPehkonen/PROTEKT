@@ -687,7 +687,11 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
-    sim::choose_script(data, dump.alien);  // G97: its wave units spawn from the live script
+    // G97: its wave units spawn from the live script. G121: `[script]`'s "enemy" resolves here.
+    if (std::string refusal = sim::choose_script(data, dump.alien); !refusal.empty()) {
+        result.error = "the dump's scenario: " + std::move(refusal);
+        return result;
+    }
     data.sight = dump.fog.value_or(false); // G116: the mode it played; none said: before G116
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
     if (trace) {
@@ -742,7 +746,11 @@ DumpReplay rederive_dump(const Dump& dump) {
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
-    sim::choose_script(data, dump.alien);  // G97: the driven side decides the live script
+    // G97: the driven side decides the live script. G121: and `[script]`'s "enemy".
+    if (std::string refusal = sim::choose_script(data, dump.alien); !refusal.empty()) {
+        result.error = "the dump's scenario: " + std::move(refusal);
+        return result;
+    }
     data.sight = dump.fog.value_or(false); // G116: the mode it played; none said: before G116
     const sim::Bases bases = sim::base_tiles(dump.seed, data);
     // G93: relative points become tiles, here as in the battle (before the layout folds them in).

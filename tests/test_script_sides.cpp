@@ -66,7 +66,7 @@ TEST(ScriptSides, BothSectionsAreReadAndLegacyScriptStaysEmpty) {
 TEST(ScriptSides, PlayingHumanTheAlienSectionRunsAndTheHumanOneDoesNothing) {
     auto parse = load_scenario_data(kBoth);
     ASSERT_TRUE(parse.ok) << parse.error;
-    choose_script(parse.data, /*playing_alien=*/false);
+    EXPECT_EQ(choose_script(parse.data, /*playing_alien=*/false), std::string{});
     ASSERT_EQ(parse.data.script.waves.size(), 1U);
     EXPECT_EQ(parse.data.script.waves.at(0).name, "alien probe");
     // What the sim builds: the wave's units stand at the scripted base; the ignored one's do not.
@@ -77,7 +77,7 @@ TEST(ScriptSides, PlayingHumanTheAlienSectionRunsAndTheHumanOneDoesNothing) {
 TEST(ScriptSides, PlayingAlienTheHumanSectionRunsAndTheAlienOneGoesQuiet) {
     auto parse = load_scenario_data(kBoth);
     ASSERT_TRUE(parse.ok) << parse.error;
-    choose_script(parse.data, /*playing_alien=*/true);
+    EXPECT_EQ(choose_script(parse.data, /*playing_alien=*/true), std::string{});
     ASSERT_EQ(parse.data.script.waves.size(), 1U);
     EXPECT_EQ(parse.data.script.waves.at(0).name, "human probe");
     EXPECT_EQ(enemy_kind_count(parse.data, UnitKind::Scout), 5);
@@ -87,8 +87,8 @@ TEST(ScriptSides, PlayingAlienTheHumanSectionRunsAndTheAlienOneGoesQuiet) {
 TEST(ScriptSides, ChoosingTwiceIsChoosingOnce) {
     auto parse = load_scenario_data(kBoth);
     ASSERT_TRUE(parse.ok) << parse.error;
-    choose_script(parse.data, true);
-    choose_script(parse.data, false);
+    EXPECT_EQ(choose_script(parse.data, true), std::string{});
+    EXPECT_EQ(choose_script(parse.data, false), std::string{});
     EXPECT_EQ(parse.data.script.waves.at(0).name, "alien probe");
 }
 
@@ -108,9 +108,10 @@ at    = 600
     ASSERT_TRUE(parse.ok) << parse.error;
     EXPECT_FALSE(parse.data.script_sided);
     const Script before = parse.data.script;
-    choose_script(parse.data, false);
+    EXPECT_EQ(choose_script(parse.data, false), std::string{});
     EXPECT_EQ(parse.data.script.waves.size(), before.waves.size());
-    choose_script(parse.data, true); // [script] scripts the side NOT driven, whichever that is
+    EXPECT_EQ(choose_script(parse.data, true),
+              std::string{}); // [script] scripts the side NOT driven, whichever that is
     ASSERT_EQ(parse.data.script.waves.size(), 1U);
     EXPECT_EQ(parse.data.script.waves.at(0).name, "probe");
     EXPECT_TRUE(parse.data.script_alien.empty());

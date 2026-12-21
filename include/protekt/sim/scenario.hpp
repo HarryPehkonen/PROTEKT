@@ -133,6 +133,9 @@ struct ScriptWave {
     /// G95: what sends it. `AlienSeen`: neither `at` nor `after` is said. Last, so the positional
     /// aggregate is what it was.
     WaveWhen when{WaveWhen::Tick};
+    /// G121: the line the wave opened on, for a refusal made after the file is read (`[script]`
+    /// going live); 0 for a wave built in code.
+    int line{0};
 };
 
 /// G82: THE ENEMY'S ECONOMY -- three things the script may ask the commander to do with the
@@ -165,6 +168,11 @@ struct ScriptHold {
 
 /// `to = "human"`: the other side. G92: the identifier is the sim's, the word is the file's.
 inline constexpr std::string_view kScriptEnemy = "human";
+/// G121: the other two side words a wave's `to` may be. "human" and "alien" are ABSOLUTE; "enemy"
+/// is RELATIVE (the side the script's own section is not) and never survives resolution.
+inline constexpr std::string_view kScriptAlien = "alien";
+inline constexpr std::string_view kScriptRelativeEnemy = "enemy";
+
 inline constexpr Tick kMaxScriptTick = 216000; ///< two hours at 30 ticks a second
 inline constexpr int kWaveDx = -7; ///< where wave units are wished: behind the base cluster
 inline constexpr int kWaveDy = -7;
@@ -365,12 +373,24 @@ struct ScenarioData {
     bool sight{true};
 };
 
+/// G121: A PLAN CANNOT ATTACK ITSELF, AND "ENEMY" IS THE OTHER SIDE. Resolves every wave's `to` of
+/// a script that belongs to the alien side (`owner_alien`) or the human side: "enemy" becomes the
+/// other side's word, and a `to` naming the owner's own side is refused. A point of that name wins
+/// the word (an old file's `enemy = [x, y]` keeps meaning the point). `whose` names the section
+/// in the refusal (`[script.human]`). Empty on success; else `line N: ...` naming the wave and the
+/// fix. Safe to call twice.
+[[nodiscard]] std::string resolve_wave_sides(Script& script, bool owner_alien,
+                                             std::string_view whose);
+
 /// G97: WHERE THE DRIVEN SIDE DECIDES WHICH SCRIPT IS LIVE -- the one place. A file that wrote
 /// `[script.alien]` / `[script.human]` has the section of the side the player is NOT driving
 /// copied into `data.script` (which the sim and the commander read) and the other ignored: playing
 /// human, `[script.alien]` runs and `[script.human]` does nothing; `--alien`, the reverse. A file
-/// that wrote `[script]` (or none) is left exactly as it is. Safe to call twice.
-void choose_script(ScenarioData& data, bool playing_alien);
+/// that wrote `[script]` (or none) is left exactly as it is, except (G121) that its waves' `to` is
+/// resolved for the side it scripts -- the one NOT driven -- so `to = "enemy"` becomes that side's
+/// enemy and a `to` naming the scripted side itself is REFUSED (the returned text; empty is fine).
+/// Safe to call twice.
+[[nodiscard]] std::string choose_script(ScenarioData& data, bool playing_alien);
 
 /// G98: WHERE `--watch` DECIDES WHICH SECTION RUNS ON WHICH SIDE -- the one place, beside
 /// `choose_script`. BOTH are live, and the names mean what the sim's sides have always meant for a

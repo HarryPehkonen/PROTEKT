@@ -141,16 +141,20 @@ ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& scr
     state.name = wave.name;
     state.at = wave.at.value_or(0);
     state.delay = wave.delay;
-    state.to_enemy = wave.to == sim::kScriptEnemy;
     state.to = wave.to;
     state.after_name = wave.after;
     state.when_seen = wave.when == sim::WaveWhen::AlienSeen;
+    bool is_point = false;
     for (const sim::ScriptPoint& point : script.points) {
         if (point.name == wave.to) {
+            is_point = true;
             state.x = sim::Fixed::from_int(point.x);
             state.y = sim::Fixed::from_int(point.y);
         }
     }
+    // G121: a side word, resolved and checked hostile before the script went live; a point of
+    // the same name wins it, as it does in the parser.
+    state.to_enemy = !is_point && (wave.to == sim::kScriptEnemy || wave.to == sim::kScriptAlien);
     state.built = wave.built;
     state.every = wave.every;
     if (wave.built) {

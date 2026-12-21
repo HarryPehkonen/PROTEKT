@@ -21,7 +21,11 @@ ScriptApply apply_script_version(std::string_view text, ai::ScriptedCommander& c
         result.error = parse.error;
         return result;
     }
-    sim::choose_script(parse.data, playing_alien); // G97: the one place the driven side decides
+    // G97: the one place the driven side decides. G121: and where `[script]`'s "enemy" resolves.
+    if (std::string refusal = sim::choose_script(parse.data, playing_alien); !refusal.empty()) {
+        result.error = std::move(refusal);
+        return result;
+    }
     // G93: where a relative point becomes a tile; refused by name when it lands off the map.
     const bool relative = std::any_of(
         parse.data.script.points.begin(), parse.data.script.points.end(),
