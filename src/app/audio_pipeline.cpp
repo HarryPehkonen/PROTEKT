@@ -71,6 +71,11 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         // Presentation only: who moved or fired this step, for the radar's tail. Read from the sim,
         // never written to it.
         radar_activity.observe(sim.units(), sim.shots(), sim.tick());
+        // G122: and where the driven side's bouncers came to rest on this step, for the radar's
+        // yellow dots. The sim reports no rest event; `resting && rested == 0` is that step.
+        if (const sim::Unit* driven = sim.find(frame.player); driven != nullptr) {
+            radar_activity.observe_rests(sim.projectiles(), driven->side, sim.tick());
+        }
         // A3: every shot of the driven unit's goes back to the app as its cue, for the view's kick.
         // G71: and every one of them is heard, by the sound ITS cue carries -- the weapon's, from
         // `game::kFireSounds` -- whether or not it had a target and however many came this frame.

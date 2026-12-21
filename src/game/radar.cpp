@@ -20,6 +20,9 @@ constexpr float kBaseHalfFraction = 0.05F;
 constexpr float kLitterHalfFraction = 0.011F;
 /// A biometal pool's outline is this many times a piece of litter: a place, not a speck.
 constexpr float kPoolHalfScale = 2.0F;
+/// The yellow dot where a bouncer came to rest (G122): 0.005, so 1.65 px half at the 330 px panel
+/// -- smaller than a unit's blip (0.007), so the two cannot be confused.
+constexpr float kRestHalfFraction = 0.005F;
 constexpr float kViewerHalfFraction = 0.03F;
 constexpr float kArrowHalfFraction = 0.045F;
 /// A nav mark's plus is this half-size, of the panel: 4 px at the 230 px panel, so the mark spans
@@ -337,6 +340,34 @@ bool RadarActivity::recently_active(sim::UnitId unit, sim::Tick now) const noexc
            && now - found->last <= kRadarActiveTailTicks;
 }
 
+void RadarActivity::observe_rests(std::span<const sim::Projectile> bolts, sim::Side side,
+                                  sim::Tick tick) {
+    for (const sim::Projectile& bolt : bolts) {
+        if (bolt.round != sim::Round::Bounce || !bolt.resting || bolt.rested != 0
+            || bolt.side != side) {
+            continue;
+        }
+        // The tile is the floor of the position, as `sim::Landing` takes it.
+        const BouncerRest rest{static_cast<int>(bolt.x.raw >> 16),
+                               static_cast<int>(bolt.y.raw >> 16), tick};
+        rests_.at(rest_next_) = rest;
+        rest_next_ = (rest_next_ + 1) % kBouncerRestSlots;
+        rest_count_ = std::min(rest_count_ + 1, kBouncerRestSlots);
+    }
+}
+
+std::vector<BouncerRest> RadarActivity::rests(sim::Tick now) const {
+    std::vector<BouncerRest> held;
+    for (std::size_t i = 0; i < rest_count_; ++i) {
+        const BouncerRest& rest
+            = rests_.at((rest_next_ + kBouncerRestSlots - rest_count_ + i) % kBouncerRestSlots);
+        if (now >= rest.tick && now - rest.tick < kBouncerRestHoldTicks) {
+            held.push_back(rest);
+        }
+    }
+    return held;
+}
+
 float radar_blip_alpha(const sim::Unit& hostile, sim::Tick tick,
                        const RadarActivity* activity) noexcept {
     if (radar_unit_moving(hostile)
@@ -517,6 +548,38 @@ std::vector<RadarMark> radar_litter(std::span<const sim::Scrap> scrap,
         const RadarPoint at
             = fit_box(panel, radar_project(panel, right, forward, radius_tiles), half);
         marks.push_back(RadarMark{at.px, at.py, half, 0.0F, RadarShape::Square, RadarTone::Litter,
+                                  sim::UnitId{}});
+    }
+    return marks;
+}
+
+std::vector<RadarMark> radar_rests(std::span<const BouncerRest> rests,
+                                   std::span<const sim::Unit> units, sim::UnitId viewer_unit,
+                                   float yaw_radians, const RadarPanel& panel, int radius_tiles) {
+    std::vector<RadarMark> marks;
+    if (!viewer_unit.valid() || radius_tiles <= 0 || panel.width <= 0.0F) {
+        return marks;
+    }
+    const auto viewer = std::find_if(units.begin(), units.end(), [viewer_unit](const sim::Unit& u) {
+        return u.id == viewer_unit;
+    });
+    if (viewer == units.end()) {
+        return marks;
+    }
+    const float sine = std::sin(yaw_radians);
+    const float cosine = std::cos(yaw_radians);
+    const float half = panel.width * kRestHalfFraction;
+    for (const BouncerRest& rest : rests) {
+        const float dx = static_cast<float>(rest.tile_x) + 0.5F - tiles(viewer->x);
+        const float dz = static_cast<float>(rest.tile_y) + 0.5F - tiles(viewer->y);
+        if (std::hypot(dx, dz) > static_cast<float>(radius_tiles)) {
+            continue;
+        }
+        const float forward = (dx * sine) + (dz * cosine);
+        const float right = (dx * cosine) - (dz * sine);
+        const RadarPoint at
+            = fit_box(panel, radar_project(panel, right, forward, radius_tiles), half);
+        marks.push_back(RadarMark{at.px, at.py, half, 0.0F, RadarShape::Square, RadarTone::Rest,
                                   sim::UnitId{}});
     }
     return marks;

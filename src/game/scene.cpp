@@ -4209,6 +4209,8 @@ std::array<float, 3> radar_colour(RadarTone tone) {
         return {1.0F, 0.30F, 0.25F};
     case RadarTone::Litter:
         return {1.0F, 1.0F, 1.0F}; // whatever a scavenger can collect: one white, wreck or pool
+    case RadarTone::Rest:
+        return {1.0F, 0.90F, 0.10F}; // where your bouncer came to rest (G122)
     }
     return {1.0F, 1.0F, 1.0F};
 }
@@ -4474,6 +4476,14 @@ void append_radar(std::vector<SceneVertex>& out, const SceneOptions& options, co
     const std::vector<RadarMark> pools = radar_pools(sim.pools(), sim.units(), options.viewer_unit,
                                                      options.camera.yaw, panel, reach);
     drawn.insert(drawn.end(), pools.begin(), pools.end());
+    // ...and last of all, where your bouncers came to rest lately (G122): a tiny yellow dot, held
+    // six seconds. Drawn after everything, so it can never hide a blip.
+    if (options.radar_activity != nullptr) {
+        const std::vector<RadarMark> rests
+            = radar_rests(options.radar_activity->rests(sim.tick()), sim.units(),
+                          options.viewer_unit, options.camera.yaw, panel, reach);
+        drawn.insert(drawn.end(), rests.begin(), rests.end());
+    }
     // A triangle pointing along its angle: the apex, and two corners 135 degrees either side. The
     // blips' arrows and the nav marks' arrow heads are this one shape.
     const auto triangle = [&](float distance, float cx, float cy, float half, float angle,

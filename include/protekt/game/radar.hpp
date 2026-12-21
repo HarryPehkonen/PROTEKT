@@ -74,7 +74,8 @@ inline constexpr float kRadarBorderPixels = 3.0F;
 
 /// What a mark means, which is what decides its colour. Two tones only: everything of yours looks
 /// alike, everything hostile looks alike, because that is the one decision the player is making.
-enum class RadarTone : std::uint8_t { You = 0, Yours = 1, Hostile = 2, Litter = 3 };
+/// `Rest` (G122) is the yellow dot where one of your bouncers came to rest.
+enum class RadarTone : std::uint8_t { You = 0, Yours = 1, Hostile = 2, Litter = 3, Rest = 4 };
 
 /// A mark's shape. Shape carries meaning as well as colour, so your base is not just a bigger dot.
 enum class RadarShape : std::uint8_t {
@@ -199,6 +200,19 @@ inline constexpr sim::Tick kRadarActiveTailTicks = kRadarActiveTailSeconds * sim
 /// `RadarActivity`'s.
 [[nodiscard]] bool radar_unit_moving(const sim::Unit& unit) noexcept;
 
+/// G122, WHERE THE BOUNCER LANDED: a bouncer of the viewer's side that comes to rest leaves a tiny
+/// yellow dot on the radar for six seconds, then it is forgotten. The last `kBouncerRestSlots` are
+/// kept, so a burst cannot grow the list.
+inline constexpr sim::Tick kBouncerRestHoldTicks = 6 * sim::kTicksPerSecond;
+inline constexpr std::size_t kBouncerRestSlots = 8;
+
+/// One remembered rest: the TILE it came to rest on and the sim tick it did.
+struct BouncerRest {
+    int tile_x{};
+    int tile_y{};
+    sim::Tick tick{};
+};
+
 /// WHEN EACH UNIT LAST MOVED OR FIRED: the one fact the tail needs and the sim does not keep.
 /// Presentation state, owned by the app like `HitFlash`; the sim never reads it and it is not
 /// hashed. Fed once per sim STEP (`observe`), because a step's shots are gone by the next one.
@@ -215,6 +229,14 @@ public:
     /// Moved or fired at `now` or within the last `kRadarActiveTailTicks` ticks before it.
     [[nodiscard]] bool recently_active(sim::UnitId unit, sim::Tick now) const noexcept;
 
+    /// G122: remembers every bouncer of `side` that came to rest on THIS step. The sim reports no
+    /// rest event; but a bouncer's `rested` counter is bumped on the first step AFTER it stops, so
+    /// `resting && rested == 0` after a step is exactly "came to rest on that step" -- once per
+    /// bouncer. Call once per sim step, after the step. Other sides' bouncers are not remembered.
+    void observe_rests(std::span<const sim::Projectile> bolts, sim::Side side, sim::Tick tick);
+    /// The dots still held at `now` (fewer than `kBouncerRestHoldTicks` old), oldest first.
+    [[nodiscard]] std::vector<BouncerRest> rests(sim::Tick now) const;
+
 private:
     struct Entry {
         sim::UnitId unit{};
@@ -222,6 +244,9 @@ private:
     };
     void touch(sim::UnitId unit, sim::Tick tick);
     std::vector<Entry> entries_;
+    std::array<BouncerRest, kBouncerRestSlots> rests_{}; ///< a ring, `rest_count_` of it in use
+    std::size_t rest_next_{0};
+    std::size_t rest_count_{0};
 };
 
 /// How strongly the radar shows `hostile` at `tick`, in [0, 1], 0 being "not at all": 1 for a unit
@@ -305,6 +330,15 @@ inline constexpr float kTargetDiamondBar = 0.22F;
                                                   sim::UnitId viewer_unit, float yaw_radians,
                                                   const RadarPanel& panel,
                                                   int radius_tiles = kRadarRadiusTiles);
+
+/// G122: a tiny yellow square for every remembered bouncer rest inside `radius_tiles` of the
+/// viewer, at the middle of its tile, placed as a unit there would be. Smaller than a unit's blip,
+/// so the two cannot be confused. With no viewer there is no centre and so no marks.
+[[nodiscard]] std::vector<RadarMark> radar_rests(std::span<const BouncerRest> rests,
+                                                 std::span<const sim::Unit> units,
+                                                 sim::UnitId viewer_unit, float yaw_radians,
+                                                 const RadarPanel& panel,
+                                                 int radius_tiles = kRadarRadiusTiles);
 
 /// Biometal pools on the radar: a white OUTLINE (twice a piece of litter's size) for every pool
 /// inside `radius_tiles` of the viewer, placed as a unit at the pool's middle would be. Drawn in
