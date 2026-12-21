@@ -2303,6 +2303,164 @@ const Unit* next_patient(const std::vector<Unit>& units, const Unit& truck) noex
     return best;
 }
 
+[[nodiscard]] bool planted(const Unit& unit) noexcept;
+
+/// G119: A FRIEND STANDING ON THE GOAL IS SHOVED OFF IT. Called from `steer` when a drive has come
+/// to its end BESIDE a goal tile that the planner closed to it (`Route::ring_goal`): the tile is a
+/// friend's body. The lowest-id standing friendly VEHICLE whose body covers the goal tile's centre
+/// (`clearance`, as `friend_tiles` reads it) is moved one step aside, to the nearest tile that is
+/// standable (`standable`: passable ground, no footprint), leaves the goal tile's centre outside
+/// its own body, and has no other vehicle's body on it -- Chebyshev rings out from the goal tile,
+/// rows in order in a ring (the spawn yard's search, `builder_spot`). Nothing else is shovable: a
+/// foe is not a friend (it is attacked), a building is not a vehicle (it is planned round), a
+/// wheeled recycler is a solid, a unit mid-deploy is a site, a mounted turret holds its ground, a
+/// unit in the air has no tile to be moved on. With no tile to take it the shove is REFUSED, and
+/// the trace says `shove refused` every beat it is asked again.
+///
+/// COST: on a beat of `kGoalShoveBeatTicks` only, and only for a unit already parked at a ring
+/// goal: one pass over the units, and -- when a friend does cover the goal -- at most
+/// (2 * `kGoalShoveRadiusTiles` + 1)^2 candidate tiles, each a pass over the units. No new state:
+/// the friend's position is the whole of it (hashed already). Returns whether the goal's tile is
+/// FREE now -- a friend was moved off it, or the one that closed it has gone of its own accord (the
+/// route that ends beside it is stale either way) -- so the caller plans afresh.
+bool clear_goal_of_friends(std::vector<Unit>& units, const WorldGround& ground, const Unit& unit,
+                           Fixed goal_x, Fixed goal_y, PlanMeter& meter) noexcept {
+    const std::uint64_t seed = ground.seed;
+    if ((meter.tick + unit.id.value) % kGoalShoveBeatTicks != 0) {
+        return false;
+    }
+    const TileXY goal = tile_of(goal_x, goal_y);
+    if (ground.factor(goal.x, goal.y) == 0 || !standable(seed, units, goal.x, goal.y)) {
+        return false; // the ground, a solid body or a building closes it, not a friend: a ring
+                      // goal indeed, and no business of the shove's
+    }
+    const std::int64_t gx
+        = (static_cast<std::int64_t>(goal.x) << Fixed::kShift) + (Fixed::kOne / 2);
+    const std::int64_t gy
+        = (static_cast<std::int64_t>(goal.y) << Fixed::kShift) + (Fixed::kOne / 2);
+    Unit* blocker = nullptr;
+    for (Unit& other : units) {
+        if (!other.alive || other.id == unit.id || other.side != unit.side
+            || other.deploy_ticks != 0 || !profile(other.kind).mobile
+            || other.kind == UnitKind::Recycler || airborne(other) || planted(other)
+            || !standing(other)) {
+            continue;
+        }
+        const std::int64_t keep = clearance(unit.kind, other.kind);
+        const std::int64_t ox = other.x.raw - gx;
+        const std::int64_t oy = other.y.raw - gy;
+        if ((ox * ox) + (oy * oy) < keep * keep) {
+            blocker = &other;
+            break;
+        }
+    }
+    if (blocker == nullptr) {
+        return true; // the friend that closed it has gone: the ring route is stale, plan afresh
+    }
+    // Free of every other body at the tile's centre, and leaving the goal's centre clear.
+    const auto free_for = [&](int tx, int ty) {
+        const std::int64_t cx
+            = (static_cast<std::int64_t>(tx) << Fixed::kShift) + (Fixed::kOne / 2);
+        const std::int64_t cy
+            = (static_cast<std::int64_t>(ty) << Fixed::kShift) + (Fixed::kOne / 2);
+        const std::int64_t away = clearance(unit.kind, blocker->kind);
+        if (((cx - gx) * (cx - gx)) + ((cy - gy) * (cy - gy)) < away * away) {
+            return false;
+        }
+        for (const Unit& other : units) {
+            if (!other.alive || other.id == blocker->id || !profile(other.kind).mobile) {
+                continue;
+            }
+            const std::int64_t body = clearance(blocker->kind, other.kind);
+            const std::int64_t ox = cx - other.x.raw;
+            const std::int64_t oy = cy - other.y.raw;
+            if ((ox * ox) + (oy * oy) < body * body) {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (int r = 1; r <= kGoalShoveRadiusTiles; ++r) {
+        for (int ty = goal.y - r; ty <= goal.y + r; ++ty) {
+            for (int tx = goal.x - r; tx <= goal.x + r; ++tx) {
+                const bool on_ring
+                    = ty == goal.y - r || ty == goal.y + r || tx == goal.x - r || tx == goal.x + r;
+                if (!on_ring || !standable(seed, units, tx, ty) || !free_for(tx, ty)) {
+                    continue;
+                }
+                blocker->x = Fixed::from_raw(static_cast<std::int32_t>(
+                    (static_cast<std::int64_t>(tx) << Fixed::kShift) + (Fixed::kOne / 2)));
+                blocker->y = Fixed::from_raw(static_cast<std::int32_t>(
+                    (static_cast<std::int64_t>(ty) << Fixed::kShift) + (Fixed::kOne / 2)));
+                blocker->vx = Fixed::zero();
+                blocker->vy = Fixed::zero();
+                blocker->roll_vx = Fixed::zero();
+                blocker->roll_vy = Fixed::zero();
+                blocker->still_ticks = 0;
+                if (meter.refusals != nullptr) {
+                    meter.refusals->goal_friend = blocker->id.value;
+                    meter.refusals->goal_shove = GoalShove::Shoved;
+                }
+                return true;
+            }
+        }
+    }
+    if (meter.refusals != nullptr) {
+        meter.refusals->goal_friend = blocker->id.value;
+        meter.refusals->goal_shove = GoalShove::Refused;
+    }
+    return false;
+}
+
+/// G119: WHERE A FOLLOWER GOES TO KEEP OFF ITS LEADER'S GOAL. A leader whose order has it driving
+/// to a spot (a scavenger on a pile `Fetch`, a `MoveTo`, a `GuardAt`, a `Deploy`) owns the disc
+/// `kFollowKeepOffTiles` round that spot. A follower inside the disc is sent to the point
+/// `kFollowBehindTiles` from the spot along the line from the spot to the LEADER -- behind the
+/// leader, which is within the follow radius of it (the leader is at most a tile from a pile it is
+/// collecting) -- or, when the leader is on the spot itself, straight out the way the follower
+/// already lies from it. None when the follower is outside the disc (it follows as ever), when the
+/// leader has no spot, and when the point is not ground a unit may stand on (a follower is never
+/// sent where no route goes, which would end its order).
+[[nodiscard]] std::optional<ScootSpot> keep_off_goal(const Unit& follower, const Unit& leader,
+                                                     std::uint64_t seed) noexcept {
+    switch (leader.stance) {
+    case Stance::Fetch:
+    case Stance::MoveTo:
+    case Stance::GuardAt:
+    case Stance::Deploy:
+        break;
+    default:
+        return std::nullopt;
+    }
+    const std::int64_t disc = static_cast<std::int64_t>(kFollowKeepOffTiles) << Fixed::kShift;
+    if (dist2(follower.x, follower.y, leader.guard_x, leader.guard_y) >= disc * disc) {
+        return std::nullopt;
+    }
+    std::int64_t dx = static_cast<std::int64_t>(leader.x.raw) - leader.guard_x.raw;
+    std::int64_t dy = static_cast<std::int64_t>(leader.y.raw) - leader.guard_y.raw;
+    if (dx == 0 && dy == 0) {
+        dx = static_cast<std::int64_t>(follower.x.raw) - leader.guard_x.raw;
+        dy = static_cast<std::int64_t>(follower.y.raw) - leader.guard_y.raw;
+    }
+    if (dx == 0 && dy == 0) {
+        dx = Fixed::kOne;
+    }
+    const std::int64_t len = isqrt((dx * dx) + (dy * dy));
+    const std::int64_t out = static_cast<std::int64_t>(kFollowBehindTiles) << Fixed::kShift;
+    const std::int64_t px = leader.guard_x.raw + (dx * out / len);
+    const std::int64_t py = leader.guard_y.raw + (dy * out / len);
+    if (px < 0 || py < 0 || px > kMaxPosRaw || py > kMaxPosRaw) {
+        return std::nullopt;
+    }
+    const ScootSpot spot{Fixed::from_raw(static_cast<std::int32_t>(px)),
+                         Fixed::from_raw(static_cast<std::int32_t>(py))};
+    const TileXY tile = tile_of(spot.x, spot.y);
+    if (!tile_passable(seed, tile.x, tile.y)) {
+        return std::nullopt;
+    }
+    return spot;
+}
+
 void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const WorldGround& ground,
            PlanMeter& meter, bool helm) noexcept {
     unit.vx = Fixed::zero();
@@ -2386,6 +2544,12 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
         goal_x = target->x;
         goal_y = target->y;
         stop_radius = static_cast<std::int64_t>(kFollowRadiusTiles) << Fixed::kShift;
+        // G119: a leader on its way to a spot, or working one, is not followed onto it.
+        if (const std::optional<ScootSpot> behind = keep_off_goal(unit, *target, ground.seed)) {
+            goal_x = behind->x;
+            goal_y = behind->y;
+            stop_radius = kArriveRadiusRaw;
+        }
         break;
     }
     case Stance::Repair: {
@@ -2464,6 +2628,15 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
     const bool ends_beside = unit.route.hold_goal || (unit.route.ring_goal && fixed_spot);
     if (!hopping && ends_beside && !unit.route.following() && !unit.route.partial) {
         unit.route.stall_ticks = 0;
+        // G119: ... unless the tile it was to take is a FRIEND'S body: that friend is shoved off it
+        // and the route is planned afresh to the goal itself. ONLY a `Fetch` needs the tile (the
+        // pile is taken from its own tile): a Go To is done within the arrival radius, and ten
+        // units sent to one tile end round it, each beside the one before (G117) -- shoving the
+        // arrived ones off it would have the group trade the spot for ever.
+        if (unit.stance == Stance::Fetch && unit.route.ring_goal && !unit.route.hold_goal
+            && clear_goal_of_friends(units, ground, unit, goal_x, goal_y, meter)) {
+            unit.route = Route{};
+        }
         return; // it has come as near as ground it can hold allows: the rim itself is not for it
     }
     while (!hopping && unit.route.following()) {

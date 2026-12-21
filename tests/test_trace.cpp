@@ -299,9 +299,13 @@ void expect_trace_of_the_replay_reads(const Stuck& stuck) {
     EXPECT_NE(stuck.lines.back().find("stance="), std::string::npos);
 }
 
+// G119 (A FRIEND ON THE GOAL IS SHOVED): in both replays his scavenger 10 shoves the rocket tank
+// off its pile at tick 70, so the replay is a different battle from there and his unit 25 is not in
+// it (absent from the 16 066, alive 1 922 ticks of the 19 023). The traced unit is scavenger 24,
+// which lives 10 965 and 13 922 ticks.
 TEST(Trace, HisSecondCaptureReplaysAndIsTraced) {
     PROTEKT_SLOW_TEST();
-    const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick16066.txt", 25);
+    const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick16066.txt", 24);
     expect_trace_of_the_replay_reads(stuck);
     EXPECT_NE(stuck.hash, stuck.dump_hash)
         << "a replay under G31's planner is not his battle (it replayed to his hash before it)";
@@ -309,7 +313,7 @@ TEST(Trace, HisSecondCaptureReplaysAndIsTraced) {
 
 TEST(Trace, HisThirdCaptureReplaysAndIsTraced) {
     PROTEKT_SLOW_TEST();
-    const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick19023.txt", 25);
+    const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick19023.txt", 24);
     expect_trace_of_the_replay_reads(stuck);
     EXPECT_NE(stuck.hash, stuck.dump_hash)
         << "a replay under G31's planner is not his battle (it replayed to his hash before it)";

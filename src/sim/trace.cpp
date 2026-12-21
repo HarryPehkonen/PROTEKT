@@ -105,6 +105,18 @@ const char* to_string(FriendWay way) noexcept {
     return "unknown";
 }
 
+const char* to_string(GoalShove shove) noexcept {
+    switch (shove) {
+    case GoalShove::None:
+        return "none";
+    case GoalShove::Shoved:
+        return "shoved";
+    case GoalShove::Refused:
+        return "shove refused";
+    }
+    return "unknown";
+}
+
 const char* to_string(RouteFailure failure) noexcept {
     switch (failure) {
     case RouteFailure::None:
@@ -183,6 +195,11 @@ std::string trace_line(const UnitTick& tick, std::uint64_t seed) {
         out += first ? "" : "; ";
         out += "friend:" + std::to_string(tick.refusals.friend_id) + ':'
                + to_string(tick.refusals.friend_way);
+    }
+    if (tick.refusals.goal_shove != GoalShove::None) {
+        out += first ? "" : "; ";
+        out += "goal:" + std::to_string(tick.refusals.goal_friend) + ':'
+               + to_string(tick.refusals.goal_shove);
     }
     out += ']';
     return out;

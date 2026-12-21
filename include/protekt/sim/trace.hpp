@@ -46,6 +46,7 @@ namespace protekt::sim {
 [[nodiscard]] const char* to_string(Refusal why) noexcept;
 [[nodiscard]] const char* to_string(StepStage stage) noexcept;
 [[nodiscard]] const char* to_string(FriendWay way) noexcept;
+[[nodiscard]] const char* to_string(GoalShove shove) noexcept;
 [[nodiscard]] const char* to_string(RouteFailure failure) noexcept;
 
 } // namespace protekt::sim

@@ -519,6 +519,12 @@ inline constexpr std::uint16_t kTurretHp = 150;
 inline constexpr std::uint16_t kFactoryHp = 400;
 /// A follower holds within this many tiles of the unit it follows, and closes in when outside it.
 inline constexpr int kFollowRadiusTiles = 4;
+/// G119: A FOLLOWER KEEPS OFF ITS LEADER'S GOAL. A leader heading for a spot (a scavenger's pile, a
+/// Go To) or working one is given this many tiles round it (centre to centre); a follower inside
+/// that disc goes to the spot `kFollowBehindTiles` out from the goal, on the leader's side, and
+/// holds there. Collection needs the pile's own tile, so a follower parked on it is a hard block.
+inline constexpr int kFollowKeepOffTiles = 2;
+inline constexpr int kFollowBehindTiles = 3;
 inline constexpr int kRepairRadiusTiles = 6; ///< a living friendly factory mends units this close
 /// N9: THE THINK BEAT, 15 ticks (half a second). The cadence the AI's controllers think on and the
 /// idle tanks' defence uses (`game::kDefendCadence` is this), and now the cadence on which a gun
@@ -657,6 +663,12 @@ inline constexpr std::int64_t kShoveSpeedDenominator = 3;
 /// shoved only when the mover has no way round it (G13's fallback), so this lets a unit through a
 /// friend only then -- the guarantee that two friends never hold each other for good.
 inline constexpr std::uint16_t kShoveYieldTicks = 45;
+/// G119: A FRIEND STANDING ON THE GOAL IS SHOVED OFF IT. A unit whose drive ends beside a goal that
+/// a standing friendly vehicle covers moves that vehicle to the nearest free tile (Chebyshev rings
+/// out from the goal's tile, up to this many, rows in order within a ring), asked on a beat of
+/// `kGoalShoveBeatTicks` (phased by unit id) so a refusal does not search every tick.
+inline constexpr int kGoalShoveRadiusTiles = 4;
+inline constexpr std::uint32_t kGoalShoveBeatTicks = 8;
 
 // THE MORTAR BIKE'S SHOOT-AND-SCOOT (Harri, 2026-11-03: "they go to a spot, fire their mortar, and
 // then move to a different spot immediately"). It is the VEHICLE's doctrine, not its weapon's: the

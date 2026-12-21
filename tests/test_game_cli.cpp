@@ -494,7 +494,13 @@ TEST_F(GameCliTest, WithNoMapFileTheDefaultBattleIsExactlyWhatItWas) {
     // the knowledge model off -- `--no-fog` below still prints it, byte for byte, so the default
     // is the only thing that moved. With it on the scripted enemy sees less and the picture
     // shows less. (Per toggle: `--no-fog` -> old value, no flag -> the value below.)
-    EXPECT_NE(out.find("tick 40, hash 10908062780726912826"), std::string::npos) << out;
+    // RE-RECORDED, G119 (A FRIEND ON THE GOAL IS SHOVED): old value 10908062780726912826 is the
+    // same code with the goal shove compiled out (a temporary toggle, removed; with the follower's
+    // keep-off compiled out alone the old value is NOT restored: it moved nothing here). At tick
+    // 27 a scavenger fetching a pile finds a friend standing on it and moves it off, which is the
+    // whole of the difference. `--no-fog` below still prints 1984134143783957761 byte for byte
+    // (there no friend is on a pile in these 40 ticks).
+    EXPECT_NE(out.find("tick 40, hash 5013945609242384140"), std::string::npos) << out;
     std::string nofog_out;
     EXPECT_EQ(run({"--headless", "--frames", "40", "--width", "64", "--height", "48", "--no-fog",
                    "--capture", temp_path("default-nofog.ppm")},
@@ -708,7 +714,13 @@ TEST_F(GameCliTest, TheSameMapPlayedTwiceIsTheSameBattleAndIsNotTheDefaultOne) {
     // the knowledge model off -- `--no-fog` below still prints it, byte for byte, so the default
     // is the only thing that moved. With it on the scripted enemy sees less and the picture
     // shows less. (Per toggle: `--no-fog` -> old value, no flag -> the value below.)
-    EXPECT_NE(out.find("tick 40, hash 10908062780726912826"), std::string::npos) << out;
+    // RE-RECORDED, G119 (A FRIEND ON THE GOAL IS SHOVED): old value 10908062780726912826 is the
+    // same code with the goal shove compiled out (a temporary toggle, removed; with the follower's
+    // keep-off compiled out alone the old value is NOT restored: it moved nothing here). At tick
+    // 27 a scavenger fetching a pile finds a friend standing on it and moves it off, which is the
+    // whole of the difference. `--no-fog` below still prints 1984134143783957761 byte for byte
+    // (there no friend is on a pile in these 40 ticks).
+    EXPECT_NE(out.find("tick 40, hash 5013945609242384140"), std::string::npos) << out;
 }
 
 // --- --log-spawns: the composition, read back ------------------------------------------------

@@ -57,6 +57,11 @@ struct StepRefusal {
 /// it round, or shoved it.
 enum class FriendWay : std::uint8_t { None = 0, Round, Waited, Shoved };
 
+/// G119: what the mover did about a FRIEND STANDING ON ITS GOAL (`clear_goal_of_friends`): moved it
+/// off, or could not (every tile within `kGoalShoveRadiusTiles` is impassable or occupied) and said
+/// so. Never silent: the trace prints `shove refused`.
+enum class GoalShove : std::uint8_t { None = 0, Shoved, Refused };
+
 /// Every step one `plan_step` refused, in the order it asked, and the stage that landed. A fixed
 /// array: a refusal costs a few stores and no allocation. `landed_valid` is false when nothing did.
 struct StepRefusals {
@@ -68,6 +73,9 @@ struct StepRefusals {
     /// A FRIEND in the way (`move`, G13): who, and what the mover did about it.
     std::uint32_t friend_id{};
     FriendWay friend_way{};
+    /// G119: the friend on the goal, and what was done about it.
+    std::uint32_t goal_friend{};
+    GoalShove goal_shove{};
     void add(const StepRefusal& refusal) noexcept {
         if (count < kMax) {
             list.at(count) = refusal;

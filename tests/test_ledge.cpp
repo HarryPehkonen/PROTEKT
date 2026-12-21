@@ -312,7 +312,11 @@ struct Walk {
 TEST(Ledge, HisThirdCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
     PROTEKT_SLOW_TEST();
     // 10 000 ticks of the 19 023 in his battle. RED before G31.
-    const Walk walk = walk_of("protekt-dump-seed42-tick19023.txt", 25);
+    // RE-RECORDED, G119 (A FRIEND ON THE GOAL IS SHOVED): his unit 25 is not in this replay for
+    // long (it lives 1 922 ticks) -- at tick 70 his scavenger 10 shoves the rocket tank off the
+    // pile it stood on, and every id after that is a different unit. The walk is scavenger 24's,
+    // which lives 13 922 ticks; measured: 0 ticks on the ledge.
+    const Walk walk = walk_of("protekt-dump-seed42-tick19023.txt", 24);
     ASSERT_TRUE(walk.ok);
     ASSERT_GT(walk.x.size(), 3000U);
     EXPECT_LT(ticks_on_the_ledge(walk), 100U); // measured: 21 (a pass-by, down and gone)
@@ -321,7 +325,9 @@ TEST(Ledge, HisThirdCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
 TEST(Ledge, HisSecondCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
     PROTEKT_SLOW_TEST();
     // 7 000 of the 16 066. RED before G31.
-    const Walk walk = walk_of("protekt-dump-seed42-tick16066.txt", 25);
+    // RE-RECORDED, G119: unit 25 is not in this replay at all (see the third capture, above);
+    // scavenger 24 lives 10 965 ticks, measured: 0 ticks on the ledge.
+    const Walk walk = walk_of("protekt-dump-seed42-tick16066.txt", 24);
     ASSERT_TRUE(walk.ok);
     ASSERT_GT(walk.x.size(), 3000U);
     EXPECT_LT(ticks_on_the_ledge(walk), 100U); // measured: 21 (a pass-by, down and gone)
