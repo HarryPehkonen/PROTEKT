@@ -274,7 +274,7 @@ endif()
 # protekt_render or sees PROTEKT_HAVE_WINDOW. Defined AFTER the render section because
 # PROTEKT_WINDOW is computed there -- wiring it earlier made the condition always false and silently
 # built a binary with no window in it, which `nm` showed.
-set(PROTEKT_APP_SOURCES src/app/cli.cpp src/app/dump.cpp src/app/script_reload.cpp src/app/situation_report.cpp src/app/scenario_toml.cpp src/app/map_file.cpp src/app/map_edit.cpp src/app/fly_camera.cpp src/app/watch.cpp src/app/map_editor.cpp src/app/map_draw.cpp src/app/audio.cpp src/app/audio_pipeline.cpp src/app/player_view.cpp src/app/game_presenter.cpp src/app/slow_frame.cpp src/app/game.cpp)
+set(PROTEKT_APP_SOURCES src/app/cli.cpp src/app/dump.cpp src/app/script_reload.cpp src/app/situation_report.cpp src/app/scenario_toml.cpp src/app/map_file.cpp src/app/map_edit.cpp src/app/fly_camera.cpp src/app/inspect.cpp src/app/watch.cpp src/app/map_editor.cpp src/app/map_draw.cpp src/app/audio.cpp src/app/audio_pipeline.cpp src/app/player_view.cpp src/app/game_presenter.cpp src/app/slow_frame.cpp src/app/game.cpp)
 if(PROTEKT_RENDER)
     list(APPEND PROTEKT_APP_SOURCES src/app/render.cpp)
 endif()
@@ -427,6 +427,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_script_frames.cpp
         tests/test_script_sides.cpp
         tests/test_watch.cpp
+        tests/test_inspect.cpp
         tests/test_situation_report.cpp
         tests/test_replay.cpp
         tests/test_observer.cpp

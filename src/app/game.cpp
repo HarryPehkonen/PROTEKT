@@ -26,6 +26,7 @@
 #include "protekt/app/dump.hpp"
 #include "protekt/app/game_presenter.hpp"
 #include "protekt/app/help.hpp"
+#include "protekt/app/inspect.hpp"
 #include "protekt/app/map_editor.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/player_view.hpp"
@@ -213,6 +214,9 @@ struct Options {
     /// `--watch` (G98): BOTH sides run their script (`[script.alien]` and `[script.human]`), no
     /// orders are taken from anyone, and the hands only fly the camera (`Watcher`).
     bool watch{false};
+    /// `--inspect` (G118): ARMS the inspect key (I): freeze the battle, fly the camera, see every
+    /// unit, and come back to the same tick and hash. Without the flag the key is nobody's.
+    bool inspect{false};
     /// `--click FRAME left|right` (repeatable): that mouse button clicked on that frame (1-based),
     /// so a capture can show the edit mode's brush with nobody at the mouse.
     struct ClickPress {
@@ -282,6 +286,10 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
         scancode = input::kKeyP; // the dump (G23)
         return true;
     }
+    if (name == "i") {
+        scancode = input::kKeyI; // the inspect key (G118); dead unless `--inspect` armed it
+        return true;
+    }
     if (name == "m") {
         scancode = input::kKeyM; // the edit mode's smoothing brush (G74)
         return true;
@@ -305,7 +313,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 48> kGameOptions{{
+constexpr std::array<OptionSpec, 49> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -337,6 +345,10 @@ constexpr std::array<OptionSpec, 48> kGameOptions{{
     {"--watch", "",
      "G98: watch --scenario's [script.alien] and [script.human] fight each other: no orders, no "
      "fog for you, a free camera (WASD, Q/E, Shift, mouse; Esc leaves)"},
+    {"--inspect", "",
+     "G118: arm the I key: it freezes the battle (no tick, no order) and flies a free camera that "
+     "sees every unit, WASD Q/E Shift and the mouse; I again returns to the same tick and hash "
+     "(a development switch: it changes no rule)"},
     {"--headless", "", "render offscreen, no window"},
     {"--frames", "N", "run exactly N frames, unpaced (default 0: until the window closes)"},
     {"--width", "N", "window or frame width in pixels (default 1280)"},
@@ -357,7 +369,8 @@ constexpr std::array<OptionSpec, 48> kGameOptions{{
     {"--pulse", "PERCENT", "hold the reticle's pulse at 0-100"},
     {"--press", "f11|ctrl+q|alt+enter", "press this key (on every frame, not only the first)"},
     {"--key", "FRAME NAME",
-     "press a key on that frame: space, tab, tilde, f1-f10, t, v, escape, f12, minus, equals, p, m "
+     "press a key on that frame: space, tab, tilde, f1-f10, t, v, escape, f12, minus, equals, p, "
+     "m, i "
      "(repeatable)"},
     {"--digit", "FRAME N", "press number key 0-9 on that frame (repeatable)"},
     {"--nav", "FRAME", "press N on that frame, arming a nav mark (repeatable)"},
@@ -503,7 +516,7 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 || !parse_key_name(name, press.scancode)) {
                 err << "protekt-game: --key wants a frame number (1-based) and one of space, tab, "
                        "tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, "
-                       "equals, p, m\n";
+                       "equals, p, m, i\n";
                 return 2;
             }
             options.key_presses.push_back(press);
@@ -649,6 +662,8 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             options.edit = true;
         } else if (arg == "--watch") {
             options.watch = true;
+        } else if (arg == "--inspect") {
+            options.inspect = true;
         } else if (arg == "--click") {
             std::string_view button;
             Options::ClickPress press;
@@ -720,7 +735,8 @@ class Game {
 public:
     Game(Options options, sim::Sim sim, const game::Session& session, const AudioPipeline& pipeline)
         : options_(std::move(options)), sim_(std::move(sim)), session_(session),
-          terrain_cache_(options_.seed), stats_(sim_), pipeline_(pipeline),
+          terrain_cache_(options_.seed), stats_(sim_), inspect_(options_.inspect),
+          pipeline_(pipeline),
           // 30 Hz is the rate the sim is designed and balanced at: 6 tiles/s at 30 ticks/s is the
           // 12 m/s hover tank in docs/PLAN.md. A stall is capped at 250 ms of catch-up.
           play_clock_(std::chrono::nanoseconds{1'000'000'000LL / 30},
@@ -784,6 +800,12 @@ public:
         enemy_.set_trace(&trace_file_);
         return true;
     }
+    /// G118: how big the world is, for the free camera's limits (the report and the script watch
+    /// are told the same by their own calls).
+    void set_world_size(int width, int height) noexcept {
+        world_width_ = width;
+        world_height_ = height;
+    }
     /// G83: write the enemy commander's situation report to `path` as the battle runs.
     void report_to(std::string path, int width, int height) {
         report_path_ = std::move(path);
@@ -799,7 +821,7 @@ public:
     /// in force from. A compare a frame and, when something changed, one push (`InputTrack`). A
     /// paused frame is not recorded: nothing it holds reaches the sim.
     void record_hands(const input::InputFrame& hands, std::uint32_t frame) {
-        if (paused_) {
+        if (paused_ || inspect_.active()) {
             return;
         }
         const input::HeldKeys& keys = session_.keys();
@@ -902,6 +924,9 @@ public:
     /// the keyboard's state is still tracked, so a key let go during the pause is not held on
     /// resume.
     void take_pause_key(input::InputFrame& hands) {
+        if (inspect_.active()) {
+            return; // the inspect mode owns the keyboard: Escape pauses nothing under a frozen eye
+        }
         if (paused_) {
             session_.track_keys(hands);
         }
@@ -920,6 +945,46 @@ public:
         }
     }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
+
+    /// G118 THE INSPECT KEY. Takes the toggle out of this frame's hands (armed only: unarmed it
+    /// touches nothing), and while inspecting flies the free camera by this frame's hands. The
+    /// session is told which keys are held and nothing else -- a key let go while the eye was
+    /// free must not be held on return, as in the pause menu -- and its trigger is let go. The
+    /// frame is then frozen: `command` asks nothing of the sim, `advance` steps nothing and
+    /// `scene` draws the observer's picture. The battle's own camera is derived from the sim and
+    /// the session, neither of which is touched, so leaving gives it back exactly.
+    void take_inspect_key(input::InputFrame& hands, std::ostream& out) {
+        if (!inspect_.armed()) {
+            return;
+        }
+        float seconds = 1.0F / static_cast<float>(sim::kTicksPerSecond); // a scripted frame
+        if (options_.frames == 0) {
+            const auto now = std::chrono::steady_clock::now();
+            seconds = std::min(std::chrono::duration<float>(now - last_fly_).count(), 0.1F);
+            last_fly_ = now;
+        }
+        const bool was = inspect_.active();
+        if (inspect_.take_key(hands, eye())) {
+            if (inspect_.active() != was) {
+                out << "protekt-game: inspect: "
+                    << (inspect_.active()
+                            ? "the battle is frozen at tick " + std::to_string(sim_.tick())
+                                  + ", hash " + std::to_string(sim_.state_hash())
+                                  + "; fly with WASD Q/E Shift and the mouse, every unit is shown, "
+                                    "I returns"
+                            : "back in the battle at tick " + std::to_string(sim_.tick())
+                                  + ", hash " + std::to_string(sim_.state_hash()))
+                    << '\n';
+            }
+        }
+        if (inspect_.active()) {
+            session_.track_keys(hands);
+            session_.release_trigger();
+            inspect_.fly(hands, seconds, options_.seed, world_width_, world_height_,
+                         kInspectViewRadiusTiles);
+        }
+    }
+    [[nodiscard]] bool inspecting() const noexcept { return inspect_.active(); }
 
     /// THE CLOCK NOW (G66): the one place the current time of day is worked out, so the picture and
     /// the dump cannot disagree. Game time is the sim's tick: a paused frame does not move it.
@@ -953,7 +1018,7 @@ public:
         scene_options.row = &row_;             // F1-F10 select what the row holds
         scene_options.factions = game::factions_for(options_.alien); // --alien swaps the pair
         player_alive_before_ = is_alive(sim_, session_.driven());
-        if (paused_) {
+        if (paused_ || inspect_.active()) {
             // A held trigger does not outlive the menu: its release would be swallowed here.
             session_.release_trigger();
             // Nothing is asked of the sim: not the player's orders, not the enemy's reply. An order
@@ -1033,7 +1098,9 @@ public:
                                         : options_.ticks_per_frame;
         // The trigger waits for a step to be judged on: with none this frame, the pull stays
         // pending (the flag is drained only when the sim is stepped).
-        const bool trigger_pulled = steps > 0 && !paused_ && session_.take_shot_voice();
+        // G118: a frozen eye is as still as the menu: no step, no voice, no order.
+        const bool frozen = paused_ || inspect_.active();
+        const bool trigger_pulled = steps > 0 && !frozen && session_.take_shot_voice();
         // D4: the wakes this frame must draw come out of the sim's own before-and-after, rather
         // than out of the audio path -- a headless capture has no ear, and a wreck smokes whether
         // or not anyone is alive to hear it. One snapshot per FRAME, not per tick. A frame that
@@ -1042,7 +1109,7 @@ public:
         const sim::Tick stamp = sim_.tick();
         AudioFrame audio = audio_frame_for(sim_, session_, scene_options.camera, trigger_pulled,
                                            player_alive_before_);
-        audio.paused = paused_;
+        audio.paused = frozen; // sound is derived from a stepped tick: none is, so none is heard
         audio.stats = &stats_;
         const AdvanceResult result
             = pipeline_.advance(sim_, steps, audio, hit_flash_, hit_mark_, radar_activity_);
@@ -1064,7 +1131,7 @@ public:
         for (const game::FireCue& cue : result.fired) {
             view_kick_.kick(cue.kick, sim_.tick());
         }
-        if (steps > 0 && !paused_) {
+        if (steps > 0 && !frozen) {
             wakes_.after_frame(before, sim_, stamp);
             strides_.after_frame(before, sim_); // the legs walk by the ground the frame covered
         }
@@ -1075,6 +1142,9 @@ public:
     /// counter, from the ground under the tank where it now stands. A dead player has no hull to
     /// float.
     game::Scene scene(game::SceneOptions scene_options) {
+        if (inspect_.active()) {
+            return inspect_scene(scene_options.extent);
+        }
         const sim::UnitId driven = session_.driven();
         for (const sim::Unit& unit : sim_.units()) {
             if (unit.id == driven) {
@@ -1151,6 +1221,8 @@ public:
             scene_options.notice = std::string(game::kGoPrompt);
         } else if (sim_.tick() < notice_until_) {
             scene_options.notice = notice_;
+        } else {
+            scene_options.notice = inspect_.notice(sim_.tick()); // G118: empty unless armed
         }
         scene_options.reticle_pulse = options_.pulse_percent >= 0
                                           ? static_cast<float>(options_.pulse_percent) / 100.0F
@@ -1184,7 +1256,41 @@ public:
                             : game::build_scene(sim_, scene_options, session_.selection().units());
     }
 
+    /// G118: the frozen battle seen from the free camera: the observer's picture (`see_all`: every
+    /// unit of both sides) and none of the player's instruments -- no radar, reticle or menu, for
+    /// nothing is picked and nobody commands. Reads the sim and the view memos and writes none of
+    /// them: the headings, strides and wake log stand as the last live frame left them, which is
+    /// what a frozen sim has.
+    game::Scene inspect_scene(const game::Extent& extent) {
+        game::SceneOptions options;
+        options.seed = options_.seed;
+        options.climate = options_.climate;
+        options.day_time = day_time_now();
+        options.extent = extent;
+        options.radius_tiles = kInspectViewRadiusTiles;
+        options.factions = game::factions_for(options_.alien);
+        inspect_.look(options); // the free camera, and every unit
+        options.show_ship_gauge = false;
+        options.show_ledger = false;
+        options.show_outcome = false;
+        options.show_radar_mesh = false;
+        options.show_world_map = world_map_; // R still opens it: a view
+        options.map_follows_camera = true;   // ... and it marks where the free eye is
+        options.headings = &headings_;
+        options.strides = &strides_;
+        options.terrain = &terrain_cache_;
+        options.terrain_bake = &terrain_bake_;
+        options.buildings = &building_cache_;
+        options.scenery = scenery_;
+        options.events = wakes_.events();
+        options.nav_marks = &nav_marks_;
+        options.notice = inspect_.notice(sim_.tick());
+        return game::build_scene(sim_, options, {});
+    }
+
 private:
+    /// The free camera sees as far as the edit mode and the watch do.
+    static constexpr int kInspectViewRadiusTiles = 64;
     Options options_;
     sim::Sim sim_;
     game::Session session_;
@@ -1224,6 +1330,9 @@ private:
     bool paused_{false};
     /// The statistics screen's counts, read off the sim a step at a time (game/stats.hpp).
     game::BattleStats stats_;
+    /// G118: the inspect key's state and the free camera. A view: never in the sim or its hash.
+    Inspector inspect_;
+    std::chrono::steady_clock::time_point last_fly_{std::chrono::steady_clock::now()};
     ai::ScriptedCommander enemy_;
     std::optional<ScriptWatch> script_watch_{};
     std::ofstream trace_file_{}; ///< G90
@@ -1411,7 +1520,8 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
             return PhaseEnd::Done;
         }
         script_hands(options, frame, hands);
-        if (edit_door(hands)) {
+        game.take_inspect_key(hands, out); // G118: before every other key reads the frame
+        if (!game.inspecting() && edit_door(hands)) { // no editing under a frozen eye
             if (!options.mapfile.empty()) {
                 out << "protekt-game: F12, so leaving the battle for the edit mode at frame "
                     << frame << ", tick " << game.tick() << '\n';
@@ -1671,8 +1781,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
-        const std::array<std::pair<bool, std::string_view>, 5> unwatched = {
+        const std::array<std::pair<bool, std::string_view>, 6> unwatched = {
             {{options.edit, "--edit"},
+             {options.inspect, "--inspect (a watch already sees every unit, with no fog for you)"},
              {options.alien, "--alien (nobody is driven in a watch: [script.human] is the player "
                              "side's, [script.alien] the enemy's)"},
              {options.watch_script, "--watch-script"},
@@ -2008,6 +2119,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         }
         Game game{options, std::move(sim), game::Session{player_id},
                   AudioPipeline{audio_sink ? &*audio_sink : nullptr}};
+        game.set_world_size(world_width, world_height);
         if (map.has_value()) {
             game.set_scenery(scenery_plants(map->map));
         }

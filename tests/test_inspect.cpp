@@ -1,0 +1,358 @@
+// G118: `--inspect` -- FREEZE TIME AND LOOK AROUND. The flag arms a key (I); the key freezes the
+// battle and frees the camera (the edit mode's own `FlyCamera`), the picture is the observer's
+// (every unit, whatever the knowledge model says), and leaving puts him back in the battle exactly
+// where it stood: the same state hash, the same picture, the battle going on at the next tick.
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "protekt/app/game.hpp"
+#include "protekt/app/inspect.hpp"
+#include "protekt/app/scenario_toml.hpp"
+#include "protekt/game/scene.hpp"
+#include "protekt/input/bindings.hpp"
+#include "protekt/input/input.hpp"
+#include "protekt/sim/fixed.hpp"
+#include "protekt/sim/scenario.hpp"
+#include "protekt/sim/sim.hpp"
+
+#if defined(__SANITIZE_THREAD__)
+constexpr bool kUnderThreadSanitizer = true;
+#else
+constexpr bool kUnderThreadSanitizer = false;
+#endif
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace protekt;
+
+struct Ran {
+    int code{};
+    std::string out;
+    std::string err;
+    std::string ppm; ///< the last frame's bytes
+    std::string tick_and_hash() const {
+        const std::size_t at = out.find(", tick ");
+        return at == std::string::npos ? std::string{"-"} : out.substr(at, out.find(')', at) - at);
+    }
+};
+
+fs::path scratch(const std::string& name) {
+    static int counter = 0;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir
+        = fs::temp_directory_path()
+          / ("protekt-g118-" + std::to_string(stamp) + "-" + std::to_string(++counter));
+    fs::create_directories(dir);
+    return dir / name;
+}
+
+/// A headless run of `frames` frames of a driven tank (`--autodrive`: it moves, so every tick
+/// changes the hash), with `extra` flags, capturing the last frame.
+Ran play(std::uint32_t frames, std::vector<std::string> extra) {
+    const fs::path ppm = scratch("frame.ppm");
+    std::vector<std::string> words{
+        "--headless", "--no-sound", "--autodrive",          "--width",   "64",        "--height",
+        "48",         "--frames",   std::to_string(frames), "--capture", ppm.string()};
+    for (std::string& word : extra) {
+        words.push_back(std::move(word));
+    }
+    const std::vector<std::string_view> args(words.begin(), words.end());
+    std::ostringstream out;
+    std::ostringstream err;
+    Ran ran;
+    ran.code = app::run_game_cli(args, out, err);
+    ran.out = out.str();
+    ran.err = err.str();
+    std::ifstream in(ppm, std::ios::binary);
+    ran.ppm.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return ran;
+}
+
+// ------------------------------------------------------------------------- the key and the flag
+
+TEST(Inspect, WithoutTheFlagTheKeyDoesNothingAtAll) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    const Ran plain = play(8, {});
+    const Ran pressed = play(8, {"--key", "3", "i"});
+    ASSERT_EQ(plain.code, 0) << plain.err;
+    ASSERT_EQ(pressed.code, 0) << pressed.err;
+    EXPECT_EQ(pressed.tick_and_hash(), plain.tick_and_hash());
+    EXPECT_TRUE(pressed.ppm == plain.ppm) << "an unarmed key must not change a pixel";
+}
+
+TEST(Inspect, ArmedButNeverPressedIsTheSameBattle) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    const Ran plain = play(8, {});
+    const Ran armed = play(8, {"--inspect"});
+    ASSERT_EQ(armed.code, 0) << armed.err;
+    EXPECT_EQ(armed.tick_and_hash(), plain.tick_and_hash());
+}
+
+// ----------------------------------------------------------------------------------- the freeze
+
+TEST(Inspect, ToggledOnTheClockStopsAndTheHashIsTheOneOfTheLastTickRun) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    // Frames 1 and 2 step; frame 3 presses I and is frozen, and so is every frame after it.
+    const Ran frozen = play(10, {"--inspect", "--key", "3", "i"});
+    const Ran two = play(2, {});
+    ASSERT_EQ(frozen.code, 0) << frozen.err;
+    EXPECT_EQ(frozen.tick_and_hash(), two.tick_and_hash());
+    EXPECT_NE(frozen.tick_and_hash().find("tick 2,"), std::string::npos) << frozen.out;
+}
+
+TEST(Inspect, NoOrderIsIssuedAndNothingIsSpentWhileFrozen) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    const Ran two = play(2, {});
+    // The trigger, a selection, a menu key and a click, all on frozen frames.
+    const Ran poked = play(9, {"--inspect", "--key", "3", "i", "--fire", "4", "--key", "5", "f1",
+                               "--digit", "6", "1", "--targets", "7", "--click", "8", "left"});
+    ASSERT_EQ(poked.code, 0) << poked.err;
+    EXPECT_EQ(poked.tick_and_hash(), two.tick_and_hash())
+        << "an order reached the sim (or the clock ran) while frozen";
+}
+
+TEST(Inspect, TheCameraMovesWhileFrozenButTheBattleDoesNot) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    const Ran still = play(6, {"--inspect", "--key", "3", "i"});
+    const Ran turned = play(6, {"--inspect", "--key", "3", "i", "--look", "5", "300", "0"});
+    ASSERT_EQ(turned.code, 0) << turned.err;
+    EXPECT_EQ(turned.tick_and_hash(), still.tick_and_hash());
+    EXPECT_TRUE(turned.ppm != still.ppm) << "the mouse turned nothing: the eye did not move";
+}
+
+// ------------------------------------------------------------------------------ coming back
+
+TEST(Inspect, LeavingPutsHimBackExactlyWhereTheBattleStood) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    // I on frame 3, I again on frame 6: frames 3, 4 and 5 are frozen, so ten frames are seven
+    // ticks of battle -- the same battle, and the same picture, as seven frames with no pause. The
+    // mouse looks around on frame 4, and it must not have turned the turret.
+    const Ran paused = play(
+        10, {"--inspect", "--key", "3", "i", "--look", "4", "400", "-120", "--key", "6", "i"});
+    // (Armed too, since an armed game says `I INSPECTS` in its HUD and the pixels must match.)
+    const Ran plain = play(7, {"--inspect"});
+    ASSERT_EQ(paused.code, 0) << paused.err;
+    EXPECT_EQ(paused.tick_and_hash(), plain.tick_and_hash())
+        << "a pause must leave no trace but the ticks that were not stepped";
+    EXPECT_TRUE(paused.ppm == plain.ppm) << "the camera he had was not the camera he got back";
+}
+
+TEST(Inspect, TheBattleGoesOnFromTheNextTickAfterLeaving) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    const Ran paused = play(8, {"--inspect", "--key", "3", "i", "--key", "5", "i"});
+    const Ran frozen_only = play(8, {"--inspect", "--key", "3", "i"});
+    EXPECT_NE(paused.tick_and_hash(), frozen_only.tick_and_hash());
+    EXPECT_NE(paused.tick_and_hash().find("tick 6,"), std::string::npos) << paused.out;
+}
+
+TEST(Inspect, ADumpOfAPausedBattleReplaysTheSameAsThatOfAnUnpausedOne) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    const auto dumped = [](std::uint32_t frames, std::vector<std::string> extra) {
+        const fs::path dir = scratch("x").parent_path();
+        extra.insert(extra.end(),
+                     {"--key", std::to_string(frames), "p", "--dump-dir", dir.string()});
+        Ran ran = play(frames, std::move(extra));
+        std::string text;
+        for (const auto& entry : fs::directory_iterator(dir)) {
+            if (entry.path().extension() == ".txt") {
+                std::ifstream in(entry.path(), std::ios::binary);
+                text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
+        }
+        return std::pair{std::move(ran), text};
+    };
+    const auto [paused_run, paused_dump] = dumped(
+        10, {"--inspect", "--key", "3", "i", "--look", "4", "400", "0", "--key", "6", "i"});
+    const auto [plain_run, plain_dump] = dumped(7, {});
+    ASSERT_EQ(paused_run.code, 0) << paused_run.err;
+    ASSERT_FALSE(paused_dump.empty());
+    ASSERT_FALSE(plain_dump.empty());
+    // The battle in it -- what a replay reads -- is the same: the hash line and the tick.
+    const auto line_of = [](const std::string& text, std::string_view key) {
+        const std::size_t at = text.find(std::string("\n") + std::string(key));
+        return at == std::string::npos ? std::string{"-"}
+                                       : text.substr(at + 1, text.find('\n', at + 1) - at - 1);
+    };
+    for (const std::string_view key : {"tick", "hash", "state_hash", "commands"}) {
+        EXPECT_EQ(line_of(paused_dump, key), line_of(plain_dump, key)) << key;
+    }
+}
+
+// ------------------------------------------------------------------------------ the command line
+
+TEST(Inspect, AWatchRefusesItByNameBecauseItAlreadySeesEverything) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    const fs::path file = scratch("both.toml");
+    std::ofstream(file) << R"([[group]]
+kind = "tank"
+count = 1
+dx = 6
+dy = 0
+
+[[group]]
+kind = "recycler"
+count = 1
+dx = 0
+dy = 0
+
+[script.alien]
+[[script.alien.waves]]
+name  = "scout"
+to    = "human"
+units = ["tank"]
+at    = 30
+
+[script.human]
+[script.human.points.of.alien]
+yard = [0, 0]
+[[script.human.waves]]
+name  = "assault"
+to    = "yard"
+units = ["tank"]
+at    = 30
+)";
+    const Ran refused = play(2, {"--watch", "--scenario", file.string(), "--inspect"});
+    EXPECT_EQ(refused.code, 2);
+    EXPECT_NE(refused.err.find("--watch takes no --inspect"), std::string::npos) << refused.err;
+    // The control: the same two-script file without the flag is a watch.
+    EXPECT_EQ(play(2, {"--watch", "--scenario", file.string()}).code, 0);
+}
+
+// ----------------------------------------------------------------------------- the Inspector
+
+game::Camera some_eye() {
+    game::Camera eye{};
+    eye.x = 120.0F;
+    eye.y = 60.0F;
+    eye.z = 200.0F;
+    eye.yaw = 0.5F;
+    eye.pitch = -0.4F;
+    return eye;
+}
+
+input::InputFrame pressing(std::int32_t scancode, bool ctrl = false) {
+    input::InputFrame hands{};
+    hands.keys.push_back(input::KeyEvent{scancode, true, false, ctrl});
+    return hands;
+}
+
+TEST(Inspector, UnarmedTheKeyStaysInTheFrameAndNothingChanges) {
+    app::Inspector inspector{false};
+    input::InputFrame hands = pressing(input::kKeyI);
+    EXPECT_FALSE(inspector.take_key(hands, some_eye()));
+    EXPECT_FALSE(inspector.active());
+    EXPECT_EQ(hands.keys.size(), 1U)
+        << "an unarmed inspector must leave the key to whoever reads it";
+    EXPECT_TRUE(inspector.notice(0).empty()) << "an unarmed game grows no HUD line";
+}
+
+TEST(Inspector, ArmedTheKeyToggles_IsTakenOutOfTheFrame_AndEntersAtTheEyeHeHas) {
+    app::Inspector inspector{true};
+    EXPECT_FALSE(inspector.active());
+    EXPECT_NE(inspector.notice(0).find('I'), std::string::npos) << "the HUD names the key";
+    input::InputFrame hands = pressing(input::kKeyI);
+    EXPECT_TRUE(inspector.take_key(hands, some_eye()));
+    EXPECT_TRUE(hands.keys.empty());
+    EXPECT_TRUE(inspector.active());
+    EXPECT_EQ(inspector.camera().x, some_eye().x);
+    EXPECT_EQ(inspector.camera().yaw, some_eye().yaw);
+    input::InputFrame again = pressing(input::kKeyI);
+    EXPECT_TRUE(inspector.take_key(again, some_eye()));
+    EXPECT_FALSE(inspector.active());
+    // Ctrl+I is not the key.
+    input::InputFrame ctrl = pressing(input::kKeyI, true);
+    EXPECT_FALSE(inspector.take_key(ctrl, some_eye()));
+    EXPECT_EQ(ctrl.keys.size(), 1U);
+}
+
+TEST(Inspector, TheEditModesFlyerMovesIt_AndNothingMovesWhileInactive) {
+    app::Inspector inspector{true};
+    input::InputFrame fly{};
+    fly.keys.push_back(input::KeyEvent{input::kKeyW, true, false});
+    fly.mouse_dx = 20.0F;
+    inspector.fly(fly, 0.5F, 42, 256, 256, 64);
+    EXPECT_EQ(inspector.camera().x, 0.0F) << "an inactive inspector flies nothing";
+    input::InputFrame on = pressing(input::kKeyI);
+    (void)inspector.take_key(on, some_eye());
+    inspector.fly(fly, 0.5F, 42, 256, 256, 64);
+    EXPECT_NE(inspector.camera().x, some_eye().x);
+    EXPECT_NE(inspector.camera().yaw, some_eye().yaw);
+    // Leave and enter again: it starts from the eye he has THEN, with no key held over.
+    input::InputFrame off = pressing(input::kKeyI);
+    (void)inspector.take_key(off, some_eye());
+    input::InputFrame back = pressing(input::kKeyI);
+    (void)inspector.take_key(back, some_eye());
+    EXPECT_EQ(inspector.camera().x, some_eye().x);
+    inspector.fly(input::InputFrame{}, 0.5F, 42, 256, 256, 64);
+    EXPECT_EQ(inspector.camera().x, some_eye().x) << "W was held over from the last visit";
+}
+
+TEST(Inspector, ItSeesAnEnemyTheKnowledgeModelHidesAndOnlyWhileInspecting) {
+    sim::ScenarioData data = sim::default_data();
+    data.sight = true; // the knowledge model on
+    const sim::Sim sim = sim::Sim::create(sim::skirmish(42, data));
+    const sim::Unit* enemy = nullptr;
+    for (const sim::Unit& unit : sim.units()) {
+        if (unit.side == sim::Side::Enemy && unit.alive) {
+            enemy = &unit;
+            break;
+        }
+    }
+    ASSERT_NE(enemy, nullptr);
+    // The camera over the enemy's own ground, looking down on it.
+    game::Camera over{};
+    over.x = static_cast<float>(enemy->x.raw) / static_cast<float>(sim::Fixed::kOne)
+             * game::kMetresPerTile;
+    over.z = static_cast<float>(enemy->y.raw) / static_cast<float>(sim::Fixed::kOne)
+             * game::kMetresPerTile;
+    over.y = 40.0F;
+    over.pitch = -1.5F;
+    game::SceneOptions as_played;
+    as_played.seed = 42;
+    as_played.camera = over;
+    as_played.radius_tiles = 32;
+    as_played.viewer_side = sim::Side::Player;
+    const std::size_t hidden = game::build_scene(sim, as_played, {}).vertices.size();
+    app::Inspector inspector{true};
+    input::InputFrame on = pressing(input::kKeyI);
+    (void)inspector.take_key(on, over);
+    game::SceneOptions inspecting = as_played;
+    inspector.look(inspecting);
+    const std::size_t shown = game::build_scene(sim, inspecting, {}).vertices.size();
+    EXPECT_LT(hidden, shown) << "the fog hid nothing from this eye, so this proves nothing";
+    // Back in the game the options are the ones he played with: hidden again.
+    input::InputFrame off = pressing(input::kKeyI);
+    (void)inspector.take_key(off, over);
+    EXPECT_FALSE(inspector.active());
+    EXPECT_EQ(game::build_scene(sim, as_played, {}).vertices.size(), hidden);
+}
+
+} // namespace
