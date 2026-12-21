@@ -8839,6 +8839,65 @@ TEST(DeployBar, ItGrowsAndIsWholeJustBeforeTheBuildingStands) {
     EXPECT_NEAR(last.fill.width(), last.track.width(), last.track.width() / 100.0F);
 }
 
+// G120: the bar divides by the kind's OWN count (`deploy_count_ticks`, the one the sim's countdown
+// reads), so it is whole on the last tick each count can be seen: the next tick the unit has
+// changed kind and its count is zero.
+TEST(DeployBar, EveryKindsCountIsTheOneNumberTheSimAndTheBarShare) {
+    using protekt::sim::deploy_count_ticks;
+    const auto of = [](UnitKind kind, Side side) {
+        protekt::sim::Unit unit{};
+        unit.kind = kind;
+        unit.side = side;
+        return deploy_count_ticks(unit);
+    };
+    EXPECT_EQ(of(UnitKind::Recycler, Side::Player), protekt::sim::kDeployTicks);
+    EXPECT_EQ(of(UnitKind::Scavenger, Side::Player),
+              protekt::sim::scavenger_deploy_ticks(Side::Player));
+    EXPECT_EQ(of(UnitKind::Scavenger, Side::Enemy),
+              protekt::sim::scavenger_deploy_ticks(Side::Enemy));
+    EXPECT_EQ(of(UnitKind::Turret, Side::Player), protekt::sim::kTurretDeployTicks);
+    EXPECT_EQ(of(UnitKind::DeployedTurret, Side::Player), protekt::sim::kTurretUndeployTicks);
+}
+
+/// The deploy bar's fill over its track for the unit `id`, after `ticks` more steps.
+float turret_bar_share(Sim& sim, protekt::sim::UnitId id) {
+    SceneOptions options = frame_options(sim);
+    options.assist_target = id;
+    const std::vector<UnitBar> bars = bars_in(options, frame(sim, options));
+    EXPECT_FALSE(bars.empty());
+    return bars.empty() ? -1.0F : bars.back().fill.width() / bars.back().track.width();
+}
+
+TEST(DeployBar, ATurretsDeployAndUndeployBarsAreWholeOnTheirOwnLastTick) {
+    Sim sim = Sim::create(Scenario{
+        kSeed,
+        {{UnitKind::Tank, Side::Player, kX, kY}, {UnitKind::Turret, Side::Player, kX + 10, kY}}});
+    const protekt::sim::UnitId id = sim.units().at(1).id;
+    sim.enqueue(protekt::sim::Order{id, protekt::sim::orders::Deploy{kX + 10, kY}});
+    for (int i = 0; i < protekt::sim::kTurretDeployTicks - 1; ++i) {
+        sim.step();
+    }
+    ASSERT_EQ(sim.find(id)->kind, UnitKind::Turret);
+    ASSERT_EQ(sim.find(id)->deploy_ticks, protekt::sim::kTurretDeployTicks - 1);
+    EXPECT_NEAR(turret_bar_share(sim, id),
+                static_cast<float>(protekt::sim::kTurretDeployTicks - 1)
+                    / static_cast<float>(protekt::sim::kTurretDeployTicks),
+                0.01F)
+        << "a 150-tick deploy is nearly whole on its 149th tick, not at half";
+    sim.step();
+    ASSERT_EQ(sim.find(id)->kind, UnitKind::DeployedTurret);
+    sim.enqueue(protekt::sim::Order{id, protekt::sim::orders::Undeploy{}});
+    for (int i = 0; i < protekt::sim::kTurretUndeployTicks - 1; ++i) {
+        sim.step();
+    }
+    ASSERT_EQ(sim.find(id)->kind, UnitKind::DeployedTurret);
+    EXPECT_NEAR(turret_bar_share(sim, id),
+                static_cast<float>(protekt::sim::kTurretUndeployTicks - 1)
+                    / static_cast<float>(protekt::sim::kTurretUndeployTicks),
+                0.01F);
+    EXPECT_GT(turret_bar_share(sim, id), 0.98F);
+}
+
 TEST(DeployBar, ItStandsAboveTheHealthBarAndNeverOverlapsIt) {
     const std::vector<UnitBar> bars = bars_of_deploy(Side::Player, 10, 100);
     ASSERT_EQ(bars.size(), 2U);

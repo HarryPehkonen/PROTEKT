@@ -4604,9 +4604,9 @@ std::array<std::uint8_t, 5> mount_glyph(char glyph);
 /// Always `kUnitBarVertexCount` vertices per bar, in sim order; a bar with a zero-width fill stays
 /// whole. A unit counting a deploy (`Unit::deploy_ticks` non-zero) wears a deploy bar of the same
 /// make whatever the reason above -- the wait is progress the player is owed, not health -- its
-/// fill `deploy_ticks / kDeployTicks`, right above the health bar when there is one and in the
-/// health bar's own place when there is not; it goes through the same cull, and a unit not counting
-/// adds nothing.
+/// fill `deploy_ticks / deploy_count_ticks(unit)`, right above the health bar when there is one and
+/// in the health bar's own place when there is not; it goes through the same cull, and a unit not
+/// counting adds nothing.
 void append_unit_bars(std::vector<SceneVertex>& out, const SceneOptions& options,
                       const sim::Sim& sim, std::span<const sim::UnitId> selected,
                       sim::UnitId pointed) {
@@ -4690,7 +4690,7 @@ void append_unit_bars(std::vector<SceneVertex>& out, const SceneOptions& options
         // outline (a 1 px spacing and its own outline between). No count, no bar.
         if (unit.deploy_ticks != 0) {
             bar(next, std::min(1.0F, static_cast<float>(unit.deploy_ticks)
-                                         / static_cast<float>(sim::kDeployTicks)));
+                                         / static_cast<float>(sim::deploy_count_ticks(unit))));
             next += height + (3.0F * outline);
         }
         if (unit.id != pointed && unit.id != options.readout_lock) {

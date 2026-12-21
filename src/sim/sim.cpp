@@ -1695,7 +1695,7 @@ bool scavenger_deploy_step(const std::vector<Unit>& units, const std::vector<Poo
     unit.vx = Fixed::zero();
     unit.vy = Fixed::zero();
     ++unit.deploy_ticks;
-    if (unit.deploy_ticks < scavenger_deploy_ticks(unit.side)) {
+    if (unit.deploy_ticks < deploy_count_ticks(unit)) {
         return true;
     }
     unit.kind = UnitKind::DeployedScavenger;
@@ -1877,7 +1877,7 @@ bool deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scraps, Uni
     unit.vy = Fixed::zero();
     sweep_deploy_ground(scraps, seed, units, site); // the ground it is about to take, clear
     ++unit.deploy_ticks;
-    if (unit.deploy_ticks < kDeployTicks) {
+    if (unit.deploy_ticks < deploy_count_ticks(unit)) {
         return true;
     }
     // The transformation, IN PLACE: the same entry in the table, so the same id, and the hit points
@@ -2065,7 +2065,7 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
         if (unit.deploy_ticks == 0 && !wants_to_leave(unit)) {
             return true;
         }
-        if (++unit.deploy_ticks < kTurretUndeployTicks) {
+        if (++unit.deploy_ticks < deploy_count_ticks(unit)) {
             return true;
         }
         unit.kind = UnitKind::Turret;
@@ -2113,7 +2113,7 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
     // The one tile it stands on is what it takes: the deploy rule, as the recycler's.
     const TileXY under = tile_of(unit.x, unit.y);
     sweep_deploy_ground(scraps, seed, units, Footprint{under.x, under.y, 1, 1});
-    if (++unit.deploy_ticks < kTurretDeployTicks) {
+    if (++unit.deploy_ticks < deploy_count_ticks(unit)) {
         return true;
     }
     unit.kind = UnitKind::DeployedTurret;

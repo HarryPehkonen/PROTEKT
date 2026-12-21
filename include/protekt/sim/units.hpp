@@ -794,6 +794,25 @@ inline constexpr std::array<std::uint16_t, 2> kScavengerDeployTicks{150, 150}; /
     return kScavengerDeployTicks.at(static_cast<std::size_t>(side));
 }
 
+/// HOW MANY TICKS IS THIS UNIT'S `deploy_ticks` COUNT? The one answer, read by the sim's countdowns
+/// AND by the HUD's deploy bar, so the bar cannot disagree with the clock (G120: the bar divided
+/// every kind by the recycler's 300 and so stopped half way for a 150). A `Recycler` counts
+/// `kDeployTicks`, a `Scavenger` `scavenger_deploy_ticks(side)`, a `Turret` `kTurretDeployTicks`
+/// and a `DeployedTurret` (its count is the UN-deploy) `kTurretUndeployTicks`. Any other kind keeps
+/// no such count; it answers `kDeployTicks` so a caller never divides by zero.
+[[nodiscard]] constexpr std::uint16_t deploy_count_ticks(const Unit& unit) noexcept {
+    switch (unit.kind) {
+    case UnitKind::Scavenger:
+        return scavenger_deploy_ticks(unit.side);
+    case UnitKind::Turret:
+        return kTurretDeployTicks;
+    case UnitKind::DeployedTurret:
+        return kTurretUndeployTicks;
+    default:
+        return kDeployTicks;
+    }
+}
+
 /// "POINTING AT": a vehicle points at a place when the angle between its facing and the line to the
 /// place is no more than this -- the same cone the player's assist uses (`kAssistConeDegrees`, 4.0,
 /// pinned equal by a test). The sim tests it in integers, as the tangent in millionths:
