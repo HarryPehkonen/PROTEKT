@@ -122,7 +122,8 @@ enum class Shape : std::uint8_t {
     WhenCause,    ///< a wave's `when` (G95)
     Enabled,      ///< `[fog] enabled`
     PileTile,     ///< a `[[scrap]]`'s `x` / `y` (G109): an ABSOLUTE tile
-    PileCount     ///< a `[[scrap]]`'s `count` (G109)
+    PileCount,    ///< a `[[scrap]]`'s `count` (G109)
+    Stance        ///< a side's or a group's `stance` (G124): a row of `sim::kPostures`
 };
 
 /// Which of a repeated table's example instances (1, 2, 3 -- bit 0, 1, 2) say a key.
@@ -159,6 +160,14 @@ struct TableSpec {
 /// a function of the tables and nothing else -- no clock, no path -- so it is the same bytes every
 /// time.
 [[nodiscard]] std::string scenario_template();
+
+/// G124: THE STANCES A FILE MAY NAME, read off `sim::kPostures` (the one table): "stand, hunt and
+/// seek". The parser's refusal, the template and `--help` all say this, so none can drift.
+[[nodiscard]] std::string stance_names();
+
+/// G124: the stance table, two lines a row -- `<indent>seek  radar / approach / radar_clear` and
+/// what it does -- from `sim::kPostures`, for the `--help` pages.
+[[nodiscard]] std::string stance_help(std::string_view indent);
 
 /// load_scenario_data over the contents of the file at `path`. A file that cannot be read is an
 /// error like any other.

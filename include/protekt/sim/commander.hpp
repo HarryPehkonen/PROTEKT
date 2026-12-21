@@ -37,6 +37,10 @@ struct UnitView {
     /// producer's own, so a commander may ask it of its OWN units and no other. Zero for every
     /// kind that has no queue. Last, and zero by default, so a hand-built view has an empty queue.
     std::uint8_t queued{};
+    /// G124: the unit's posture (`posture.hpp`) -- for an OWN unit only; an enemy's view says
+    /// `Stand`, because a side does not know what the other's file told its units. Last, and
+    /// `Stand` by default, so a hand-built view stands.
+    Posture posture{};
 };
 
 struct Observation {

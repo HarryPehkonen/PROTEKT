@@ -563,6 +563,30 @@ ScriptedCommander::HoldState* ScriptedCommander::hold_of(sim::UnitId unit) {
     return nullptr;
 }
 
+bool ScriptedCommander::think_script_claim(const sim::UnitView& unit,
+                                           std::vector<sim::Order>& out) {
+    bool claimed = false;
+    bool waiting = false;
+    for (const WaveState& wave : waves_) {
+        if (contains(wave.ids, unit.id)) {
+            claimed = true;
+            waiting = waiting || !wave.sent || (wave.built && !contains(wave.released, unit.id));
+        }
+    }
+    if (const HoldState* held = hold_of(unit.id); held != nullptr) {
+        claimed = true;
+        waiting = waiting || !hold_active(*held);
+    }
+    if (!claimed) {
+        return false;
+    }
+    if (waiting && !contains_raw(stilled_, unit.id.value)) {
+        stilled_.push_back(unit.id.value);
+        out.push_back(sim::Order{unit.id, sim::orders::Stop{}});
+    }
+    return true;
+}
+
 void ScriptedCommander::think_scripted(const sim::Observation& observation,
                                        std::vector<sim::Order>& out) {
     think_economy(observation, out);
@@ -641,7 +665,15 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
         if (scout.value != 0 && unit.id == scout) {
             continue; // on its errand: no post, no wave, no attack this think
         }
-        if (observation.fog) {
+        if (sim::posture_governs(unit.kind, unit.posture)) {
+            // G124: ITS STANCE MOVES IT, unless the script has a use for it. A unit no wave and no
+            // hold wants is given no default post (no guard, no answer, no search): the stance is
+            // its whole order. One the script holds for its moment is told to STOP, once -- an
+            // explicit order, which outranks a stance -- so it waits for its wave where it is.
+            if (!think_script_claim(unit, out)) {
+                continue;
+            }
+        } else if (observation.fog) {
             // G94: a unit still held for its moment (a wave not sent, a hold not active) is not
             // pulled off it by a wound; every other combatant may go and look.
             bool waiting = false;
@@ -871,7 +903,8 @@ sim::UnitId ScriptedCommander::think_scout(const sim::Observation& observation,
     const sim::UnitView* pick = nullptr;
     for (const sim::UnitView& own : observation.own) {
         if (own.hp == 0 || !is_combatant(own.kind) || sim::is_turret(own.kind)
-            || sim::spec_of(own.kind).max_speed.raw <= sim::kTankSpeedRaw || on_mission(own.id)) {
+            || sim::spec_of(own.kind).max_speed.raw <= sim::kTankSpeedRaw || on_mission(own.id)
+            || sim::posture_governs(own.kind, own.posture)) { // G124: its stance is its errand
             continue;
         }
         if (pick == nullptr || sim::spec_of(own.kind).cost < sim::spec_of(pick->kind).cost) {
@@ -918,6 +951,9 @@ void ScriptedCommander::think(const sim::Observation& observation, std::vector<s
     for (const sim::UnitView& unit : observation.own) {
         if (scout.value != 0 && unit.id == scout) {
             continue;
+        }
+        if (sim::posture_governs(unit.kind, unit.posture)) {
+            continue; // G124: its stance moves it; this commander has no order for it
         }
         if (observation.fog && think_search(observation, unit, out)) {
             continue; // G94: it is out looking for whoever hurt it

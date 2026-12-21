@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "protekt/sim/fixed.hpp"
+#include "protekt/sim/posture.hpp"
 #include "protekt/sim/route.hpp"
 #include "protekt/sim/steering.hpp"
 #include "protekt/world/world.hpp"
@@ -465,6 +466,15 @@ struct Unit {
     /// pull, driven or not (`press`). Set and cleared only by the order, and cleared when the helm
     /// leaves the unit; hashed only when set, so a battle nobody boosts in hashes as before.
     bool grip_released{};
+    /// G124: THE POSTURE (`posture.hpp`): what this unit does with what it knows when it holds no
+    /// order. Set once, at spawn (or when a producer makes it), from the scenario's `stance`, and
+    /// never changed after. Not in the hash: it is a pure function of the scenario text, which a
+    /// dump carries. `Stand` (zero) for every unit of every battle before G124.
+    Posture posture{};
+    /// G124: where the posture's errand stands (`PostureLeg`). Hashed, and written by the dump,
+    /// only for a unit whose posture is not `Stand`, so a battle with no stance in it hashes and
+    /// dumps exactly as it did before there was one.
+    PostureLeg posture_leg{};
 };
 
 /// True while `unit` is in the air (a jump begun and not yet landed).

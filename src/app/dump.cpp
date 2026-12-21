@@ -142,6 +142,12 @@ void describe_unit(std::string& out, const sim::Unit& u) {
     field(out, "roll_vx", u.roll_vx.raw);
     field(out, "roll_vy", u.roll_vy.raw);
     field(out, "grip_released", u.grip_released);
+    if (u.posture != sim::Posture::Stand) {
+        // G124: hashed only for a unit with a moving posture, so written only for one: a dump of a
+        // battle with no stance in its file reads as before. The posture itself is not written --
+        // it is the scenario's `stance`, and the scenario's text is in the dump.
+        field(out, "posture_leg", static_cast<unsigned>(u.posture_leg));
+    }
     const sim::Route& r = u.route;
     field(out, "route_has_goal", r.has_goal);
     field(out, "partial", r.partial);

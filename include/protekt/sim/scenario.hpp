@@ -29,6 +29,9 @@ struct Group {
     /// G99: THE SEAT. The one unit of this group (count 1) is the one the human drives -- an
     /// ordinary unit in every other way. At most one a side; `can_seat` kinds only.
     bool player{false};
+    /// G124: the group's `stance`, which outranks its side's (`SideStart::posture`). Absent: the
+    /// side's, and a side with none stands.
+    std::optional<Posture> posture{};
 };
 
 /// G99/G101: the kinds the game lets the human drive -- the one answer the parser's refusal, the
@@ -82,6 +85,9 @@ struct SideStart {
     /// composition is kept only when its kind is listed; an empty list is none standing, and the
     /// Constructor has to build them. Absent is the composition's own buildings.
     std::optional<std::vector<UnitKind>> standing{};
+    /// G124: the side's `stance` (`posture.hpp`): every unit of the side whose group names none,
+    /// the side's wave units and what its producers make. Absent is `Stand`, the game as it was.
+    std::optional<Posture> posture{};
 };
 
 /// G80: A NAMED POINT of the script, in whole tiles. Invisible in play; the enemy commander reads

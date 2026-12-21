@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <string>
@@ -97,7 +98,7 @@ constexpr std::string_view kOldEnemyName = "enemy";
 // the order the parser's refusals list the keys in, the order of the parser's `index` for the
 // tables that dispatch on it, and the order the template writes. A value of an empty string is
 // "this instance does not say the key".
-constexpr std::array<KeySpec, 5> kGroupKeys{{
+constexpr std::array<KeySpec, 6> kGroupKeys{{
     {"kind", Shape::Kind, "what the group is made of", {"\"tank\"", "\"factory\"", "\"recycler\""}},
     {"count", Shape::Count, "how many of it", {"2", "1", "1"}},
     {"dx",
@@ -115,13 +116,18 @@ constexpr std::array<KeySpec, 5> kGroupKeys{{
      "it marks the seat on BOTH sides (the alien's mirrored). Nothing else "
      "about the unit changes",
      {"", "", ""}},
+    {"stance",
+     Shape::Stance,
+     "G124: what the group's units do with what they KNOW; outranks the side's [human]/[alien] "
+     "stance (left out: the side's, and a side with none stands)",
+     {"", "\"stand\"", ""}},
 }};
 
 /// G99: the keys of `[[human.group]]` and `[[alien.group]]`: the same five as `[[group]]`, in the
 /// same order (the parser reads both by `kGroupKeys`; `same_key_names` below holds them together),
 /// with their own words -- an offset here is from THE SIDE'S OWN base and is not mirrored -- and
 /// their own examples.
-constexpr std::array<KeySpec, 5> kSideGroupKeys{{
+constexpr std::array<KeySpec, 6> kSideGroupKeys{{
     {"kind", Shape::Kind, "what the group is made of", {"\"hover_tank\"", "\"factory\"", ""}},
     {"count", Shape::Count, "how many of it (a seat is one unit: leave it out)", {"", "1", ""}},
     {"dx",
@@ -140,13 +146,18 @@ constexpr std::array<KeySpec, 5> kSideGroupKeys{{
      "one a side. The alien side's mark is an ordinary unit, so both sides are equal in force. A "
      "'force' on this side replaces its tank groups, so mark a hover_tank then",
      {"true", "", ""}},
+    {"stance",
+     Shape::Stance,
+     "G124: what this group's units do with what they KNOW; outranks this side's [human]/[alien] "
+     "stance",
+     {"", "\"seek\"", ""}},
 }};
 
 /// G108: `litter` is what LIES ON THE GROUND (it was called `scrap`, which a file may no longer
 /// say); `bank` is what the side HOLDS. The ORDER is the parser's `index`: force 0, litter 1,
-/// standing 2, bank 3.
+/// standing 2, bank 3, stance 4 (G124).
 constexpr std::string_view kOldLitterKey = "scrap";
-constexpr std::array<KeySpec, 4> kSideKeys{{
+constexpr std::array<KeySpec, 5> kSideKeys{{
     {"force",
      Shape::Force,
      "the TANKS this side opens with; replaces the [[group]] tanks",
@@ -164,6 +175,13 @@ constexpr std::array<KeySpec, 4> kSideKeys{{
      "scrap this side HOLDS in its store at tick 0, before anything is mined (absent is 0; "
      "'litter' is the pieces on the ground, 'bank' is the money)",
      {"40", "", ""}},
+    {"stance",
+     Shape::Stance,
+     "G124: what this side's units do with what they KNOW, when no order holds them: every unit "
+     "of the side whose group names no stance of its own, its wave units and what its factory "
+     "makes (left out: stand, the game as it always was). Only units that can drive AND fight "
+     "move for a stance; an order (a wave, a hold, a click) outranks it for good",
+     {"\"stand\"", "", ""}},
 }};
 
 constexpr std::array<KeySpec, 1> kFogKeys{{
@@ -418,6 +436,7 @@ constexpr std::size_t kKind = 0;
 constexpr std::size_t kCount = 1;
 constexpr std::size_t kDx = 2;
 constexpr std::size_t kPlayer = 4; ///< G99: the seat; the only key a group may leave out
+constexpr std::size_t kStance = 5; ///< G124: a group's stance; left out, the side's
 /// kind, count, dx, dy and player. `dy` is never compared, so it needs no index.
 constexpr std::size_t kKeyCount = kGroupKeys.size();
 
@@ -617,6 +636,7 @@ private:
     }
     std::string side_assignment(int number, std::string_view key, std::string_view raw);
     std::string standing(int number, const Value& value, sim::SideStart& start);
+    std::string read_posture(int number, const Value& value, std::optional<sim::Posture>& posture);
     std::string point_assignment(int number, std::string_view key, std::string_view raw);
     std::string wave_assignment(int number, std::string_view key, std::string_view raw);
     std::string close_wave();
@@ -666,7 +686,7 @@ private:
     std::array<int, 2> force_line_{};     ///< where each side's `force` was said
     /// A side table opens once; where it did, and the keys it has said.
     std::array<int, 2> side_header_{};
-    std::array<std::array<bool, 4>, 2> side_seen_{};
+    std::array<std::array<bool, kSideKeys.size()>, 2> side_seen_{};
     PendingWave wave_{};
     PendingHold hold_{};
     PendingPile pile_{};
@@ -1681,7 +1701,9 @@ std::string Reader::side_assignment(int number, std::string_view key, std::strin
     constexpr std::size_t kLitter = 1;
     constexpr std::size_t kStanding = 2;
     constexpr std::size_t kBank = 3;
-    const std::size_t index = key_index(kSideKeys, key); // force 0, litter 1, standing 2, bank 3
+    constexpr std::size_t kSideStance = 4;
+    // force 0, litter 1, standing 2, bank 3, stance 4
+    const std::size_t index = key_index(kSideKeys, key);
     if (key == kOldLitterKey) {
         // G108: refused by name, never read as a bank: an old file's `scrap = 40` meant forty
         // pieces on the ground, not forty in the store.
@@ -1726,6 +1748,10 @@ std::string Reader::side_assignment(int number, std::string_view key, std::strin
             if (std::string error = standing(number, value, start); !error.empty()) {
                 return error;
             }
+        } else if (index == kSideStance) {
+            if (std::string error = read_posture(number, value, start.posture); !error.empty()) {
+                return error;
+            }
         } else {
             std::string known;
             for (const ForceName& entry : kForceNames) {
@@ -1744,6 +1770,20 @@ std::string Reader::side_assignment(int number, std::string_view key, std::strin
     side_seen_.at(side_index()).at(index) = true;
     if (index == 0) {
         force_line_.at(side_index()) = number;
+    }
+    return {};
+}
+
+/// G124: a `stance` value, a side's or a group's: a double-quoted name of a row of THE TABLE
+/// (`sim::kPostures`), or a refusal naming every row there is.
+std::string Reader::read_posture(int number, const Value& value,
+                                 std::optional<sim::Posture>& posture) {
+    if (value.quoted) {
+        posture = sim::posture_named(value.text);
+    }
+    if (!value.quoted || !posture.has_value()) {
+        return at_line(number, "'stance' is " + describe(value) + ", not a stance: the stances are "
+                                   + stance_names());
     }
     return {};
 }
@@ -1788,6 +1828,15 @@ std::string Reader::store(int number, std::size_t key, const Value& value) {
         }
         return at_line(number, "unknown kind '" + std::string(value.text) + "': the kinds are "
                                    + kind_names());
+    }
+    if (key == kStance) {
+        std::optional<sim::Posture> posture;
+        if (std::string error = read_posture(number, value, posture); !error.empty()) {
+            return error;
+        }
+        pending_.group.posture = posture;
+        pending_.seen.at(key) = true;
+        return {};
     }
     if (key == kPlayer) {
         if (value.quoted || (value.text != "true" && value.text != "false")) {
@@ -2067,6 +2116,58 @@ bool is_built(sim::UnitKind kind) { return sim::is_queueable(kind); }
 
 std::string range(int low, int high) { return std::to_string(low) + ".." + std::to_string(high); }
 
+std::string_view trigger_name(sim::Trigger trigger) {
+    switch (trigger) {
+    case sim::Trigger::Always:
+        return "always";
+    case sim::Trigger::Radar:
+        return "radar";
+    case sim::Trigger::WeaponsRange:
+        return "weapons_range";
+    case sim::Trigger::Damaged:
+        return "damaged";
+    case sim::Trigger::AllyDamaged:
+        return "ally_damaged";
+    case sim::Trigger::Never:
+        return "never";
+    }
+    return "?";
+}
+
+std::string_view movement_name(sim::Movement movement) {
+    switch (movement) {
+    case sim::Movement::Stay:
+        return "stay";
+    case sim::Movement::Approach:
+        return "approach";
+    case sim::Movement::Flee:
+        return "flee";
+    }
+    return "?";
+}
+
+std::string_view returns_name(sim::ReturnsOn returns_on) {
+    switch (returns_on) {
+    case sim::ReturnsOn::Never:
+        return "never";
+    case sim::ReturnsOn::RadarClear:
+        return "radar_clear";
+    case sim::ReturnsOn::Leash:
+        return "leash";
+    case sim::ReturnsOn::TargetDestroyed:
+        return "target_destroyed";
+    case sim::ReturnsOn::NoLongerDamaged:
+        return "no_longer_damaged";
+    }
+    return "?";
+}
+
+/// G124: a row's three columns as the ruling writes them: `radar / approach / radar_clear`.
+std::string stance_columns(const sim::PostureRow& row) {
+    return std::string(trigger_name(row.trigger)) + " / " + std::string(movement_name(row.movement))
+           + " / " + std::string(returns_name(row.returns_on));
+}
+
 /// What a key of this shape accepts, in a line.
 std::string accepts(Shape shape) {
     const std::string ticks = range(0, static_cast<int>(sim::kMaxScriptTick));
@@ -2144,6 +2245,16 @@ std::string accepts(Shape shape) {
                "\"alien\" (an attack on the nearest unit of that side), or \"enemy\" (the side "
                "this script is NOT: human in [script.alien], alien in [script.human]). A plan "
                "cannot attack its own side: that is refused";
+    case Shape::Stance: {
+        std::string out = "a double-quoted stance, a row of THE STANCE TABLE (trigger / movement / "
+                          "returns on): ";
+        for (const sim::PostureRow& row : sim::kPostures) {
+            out += "\"" + std::string(row.name) + "\" (" + stance_columns(row) + ": "
+                   + std::string(row.what) + "); ";
+        }
+        out.resize(out.size() - 2);
+        return out + ". Any other word is refused, naming these";
+    }
     case Shape::FromMode:
         return "\"" + std::string(kFromNames.front()) + "\" (units standing at the base) or \""
                + std::string(kFromNames.back())
@@ -2283,6 +2394,29 @@ constexpr std::string_view kHumanSectionExample = "[script.human]\n"
 } // namespace
 
 std::span<const TableSpec> scenario_tables() { return kTables; }
+
+std::string stance_names() {
+    std::string out;
+    for (std::size_t i = 0; i < sim::kPostures.size(); ++i) {
+        out += i == 0 ? "" : (i + 1 == sim::kPostures.size() ? " and " : ", ");
+        out += sim::kPostures.at(i).name;
+    }
+    return out;
+}
+
+std::string stance_help(std::string_view indent) {
+    std::size_t width = 0;
+    for (const sim::PostureRow& row : sim::kPostures) {
+        width = std::max(width, row.name.size());
+    }
+    std::string out;
+    for (const sim::PostureRow& row : sim::kPostures) {
+        out += std::string(indent) + std::string(row.name)
+               + std::string(width - row.name.size() + 2, ' ') + stance_columns(row) + "\n"
+               + std::string(indent) + std::string(width + 2, ' ') + std::string(row.what) + "\n";
+    }
+    return out;
+}
 
 std::string scenario_template() {
     std::string out = preamble();

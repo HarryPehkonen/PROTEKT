@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "protekt/sim/projectile.hpp"
+
 namespace protekt::sim {
 
 bool radar_reaches(const Unit& viewer, const Unit& other) noexcept {
@@ -16,6 +18,11 @@ bool radar_reaches(const Unit& viewer, const Unit& other) noexcept {
     const std::int64_t dx = static_cast<std::int64_t>(other.x.raw) - viewer.x.raw;
     const std::int64_t dy = static_cast<std::int64_t>(other.y.raw) - viewer.y.raw;
     return (dx * dx) + (dy * dy) <= reach * reach;
+}
+
+bool on_own_radar(const Unit& viewer, const Unit& other, std::uint64_t seed) noexcept {
+    return radar_reaches(viewer, other)
+           && can_see(seed, viewer.x, viewer.y, other.x, other.y, other.kind);
 }
 
 void SideKnowledge::update(std::span<const Unit> units, Side side, Tick now,

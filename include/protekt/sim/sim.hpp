@@ -38,6 +38,10 @@ struct Spawn {
     /// never moved is drawn. Like `hp`, a fixture: the replay format does not carry it.
     int face_x{};
     int face_y{};
+    /// G124: the unit's posture (`posture.hpp`), as the scenario's `stance` resolves for it (its
+    /// group's, else its side's, else `Stand`). Like `hp`, the replay format does not carry it: a
+    /// dump re-reads it from the scenario text it carries.
+    Posture posture{};
 };
 
 /// A battle is a seed plus its starting units. Everything else is derived.
@@ -81,6 +85,9 @@ struct Scenario {
     /// G99: the SPAWN (an index into `spawns`, hence a unit's place in the table) each side's file
     /// marked `player = true`, or -1 for none. [0] the player's, [1] the enemy's. Never hashed.
     std::array<int, 2> seats{-1, -1};
+    /// G124: the posture a unit a PRODUCER makes during the battle takes: its side's `stance`
+    /// ([0] the player's, [1] the enemy's). `Stand` unless the file said otherwise. Never hashed.
+    std::array<Posture, 2> postures{};
     /// G86: THE KNOWLEDGE MODEL (`sight.hpp`), `[fog] enabled`. False (the default) is the sim as
     /// it was: no side's knowledge is kept and `observe` marks nothing. It changes no unit, order
     /// or hash either way -- only what `Sim::sighting` and `observe` report -- so it is not
@@ -113,6 +120,12 @@ protected:
 /// ground's half of the question the mover asks, answered for a caller that is not the mover; a
 /// building's footprint is the other half (`building_blocks`), and it is never folded in here.
 [[nodiscard]] bool tile_passable(std::uint64_t seed, int tile_x, int tile_y) noexcept;
+
+/// G124: WHETHER A POSTURE MOVES THIS UNIT -- the one answer the sim's posture step and a
+/// commander standing aside for it both ask. True when the row moves (`Approach`, woken by
+/// `Always` or `Radar`) and the kind can drive AND fight: a side's `stance` reaches its guns and
+/// leaves its scavengers, recyclers and trucks at their work. `Stand` is never.
+[[nodiscard]] bool posture_governs(UnitKind kind, Posture posture) noexcept;
 
 /// THE ROLL, readable (G7): the velocity (raw units per tick) a unit nobody drives gains in its
 /// FIRST tick at rest at (`x`, `y`) on the seed's ground -- gravity past friction, which is its

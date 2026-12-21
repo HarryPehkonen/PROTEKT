@@ -591,6 +591,15 @@ UnitId seat_unit(const Sim& sim, Side side) {
 
 Scenario skirmish(std::uint64_t seed) { return skirmish(seed, default_data()); }
 
+namespace {
+
+/// G124: a group's `stance` outranks its side's, and a side that names none stands.
+[[nodiscard]] Posture posture_of(const Group& group, const SideStart& start) noexcept {
+    return group.posture.value_or(start.posture.value_or(Posture::Stand));
+}
+
+} // namespace
+
 Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     rng::SplitMix64 stream(rng::stream_seed(seed, kScenarioStream));
     const int jitter = static_cast<int>(kJitter);
@@ -612,6 +621,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         for (int i = 0; i < group.count; ++i) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Player,
                                             player_x + group.dx, player_y + group.dy));
+            scenario.spawns.back().posture = posture_of(group, data.player);
         }
     }
 
@@ -653,6 +663,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Enemy,
                                             enemy_x + alien_sign * group.dx,
                                             enemy_y + alien_sign * group.dy));
+            scenario.spawns.back().posture = posture_of(group, data.enemy);
         }
     }
 
@@ -664,6 +675,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         for (const UnitKind kind : wave.units) {
             scenario.spawns.push_back(place(seed, scenario.spawns, kind, Side::Enemy,
                                             enemy_x - kWaveDx, enemy_y - kWaveDy));
+            scenario.spawns.back().posture = data.enemy.posture.value_or(Posture::Stand);
         }
     }
 
@@ -675,6 +687,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         for (const UnitKind kind : wave.units) {
             scenario.spawns.push_back(place(seed, scenario.spawns, kind, Side::Player,
                                             player_x + kWaveDx, player_y + kWaveDy));
+            scenario.spawns.back().posture = data.player.posture.value_or(Posture::Stand);
         }
     }
 
@@ -710,6 +723,8 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     scenario.store_capacity = data.store_capacity;
     scenario.sight = data.sight;
     scenario.bases = {{{player_x, player_y}, {enemy_x, enemy_y}}};
+    scenario.postures = {data.player.posture.value_or(Posture::Stand),
+                         data.enemy.posture.value_or(Posture::Stand)};
     return scenario;
 }
 

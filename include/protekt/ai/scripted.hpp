@@ -102,6 +102,13 @@ namespace protekt::ai {
 ///     about 3150 ticks, 105 s), or when it is hurt more than `kSearchNewTiles` from the centre
 ///     (the search starts over from there). On ending, its post is given again (guard, hold, home).
 /// With a trace set, each start, leg and end is one line: `unit 12 search_nearby: ...`.
+///
+/// G124, A STANCE MOVES IT (`sim::posture_governs`: a unit whose scenario `stance` is `hunt` or
+/// `seek`). None of the rules above gives such a unit an order of its own -- no Attack, no guard
+/// post, no answer, no search, no scouting -- because the sim's posture step moves it, and any
+/// order would outrank its stance for good. The script's own orders still reach it: a wave or a
+/// hold that has it orders it as it would any unit, and one held for its moment is first told to
+/// Stop, once, so it waits where it is. With no `stance` in the file nothing here runs.
 class ScriptedCommander final : public sim::ICommander {
 public:
     /// G87: the scouting grid and its score, integers.
@@ -315,6 +322,10 @@ private:
         int still{0}; ///< consecutive thinks the unit has stood motionless on this leg
     };
     void note_wounds(const sim::Observation& observation);
+    /// G124: a unit its stance moves (`sim::posture_governs`): true when a wave or a hold has it,
+    /// so the script's own orders reach it below; one held for its moment is first told to Stop,
+    /// once. False: the stance has it and the commander gives it nothing.
+    [[nodiscard]] bool think_script_claim(const sim::UnitView& unit, std::vector<sim::Order>& out);
     /// Fog only. True when the unit is on a search this think (its orders are given here).
     [[nodiscard]] bool think_search(const sim::Observation& observation, const sim::UnitView& unit,
                                     std::vector<sim::Order>& out);
@@ -336,6 +347,7 @@ private:
     std::vector<std::uint32_t> ordered_{};    ///< ids given their one GuardAt
     std::vector<std::uint32_t> responding_{}; ///< G88: guards out answering a known enemy
     std::vector<SearchMemo> memos_{};         ///< G94: by unit id, ascending
+    std::vector<std::uint32_t> stilled_{};    ///< G124: postured units told to Stop for a wave
     std::int32_t last_base_x_{kMapCentreTiles};
     std::int32_t last_base_y_{kMapCentreTiles};
     // G82

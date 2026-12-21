@@ -70,6 +70,13 @@ inline constexpr int kSentrySightTiles = 20;
 /// (the rim counts). Integers only.
 [[nodiscard]] bool radar_reaches(const Unit& viewer, const Unit& other) noexcept;
 
+/// G124: IS `other` ON `viewer`'S OWN RADAR? `radar_reaches` (its own radius, nobody else's) AND a
+/// line over the ground from the viewer to some part of the other's body (`can_see`, the test a gun
+/// aims by). One unit's eyes, never its side's shared picture: the question a posture's `radar`
+/// trigger asks. Integers only. (The side's knowledge, `SideKnowledge::update`, asks only the
+/// radius: a radar sees over a hill, a posture's tank does not act on what it cannot see.)
+[[nodiscard]] bool on_own_radar(const Unit& viewer, const Unit& other, std::uint64_t seed) noexcept;
+
 /// What a side knows of one enemy unit.
 enum class Sight : std::uint8_t {
     Unseen = 0, ///< never seen, or forgotten: not known

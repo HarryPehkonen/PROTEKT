@@ -598,6 +598,25 @@ is your trigger), and a **move order** -- a unit driving to a point fires at not
 shoots again once it has arrived (shooting what it passes is attack-move, which is not built). With the
 fog of war on (the default since G116; `--no-fog` or a scenario's `[fog] enabled = false` turns it off), only an enemy your side currently sees is a target.
 
+### Stances: what a unit does with what it knows (G124)
+
+A scenario file may give a side or a group a **stance** -- `[alien] stance = "hunt"`, `[[alien.group]] stance =
+"seek"`, and the same under `[human]` / `[[human.group]]` (a group's outranks its side's). The stances are
+rows of one table (trigger / movement / returns on), and `protekt-game --help` and the template
+(`protekt-map scenario`) print it:
+
+- **`stand`** (weapons_range / stay / never) -- the default, and the game as it always was: it never moves for
+  a stance reason and fires at what its gun reaches.
+- **`hunt`** (always / approach / never) -- it does not wait: it heads for the enemy base, goes after what its
+  OWN radar finds on the way, and never comes back.
+- **`seek`** (radar / approach / radar_clear) -- it goes after a contact on its OWN radar (never one only a
+  friend's radar sees), to where it was last sighted, following it while it stays seen, and stops where it
+  is when its radar is clear.
+
+Only units that can drive and fight move for a stance (a scavenger, a recycler or a truck stays at its work),
+and **an order outranks a stance for good**: a unit you order anywhere (or Stop), or that a script's wave or
+hold takes, is the order's from then on. `retaliate`, `leash`, `defend` and `withdraw` are not built yet.
+
 ### One builder, one site; cancelling a site (G114)
 
 A Constructor builds **one site at a time**. The site it was sent to (placing a building sends it) is

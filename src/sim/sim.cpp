@@ -381,6 +381,42 @@ void place_building(std::vector<Unit>& units, std::vector<Scrap>& scraps, std::u
 void sweep_deploy_ground(std::vector<Scrap>& scraps, std::uint64_t seed,
                          const std::vector<Unit>& units, const Footprint& site) noexcept;
 
+/// G124: whether an order of `kind` tells its unit where to be or what to go and do -- the orders
+/// that outrank a posture. The trigger (`Fire*`, `FocusFire`), the helm (`Strafe`, `Jump`, `Boost`,
+/// `TakeControl`) and a producer's queue and sites do not: they say nothing about where the hull
+/// goes. No default, so a new kind is a -Wswitch error until it is sorted here.
+[[nodiscard]] constexpr bool orders_the_hull(OrderKind kind) noexcept {
+    switch (kind) {
+    case OrderKind::MoveTo:
+    case OrderKind::GuardAt:
+    case OrderKind::Patrol:
+    case OrderKind::Attack:
+    case OrderKind::Stop:
+    case OrderKind::Follow:
+    case OrderKind::Deploy:
+    case OrderKind::Recycle:
+    case OrderKind::Undeploy:
+    case OrderKind::Defend:
+    case OrderKind::Repair:
+        return true;
+    case OrderKind::FocusFire:
+    case OrderKind::FireTowards:
+    case OrderKind::Strafe:
+    case OrderKind::FireLob:
+    case OrderKind::FireFan:
+    case OrderKind::FireRocket:
+    case OrderKind::TakeControl:
+    case OrderKind::Build:
+    case OrderKind::CancelBuild:
+    case OrderKind::Place:
+    case OrderKind::CancelSite:
+    case OrderKind::Jump:
+    case OrderKind::Boost:
+        return false;
+    }
+    return false;
+}
+
 void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
                  std::vector<Sim::Shot>& shots, UnitId& driven, std::uint32_t& lone_batches,
                  std::uint32_t& next_id, std::array<std::uint16_t, 2>& ore,
@@ -392,6 +428,11 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         return;
     }
     Unit& unit = *find_mut(units, order.unit);
+    // G124: AN ORDER OUTRANKS A STANCE. A unit told where to be (or to stop) is the order's from
+    // now on, and its posture never moves it again. Only a moving posture keeps the leg at all.
+    if (unit.posture != Posture::Stand && orders_the_hull(order.kind())) {
+        unit.posture_leg = PostureLeg::Ordered;
+    }
     // Dispatch by kind() and read with get_if, rather than std::visit: this function is noexcept
     // and `std::visit` is not -- bad_variant_access is a terminate this code can never actually
     // reach, and a terminate is not a failure mode to admit into the tick loop. The switch has NO
@@ -3445,6 +3486,107 @@ void service_repair_step(std::vector<Unit>& units) {
     }
 }
 
+/// G124: the posture's errand is over: the unit stands where it is, holding nothing.
+void posture_halt(Unit& unit) noexcept {
+    unit.stance = Stance::Idle;
+    unit.target = UnitId{};
+    unit.route = Route{};
+    unit.vx = Fixed::zero();
+    unit.vy = Fixed::zero();
+}
+
+/// G124: THE POSTURES THAT MOVE (`posture.hpp`), once a beat per unit (`kThinkBeatTicks`, phased by
+/// id as the guns are), ascending id, after the orders and before the mover. A unit acts only when
+/// its posture moves, it is a gun on wheels (`posture_moves`), nobody drives it, and no order holds
+/// it: `Free` and Idle, or already on the posture's own errand (`PostureLeg::Approach`). An order
+/// reaching it (`orders_the_hull`) ends this for good.
+///
+///   - A CONTACT is the nearest enemy (ties: the lowest id) on the unit's OWN radar
+///     (`on_own_radar`: its own radius and a line over the ground) -- never its side's shared
+///     knowledge, so one scout's sighting does not wake every tank on the board. Then it APPROACHES
+///     the contact's tile (a MoveTo there, posted again only when the tile changes, so the sighting
+///     follows a target that stays seen); within its weapon's reach and with a line it stops and
+///     lets the gun do the rest.
+///   - NO CONTACT: a unit still driving to its last sighting goes on to it (it may pursue beyond
+///     its radar while it holds one). Arrived, or refused the way: `Always` heads for the enemy
+///     base (`bases`, the map's spawn of the other side) and never returns; `RadarClear` STOPS
+///     where it is (the walk back is G125's return leg).
+/// Integers only; nothing here reads a clock, and a battle with every unit `Stand` runs none of it.
+void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t tick, UnitId driven,
+                  const std::array<std::array<int, 2>, 2>& bases) noexcept {
+    for (Unit& unit : units) {
+        if (!unit.alive || unit.posture == Posture::Stand || unit.id == driven
+            || unit.posture_leg == PostureLeg::Ordered) {
+            continue;
+        }
+        const PostureRow& row = posture_row(unit.posture);
+        if (!posture_governs(unit.kind, unit.posture) || under_construction(unit)) {
+            continue;
+        }
+        if (unit.posture_leg == PostureLeg::Free && unit.stance != Stance::Idle) {
+            continue; // working something of its own (a deploy the sim began, say): not ours
+        }
+        if ((static_cast<std::uint64_t>(tick) + unit.id.value)
+                % static_cast<std::uint64_t>(kThinkBeatTicks)
+            != 0) {
+            continue;
+        }
+        const Unit* contact = nullptr;
+        std::int64_t best_d2 = 0;
+        for (const Unit& other : units) {
+            if (other.side == unit.side || other.kind == UnitKind::PowerLung
+                || !on_own_radar(unit, other, seed)) {
+                continue;
+            }
+            const std::int64_t d2 = dist2(unit.x, unit.y, other.x, other.y);
+            if (contact == nullptr || d2 < best_d2) { // strict: ties keep the lowest id
+                contact = &other;
+                best_d2 = d2;
+            }
+        }
+        if (contact != nullptr) {
+            const std::int64_t range = profile(unit.kind).weapon_range.raw;
+            if (best_d2 <= range * range && has_line(unit, *contact, seed)) {
+                if (unit.stance == Stance::MoveTo) {
+                    posture_halt(unit); // in reach: the gun engages it from here
+                }
+                unit.posture_leg = PostureLeg::Approach;
+                continue;
+            }
+            if (unit.stance != Stance::MoveTo
+                || tile_of(unit.guard_x, unit.guard_y) != tile_of(contact->x, contact->y)) {
+                apply_posted(unit, Stance::MoveTo, contact->x, contact->y, Fixed{}, Fixed{});
+            }
+            unit.posture_leg = PostureLeg::Approach;
+            continue;
+        }
+        const std::int64_t near = std::int64_t{kPostureArriveTiles} * Fixed::kOne;
+        if (unit.posture_leg == PostureLeg::Approach && unit.stance == Stance::MoveTo
+            && dist2(unit.x, unit.y, unit.guard_x, unit.guard_y) > near * near) {
+            continue; // still holds a sighting: on to where it was last seen
+        }
+        if (row.trigger == Trigger::Always) {
+            const std::array<int, 2>& base
+                = bases.at(unit.side == Side::Player ? std::size_t{1} : std::size_t{0});
+            const Fixed bx = tile_centre_of(std::clamp(base.at(0), 0, kMapTiles - 1));
+            const Fixed by = tile_centre_of(std::clamp(base.at(1), 0, kMapTiles - 1));
+            const bool there = tile_of(unit.guard_x, unit.guard_y) == tile_of(bx, by);
+            if (there && unit.stance == Stance::Idle && unit.route.failure != RouteFailure::None) {
+                continue; // the base cannot be reached from here: it was tried, and it waits
+            }
+            if (!there || unit.stance != Stance::MoveTo) {
+                apply_posted(unit, Stance::MoveTo, bx, by, Fixed{}, Fixed{});
+            }
+            unit.posture_leg = PostureLeg::Approach;
+            continue;
+        }
+        if (unit.posture_leg == PostureLeg::Approach && row.returns_on == ReturnsOn::RadarClear) {
+            posture_halt(unit); // the radar is clear and the sighting is spent: it stops here
+            unit.posture_leg = PostureLeg::Free;
+        }
+    }
+}
+
 } // namespace
 
 Sim Sim::create(const Scenario& scenario) {
@@ -3473,6 +3615,7 @@ Sim Sim::create(const Scenario& scenario) {
             tile = nearest_passable(scenario.seed, placed, x, y);
         }
         sim.units_.push_back(fresh_unit(sim.next_id_++, spawn.kind, spawn.side, tile));
+        sim.units_.back().posture = spawn.posture; // G124
         if (has_footprint(spawn.kind)) {
             centre_on_footprint(sim.units_.back(), site);
         }
@@ -3653,6 +3796,10 @@ void Sim::step(StepTimings* timings) {
         }
     }
     lap(&StepTimings::orders_ns);
+
+    // 1b. THE POSTURES (G124): after the orders, so an order given this tick outranks them, and
+    //     before the mover, so an errand posted here is driven this very tick.
+    posture_step(units_, scenario_.seed, tick_, driven_, scenario_.bases);
 
     // 2. movement, ascending id (units_ is stored in id order).
     const std::uint64_t seed = scenario_.seed;
@@ -4039,8 +4186,13 @@ void Sim::step(StepTimings* timings) {
     // 7. THE QUEUES (BUILD-QUEUE). Every producer's line runs, in ascending id, over the producers
     //    that existed when the tick began, because an arrival appends to the table and a new unit
     //    is nobody's producer yet.
+    const std::size_t made_from = units_.size();
     for (std::size_t i = 0, n = units_.size(); i < n; ++i) {
         production_step(units_, ore_, next_id_, scenario_.seed, i);
+    }
+    // G124: what a producer made takes its side's posture (`Scenario::postures`).
+    for (std::size_t i = made_from; i < units_.size(); ++i) {
+        units_[i].posture = scenario_.postures.at(static_cast<std::size_t>(units_[i].side));
     }
     if (tracing) {
         meter_.refusals = nullptr;
@@ -4125,6 +4277,14 @@ WarOutcome Sim::war_outcome() const noexcept {
 }
 
 std::uint64_t Sim::seed() const noexcept { return scenario_.seed; }
+
+bool posture_governs(UnitKind kind, Posture posture) noexcept {
+    const PostureRow& row = posture_row(posture);
+    const UnitProfile prof = profile(kind);
+    return posture != Posture::Stand && row.movement == Movement::Approach
+           && (row.trigger == Trigger::Always || row.trigger == Trigger::Radar)
+           && spec_of(kind).max_speed.raw > 0 && prof.weapon_range.raw > 0 && prof.damage > 0;
+}
 
 bool tile_passable(std::uint64_t seed, int tile_x, int tile_y) noexcept {
     return tile_x >= 0 && tile_y >= 0 && tile_x < kMapTiles && tile_y < kMapTiles
@@ -4406,6 +4566,11 @@ std::uint64_t Sim::state_hash() const noexcept {
         }
         if (u.grip_released) {
             h.u64(1); // a unit its driver boosts (G10): set for no unit an AI commands
+        }
+        if (u.posture != Posture::Stand) {
+            // G124: the posture's errand, for a unit that has one; a battle with no stance in its
+            // file hashes exactly as it did before the table existed.
+            h.u64(static_cast<std::uint64_t>(u.posture_leg));
         }
         if (u.host.valid()) {
             h.u64(u.host.value); // a Power Lung's structure: no other kind has one
