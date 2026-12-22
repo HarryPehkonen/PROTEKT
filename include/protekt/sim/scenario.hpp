@@ -228,6 +228,11 @@ struct Script {
     std::vector<ScriptPoint> points{};
     std::vector<ScriptWave> waves{};
     ScriptEconomy economy{};
+    /// G128: the plan WROTE an `[script.economy]` table (even an empty one). A reload keeps the
+    /// live economy when this is false and replaces it whole when true -- so `build = []` is a
+    /// STOP and a missing table is a KEEP, two spellings that `economy.empty()` cannot tell apart.
+    /// `empty()` below does not read it: whether the plan DOES anything is unchanged.
+    bool economy_written{false};
     std::vector<ScriptHold> holds{}; ///< G84
     /// G85: the layouts the script offers, in file order. Empty is no choice: the script stands as
     /// written. `resolve_layout` turns this into the one script the battle plays.

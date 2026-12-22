@@ -165,9 +165,14 @@ ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& scr
     return state;
 }
 
-void ScriptedCommander::bind_economy(const sim::Script& script) {
-    economy_ = script.economy;
+void ScriptedCommander::bind_economy(const sim::Script& script, bool keep) {
     points_ = script.points;
+    if (keep) {
+        // G128: a plan with no `[script.economy]` table leaves the live economy as it was --
+        // deploy site (and the tries made at it), mine, the build list and where it had got to.
+        return;
+    }
+    economy_ = script.economy;
     has_site_ = false;
     for (const sim::ScriptPoint& point : script.points) {
         if (!economy_.deploy.empty() && point.name == economy_.deploy) {
@@ -214,7 +219,7 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     deploy_done_ = false;
     version_ = 1;
     told_deploy_done_ = false;
-    bind_economy(script);
+    bind_economy(script, false);
     bind_holds(script);
     if (trace_ != nullptr) {
         trace_at(opening.tick) << "script loaded (version 1): " << script.waves.size()
@@ -323,7 +328,8 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
         next.push_back(std::move(state));
     }
     waves_ = std::move(next);
-    bind_economy(script);
+    const bool keep_economy = !script.economy_written;
+    bind_economy(script, keep_economy);
     bind_holds(script);
     scripted_ = true;
     ++version_;
@@ -335,6 +341,18 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
             *trace_ << ", " << missing << " unit(s) its waves ask for are not held, sent short";
         }
         *trace_ << '\n';
+        // G128: said once, so a reload is never silent about which of the three it was.
+        if (keep_economy) {
+            trace_at(now.tick) << "economy: kept (no table)\n";
+        } else if (economy_.build.empty()) {
+            trace_at(now.tick) << "economy: build stopped (empty list)\n";
+        } else {
+            trace_at(now.tick) << "economy: build [";
+            for (std::size_t i = 0; i < economy_.build.size(); ++i) {
+                *trace_ << (i == 0 ? "" : ", ") << sim::spec_of(economy_.build.at(i)).name;
+            }
+            *trace_ << "]\n";
+        }
     }
     if (unfilled != nullptr) {
         *unfilled = missing;

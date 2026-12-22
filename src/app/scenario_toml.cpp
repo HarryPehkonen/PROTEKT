@@ -222,7 +222,8 @@ constexpr std::array<KeySpec, 3> kEconomyKeys{{
      {"true", "", ""}},
     {"build",
      Shape::BuildKinds,
-     "what the alien factory queues, in this order, round and round",
+     "what the alien factory queues, in this order, round and round. At a reload, an empty "
+     "list (build = []) means STOP building; leave the whole table out to keep what is running",
      {"[\"tank\", \"scout\"]", "", ""}},
 }};
 
@@ -923,6 +924,9 @@ std::string Reader::header(int number, std::string_view text) {
                                        + std::to_string(first) + ")");
         }
         first = number;
+        if (economy) {
+            this->script().economy_written = true; // G128: written, even if it says nothing
+        }
         open_ = script ? Open::Script : Open::Economy;
         return {};
     }
@@ -1169,9 +1173,8 @@ std::string Reader::economy_assignment(int number, std::string_view key, std::st
             }
             economy.build.push_back(found->kind);
         }
-        if (economy.build.empty()) {
-            return at_line(number, "'build' is empty: name at least one kind, or leave it out");
-        }
+        // G128: `build = []` is legal and means STOP building (a reload carries it through);
+        // leaving the whole table out means KEEP what is running.
         return {};
     }
     Value value;
@@ -2321,7 +2324,7 @@ std::string accepts(Shape shape) {
     case Shape::UnitKinds:
         return "a list of double-quoted unit kinds that can drive (no buildings), at least one";
     case Shape::BuildKinds:
-        return "a list of double-quoted kinds a factory can build, at least one";
+        return "a list of double-quoted kinds a factory can build; [] is allowed (it means stop)";
     case Shape::Tick:
         return "an integer " + ticks + " (30 ticks are one second)";
     case Shape::TickPositive:

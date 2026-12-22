@@ -161,6 +161,9 @@ public:
     ///     (a wave of "tank, scout" takes the first held tank and the first held scout). A reload
     ///     creates no unit: a wave asking for more than is held is sent short, and the shortfall
     ///     is returned. Held units no new wave wants defend where they stand;
+    ///   - G128: the economy follows what the plan WROTE. No `[script.economy]` table keeps the
+    ///     live economy (deploy site, mine, build list) as it is; a table replaces it whole, so
+    ///     `build = []` stops the producer queue; and the trace says which, once;
     ///   - an `at` that is already past is sent at this very think, not skipped;
     ///   - an `after` names a wave written earlier in the NEW script, else a wave already sent; a
     ///     name that is neither refuses the reload (nothing changes) and says which.
@@ -311,7 +314,7 @@ private:
     /// G84: the hold `unit` fills, or null. Issues its order once, when the hold is active.
     [[nodiscard]] HoldState* hold_of(sim::UnitId unit);
     [[nodiscard]] bool hold_active(const HoldState& hold) const;
-    void bind_economy(const sim::Script& script);
+    void bind_economy(const sim::Script& script, bool keep);
     [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave,
                                       const sim::Observation& now) const;
     [[nodiscard]] bool already_ordered(sim::UnitId unit) const;
