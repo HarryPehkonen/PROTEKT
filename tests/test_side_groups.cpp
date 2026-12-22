@@ -158,13 +158,15 @@ TEST(SideGroups, TheCapsAreTheSameAsForAGroup) {
     EXPECT_TRUE(refused_at(load_scenario_data(group("[[human.group]]", "tank", 1, 33, 0)
                                               + group("[[alien.group]]", "tank", 1, 0, 0)),
                            {"line 4", "'dx' is 33"}));
-    // 64 a side, over all of ONE side's groups; the other side's count is its own.
-    const ScenarioParse over = load_scenario_data(group("[[human.group]]", "tank", 60, 0, 0)
-                                                  + group("[[human.group]]", "tank", 5, 0, 0)
+    // 100 a side (G132), over all of ONE side's groups; the other side's count is its own.
+    const ScenarioParse over = load_scenario_data(group("[[human.group]]", "tank", 64, 0, 0)
+                                                  + group("[[human.group]]", "tank", 37, 0, 0)
                                                   + group("[[alien.group]]", "tank", 64, 0, 0));
-    EXPECT_TRUE(refused_at(over, {"line 7", "65 units", "64"}));
+    EXPECT_TRUE(refused_at(over, {"line 7", "101 units", "100"}));
     EXPECT_TRUE(load_scenario_data(group("[[human.group]]", "tank", 64, 0, 0)
-                                   + group("[[alien.group]]", "tank", 64, 0, 0))
+                                   + group("[[human.group]]", "tank", 36, 0, 0)
+                                   + group("[[alien.group]]", "tank", 64, 0, 0)
+                                   + group("[[alien.group]]", "tank", 36, 0, 0))
                     .ok);
 }
 

@@ -398,6 +398,8 @@ private:
     bool build_no_fit_{false};
     sim::UnitKind build_kind_{sim::UnitKind::Tank};
     bool build_ordered_{false};
+    bool build_capped_{false}; ///< G132: the side holds `kMaxSideUnits`: no build is ordered
+    bool told_capped_{false};  ///< G132: the trace has said so for this crossing
 };
 
 } // namespace protekt::ai

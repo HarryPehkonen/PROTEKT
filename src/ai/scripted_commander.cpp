@@ -396,6 +396,9 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
     build_busy_ = 0;
     build_no_fit_ = false;
     build_ordered_ = false;
+    // G132: THE UNIT CAP, asked of the view (its `own` lists the living, no Power Lung: the very
+    // set `side_unit_count` counts) with the sim's one predicate.
+    build_capped_ = sim::at_unit_cap(static_cast<int>(observation.own.size()));
     // DEPLOY: the first recycler on wheels that holds no order goes to the site.
     if (has_site_ && !deploy_done_ && !deploy_gave_up_) {
         deploy_done_ = std::any_of(
@@ -470,7 +473,7 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
     }
     // BUILD: an empty queue is given the next kind that fits the store; a queue that holds an
     // entry is left to the sim, which waits for the scrap and never cancels.
-    if (!economy_.build.empty()) {
+    if (!economy_.build.empty() && !build_capped_) { // G132: at the cap the list is not touched
         // One bank pays every queue, lowest id first (the sim's rule), so a second producer only
         // starves behind the first -- measured: a deployed recycler's tank waited 13000 ticks
         // behind a factory's. The factory builds; the recycler does only when no factory stands.
@@ -1331,7 +1334,16 @@ void ScriptedCommander::trace_economy(const sim::Observation& observation) {
                 + (mine_sent_ < mine_idle_ ? " (no free pool for the rest)" : ""));
         }
     }
-    if (!economy_.build.empty()) {
+    if (!economy_.build.empty() && build_capped_) {
+        // G132: said ONCE per crossing (the flag is cleared the first think below the cap), not
+        // once per think: the ordinary status line is silent while the side is full.
+        if (!told_capped_) {
+            told_capped_ = true;
+            say("economy build  side at its unit cap (" + std::to_string(sim::kMaxSideUnits)
+                + "); not building");
+        }
+    } else if (!economy_.build.empty()) {
+        told_capped_ = false;
         const std::string line = "economy build";
         if (build_ordered_) {
             say(line + "  ordered " + std::string(sim::spec_of(build_kind_).name));

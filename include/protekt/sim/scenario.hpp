@@ -448,7 +448,6 @@ void choose_watch_scripts(ScenarioData& data);
 [[nodiscard]] std::string script_live_line(const ScenarioData& data, bool playing_alien);
 
 inline constexpr int kMaxGroupCount = 64; ///< units in one group, at least 1
-inline constexpr int kMaxSideUnits = 64;  ///< units a side spawns with, over all its groups
 inline constexpr int kMaxOffset = 32;     ///< |dx| and |dy| of a group, in tiles
 
 /// G93: the two base centres a battle on (`seed`, `data`) is played from -- a map's spawn when it

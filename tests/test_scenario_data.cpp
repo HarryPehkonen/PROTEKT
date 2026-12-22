@@ -252,7 +252,8 @@ TEST(ScenarioToml, EmptyFileIsAnError) {
         const ScenarioParse parse = load_scenario_data(text);
         EXPECT_FALSE(parse.ok);
         EXPECT_NE(parse.error.find("[[group]]"), std::string::npos) << parse.error;
-        EXPECT_NE(parse.error.find("64"), std::string::npos) << "states the bound: " << parse.error;
+        EXPECT_NE(parse.error.find("100"), std::string::npos)
+            << "states the bound: " << parse.error;
     }
 }
 
@@ -295,13 +296,14 @@ TEST(ScenarioToml, OffsetOutsideItsBoundsNamesTheLineAndTheBound) {
         load_scenario_data("[[group]]\nkind = \"tank\"\ncount = 1\ndx = 32\ndy = -32\n").ok);
 }
 
-TEST(ScenarioToml, MoreThanSixtyFourUnitsASideNamesTheLine) {
-    const std::string group = "[[group]]\nkind = \"tank\"\ncount = 32\ndx = 0\ndy = 0\n";
-    EXPECT_TRUE(load_scenario_data(group + group).ok) << "64 is the bound, and it is allowed";
-    // The third group (lines 11-15) is the one that takes the side past 64; the line named is its.
+TEST(ScenarioToml, MoreThanOneHundredUnitsASideNamesTheLine) {
+    // G132: the cap was 64 until the one cap for both sides; it is 100 now.
+    const std::string group = "[[group]]\nkind = \"tank\"\ncount = 50\ndx = 0\ndy = 0\n";
+    EXPECT_TRUE(load_scenario_data(group + group).ok) << "100 is the bound, and it is allowed";
+    // The third group (lines 11-15) is the one that takes the side past 100; the line named is its.
     const ScenarioParse parse = load_scenario_data(
         group + group + "[[group]]\nkind = \"turret\"\ncount = 1\ndx = 0\ndy = 0\n");
-    EXPECT_TRUE(names(parse, "line 11", "64"));
+    EXPECT_TRUE(names(parse, "line 11", "100"));
 }
 
 TEST(ScenarioToml, ChangesTheSpawnComposition) {

@@ -9,7 +9,7 @@
 #                --script-trace -
 #
 # THE COMPOSITION IS WRITTEN OUT because a file must carry one: the parser refuses a scenario
-# with no [[group]] ("a scenario needs units, 1..64 a side") -- there is no "use the built-in
+# with no [[group]] ("a scenario needs units, 1..100 a side") -- there is no "use the built-in
 # composition" form yet.  These thirteen lines ARE the built-in composition, copied from
 # `sim::default_data`, so this plan starts from exactly the usual base and only changes the
 # ORDER of work.  Offsets are from each side's base centre and are mirrored for the alien.

@@ -6,6 +6,7 @@
 #include <system_error>
 
 #include "protekt/sim/observer.hpp"
+#include "protekt/sim/units.hpp"
 
 namespace protekt::app {
 
@@ -42,6 +43,10 @@ std::string situation_report(const sim::Observation& observation,
     line(out, "tick " + num(observation.tick));
     line(out, "side enemy");
     line(out, "map " + num(width) + ' ' + num(height));
+    // G132: how full the side is against the one cap, so a manager sees the ceiling without
+    // reading code. (Not `own units:` -- a line that opens `own` is a unit row to every reader.)
+    line(out, "units " + num(static_cast<long long>(observation.own.size())) + " / "
+                  + num(sim::kMaxSideUnits));
     line(out, "scrap " + num(observation.ore) + " capacity " + num(observation.capacity));
 
     std::size_t sent = 0;

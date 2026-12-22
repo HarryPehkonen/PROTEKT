@@ -449,13 +449,13 @@ negative `--look-yaw` is fine.
 
 A scenario is a list of `[[group]]` tables. Each needs `kind` (a quoted name), `count` (1 to 64),
 `dx` and `dy` (-32 to 32); all four are required. Both sides get the same list, the alien side mirrored.
-There must be a `tank`: the first one is the one you drive. Up to 64 units a side. The kinds are
+There must be a `tank`: the first one is the one you drive. Up to 100 units a side (G132: the one cap, `sim::kMaxSideUnits`, for what a side opens with AND for what it makes -- a producer at the cap idles). The kinds are
 `tank`, `turret`, `factory`, `hover_tank`, `mortar_bike`, `rocket_tank`, `scavenger`, `recycler`,
 `deployed_recycler`, `scout`.
 
 **Each side its own forces (G99).** Write `[[human.group]]` and `[[alien.group]]` INSTEAD of `[[group]]`
 (never both: the file is refused, naming both lines): the same keys, each side its own list, in
-written order, 1 to 64 a group and 64 a side. A per-side `dx`/`dy` is measured from THAT side's own
+written order, 1 to 64 a group and 100 a side. A per-side `dx`/`dy` is measured from THAT side's own
 base and is **not** mirrored (the alien's `[[group]]` offsets are). `player = true` marks the unit
 the human drives: at most one a side, `count` left out means 1, and the kind must be one that can
 move (G101: a `scout`, `scavenger`, `turret`, `recycler`, `rocket_tank`... -- an unarmed seat moves
@@ -634,7 +634,7 @@ What a bad file does (all before any window opens, exit 2, nothing played):
 $ protekt-game --headless --frames 1 --scenario bad.toml     # count = 0
 protekt-game: --scenario bad.toml: line 3: 'count' is 0, outside 1..64
 $ protekt-game --headless --frames 1 --scenario empty.toml
-protekt-game: --scenario empty.toml: the file has no [[group]]: a scenario needs units, 1..64 a side
+protekt-game: --scenario empty.toml: the file has no [[group]]: a scenario needs units, 1..100 a side
 $ protekt-game --headless --frames 1 --scenario missing.toml
 protekt-game: --scenario missing.toml: cannot read 'missing.toml'
 ```

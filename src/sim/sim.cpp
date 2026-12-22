@@ -159,6 +159,7 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
     // not asked here (this function sees no bank): `Sim::enqueue` and the apply step ask it.
     if (const auto* placed = std::get_if<orders::Place>(&order.payload)) {
         return unit->kind == UnitKind::Constructor
+               && !at_unit_cap(side_unit_count(units, unit->side)) // G132: a site is a unit
                && place_ok(seed, units, placed->kind, placed->turned, placed->tile_x,
                            placed->tile_y);
     }
@@ -201,9 +202,11 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
         // or already holds this very batch (`build_fits`). The same check runs when the order is
         // applied; `Sim::enqueue` additionally weighs the builds already pending this tick.
         // A factory still being BUILT (K3) is a site, not a producer: it takes no queue yet.
+        // G132: and not from a side at its unit cap (`at_unit_cap`): the entry would only wait.
         return is_producer(unit->kind) && !under_construction(*unit) && is_queueable(build->kind)
                && build->batch <= kMaxBatchToken
-               && build_fits(unit->queue, build->kind, build->batch);
+               && build_fits(unit->queue, build->kind, build->batch)
+               && !at_unit_cap(side_unit_count(units, unit->side));
     }
     // CANCELLING A SITE (G114) is the site's own: the order addresses the building under
     // construction. A finished building takes none (it is recycled, for half).
@@ -1406,6 +1409,12 @@ void place_building(std::vector<Unit>& units, std::vector<Scrap>& scraps, std::u
 /// The spot is `builder_spot`'s, the factory's own placer, so a unit is never put inside a
 /// building's footprint; a yard with no room holds the finished unit and tries again next tick.
 ///
+/// G132: AT THE UNIT CAP (`at_unit_cap`, the one predicate) a producer IDLES. An entry that has
+/// not started waits unpaid -- nothing spent, nothing counted down, and the build list's next
+/// entry is nobody's to take (the commander does not order at the cap either). An entry already
+/// paid and finished is held like one with no room, and arrives the first tick the side is below
+/// the cap again.
+///
 /// Takes the producer by INDEX: the arrival appends to `units`, which invalidates a reference.
 void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore,
                      std::uint32_t& next_id, std::uint64_t seed, std::size_t index) noexcept {
@@ -1418,8 +1427,8 @@ void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore
     const Side side = units.at(index).side;
     std::uint16_t& bank = ore.at(static_cast<std::size_t>(side));
     if (queue.left == 0) {
-        if (bank < spec.cost) {
-            return; // paused: the bank is short, so nothing is spent and nothing runs
+        if (bank < spec.cost || at_unit_cap(side_unit_count(units, side))) {
+            return; // paused: the bank is short (or the side is full), so nothing is spent
         }
         bank = static_cast<std::uint16_t>(bank - spec.cost);
         queue.left = spec.build_ticks;
@@ -1429,7 +1438,7 @@ void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore
         return;
     }
     const Coord spot = builder_spot(seed, units, units.at(index).x, units.at(index).y);
-    if (spot.x < 0) {
+    if (spot.x < 0 || at_unit_cap(side_unit_count(units, side))) {
         queue.left = 1; // no room to put it: it is finished, and arrives the first tick there is
         return;
     }
