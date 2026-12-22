@@ -434,6 +434,10 @@ struct MenuRow {
     /// does; an attack row names a hostile and does not (AW). The health and ammunition lines read
     /// `unit` either way.
     bool leads{true};
+    /// G130: the nav slot (0-9, `NavMarks::Mark::slot`) a NAV row names, or -1 for every other
+    /// row. A mark is no unit, so it cannot ride in `unit`; the scene draws a yellow leader from
+    /// a row that has one to where that mark is drawn.
+    int mark{-1};
     /// A SECTION HEADING (`CONSTRUCT`): drawn like a row but pressed by no key -- its key is empty
     /// and it is never `enabled`-gated. Only the construct panel has one today.
     bool heading{false};

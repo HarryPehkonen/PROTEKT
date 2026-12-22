@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "protekt/game/nav_marks.hpp"
 #include "protekt/game/row.hpp"
 #include "protekt/sim/spec.hpp"
 
@@ -392,6 +393,7 @@ void append_nav_rows(std::vector<MenuRow>& rows, const std::vector<NavRow>& list
                                                           % kAttackListRows)),
                     std::string{kVerbNav}, true, MenuDim::None};
         row.right = metres_text(entry.metres);
+        row.mark = nav_digit_slot(entry.key);
         rows.push_back(std::move(row));
     }
 }

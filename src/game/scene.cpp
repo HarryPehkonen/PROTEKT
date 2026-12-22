@@ -6276,22 +6276,27 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
         // map's from the call `append_world_map` makes -- so a dot is where the surface drew the
         // unit and nowhere else. One leader per selected unit; a unit the surface does not show (a
         // friend beyond the radar's range) has none.
-        // G123: WHILE THE ATTACK LIST IS OPEN no selection leader runs to the radar: a row that
-        // names a hostile is the sim's own sign that the list is up (a side is asked of the unit,
-        // nothing is stored on the row), and the amber lines to his own bikes are the ones that
-        // read as the list pointing at them. The gutter still runs; it just ends at no blip.
-        const auto names_hostile = [&](const MenuRow& row) {
+        // G123/G130: A LIST THAT POINTS SOMEWHERE OTHER THAN THE SELECTION OWNS THE GUTTER while it
+        // is open: no selection leader runs to the radar, for the amber lines to his own bikes
+        // read as the list pointing at them. The predicate is on the ROW, never on a list's name:
+        // a row points elsewhere when it names a hostile (the sim's own sign, asked of the unit,
+        // nothing stored on the row) or a nav mark (`MenuRow::mark`). A third list that names a
+        // place or a foe joins by naming it, and this line need not change. The gutter still
+        // runs; it just ends at no blip.
+        const auto points_elsewhere = [&](const MenuRow& row) {
             const sim::Unit* named = row.unit.valid() ? sim.find(row.unit) : nullptr;
-            return named != nullptr && named->alive && named->side != options.viewer_side;
+            return row.mark >= 0
+                   || (named != nullptr && named->alive && named->side != options.viewer_side);
         };
-        const bool attack_list_open = std::any_of(rows.begin(), rows.end(), names_hostile);
+        const bool attack_list_open = std::any_of(rows.begin(), rows.end(), points_elsewhere);
         // Where the surface in the corner drew a unit, in frame pixels: the radar's mark or the
         // world map's, the very ones the selection's leaders end on.
         std::optional<float> radar_top;
         std::vector<RadarMark> marks;
         WorldMap map;
         if (options.show_world_map) {
-            map = world_map(sim, options.extent, options.viewer_side, options.viewer_unit, nullptr);
+            map = world_map(sim, options.extent, options.viewer_side, options.viewer_unit,
+                            options.nav_marks);
             radar_top = map.layout.y;
         } else {
             marks = frame_radar_marks(options, sim);
@@ -6445,6 +6450,61 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
             line_between(row_line_origin(layout, index, rows.at(index).right.size(), cell), middle,
                          kMenuLineCells * cell, ink);
             dot_on(middle, ink);
+        }
+        // G130 THE NAV LEADERS: a nav row names a MARK (`MenuRow::mark`, a slot), not a unit, so
+        // it leads to the mark's own tile in the nav yellow (`nav_colour`, the beacon's). A mark
+        // the camera cannot project (behind it) is led to where the radar or the map drew it
+        // instead, and a mark neither surface draws (out of the radar's reach and not
+        // highlighted) has no line at all -- it is drawn nowhere to lead to.
+        if (options.nav_marks != nullptr) {
+            const std::vector<NavMarks::Mark> placed = options.nav_marks->marks();
+            std::vector<RadarNav> radar_navs;
+            if (!options.show_world_map && radar_top.has_value()) {
+                radar_navs = radar_nav_marks(sim.units(), options.viewer_unit, placed,
+                                             options.camera.yaw, radar_panel(options.extent),
+                                             viewer_radar_radius(sim, options.viewer_unit));
+            }
+            for (std::size_t index = 0; index < rows.size(); ++index) {
+                const int slot = rows.at(index).mark;
+                const auto mark
+                    = std::find_if(placed.begin(), placed.end(),
+                                   [slot](const NavMarks::Mark& m) { return m.slot == slot; });
+                if (slot < 0 || mark == placed.end() || !rows.at(index).leads) {
+                    continue;
+                }
+                const float tile_x = static_cast<float>(mark->tile_x) + 0.5F;
+                const float tile_y = static_cast<float>(mark->tile_y) + 0.5F;
+                Projected middle
+                    = project(options.camera, options.extent, tile_x * kMetresPerTile,
+                              ground_metres(options.seed, tile_x, tile_y), tile_y * kMetresPerTile);
+                if (middle.depth <= math::kNearPlane) {
+                    std::optional<std::array<float, 2>> point;
+                    if (options.show_world_map) {
+                        const auto drawn
+                            = std::find_if(map.marks.begin(), map.marks.end(),
+                                           [slot](const MapMark& m) { return m.slot == slot; });
+                        if (drawn != map.marks.end()) {
+                            point = std::array<float, 2>{drawn->px, drawn->py};
+                        }
+                    } else {
+                        const auto drawn
+                            = std::find_if(radar_navs.begin(), radar_navs.end(),
+                                           [slot](const RadarNav& n) { return n.slot == slot; });
+                        if (drawn != radar_navs.end()) {
+                            const RadarPanel panel = radar_panel(options.extent);
+                            point = std::array<float, 2>{panel.x + drawn->px, panel.y + drawn->py};
+                        }
+                    }
+                    if (!point.has_value()) {
+                        continue;
+                    }
+                    middle = Projected{point->at(0), point->at(1), 1.0F};
+                }
+                const std::array<float, 3>& yellow = nav_colour(true);
+                line_between(row_line_origin(layout, index, rows.at(index).right.size(), cell),
+                             middle, kMenuLineCells * cell, yellow);
+                dot_on(middle, yellow);
+            }
         }
         // THE WHITE GROUND LINES: only while the state row really reads the verb that owns the
         // line and the app named a tile, so each appears and disappears with its prompt. From the

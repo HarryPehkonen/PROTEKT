@@ -12,7 +12,9 @@
 
 #include "protekt/game/attack_aim.hpp"
 #include "protekt/game/menu.hpp"
+#include "protekt/game/nav_marks.hpp"
 #include "protekt/game/pick.hpp"
+#include "protekt/game/radar.hpp"
 #include "protekt/game/row.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/game/targets.hpp"
@@ -423,6 +425,146 @@ TEST(AttackListLeaders, TheSelectionsAmberLeaderIsGoneWhileTheListIsOpenAndBackA
     const std::size_t closed_none
         = vertices_inked(build_scene(f.w.sim, f.w.options, {}), kLedgerInk).size();
     EXPECT_GT(closed, closed_none) << "the ordinary menu still leads to the selected unit";
+}
+
+// ------------------------------------------------------------------------------ G130: the nav list
+
+namespace {
+
+constexpr std::array<float, 3> kNavYellow{1.0F, 1.0F, 0.0F};
+
+/// The watch, two PLAIN marks (green on the map, so the only yellow in a frame is a leader), and
+/// the nav list's rows over them. Mark 1 is in front of the camera, mark 2 is too.
+struct Beacons {
+    Watch w;
+    NavMarks marks;
+    std::vector<NavRow> list;
+    std::vector<MenuRow> rows;
+    std::vector<UnitId> selected;
+};
+
+void open_nav_list(Beacons& b) {
+    MenuInput in;
+    in.subject = MenuSubject::Vehicle;
+    in.nav_list = &b.list;
+    b.rows = menu_rows(in);
+    b.w.options.show_menu = true;
+    b.w.options.menu = &b.rows;
+    b.w.options.nav_marks = &b.marks;
+}
+
+[[nodiscard]] Beacons beacons(int second_tile_y = 64) {
+    Beacons b{};
+    b.w = watch();
+    b.marks.place(52, 66);
+    b.marks.place(46, second_tile_y);
+    b.list = {NavRow{1, 24}, NavRow{2, 30}};
+    b.selected = {b.w.near_one};
+    open_nav_list(b);
+    return b;
+}
+
+[[nodiscard]] std::array<float, 2> mark_pixel(const Beacons& b, int tile_x, int tile_y) {
+    const float x = static_cast<float>(tile_x) + 0.5F;
+    const float y = static_cast<float>(tile_y) + 0.5F;
+    const Projected p = project(b.w.options.camera, b.w.options.extent, x * kMetresPerTile,
+                                ground_metres(b.w.options.seed, x, y), y * kMetresPerTile);
+    return {p.x, p.y};
+}
+
+} // namespace
+
+TEST(NavListLeaders, EveryNavRowNamesItsMarkAndKeepsItsDistance) {
+    const Beacons b = beacons();
+    ASSERT_EQ(b.rows.size(), 3U);
+    EXPECT_EQ(b.rows.at(0).mark, -1);
+    EXPECT_EQ(b.rows.at(1).mark, 0);
+    EXPECT_EQ(b.rows.at(2).mark, 1);
+    EXPECT_EQ(b.rows.at(1).right, "24m");
+    EXPECT_EQ(b.rows.at(2).right, "30m");
+    EXPECT_FALSE(b.rows.at(1).unit.valid()) << "a mark is no unit";
+}
+
+TEST(NavListLeaders, AYellowLineLeavesEachRowAndEndsOnItsMark) {
+    const Beacons b = beacons();
+    const Scene scene = build_scene(b.w.sim, b.w.options);
+    const std::vector<std::size_t> at = vertices_inked(scene, kNavYellow);
+    ASSERT_GE(at.size(), 12U) << "two quads and two dots";
+    const float px = static_cast<float>(kFrame.height) / 720.0F;
+    const float cell = 2.0F * px;
+    const MenuLayout layout
+        = menu_layout(b.rows, 6.0F * px, protekt::game::kMenuTopPixels * px, cell);
+    const std::array<float, 2> origin = row_line_origin(layout, 1, b.rows.at(1).right.size(), cell);
+    const auto pixel
+        = [&](std::size_t i) { return pixel_of(b.w.options, scene.vertices.at(at.at(i))); };
+    EXPECT_NEAR((pixel(0).at(0) + pixel(5).at(0)) * 0.5F, origin.at(0), 0.05F);
+    EXPECT_NEAR((pixel(0).at(1) + pixel(5).at(1)) * 0.5F, origin.at(1), 0.05F);
+    const std::array<float, 2> end = mark_pixel(b, 52, 66);
+    EXPECT_NEAR((pixel(1).at(0) + pixel(2).at(0)) * 0.5F, end.at(0), 0.05F);
+    EXPECT_NEAR((pixel(1).at(1) + pixel(2).at(1)) * 0.5F, end.at(1), 0.05F);
+    // The second row's mark has a dot centred on it.
+    const std::array<float, 2> second = mark_pixel(b, 46, 64);
+    bool dotted = false;
+    for (std::size_t i = 6; i < at.size(); ++i) {
+        dotted = dotted
+                 || (std::abs(pixel(i).at(0) - second.at(0)) < 0.5F
+                     && std::abs(pixel(i).at(1) - second.at(1)) < 0.5F);
+    }
+    EXPECT_TRUE(dotted);
+}
+
+TEST(NavListLeaders, TheInkIsTheNavYellowAndNeitherTheAttackRedNorTheRepairGreen) {
+    const Beacons b = beacons();
+    const Scene scene = build_scene(b.w.sim, b.w.options);
+    EXPECT_FALSE(vertices_inked(scene, kNavYellow).empty());
+    EXPECT_TRUE(vertices_inked(scene, kAttackLineInk).empty());
+    EXPECT_TRUE(vertices_inked(scene, kRepairLineInk).empty());
+}
+
+TEST(NavListLeaders, TheSelectionsLeadersStepAsideWhileTheListIsOpenAndComeBack) {
+    Beacons b = beacons();
+    const std::size_t open
+        = vertices_inked(build_scene(b.w.sim, b.w.options, b.selected), kLedgerInk).size();
+    const std::size_t none
+        = vertices_inked(build_scene(b.w.sim, b.w.options, {}), kLedgerInk).size();
+    EXPECT_EQ(open, none) << "a selection adds no amber run or dot under the nav list";
+    MenuInput in;
+    in.subject = MenuSubject::Vehicle;
+    b.rows = menu_rows(in);
+    b.rows.push_back(MenuRow{kRowKeyTab, std::string{"Go"}, true, MenuDim::None});
+    const std::size_t closed
+        = vertices_inked(build_scene(b.w.sim, b.w.options, b.selected), kLedgerInk).size();
+    const std::size_t closed_none
+        = vertices_inked(build_scene(b.w.sim, b.w.options, {}), kLedgerInk).size();
+    EXPECT_GT(closed, closed_none);
+}
+
+TEST(NavListLeaders, AMarkBehindTheCameraLeadsToItsRadarPlus) {
+    Beacons b = beacons(30); // tile y 30 is 46 m behind a camera at z = 76 m
+    const Scene scene = build_scene(b.w.sim, b.w.options);
+    const RadarPanel panel = radar_panel(b.w.options.extent);
+    const std::vector<RadarNav> navs = radar_nav_marks(
+        b.w.sim.units(), b.w.options.viewer_unit, b.marks.marks(), b.w.options.camera.yaw, panel,
+        viewer_radar_radius(b.w.sim, b.w.options.viewer_unit));
+    const auto plus
+        = std::find_if(navs.begin(), navs.end(), [](const RadarNav& n) { return n.slot == 1; });
+    ASSERT_NE(plus, navs.end()) << "the radar draws the behind mark";
+    bool ends_there = false;
+    const std::vector<std::size_t> at = vertices_inked(scene, kNavYellow);
+    for (const std::size_t i : at) {
+        const std::array<float, 2> p = pixel_of(b.w.options, scene.vertices.at(i));
+        ends_there = ends_there
+                     || (std::abs(p.at(0) - (panel.x + plus->px)) < 0.5F
+                         && std::abs(p.at(1) - (panel.y + plus->py)) < 0.5F);
+    }
+    EXPECT_TRUE(ends_there);
+}
+
+TEST(NavListLeaders, AMarkTheListNamesButNoSlotHoldsDrawsNothing) {
+    Beacons b = beacons();
+    b.list = {NavRow{9, 5}}; // slot 8 holds no mark
+    open_nav_list(b);
+    EXPECT_TRUE(vertices_inked(build_scene(b.w.sim, b.w.options), kNavYellow).empty());
 }
 
 } // namespace protekt::game

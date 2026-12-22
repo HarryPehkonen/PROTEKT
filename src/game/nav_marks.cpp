@@ -203,6 +203,7 @@ std::vector<MenuRow> nav_menu_rows(NavState state, const NavMarks& marks, const 
             MenuRow row{kSlotKeys.at(static_cast<std::size_t>(mark.slot)), std::string{kVerbNav},
                         true, MenuDim::None};
             row.right = metres_text(nav_metres(from, mark.tile_x, mark.tile_y));
+            row.mark = mark.slot;
             rows.push_back(std::move(row));
         }
         break;
