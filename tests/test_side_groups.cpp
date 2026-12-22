@@ -378,9 +378,9 @@ std::vector<std::string> lines_of(const std::string& text) {
 /// The template with its live `[[group]]` tables taken out and the commented per-side block
 /// written as live lines: the edit a person makes by hand.
 std::string per_side_template() {
-    static const std::regex key_line(R"(^(kind|count|dx|dy|player|stance) = )");
+    static const std::regex key_line(R"(^(kind|count|dx|dy|player|stance|leash|flee_on) = )");
     static const std::regex commented(
-        R"(^# (\[\[(?:human|alien)\.group\]\]|(?:kind|count|dx|dy|player|stance) = .*)$)");
+        R"(^# (\[\[(?:human|alien)\.group\]\]|(?:kind|count|dx|dy|player|stance|leash|flee_on) = .*)$)");
     std::string out;
     bool in_group = false;
     bool per_side = false; // the shared table's own commented `# player = true` is not an edit

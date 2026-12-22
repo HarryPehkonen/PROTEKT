@@ -37,14 +37,13 @@ enum class Movement : std::uint8_t {
     Flee,     ///< runs (G125)
 };
 
-/// WHEN IT GOES BACK. Meaningful only with `Approach`. G124 builds no return leg: `RadarClear`
-/// STOPS the unit where its sighting ran out, and the walk home is G125's.
+/// WHEN IT GOES BACK -- to its POST (`Unit::post`), by THE RETURN LEG (G125, below).
 enum class ReturnsOn : std::uint8_t {
     Never,
-    RadarClear,
-    Leash,           ///< G125
-    TargetDestroyed, ///< G125
-    NoLongerDamaged, ///< G125
+    RadarClear,      ///< nothing of the enemy is left on its OWN radar
+    Leash,           ///< the chase would take it further than its leash from its post (G125)
+    TargetDestroyed, ///< in the ruling's list; no row uses it yet
+    NoLongerDamaged, ///< in the ruling's list; no row uses it yet
 };
 
 /// A row of the table, by its index in `kPostures`. `Stand` is zero, so a default-constructed
@@ -53,6 +52,10 @@ enum class Posture : std::uint8_t {
     Stand = 0,
     Hunt = 1,
     Seek = 2,
+    Leash = 3,     ///< G125
+    Retaliate = 4, ///< G125
+    Defend = 5,    ///< G125
+    Withdraw = 6,  ///< G125
 };
 
 struct PostureRow {
@@ -64,9 +67,8 @@ struct PostureRow {
     std::string_view what; ///< one line for the template and `--help`
 };
 
-/// THE TABLE. `retaliate`, `leash`, `defend` and `withdraw` need the return leg (G125) and are not
-/// rows yet, so a file that names one is refused with the list below.
-inline constexpr std::array<PostureRow, 3> kPostures{{
+/// THE TABLE. G124's three rows, then G125's four, which rest on the return leg.
+inline constexpr std::array<PostureRow, 7> kPostures{{
     {"stand", Posture::Stand, Trigger::WeaponsRange, Movement::Stay, ReturnsOn::Never,
      "never moves for a stance reason; fires at what its weapon reaches (the default)"},
     {"hunt", Posture::Hunt, Trigger::Always, Movement::Approach, ReturnsOn::Never,
@@ -74,7 +76,20 @@ inline constexpr std::array<PostureRow, 3> kPostures{{
      "never returns"},
     {"seek", Posture::Seek, Trigger::Radar, Movement::Approach, ReturnsOn::RadarClear,
      "goes after a contact on its OWN radar (not a friend's), to where it was last sighted, and "
-     "stops when its radar is clear"},
+     "walks back to its post when its radar is clear"},
+    {"leash", Posture::Leash, Trigger::Radar, Movement::Approach, ReturnsOn::Leash,
+     "goes after a contact on its own radar, but never further than its leash (metres, 40 unless "
+     "the group says) from its post: the leash, not the enemy, ends the chase"},
+    {"retaliate", Posture::Retaliate, Trigger::Damaged, Movement::Approach, ReturnsOn::RadarClear,
+     "ignores what it sees until it is HIT; then it goes to where the shot came from, fights "
+     "what its radar finds, walks back when its radar is clear, and stays provoked all battle"},
+    {"defend", Posture::Defend, Trigger::AllyDamaged, Movement::Approach, ReturnsOn::RadarClear,
+     "when a friend on its OWN radar is hit, goes to the place the friend was hit FROM, and "
+     "walks back to its post when its radar is clear"},
+    {"withdraw", Posture::Withdraw, Trigger::Damaged, Movement::Flee, ReturnsOn::RadarClear,
+     "hit with its hull at or below flee_on per cent (25 unless the group says), it runs: to its "
+     "post, or from its post to the nearest friendly factory or recycler; back when its radar is "
+     "clear"},
 }};
 
 [[nodiscard]] constexpr bool rows_in_order() noexcept {
@@ -114,6 +129,48 @@ enum class PostureLeg : std::uint8_t {
     Free = 0,     ///< nothing under way; it acts on its posture when it holds no order
     Approach = 1, ///< the posture's own errand: the stance (MoveTo, or Idle in range) is its doing
     Ordered = 2,  ///< an explicit order reached it: AN ORDER OUTRANKS A STANCE, for good
+    Return = 3,   ///< G125: THE RETURN LEG -- a MoveTo to `Unit::post`, and it resumes there
+    Flee = 4,     ///< G125: running from a hit (`Movement::Flee`), to its refuge
+    Cornered = 5, ///< G125: it would flee and has nowhere to go: it stands and fights (logged)
 };
+
+/// G125: THE POST (`stationed_at`, his word): where a unit with a returning posture goes back to.
+/// The post's place is `Unit::post_x/post_y`; its KIND says what "resumed" means on arrival.
+enum class PostKind : std::uint8_t {
+    None = 0,  ///< no post: `hunt`, `stand`, or a unit an order took for good
+    Place = 1, ///< where it stood when it took the posture (spawned, or made): it halts there
+    Guard = 2, ///< a `GuardAt` put it there (a `[[script.holds]]` entry): it guards it again
+    Pool = 3,  ///< a scavenger's biometal pool: it DEPLOYS there again -- back to work
+};
+
+/// G125: THE LEASH, in METRES as the file writes it (`kTileMetres` = 2, so 40 m is 20 tiles), and
+/// the range a group's `leash` may say.
+inline constexpr int kDefaultLeashMetres = 40;
+inline constexpr int kMinLeashMetres = 2;
+inline constexpr int kMaxLeashMetres = 512;
+/// The metres a tile is (`kTileMetres`, units.hpp, which asserts the two agree) and the raw units
+/// a tile is (`Fixed::kOne`), so the leash is a raw distance with no float on the way.
+inline constexpr int kPostureTileMetres = 2;
+inline constexpr std::int32_t kPostureTileRaw = 65536;
+[[nodiscard]] constexpr std::int32_t leash_raw_of(int metres) noexcept {
+    return metres * (kPostureTileRaw / kPostureTileMetres);
+}
+
+/// G125: `flee_on`, an INTEGER PER CENT of the hull (never a fraction: the sim holds no floats). A
+/// unit hit with `hp * 100 <= max_hp * flee_on` flees; 100 is the coward, who runs at a scratch.
+inline constexpr int kDefaultFleeOn = 25;
+inline constexpr int kMinFleeOn = 1;
+inline constexpr int kMaxFleeOn = 100;
+
+/// G125: whether a hull of `hp` out of `max_hp` is at or below `flee_on` per cent. Integers only.
+[[nodiscard]] constexpr bool hull_at_or_below(int hp, int max_hp, int flee_on) noexcept {
+    return static_cast<long long>(hp) * 100 <= static_cast<long long>(max_hp) * flee_on;
+}
+
+/// G125: whether a posture HAS a post to go back to -- every row but `stand` (it never leaves)
+/// and `hunt` (it never returns).
+[[nodiscard]] constexpr bool posture_has_post(Posture posture) noexcept {
+    return posture != Posture::Stand && posture != Posture::Hunt;
+}
 
 } // namespace protekt::sim

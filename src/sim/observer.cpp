@@ -182,6 +182,14 @@ std::vector<BattleEvent> events_between(const UnitSnapshot& before, const Sim& s
                 BattleEvent{tick, EventKind::Killed, impact.shooter, impact.victim, 0});
         }
     }
+    // G125: a withdraw unit that has just found it has nowhere to run (`PostureLeg::Cornered`).
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        if (after[i].posture_leg == PostureLeg::Cornered
+            && before[i].posture_leg != PostureLeg::Cornered) {
+            events.push_back(
+                BattleEvent{tick, EventKind::Cornered, after[i].id, after[i].id, after[i].hp});
+        }
+    }
     for (const Sim::Shot& shot : sim.shots()) {
         if (!shot.target.valid()) {
             continue; // a shot at nothing: the sim has nothing to attribute it to
@@ -260,6 +268,16 @@ std::string BattleLog::to_text(Tick status_period) const {
                 append_number(out, e.subject.value);
                 out += " by unit ";
                 append_number(out, e.actor.value);
+                break;
+            case EventKind::Cornered:
+                // G125: a withdraw unit with nowhere to run. Appears only in a battle with a
+                // `withdraw` stance in it, so no older log has the line.
+                out += " cornered unit ";
+                append_number(out, e.actor.value);
+                out += " hp ";
+                append_number(out, e.subject_hp);
+                out += " withdraw: no post to fall back to and no friendly factory or recycler, it "
+                       "stands and fights";
                 break;
             }
             out += '\n';

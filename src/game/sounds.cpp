@@ -103,7 +103,8 @@ std::vector<Voice> sounds_for(std::span<const sim::BattleEvent> events, const Li
     for (const sim::BattleEvent& event : events) {
         switch (event.kind) {
         case sim::EventKind::Ordered:
-            break; // an order is a decision, not a noise
+        case sim::EventKind::Cornered: // G125: a decision too
+            break;                     // an order is a decision, not a noise
         case sim::EventKind::Fired: {
             const sim::Unit* actor = living(units, event.actor);
             if (actor == nullptr) {

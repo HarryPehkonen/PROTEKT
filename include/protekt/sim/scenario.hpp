@@ -32,6 +32,10 @@ struct Group {
     /// G124: the group's `stance`, which outranks its side's (`SideStart::posture`). Absent: the
     /// side's, and a side with none stands.
     std::optional<Posture> posture{};
+    /// G125: the group's `leash` in METRES (absent: `kDefaultLeashMetres`) and `flee_on` in whole
+    /// per cent (absent: `kDefaultFleeOn`). Integers: the file refuses `0.25`.
+    std::optional<int> leash_metres{};
+    std::optional<int> flee_on{};
 };
 
 /// G99/G101: the kinds the game lets the human drive -- the one answer the parser's refusal, the

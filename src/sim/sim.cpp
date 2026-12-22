@@ -417,6 +417,65 @@ void sweep_deploy_ground(std::vector<Scrap>& scraps, std::uint64_t seed,
     return false;
 }
 
+/// G125: every return-leg field back to nothing (an order took the unit, or it settled for good).
+/// The latch is the exception: `provoked` is for the battle, and nothing here clears it.
+void clear_return_state(Unit& unit) noexcept {
+    unit.post = PostKind::None;
+    unit.post_x = Fixed{};
+    unit.post_y = Fixed{};
+    unit.alarm = false;
+    unit.alarm_x = 0;
+    unit.alarm_y = 0;
+    unit.flee = false;
+    if (unit.posture_leg != PostureLeg::Ordered) {
+        unit.posture_leg = PostureLeg::Free;
+    }
+}
+
+/// G125: A POST WHERE IT STANDS (`PostKind::Place`) for a unit whose posture has one and moves it
+/// -- set when it is spawned or made, the "where it stopped" of the ruling. Nothing for any other.
+void post_where_it_stands(Unit& unit) noexcept {
+    if (posture_has_post(unit.posture) && posture_governs(unit.kind, unit.posture)) {
+        unit.post = PostKind::Place;
+        unit.post_x = unit.x;
+        unit.post_y = unit.y;
+    }
+}
+
+/// G124/G125: AN ORDER OUTRANKS A STANCE. A unit told where to be (or to stop) is the order's from
+/// now on, and its posture never moves it again (`PostureLeg::Ordered`), with two exceptions, both
+/// of them A POST (`stationed_at`): a `GuardAt` on a unit whose posture has one
+/// (`posture_has_post`) moves its post to the guarded place -- a `[[script.holds]]` entry is a
+/// GuardAt -- and the posture goes on from there; and a scavenger's `Deploy` on a pool is its
+/// job, which is its post (`acting_posture`). Either way the return-leg state before it is
+/// dropped -- but never `provoked`, which is for the battle. Only the hull's orders count
+/// (`orders_the_hull`): the trigger, the helm and the queues leave the posture alone.
+void posture_takes_order(Unit& unit, const Order& order) noexcept {
+    if (!orders_the_hull(order.kind())) {
+        return;
+    }
+    if (unit.posture == Posture::Stand) {
+        if (holds_return_state(unit)) {
+            clear_return_state(unit); // a posted scavenger told something else: that is its job now
+        }
+        return;
+    }
+    clear_return_state(unit);
+    if (const auto* guard = std::get_if<orders::GuardAt>(&order.payload);
+        guard != nullptr && posture_has_post(unit.posture)) {
+        unit.posture_leg = PostureLeg::Free;
+        unit.post = PostKind::Guard;
+        unit.post_x = clamp_pos(guard->x); // as `apply_posted` clamps the guard point
+        unit.post_y = clamp_pos(guard->y);
+        return;
+    }
+    if (order.kind() == OrderKind::Deploy && unit.kind == UnitKind::Scavenger) {
+        unit.posture_leg = PostureLeg::Free;
+        return;
+    }
+    unit.posture_leg = PostureLeg::Ordered;
+}
+
 void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
                  std::vector<Sim::Shot>& shots, UnitId& driven, std::uint32_t& lone_batches,
                  std::uint32_t& next_id, std::array<std::uint16_t, 2>& ore,
@@ -428,11 +487,7 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         return;
     }
     Unit& unit = *find_mut(units, order.unit);
-    // G124: AN ORDER OUTRANKS A STANCE. A unit told where to be (or to stop) is the order's from
-    // now on, and its posture never moves it again. Only a moving posture keeps the leg at all.
-    if (unit.posture != Posture::Stand && orders_the_hull(order.kind())) {
-        unit.posture_leg = PostureLeg::Ordered;
-    }
+    posture_takes_order(unit, order);
     // Dispatch by kind() and read with get_if, rather than std::visit: this function is noexcept
     // and `std::visit` is not -- bad_variant_access is a terminate this code can never actually
     // reach, and a terminate is not a failure mode to admit into the tick loop. The switch has NO
@@ -3495,94 +3550,408 @@ void posture_halt(Unit& unit) noexcept {
     unit.vy = Fixed::zero();
 }
 
-/// G124: THE POSTURES THAT MOVE (`posture.hpp`), once a beat per unit (`kThinkBeatTicks`, phased by
-/// id as the guns are), ascending id, after the orders and before the mover. A unit acts only when
-/// its posture moves, it is a gun on wheels (`posture_moves`), nobody drives it, and no order holds
-/// it: `Free` and Idle, or already on the posture's own errand (`PostureLeg::Approach`). An order
-/// reaching it (`orders_the_hull`) ends this for good.
+/// G125: the posture a unit ACTS on this beat. Its own (`Unit::posture`), except THE POSTED
+/// SCAVENGER: one sent to a biometal pool (a `Deploy` there, or the pool remembered while it is
+/// away from it) whose GROUP wrote no stance is posted at the pool with `withdraw` BY DEFAULT, so
+/// being shot at does not cost it its job -- it runs, and goes back to work when its radar is
+/// clear. The side's stance does not reach it there; a stance written for its group does (bait, his
+/// tactic).
+[[nodiscard]] Posture acting_posture(const Unit& unit) noexcept {
+    if (unit.kind == UnitKind::Scavenger && !unit.posture_written
+        && (unit.stance == Stance::Deploy || unit.post == PostKind::Pool)) {
+        return Posture::Withdraw;
+    }
+    return unit.posture;
+}
+
+/// G125: within `tiles` whole tiles (a circle, raw) of (`x`, `y`).
+[[nodiscard]] bool within_tiles(const Unit& unit, Fixed x, Fixed y, std::int64_t tiles) noexcept {
+    const std::int64_t reach = tiles * Fixed::kOne;
+    return dist2(unit.x, unit.y, x, y) <= reach * reach;
+}
+
+/// G125: within the unit's LEASH of its post (`Unit::leash_raw`; a unit with no post has none).
+[[nodiscard]] bool within_leash(const Unit& unit, Fixed x, Fixed y) noexcept {
+    if (unit.post == PostKind::None) {
+        return true;
+    }
+    const std::int64_t leash = unit.leash_raw;
+    return dist2(unit.post_x, unit.post_y, x, y) <= leash * leash;
+}
+
+/// G125: THE RETURN LEG BEGINS -- the unit's own MoveTo to its post (no new order: the same errand
+/// the posture posts for an approach, so nothing reaches the command log). With no post it stops
+/// where it is, as G124's `seek` did.
+void begin_return(Unit& unit) noexcept {
+    unit.alarm = false;
+    if (unit.post == PostKind::None) {
+        posture_halt(unit);
+        unit.posture_leg = PostureLeg::Free;
+        return;
+    }
+    apply_posted(unit, Stance::MoveTo, unit.post_x, unit.post_y, Fixed{}, Fixed{});
+    unit.posture_leg = PostureLeg::Return;
+}
+
+/// G125: ON THE RETURN LEG, at the beat. Home -- inside a MoveTo's own arrive radius of the post,
+/// or at rest within `kPostureArriveTiles` of it -- it RESUMES what the post means (`PostKind`):
+/// it stands (`Place`), it guards (`Guard`), or it deploys on its pool again (`Pool`: back to
+/// work, and the Deploy is its post from then on). Refused the way (its MoveTo ended), it gives
+/// the leg up where it is.
+void return_step(Unit& unit) noexcept {
+    const bool home = dist2(unit.x, unit.y, unit.post_x, unit.post_y)
+                          <= std::int64_t{kArriveRadiusRaw} * kArriveRadiusRaw
+                      || (unit.vx.raw == 0 && unit.vy.raw == 0
+                          && within_tiles(unit, unit.post_x, unit.post_y, kPostureArriveTiles));
+    if (!home && unit.stance == Stance::MoveTo) {
+        return; // on its way
+    }
+    unit.posture_leg = PostureLeg::Free;
+    if (!home) {
+        if (unit.post == PostKind::Pool) {
+            unit.post = PostKind::None; // the pool is out of reach: the scavenger is free again
+        }
+        return;
+    }
+    switch (unit.post) {
+    case PostKind::Guard:
+        apply_posted(unit, Stance::GuardAt, unit.post_x, unit.post_y, Fixed{}, Fixed{});
+        break;
+    case PostKind::Pool:
+        apply_posted(unit, Stance::Deploy, unit.post_x, unit.post_y, Fixed{}, Fixed{});
+        unit.deploy_ticks = 0;
+        unit.post = PostKind::None;
+        break;
+    case PostKind::Place:
+    case PostKind::None:
+        posture_halt(unit);
+        break;
+    }
+}
+
+/// G125: the nearest enemy on the unit's OWN radar (`on_own_radar`) that `wanted` accepts, ties to
+/// the lowest id, never a Lung; and its squared distance.
+template <class Wanted>
+[[nodiscard]] const Unit* nearest_contact(const std::vector<Unit>& units, const Unit& unit,
+                                          std::uint64_t seed, std::int64_t& best_d2,
+                                          Wanted wanted) noexcept {
+    const Unit* contact = nullptr;
+    best_d2 = 0;
+    for (const Unit& other : units) {
+        if (other.side == unit.side || other.kind == UnitKind::PowerLung
+            || !on_own_radar(unit, other, seed) || !wanted(other)) {
+            continue;
+        }
+        const std::int64_t d2 = dist2(unit.x, unit.y, other.x, other.y);
+        if (contact == nullptr || d2 < best_d2) { // strict: ties keep the lowest id
+            contact = &other;
+            best_d2 = d2;
+        }
+    }
+    return contact;
+}
+
+/// G125: WITHDRAW'S REFUGE. Its post, while it is away from it; at its post (where it was hurt,
+/// so no refuge) or with none, the NEAREST FRIENDLY BASE -- a living, finished factory or deployed
+/// recycler (`is_producer`), ties to the lowest id -- and the standable tile nearest that
+/// building's centre. A pool is never a refuge: it is where the scavenger was shot. False when
+/// there is neither.
+[[nodiscard]] bool refuge_of(const std::vector<Unit>& units, const Unit& unit, std::uint64_t seed,
+                             Fixed& rx, Fixed& ry) noexcept {
+    if ((unit.post == PostKind::Place || unit.post == PostKind::Guard)
+        && !within_tiles(unit, unit.post_x, unit.post_y, kPostureArriveTiles)) {
+        rx = unit.post_x;
+        ry = unit.post_y;
+        return true;
+    }
+    const Unit* base = nullptr;
+    std::int64_t best_d2 = 0;
+    for (const Unit& other : units) {
+        if (other.side != unit.side || !other.alive || !is_producer(other.kind)
+            || under_construction(other)) {
+            continue;
+        }
+        const std::int64_t d2 = dist2(unit.x, unit.y, other.x, other.y);
+        if (base == nullptr || d2 < best_d2) {
+            base = &other;
+            best_d2 = d2;
+        }
+    }
+    if (base == nullptr) {
+        return false;
+    }
+    const Coord tile = nearest_passable(seed, units, base->x.floor_int(), base->y.floor_int());
+    rx = tile_centre_of(tile.x);
+    ry = tile_centre_of(tile.y);
+    return true;
+}
+
+/// G125: `Movement::Flee` at the beat (`withdraw`, and the posted scavenger's default). A hit at or
+/// below `flee_on` (`Unit::flee`, set by `posture_hits`) sends it to its REFUGE (`refuge_of`) on
+/// its own MoveTo (`PostureLeg::Flee`); a scavenger leaving its pool remembers the pool as its
+/// post. With no refuge it is CORNERED: it stands (and its gun, if it has one, fights) and the
+/// battle log says so (`EventKind::Cornered`). At the refuge -- or refused the way there -- it
+/// waits until its OWN radar is clear, then takes the return leg. A scavenger still counting its
+/// deploy has no body to run with: the hit waits for it (and is dropped once it is deployed for
+/// good).
+void flee_step(std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcept {
+    if (unit.kind == UnitKind::Scavenger && unit.deploy_ticks != 0) {
+        return;
+    }
+    std::int64_t d2 = 0;
+    const auto any = [](const Unit&) { return true; };
+    if (unit.posture_leg == PostureLeg::Flee) {
+        unit.flee = false; // already running
+        const bool there = unit.stance != Stance::MoveTo
+                           || within_tiles(unit, unit.guard_x, unit.guard_y, kPostureArriveTiles);
+        if (there && nearest_contact(units, unit, seed, d2, any) == nullptr) {
+            begin_return(unit);
+        }
+        return;
+    }
+    if (!unit.flee) {
+        if (unit.posture_leg == PostureLeg::Return) {
+            return_step(unit);
+        } else if (unit.posture_leg == PostureLeg::Cornered
+                   && nearest_contact(units, unit, seed, d2, any) == nullptr) {
+            unit.posture_leg = PostureLeg::Free; // the ground is clear: the episode is over
+        }
+        return;
+    }
+    unit.flee = false;
+    if (unit.kind == UnitKind::Scavenger && unit.stance == Stance::Deploy) {
+        unit.post = PostKind::Pool; // its job: the return leg deploys it here again
+        unit.post_x = unit.guard_x;
+        unit.post_y = unit.guard_y;
+    }
+    Fixed rx{};
+    Fixed ry{};
+    if (!refuge_of(units, unit, seed, rx, ry)) {
+        if (unit.stance == Stance::MoveTo) {
+            posture_halt(unit); // it was walking home: it stands where the hit found it
+        }
+        unit.posture_leg = PostureLeg::Cornered;
+        return;
+    }
+    apply_posted(unit, Stance::MoveTo, rx, ry, Fixed{}, Fixed{});
+    unit.posture_leg = PostureLeg::Flee;
+}
+
+/// G124/G125: `Movement::Approach` at the beat. THE TRIGGER (`PostureRow::trigger`) wakes a unit
+/// that is `Free` or on its return leg: `always` every beat; `radar` a contact on its own radar;
+/// `damaged` its latch (`provoked`) and then a contact or the place it was hit from (`alarm`);
+/// `ally_damaged` the place a friend on its own radar was hit from (`alarm`). Once on its errand
+/// (`PostureLeg::Approach`) it engages what its own radar finds whatever woke it.
 ///
-///   - A CONTACT is the nearest enemy (ties: the lowest id) on the unit's OWN radar
-///     (`on_own_radar`: its own radius and a line over the ground) -- never its side's shared
-///     knowledge, so one scout's sighting does not wake every tank on the board. Then it APPROACHES
-///     the contact's tile (a MoveTo there, posted again only when the tile changes, so the sighting
-///     follows a target that stays seen); within its weapon's reach and with a line it stops and
-///     lets the gun do the rest.
-///   - NO CONTACT: a unit still driving to its last sighting goes on to it (it may pursue beyond
-///     its radar while it holds one). Arrived, or refused the way: `Always` heads for the enemy
-///     base (`bases`, the map's spawn of the other side) and never returns; `RadarClear` STOPS
-///     where it is (the walk back is G125's return leg).
-/// Integers only; nothing here reads a clock, and a battle with every unit `Stand` runs none of it.
+///   - A CONTACT (the nearest on its own radar; for `leash`, the nearest WITHIN THE LEASH of its
+///     post) is approached to its tile (a MoveTo there, posted again only when the tile changes);
+///     within the gun's reach and with a line it stops and the gun does the rest.
+///   - No contact but an alarm: it goes to the alarm's tile (for `leash`, only one inside it).
+///   - Neither: a unit still driving to its last sighting goes on to it. Arrived, or refused the
+///     way: `always` heads for the enemy base and never returns; every other row takes THE RETURN
+///     LEG to its post. For `leash` this is where the LEASH ends the chase: a contact past the
+///     line is no contact, so the chase is over while the enemy is still in sight.
+void approach_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row, std::uint64_t seed,
+                   const std::array<std::array<int, 2>, 2>& bases) noexcept {
+    const bool leashed = row.returns_on == ReturnsOn::Leash;
+    std::int64_t best_d2 = 0;
+    const Unit* contact = nearest_contact(units, unit, seed, best_d2, [&](const Unit& other) {
+        return !leashed || within_leash(unit, other.x, other.y);
+    });
+    const bool on_errand = unit.posture_leg == PostureLeg::Approach;
+    bool triggered = false;
+    switch (row.trigger) {
+    case Trigger::Always:
+        triggered = true;
+        break;
+    case Trigger::Radar:
+        triggered = contact != nullptr;
+        break;
+    case Trigger::Damaged:
+        triggered = unit.provoked && (contact != nullptr || unit.alarm);
+        break;
+    case Trigger::AllyDamaged:
+        triggered = unit.alarm;
+        break;
+    case Trigger::WeaponsRange:
+    case Trigger::Never:
+        break;
+    }
+    if (contact != nullptr && (triggered || on_errand)) {
+        unit.alarm = false; // a contact answers the alarm
+        const std::int64_t range = profile(unit.kind).weapon_range.raw;
+        if (best_d2 <= range * range && has_line(unit, *contact, seed)) {
+            if (unit.stance == Stance::MoveTo) {
+                posture_halt(unit); // in reach: the gun engages it from here
+            }
+            unit.posture_leg = PostureLeg::Approach;
+            return;
+        }
+        if (unit.stance != Stance::MoveTo || unit.posture_leg != PostureLeg::Approach
+            || tile_of(unit.guard_x, unit.guard_y) != tile_of(contact->x, contact->y)) {
+            apply_posted(unit, Stance::MoveTo, contact->x, contact->y, Fixed{}, Fixed{});
+        }
+        unit.posture_leg = PostureLeg::Approach;
+        return;
+    }
+    if (unit.alarm && triggered) {
+        unit.alarm = false;
+        const Fixed ax = tile_centre_of(unit.alarm_x);
+        const Fixed ay = tile_centre_of(unit.alarm_y);
+        if (!leashed || within_leash(unit, ax, ay)) {
+            apply_posted(unit, Stance::MoveTo, ax, ay, Fixed{}, Fixed{});
+            unit.posture_leg = PostureLeg::Approach;
+            return;
+        }
+    }
+    const std::int64_t near = std::int64_t{kPostureArriveTiles} * Fixed::kOne;
+    if (on_errand && unit.stance == Stance::MoveTo
+        && dist2(unit.x, unit.y, unit.guard_x, unit.guard_y) > near * near) {
+        return; // still holds a sighting (or an alarm): on to it
+    }
+    if (row.trigger == Trigger::Always) {
+        const std::array<int, 2>& base
+            = bases.at(unit.side == Side::Player ? std::size_t{1} : std::size_t{0});
+        const Fixed bx = tile_centre_of(std::clamp(base.at(0), 0, kMapTiles - 1));
+        const Fixed by = tile_centre_of(std::clamp(base.at(1), 0, kMapTiles - 1));
+        const bool there = tile_of(unit.guard_x, unit.guard_y) == tile_of(bx, by);
+        if (there && unit.stance == Stance::Idle && unit.route.failure != RouteFailure::None) {
+            return; // the base cannot be reached from here: it was tried, and it waits
+        }
+        if (!there || unit.stance != Stance::MoveTo) {
+            apply_posted(unit, Stance::MoveTo, bx, by, Fixed{}, Fixed{});
+        }
+        unit.posture_leg = PostureLeg::Approach;
+        return;
+    }
+    if (on_errand) {
+        begin_return(unit); // the radar is clear, or the leash says no further: home
+        return;
+    }
+    if (unit.posture_leg == PostureLeg::Return) {
+        return_step(unit);
+    }
+}
+
+/// G125: whether the posture step may act on this unit now. Its own errand (any leg but `Free`),
+/// or nothing of its own: Idle; guarding its post, once there; a scavenger's Deploy on its pool
+/// (the posted scavenger: only a hit moves it). Anything else is something the unit is working
+/// (an order the sim began, a fetch) and the posture leaves it alone.
+[[nodiscard]] bool free_to_act(const Unit& unit) noexcept {
+    if (unit.posture_leg != PostureLeg::Free) {
+        return true;
+    }
+    switch (unit.stance) {
+    case Stance::Idle:
+        return true;
+    case Stance::GuardAt:
+        return unit.post == PostKind::Guard && unit.guard_x == unit.post_x
+               && unit.guard_y == unit.post_y
+               && within_tiles(unit, unit.post_x, unit.post_y, kPostureArriveTiles);
+    case Stance::Deploy:
+        return unit.kind == UnitKind::Scavenger;
+    default:
+        return false;
+    }
+}
+
+/// G124/G125: THE POSTURES THAT MOVE (`posture.hpp`), once a beat per unit (`kThinkBeatTicks`,
+/// phased by id as the guns are), ascending id, after the orders and before the mover. A unit acts
+/// only when the posture it acts on (`acting_posture`) moves its kind (`posture_governs`), nobody
+/// drives it, no order holds it (`PostureLeg::Ordered`) and it is free to (`free_to_act`). An
+/// approach row runs `approach_step`, a flee row `flee_step`. The contacts are the unit's OWN radar
+/// (`on_own_radar`), never its side's knowledge, so one scout's sighting does not wake every tank
+/// on the board. Integers only; nothing here reads a clock, and a battle with every unit `stand`
+/// and no scavenger shot to a quarter on its way to a pool runs none of it.
 void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t tick, UnitId driven,
                   const std::array<std::array<int, 2>, 2>& bases) noexcept {
     for (Unit& unit : units) {
-        if (!unit.alive || unit.posture == Posture::Stand || unit.id == driven
-            || unit.posture_leg == PostureLeg::Ordered) {
+        if (unit.kind == UnitKind::DeployedScavenger && holds_return_state(unit)) {
+            clear_return_state(unit); // deployed for good: it will never move again
+        }
+        if (!unit.alive || unit.id == driven || unit.posture_leg == PostureLeg::Ordered) {
             continue;
         }
-        const PostureRow& row = posture_row(unit.posture);
-        if (!posture_governs(unit.kind, unit.posture) || under_construction(unit)) {
+        const Posture posture = acting_posture(unit);
+        if (posture == Posture::Stand || !posture_governs(unit.kind, posture)
+            || under_construction(unit)) {
             continue;
-        }
-        if (unit.posture_leg == PostureLeg::Free && unit.stance != Stance::Idle) {
-            continue; // working something of its own (a deploy the sim began, say): not ours
         }
         if ((static_cast<std::uint64_t>(tick) + unit.id.value)
                 % static_cast<std::uint64_t>(kThinkBeatTicks)
             != 0) {
             continue;
         }
-        const Unit* contact = nullptr;
-        std::int64_t best_d2 = 0;
-        for (const Unit& other : units) {
-            if (other.side == unit.side || other.kind == UnitKind::PowerLung
-                || !on_own_radar(unit, other, seed)) {
-                continue;
-            }
-            const std::int64_t d2 = dist2(unit.x, unit.y, other.x, other.y);
-            if (contact == nullptr || d2 < best_d2) { // strict: ties keep the lowest id
-                contact = &other;
-                best_d2 = d2;
-            }
-        }
-        if (contact != nullptr) {
-            const std::int64_t range = profile(unit.kind).weapon_range.raw;
-            if (best_d2 <= range * range && has_line(unit, *contact, seed)) {
-                if (unit.stance == Stance::MoveTo) {
-                    posture_halt(unit); // in reach: the gun engages it from here
-                }
-                unit.posture_leg = PostureLeg::Approach;
-                continue;
-            }
-            if (unit.stance != Stance::MoveTo
-                || tile_of(unit.guard_x, unit.guard_y) != tile_of(contact->x, contact->y)) {
-                apply_posted(unit, Stance::MoveTo, contact->x, contact->y, Fixed{}, Fixed{});
-            }
-            unit.posture_leg = PostureLeg::Approach;
+        if (!free_to_act(unit)) {
             continue;
         }
-        const std::int64_t near = std::int64_t{kPostureArriveTiles} * Fixed::kOne;
-        if (unit.posture_leg == PostureLeg::Approach && unit.stance == Stance::MoveTo
-            && dist2(unit.x, unit.y, unit.guard_x, unit.guard_y) > near * near) {
-            continue; // still holds a sighting: on to where it was last seen
+        const PostureRow& row = posture_row(posture);
+        if (row.movement == Movement::Flee) {
+            flee_step(units, unit, seed);
+        } else {
+            approach_step(units, unit, row, seed, bases);
         }
-        if (row.trigger == Trigger::Always) {
-            const std::array<int, 2>& base
-                = bases.at(unit.side == Side::Player ? std::size_t{1} : std::size_t{0});
-            const Fixed bx = tile_centre_of(std::clamp(base.at(0), 0, kMapTiles - 1));
-            const Fixed by = tile_centre_of(std::clamp(base.at(1), 0, kMapTiles - 1));
-            const bool there = tile_of(unit.guard_x, unit.guard_y) == tile_of(bx, by);
-            if (there && unit.stance == Stance::Idle && unit.route.failure != RouteFailure::None) {
-                continue; // the base cannot be reached from here: it was tried, and it waits
-            }
-            if (!there || unit.stance != Stance::MoveTo) {
-                apply_posted(unit, Stance::MoveTo, bx, by, Fixed{}, Fixed{});
-            }
-            unit.posture_leg = PostureLeg::Approach;
+    }
+}
+
+/// G125: THE HITS A POSTURE ANSWERS, read off the step's own record of every hit (`impacts`, the
+/// one hook every damage path writes, as G88's reveal reads it), after the damage. For each hit by
+/// an enemy whose shooter still stands, the PLACE IT CAME FROM is the shooter's tile as the bolt
+/// landed:
+///   - the victim, if it acts on `damaged` and approaches (`retaliate`), is PROVOKED for good and
+///     given the place as its alarm;
+///   - the victim, if it acts on a flee row, is told to run (`Unit::flee`) when the hit left its
+///     hull at or below its `flee_on` (`hull_at_or_below`, integers);
+///   - every friend of the victim acting on `ally_damaged` (`defend`) that has the victim ON ITS
+///     OWN RADAR (`on_own_radar`, never the side's knowledge) is given the place as its alarm.
+/// Nothing reads a clock. Ascending impact order, so two hits in a tick leave the later's place.
+void posture_hits(std::vector<Unit>& units, const std::vector<Impact>& impacts,
+                  std::uint64_t seed) noexcept {
+    if (impacts.empty()) {
+        return;
+    }
+    const bool defenders = std::any_of(units.begin(), units.end(), [](const Unit& u) {
+        return u.alive && u.posture != Posture::Stand
+               && posture_row(u.posture).trigger == Trigger::AllyDamaged;
+    });
+    for (const Impact& impact : impacts) {
+        Unit* victim = find_mut(units, impact.victim);
+        const Unit* shooter = find_const(units, impact.shooter);
+        if (victim == nullptr || shooter == nullptr || shooter->side == victim->side) {
             continue;
         }
-        if (unit.posture_leg == PostureLeg::Approach && row.returns_on == ReturnsOn::RadarClear) {
-            posture_halt(unit); // the radar is clear and the sighting is spent: it stops here
-            unit.posture_leg = PostureLeg::Free;
+        const auto from_x
+            = static_cast<std::int16_t>(std::clamp(shooter->x.floor_int(), 0, kMapTiles - 1));
+        const auto from_y
+            = static_cast<std::int16_t>(std::clamp(shooter->y.floor_int(), 0, kMapTiles - 1));
+        const Posture posture = acting_posture(*victim);
+        if (victim->alive && posture != Posture::Stand && posture_governs(victim->kind, posture)) {
+            const PostureRow& row = posture_row(posture);
+            if (row.trigger == Trigger::Damaged && row.movement == Movement::Approach) {
+                victim->provoked = true; // THE LATCH: for the battle
+                victim->alarm = true;
+                victim->alarm_x = from_x;
+                victim->alarm_y = from_y;
+            }
+            if (row.movement == Movement::Flee
+                && hull_at_or_below(impact.victim_hp, profile(victim->kind).hp, victim->flee_on)) {
+                victim->flee = true;
+            }
+        }
+        if (!defenders) {
+            continue;
+        }
+        for (Unit& friend_unit : units) {
+            if (!friend_unit.alive || friend_unit.side != victim->side
+                || friend_unit.id == victim->id || friend_unit.posture == Posture::Stand
+                || posture_row(friend_unit.posture).trigger != Trigger::AllyDamaged
+                || friend_unit.posture_leg == PostureLeg::Ordered
+                || !on_own_radar(friend_unit, *victim, seed)) {
+                continue;
+            }
+            friend_unit.alarm = true;
+            friend_unit.alarm_x = from_x;
+            friend_unit.alarm_y = from_y;
         }
     }
 }
@@ -3615,7 +3984,10 @@ Sim Sim::create(const Scenario& scenario) {
             tile = nearest_passable(scenario.seed, placed, x, y);
         }
         sim.units_.push_back(fresh_unit(sim.next_id_++, spawn.kind, spawn.side, tile));
-        sim.units_.back().posture = spawn.posture; // G124
+        sim.units_.back().posture = spawn.posture;     // G124
+        sim.units_.back().leash_raw = spawn.leash_raw; // G125, the scenario's, like the posture
+        sim.units_.back().flee_on = spawn.flee_on;
+        sim.units_.back().posture_written = spawn.posture_written;
         if (has_footprint(spawn.kind)) {
             centre_on_footprint(sim.units_.back(), site);
         }
@@ -3625,6 +3997,7 @@ Sim Sim::create(const Scenario& scenario) {
         if (spawn.kind == UnitKind::ServiceTruck) {
             face_along(sim.units_.back(), spawn.face_x, spawn.face_y);
         }
+        post_where_it_stands(sim.units_.back()); // G125: where it stands is its post
     }
     // N3: every structure that STANDS from the first tick comes with its Lung, appended after every
     // spawn so no spawned unit's id moves.
@@ -4190,10 +4563,14 @@ void Sim::step(StepTimings* timings) {
     for (std::size_t i = 0, n = units_.size(); i < n; ++i) {
         production_step(units_, ore_, next_id_, scenario_.seed, i);
     }
-    // G124: what a producer made takes its side's posture (`Scenario::postures`).
+    // G124: what a producer made takes its side's posture (`Scenario::postures`); G125: and, if
+    // the posture has one, its post where it was made.
     for (std::size_t i = made_from; i < units_.size(); ++i) {
         units_[i].posture = scenario_.postures.at(static_cast<std::size_t>(units_[i].side));
+        post_where_it_stands(units_[i]);
     }
+    // G125: the hits this step's damage made, for the postures that answer them (`posture_hits`).
+    posture_hits(units_, impacts_, scenario_.seed);
     if (tracing) {
         meter_.refusals = nullptr;
         for (std::size_t i = 0; i < traced.size() && i < units_.size(); ++i) {
@@ -4281,9 +4658,20 @@ std::uint64_t Sim::seed() const noexcept { return scenario_.seed; }
 bool posture_governs(UnitKind kind, Posture posture) noexcept {
     const PostureRow& row = posture_row(posture);
     const UnitProfile prof = profile(kind);
-    return posture != Posture::Stand && row.movement == Movement::Approach
-           && (row.trigger == Trigger::Always || row.trigger == Trigger::Radar)
-           && spec_of(kind).max_speed.raw > 0 && prof.weapon_range.raw > 0 && prof.damage > 0;
+    if (posture == Posture::Stand || spec_of(kind).max_speed.raw <= 0 || !prof.mobile) {
+        return false;
+    }
+    switch (row.movement) {
+    case Movement::Approach:
+        // G124/G125: a gun on wheels, woken by anything but its own weapon's reach.
+        return row.trigger != Trigger::WeaponsRange && row.trigger != Trigger::Never
+               && prof.weapon_range.raw > 0 && prof.damage > 0;
+    case Movement::Flee:
+        return true; // G125: anything that can drive can run, armed or not
+    case Movement::Stay:
+        break;
+    }
+    return false;
 }
 
 bool tile_passable(std::uint64_t seed, int tile_x, int tile_y) noexcept {
@@ -4567,10 +4955,24 @@ std::uint64_t Sim::state_hash() const noexcept {
         if (u.grip_released) {
             h.u64(1); // a unit its driver boosts (G10): set for no unit an AI commands
         }
-        if (u.posture != Posture::Stand) {
+        const bool returning = holds_return_state(u);
+        if (u.posture != Posture::Stand || returning) {
             // G124: the posture's errand, for a unit that has one; a battle with no stance in its
             // file hashes exactly as it did before the table existed.
             h.u64(static_cast<std::uint64_t>(u.posture_leg));
+        }
+        if (returning) {
+            // G125: THE RETURN LEG's state -- the post, a hit pending its answer, a flight, the
+            // latch -- only while the unit holds any (`holds_return_state`), so a battle with no
+            // stance in it (and no scavenger shot to a quarter on its way to a pool) hashes as it
+            // did. Every field here is set by the sim from the battle itself, so a dump that
+            // carries the scenario's text and the command log rebuilds it tick for tick.
+            h.u64(static_cast<std::uint64_t>(u.post));
+            h.u64(static_cast<std::uint32_t>(u.post_x.raw));
+            h.u64(static_cast<std::uint32_t>(u.post_y.raw));
+            h.u64((u.alarm ? 1U : 0U) | (u.flee ? 2U : 0U) | (u.provoked ? 4U : 0U));
+            h.u64(static_cast<std::uint16_t>(u.alarm_x));
+            h.u64(static_cast<std::uint16_t>(u.alarm_y));
         }
         if (u.host.valid()) {
             h.u64(u.host.value); // a Power Lung's structure: no other kind has one

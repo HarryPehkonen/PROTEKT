@@ -42,6 +42,11 @@ struct Spawn {
     /// group's, else its side's, else `Stand`). Like `hp`, the replay format does not carry it: a
     /// dump re-reads it from the scenario text it carries.
     Posture posture{};
+    /// G125: the group's `leash` (raw), `flee_on` (per cent), and whether the GROUP wrote the
+    /// stance (`Unit::posture_written`). Scenario text, like `posture`: the replay re-reads them.
+    std::int32_t leash_raw{leash_raw_of(kDefaultLeashMetres)};
+    std::uint8_t flee_on{kDefaultFleeOn};
+    bool posture_written{};
 };
 
 /// A battle is a seed plus its starting units. Everything else is derived.

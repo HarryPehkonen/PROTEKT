@@ -598,6 +598,15 @@ namespace {
     return group.posture.value_or(start.posture.value_or(Posture::Stand));
 }
 
+/// G124/G125: a group's spawn takes its posture, its leash (metres to raw), its `flee_on`, and
+/// whether the GROUP wrote its stance (a posted scavenger's default yields only to that).
+void take_group(Spawn& spawn, const Group& group, const SideStart& start) noexcept {
+    spawn.posture = posture_of(group, start);
+    spawn.leash_raw = leash_raw_of(group.leash_metres.value_or(kDefaultLeashMetres));
+    spawn.flee_on = static_cast<std::uint8_t>(group.flee_on.value_or(kDefaultFleeOn));
+    spawn.posture_written = group.posture.has_value();
+}
+
 } // namespace
 
 Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
@@ -621,7 +630,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         for (int i = 0; i < group.count; ++i) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Player,
                                             player_x + group.dx, player_y + group.dy));
-            scenario.spawns.back().posture = posture_of(group, data.player);
+            take_group(scenario.spawns.back(), group, data.player);
         }
     }
 
@@ -663,7 +672,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Enemy,
                                             enemy_x + alien_sign * group.dx,
                                             enemy_y + alien_sign * group.dy));
-            scenario.spawns.back().posture = posture_of(group, data.enemy);
+            take_group(scenario.spawns.back(), group, data.enemy);
         }
     }
 

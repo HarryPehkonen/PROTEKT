@@ -610,12 +610,36 @@ rows of one table (trigger / movement / returns on), and `protekt-game --help` a
 - **`hunt`** (always / approach / never) -- it does not wait: it heads for the enemy base, goes after what its
   OWN radar finds on the way, and never comes back.
 - **`seek`** (radar / approach / radar_clear) -- it goes after a contact on its OWN radar (never one only a
-  friend's radar sees), to where it was last sighted, following it while it stays seen, and stops where it
-  is when its radar is clear.
+  friend's radar sees), to where it was last sighted, following it while it stays seen, and walks back to
+  its post when its radar is clear (G125; G124 stopped it where it was).
+- **`leash`** (radar / approach / leash) -- `seek` on a leash: it never chases further than `leash` METRES
+  (40 unless the group says; a tile is 2 m) from its post, and turns back when the chase would cross that
+  line -- the leash, not the enemy, ends it.
+- **`retaliate`** (damaged / approach / radar_clear) -- it ignores what it sees until it is HIT; then it goes
+  to where the shot came from and fights what its radar finds, and comes back when its radar is clear. One
+  hit provokes it FOR THE BATTLE: from then on it goes after anything of that side its radar sees.
+- **`defend`** (ally_damaged / approach / radar_clear) -- when a friend on its OWN radar is hit, it goes to
+  the PLACE the friend was hit FROM (not to the friend), and comes back when its radar is clear.
+- **`withdraw`** (damaged / flee / radar_clear) -- hit with its hull at or below `flee_on` PER CENT (a whole
+  number, 25 unless the group says: `flee_on = 25`, never `0.25`; 100 runs at the first scratch), it runs:
+  to its post if it is away from it, otherwise to the nearest friendly factory or deployed recycler; there,
+  when its radar is clear, it walks back. With neither, it stands and fights, and the battle log says so
+  (`tick T cornered unit N ...`).
 
-Only units that can drive and fight move for a stance (a scavenger, a recycler or a truck stays at its work),
-and **an order outranks a stance for good**: a unit you order anywhere (or Stop), or that a script's wave or
-hold takes, is the order's from then on. `retaliate`, `leash`, `defend` and `withdraw` are not built yet.
+**THE POST AND THE RETURN LEG (G125).** Every stance but `stand` and `hunt` has a POST: where the unit stood
+when the battle began (or where its factory made it), moved by a guard order -- a `[[script.holds]]` entry is
+one. When the stance's "returns on" fires, the unit walks back to its post and resumes there (it stands, or
+guards its hold again). The walk is the unit's own move, not an order: nothing new is recorded.
+
+**A SCAVENGER SENT TO A POOL is posted there with `withdraw` by default**, so being shot at does not cost it
+its job: hurt to a quarter on its way, it runs for the factory and, when its radar is clear, goes back and
+deploys. A side's `stance` does not change that; a `stance` written for its GROUP does -- `stance = "stand"`
+keeps it driving on under fire (bait). (A DEPLOYED scavenger never moves again, as before.)
+
+Only units that can drive and fight move for an approaching stance; anything that can drive can `withdraw`.
+**An order outranks a stance for good** -- a unit you order anywhere (or Stop), or that a script's wave
+takes, is the order's from then on -- except a guard order, which moves its post, and a scavenger's deploy on
+a pool, which is its job. `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 1..100) are group keys.
 
 ### One builder, one site; cancelling a site (G114)
 

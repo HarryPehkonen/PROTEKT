@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -75,7 +76,7 @@ constexpr int kRow = 128; ///< every rig stands on this row of the level map
 // --- THE TABLE ----------------------------------------------------------------------------------
 
 TEST(Stance, TheTableHoldsTheThreeRowsOfThisSliceAsTheRulingWritesThem) {
-    ASSERT_EQ(kPostures.size(), 3U);
+    ASSERT_GE(kPostures.size(), 3U); // G125 adds four more after these (test_return_leg.cpp)
     const PostureRow& stand = posture_row(Posture::Stand);
     EXPECT_EQ(stand.name, "stand");
     EXPECT_EQ(stand.trigger, Trigger::WeaponsRange);
@@ -92,7 +93,7 @@ TEST(Stance, TheTableHoldsTheThreeRowsOfThisSliceAsTheRulingWritesThem) {
     EXPECT_EQ(seek.movement, Movement::Approach);
     EXPECT_EQ(seek.returns_on, ReturnsOn::RadarClear);
     EXPECT_EQ(posture_named("seek"), Posture::Seek);
-    EXPECT_FALSE(posture_named("retaliate").has_value()) << "the return leg is G125's";
+    EXPECT_FALSE(posture_named("ambush").has_value()) << "not a row";
 }
 
 TEST(Stance, TheDefaultIsStandForAUnitASpawnAndAView) {
@@ -132,7 +133,10 @@ TEST(Stance, StandFiresAtWhatItsWeaponReachesButNeverMoves) {
 
 // --- SEEK ---------------------------------------------------------------------------------------
 
-TEST(Stance, SeekClosesOnWhatItsOwnRadarSeesAndStopsWhenTheRadarIsClear) {
+// G125: "stops when the radar is clear" became "walks back to its post": the walk home G124 left
+// for the return leg (`posture.hpp`), and the ruling's "when nothing is left on the radar, it
+// returns".
+TEST(Stance, SeekClosesOnWhatItsOwnRadarSeesAndGoesBackWhenTheRadarIsClear) {
     world::ScopedGround level(testing::level_ground());
     // The scavenger is 30 tiles off: inside the tank's own radar (40), outside its gun (12).
     Sim sim = build({at(UnitKind::Tank, Side::Player, 60, Posture::Seek),
@@ -162,13 +166,19 @@ TEST(Stance, SeekClosesOnWhatItsOwnRadarSeesAndStopsWhenTheRadarIsClear) {
     ASSERT_GE(first_shot, 0) << "it closed but never fired";
     EXPECT_LE(first_shot, 200);
     ASSERT_GE(killed_at, 0) << "the scavenger outlived the rig";
-    // THE RADAR IS CLEAR: within two beats of the kill it holds no errand and stands.
+    // THE RADAR IS CLEAR: within two beats of the kill it is on its way home (G125), and within
+    // some 300 ticks it stands at its post holding no errand.
     for (int t = 0; t < 2 * kThinkBeatTicks; ++t) {
+        sim.step();
+    }
+    EXPECT_EQ(sim.find(tank)->posture_leg, PostureLeg::Return);
+    for (int t = 0; t < 300; ++t) {
         sim.step();
     }
     const Unit& after = *sim.find(tank);
     EXPECT_EQ(after.stance, Stance::Idle);
     EXPECT_EQ(after.posture_leg, PostureLeg::Free);
+    EXPECT_LE(std::abs(after.x.raw - x0.raw), Fixed::kOne) << "it did not go back to its post";
     const Fixed stop_x = after.x;
     const Fixed stop_y = after.y;
     for (int t = 0; t < 600; ++t) {
@@ -349,7 +359,7 @@ dy = 2
 
 TEST(StanceFile, AValueThatIsNotARowIsRefusedNamingTheTable) {
     for (const std::string& table : {std::string("[alien]\nstance = \"charge\"\n\n"),
-                                     std::string("[human]\nstance = \"retaliate\"\n\n")}) {
+                                     std::string("[human]\nstance = \"ambush\"\n\n")}) {
         const ScenarioParse parse = load_scenario_data(table + kSides);
         ASSERT_FALSE(parse.ok) << table;
         EXPECT_NE(parse.error.find("line 2"), std::string::npos) << parse.error;
@@ -361,7 +371,7 @@ TEST(StanceFile, AValueThatIsNotARowIsRefusedNamingTheTable) {
     // Bare, not quoted: refused the same way.
     const ScenarioParse bare = load_scenario_data(std::string(kSides) + "stance = seek\n");
     ASSERT_FALSE(bare.ok);
-    EXPECT_NE(bare.error.find("stand, hunt and seek"), std::string::npos) << bare.error;
+    EXPECT_NE(bare.error.find(app::stance_names()), std::string::npos) << bare.error;
 }
 
 TEST(StanceFile, TheTemplatePrintsTheKeyAndTheTableAndStillParses) {
@@ -382,7 +392,7 @@ TEST(StanceFile, TheHelpTableIsReadOffTheSameRows) {
         EXPECT_NE(help.find("  " + std::string(row.name) + " "), std::string::npos) << row.name;
         EXPECT_NE(help.find(std::string(row.what)), std::string::npos) << row.name;
     }
-    EXPECT_EQ(app::stance_names(), "stand, hunt and seek");
+    EXPECT_EQ(app::stance_names(), "stand, hunt, seek, leash, retaliate, defend and withdraw");
 }
 
 // --- HIS ACCEPTANCE, through the scripted commander --------------------------------------------

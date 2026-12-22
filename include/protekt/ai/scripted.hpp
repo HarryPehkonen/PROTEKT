@@ -103,12 +103,15 @@ namespace protekt::ai {
 ///     (the search starts over from there). On ending, its post is given again (guard, hold, home).
 /// With a trace set, each start, leg and end is one line: `unit 12 search_nearby: ...`.
 ///
-/// G124, A STANCE MOVES IT (`sim::posture_governs`: a unit whose scenario `stance` is `hunt` or
-/// `seek`). None of the rules above gives such a unit an order of its own -- no Attack, no guard
-/// post, no answer, no search, no scouting -- because the sim's posture step moves it, and any
-/// order would outrank its stance for good. The script's own orders still reach it: a wave or a
-/// hold that has it orders it as it would any unit, and one held for its moment is first told to
-/// Stop, once, so it waits where it is. With no `stance` in the file nothing here runs.
+/// G124, A STANCE MOVES IT (`sim::posture_governs`: a unit whose scenario `stance` is anything but
+/// `stand` -- `hunt`, `seek`, and since G125 `leash`, `retaliate`, `defend` and `withdraw`). None
+/// of the rules above gives such a unit an order of its own -- no Attack, no guard post, no answer,
+/// no search, no scouting -- because the sim's posture step moves it, and any order would outrank
+/// its stance for good. The script's own orders still reach it: a wave or a hold that has it orders
+/// it as it would any unit, and one held for its moment is first told to Stop, once, so it waits
+/// where it is. G125: a hold's order is a GuardAt, which POSTS the unit there (`Unit::post`) rather
+/// than ending its stance, so a `leash` tank in a hold chases from the hold and comes back to it.
+/// With no `stance` in the file nothing here runs.
 class ScriptedCommander final : public sim::ICommander {
 public:
     /// G87: the scouting grid and its score, integers.

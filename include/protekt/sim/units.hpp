@@ -475,7 +475,44 @@ struct Unit {
     /// only for a unit whose posture is not `Stand`, so a battle with no stance in it hashes and
     /// dumps exactly as it did before there was one.
     PostureLeg posture_leg{};
+    /// G125: THE POST (`stationed_at`) -- where the return leg ends, and what it resumes there
+    /// (`PostKind`). Given at spawn (or when a producer makes it) to a unit whose posture has one
+    /// (`posture_has_post`), moved by a `GuardAt` (a hold), and remembered from a scavenger's pool
+    /// when it flees. The RETURN LEG is no order: the posture step posts the unit's own `MoveTo`
+    /// to this place (`PostureLeg::Return`), as it posts every errand, so the command log, which
+    /// records orders, is not touched. Hashed and dumped only while `holds_return_state`.
+    PostKind post{};
+    Fixed post_x{};
+    Fixed post_y{};
+    /// G125: A HIT TO ANSWER, pending the unit's next posture beat: the TILE the shot came from
+    /// (the shooter's, as the bolt landed). `retaliate` sets it on its own hit, `defend` when a
+    /// friend on its own radar is hit. Hashed only while `holds_return_state`.
+    bool alarm{};
+    std::int16_t alarm_x{};
+    std::int16_t alarm_y{};
+    /// G125: a hit left its hull at or below `flee_on`: `withdraw` runs at its next beat.
+    bool flee{};
+    /// G125: RETALIATE'S LATCH. Once hit, it stays provoked FOR THE BATTLE -- he chose "you shoot
+    /// at me, I'm going to shoot at your whole family" over a calm-down timer -- so from that hit
+    /// on it acts on what its own radar sees, as `seek` does. Never cleared.
+    bool provoked{};
+    /// G125: the leash (`leash`, metres in the file) as a raw distance, and `flee_on` (per cent).
+    /// Like `posture`, pure functions of the scenario text, so neither is hashed nor dumped.
+    std::int32_t leash_raw{leash_raw_of(kDefaultLeashMetres)};
+    std::uint8_t flee_on{kDefaultFleeOn};
+    /// G125: the stance was written for this unit's GROUP (not inherited from its side). A
+    /// scavenger at a pool with none of its own is posted there with `withdraw` BY DEFAULT; one its
+    /// group gave a stance keeps it (bait is a tactic). Scenario text again: not hashed.
+    bool posture_written{};
 };
+
+/// G125: whether the unit holds any return-leg state: a post, a pending hit, a fleeing or provoked
+/// unit, a leg under way. False for every unit of a battle with no stance in its file (unless a
+/// scavenger at a pool flees by default), and then the hash and the dump carry none of it.
+[[nodiscard]] constexpr bool holds_return_state(const Unit& unit) noexcept {
+    return unit.post != PostKind::None || unit.alarm || unit.flee || unit.provoked
+           || unit.posture_leg != PostureLeg::Free;
+}
 
 /// True while `unit` is in the air (a jump begun and not yet landed).
 [[nodiscard]] constexpr bool airborne(const Unit& unit) noexcept {
@@ -1109,6 +1146,8 @@ inline constexpr std::int32_t kHeightUnitsPerTile = 64;
 /// A tile is TWO METRES across (`game::kMetresPerTile`, which asserts it equals this), so 32
 /// height units are a metre.
 inline constexpr std::int32_t kTileMetres = 2;
+static_assert(kPostureTileMetres == kTileMetres && kPostureTileRaw == Fixed::kOne,
+              "the leash's metres (posture.hpp) are the map's");
 /// GRAVITY (G7): 9.81 m/s^2, in raw (Q16.16 tiles) a tick a tick -- 9.81 m/s^2 / (2 m a tile) /
 /// (30 ticks a second)^2 * 65536 = 357.17. Not a game constant: the Earth's, in this world's
 /// units. (The jump's `kJumpGravity` is a different, chosen number -- 1 height unit a tick^2 is

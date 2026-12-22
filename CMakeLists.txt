@@ -396,6 +396,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_driven.cpp
         tests/test_idle_guns.cpp
         tests/test_stance.cpp
+        tests/test_return_leg.cpp
         tests/test_projectile.cpp
         tests/test_scrap.cpp
         tests/test_recycle.cpp

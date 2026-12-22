@@ -98,7 +98,7 @@ constexpr std::string_view kOldEnemyName = "enemy";
 // the order the parser's refusals list the keys in, the order of the parser's `index` for the
 // tables that dispatch on it, and the order the template writes. A value of an empty string is
 // "this instance does not say the key".
-constexpr std::array<KeySpec, 6> kGroupKeys{{
+constexpr std::array<KeySpec, 8> kGroupKeys{{
     {"kind", Shape::Kind, "what the group is made of", {"\"tank\"", "\"factory\"", "\"recycler\""}},
     {"count", Shape::Count, "how many of it", {"2", "1", "1"}},
     {"dx",
@@ -121,13 +121,24 @@ constexpr std::array<KeySpec, 6> kGroupKeys{{
      "G124: what the group's units do with what they KNOW; outranks the side's [human]/[alien] "
      "stance (left out: the side's, and a side with none stands)",
      {"", "\"stand\"", ""}},
+    {"leash",
+     Shape::Leash,
+     "G125: how far, in METRES, a 'leash' unit of the group chases from its post before it turns "
+     "back (left out: 40; a tile is 2 m)",
+     {"40", "", ""}},
+    {"flee_on",
+     Shape::FleeOn,
+     "G125: the hull a 'withdraw' unit of the group runs at, in whole PER CENT (left out: 25; 100 "
+     "runs at the first scratch). A scavenger sent to a pool with no stance of its own runs at "
+     "this too, and goes back to work",
+     {"25", "", ""}},
 }};
 
 /// G99: the keys of `[[human.group]]` and `[[alien.group]]`: the same five as `[[group]]`, in the
 /// same order (the parser reads both by `kGroupKeys`; `same_key_names` below holds them together),
 /// with their own words -- an offset here is from THE SIDE'S OWN base and is not mirrored -- and
 /// their own examples.
-constexpr std::array<KeySpec, 6> kSideGroupKeys{{
+constexpr std::array<KeySpec, 8> kSideGroupKeys{{
     {"kind", Shape::Kind, "what the group is made of", {"\"hover_tank\"", "\"factory\"", ""}},
     {"count", Shape::Count, "how many of it (a seat is one unit: leave it out)", {"", "1", ""}},
     {"dx",
@@ -151,6 +162,14 @@ constexpr std::array<KeySpec, 6> kSideGroupKeys{{
      "G124: what this group's units do with what they KNOW; outranks this side's [human]/[alien] "
      "stance",
      {"", "\"seek\"", ""}},
+    {"leash",
+     Shape::Leash,
+     "G125: how far, in METRES, a 'leash' unit of this group chases from its post (left out: 40)",
+     {"30", "", ""}},
+    {"flee_on",
+     Shape::FleeOn,
+     "G125: the hull, in whole PER CENT, a 'withdraw' unit of this group runs at (left out: 25)",
+     {"25", "", ""}},
 }};
 
 /// G108: `litter` is what LIES ON THE GROUND (it was called `scrap`, which a file may no longer
@@ -437,6 +456,8 @@ constexpr std::size_t kCount = 1;
 constexpr std::size_t kDx = 2;
 constexpr std::size_t kPlayer = 4; ///< G99: the seat; the only key a group may leave out
 constexpr std::size_t kStance = 5; ///< G124: a group's stance; left out, the side's
+constexpr std::size_t kLeash = 6;  ///< G125: metres; left out, `kDefaultLeashMetres`
+constexpr std::size_t kFleeOn = 7; ///< G125: whole per cent; left out, `kDefaultFleeOn`
 /// kind, count, dx, dy and player. `dy` is never compared, so it needs no index.
 constexpr std::size_t kKeyCount = kGroupKeys.size();
 
@@ -637,6 +658,7 @@ private:
     std::string side_assignment(int number, std::string_view key, std::string_view raw);
     std::string standing(int number, const Value& value, sim::SideStart& start);
     std::string read_posture(int number, const Value& value, std::optional<sim::Posture>& posture);
+    std::string read_leash_or_flee(int number, std::size_t key, const Value& value);
     std::string point_assignment(int number, std::string_view key, std::string_view raw);
     std::string wave_assignment(int number, std::string_view key, std::string_view raw);
     std::string close_wave();
@@ -1774,6 +1796,66 @@ std::string Reader::side_assignment(int number, std::string_view key, std::strin
     return {};
 }
 
+/// G125: `0.25` -> 25, `0.5` -> 50, `1.0` -> 100: the whole per cent a FRACTION of one meant, when
+/// it is one; -1 otherwise. Read off the digits (no float is parsed), so the refusal can name it.
+int percent_of_fraction(std::string_view text) {
+    const std::size_t point = text.find('.');
+    if (point == std::string_view::npos || point == 0 || point + 1 >= text.size()) {
+        return -1;
+    }
+    const std::string_view whole = text.substr(0, point);
+    std::string_view frac = text.substr(point + 1);
+    if (whole != "0" && whole != "1") {
+        return -1;
+    }
+    if (!std::all_of(frac.begin(), frac.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        return -1;
+    }
+    while (frac.size() > 2 && frac.back() == '0') {
+        frac.remove_suffix(1);
+    }
+    if (frac.size() > 2) {
+        return -1; // 0.255 is no whole per cent
+    }
+    int hundredths = (frac.at(0) - '0') * 10 + (frac.size() == 2 ? frac.at(1) - '0' : 0);
+    hundredths += whole == "1" ? 100 : 0;
+    return hundredths >= sim::kMinFleeOn && hundredths <= sim::kMaxFleeOn ? hundredths : -1;
+}
+
+/// G125: a group's `leash` (whole METRES, `kMinLeashMetres..kMaxLeashMetres`) or `flee_on` (whole
+/// PER CENT, 1..100). Integers only: a fraction such as `0.25` is refused, naming the integer it
+/// meant (`flee_on = 25`), because the sim holds no floats and a per cent is a per cent everywhere.
+std::string Reader::read_leash_or_flee(int number, std::size_t key, const Value& value) {
+    const bool leash = key == kLeash;
+    const int low = leash ? sim::kMinLeashMetres : sim::kMinFleeOn;
+    const int high = leash ? sim::kMaxLeashMetres : sim::kMaxFleeOn;
+    const std::string what
+        = leash ? "'leash' is a whole number of metres, " + range_text(low, high)
+                : "'flee_on' is a whole per cent of the hull, " + range_text(low, high);
+    int number_value = 0;
+    if (value.quoted || !parse_number(value.text, number_value)) {
+        std::string hint;
+        if (!leash && !value.quoted) {
+            if (const int percent = percent_of_fraction(value.text); percent > 0) {
+                hint = ": " + std::string(value.text)
+                       + " of the hull is written flee_on = " + std::to_string(percent)
+                       + " (an INTEGER per cent; the sim holds no floats)";
+            }
+        }
+        return at_line(number, what + ", not " + describe(value) + hint);
+    }
+    if (number_value < low || number_value > high) {
+        return at_line(number, what + ", not " + std::to_string(number_value));
+    }
+    if (leash) {
+        pending_.group.leash_metres = number_value;
+    } else {
+        pending_.group.flee_on = number_value;
+    }
+    pending_.seen.at(key) = true;
+    return {};
+}
+
 /// G124: a `stance` value, a side's or a group's: a double-quoted name of a row of THE TABLE
 /// (`sim::kPostures`), or a refusal naming every row there is.
 std::string Reader::read_posture(int number, const Value& value,
@@ -1846,6 +1928,9 @@ std::string Reader::store(int number, std::size_t key, const Value& value) {
         pending_.player_line = number;
         pending_.seen.at(key) = true;
         return {};
+    }
+    if (key == kLeash || key == kFleeOn) {
+        return read_leash_or_flee(number, key, value);
     }
     int number_value = 0;
     if (value.quoted || !parse_number(value.text, number_value)) {
@@ -2245,6 +2330,14 @@ std::string accepts(Shape shape) {
                "\"alien\" (an attack on the nearest unit of that side), or \"enemy\" (the side "
                "this script is NOT: human in [script.alien], alien in [script.human]). A plan "
                "cannot attack its own side: that is refused";
+    case Shape::Leash:
+        return "an integer " + range(sim::kMinLeashMetres, sim::kMaxLeashMetres)
+               + ", METRES from the unit's post (a tile is 2 m: 40 is 20 tiles); only a 'leash' "
+                 "stance reads it";
+    case Shape::FleeOn:
+        return "an integer " + range(sim::kMinFleeOn, sim::kMaxFleeOn)
+               + ", a whole PER CENT of the hull (25, never 0.25: the sim holds no floats); only "
+                 "a 'withdraw' stance (and a scavenger posted at a pool) reads it";
     case Shape::Stance: {
         std::string out = "a double-quoted stance, a row of THE STANCE TABLE (trigger / movement / "
                           "returns on): ";
