@@ -24,25 +24,17 @@ namespace protekt::sim {
 /// short enough that a ghost does not claim a spot a tank left a minute ago.
 inline constexpr Tick kSightMemoryTicks = 900;
 
-/// A turret's, a gun tower's and a gun spire's sight: their gun's 16 tiles and four more, so a
-/// sentry never fires at what its side cannot see.
-inline constexpr int kSentrySightTiles = 20;
-
 /// THE TABLE (tiles; integers). Every vehicle looks as far as its radar panel does
 /// (`radar_radius_tiles`: 40, the scout 80), so what the sim knows and what the radar draws are one
-/// number. A sentry (a turret standing or crawling, a gun tower, a gun spire) sees
-/// `kSentrySightTiles`. EVERYTHING ELSE IS BLIND (0): the factory, the deployed recycler, the
-/// deployed scavenger on its pool, the power plant and the other buildings, and the power lung.
-/// A building has no eyes of its own -- a base is watched by the units standing at it -- and
-/// the alien Antenna's and the relay bunker's functions are not built, so they stay blind until
-/// they are.
+/// number. G131: that includes a sentry (a turret standing or crawling, a gun tower, a gun spire):
+/// its 40 is its radar's, not a half of it, so what it sees reaches its side's map and a sentry
+/// never fires at what its side cannot see (its gun reaches 16). EVERYTHING ELSE IS BLIND (0): the
+/// factory, the deployed recycler, the deployed scavenger on its pool, the power plant and the
+/// other buildings, and the power lung. A building has no eyes of its own -- a base is watched by
+/// the units standing at it -- and the alien Antenna's and the relay bunker's functions are not
+/// built, so they stay blind until they are.
 [[nodiscard]] constexpr int sight_radius_tiles(UnitKind kind) noexcept {
     switch (kind) {
-    case UnitKind::Turret:
-    case UnitKind::DeployedTurret:
-    case UnitKind::GunTower:
-    case UnitKind::GunSpire:
-        return kSentrySightTiles;
     case UnitKind::Factory:
     case UnitKind::DeployedRecycler:
     case UnitKind::DeployedScavenger:

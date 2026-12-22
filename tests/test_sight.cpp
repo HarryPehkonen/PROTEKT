@@ -60,9 +60,10 @@ TEST(Sight, TheTableIsPinnedSoAnEditIsDeliberate) {
     EXPECT_EQ(sight_radius_tiles(UnitKind::Tank), 40);
     EXPECT_EQ(sight_radius_tiles(UnitKind::Scout), 80);
     EXPECT_EQ(sight_radius_tiles(UnitKind::Recycler), 40);
-    EXPECT_EQ(sight_radius_tiles(UnitKind::Turret), kSentrySightTiles);
-    EXPECT_EQ(sight_radius_tiles(UnitKind::DeployedTurret), kSentrySightTiles);
-    EXPECT_EQ(sight_radius_tiles(UnitKind::GunTower), kSentrySightTiles);
+    EXPECT_EQ(sight_radius_tiles(UnitKind::Turret), 40);
+    EXPECT_EQ(sight_radius_tiles(UnitKind::DeployedTurret), 40);
+    EXPECT_EQ(sight_radius_tiles(UnitKind::GunTower), 40);
+    EXPECT_EQ(sight_radius_tiles(UnitKind::GunSpire), 40);
     EXPECT_EQ(sight_radius_tiles(UnitKind::Factory), 0);
     EXPECT_EQ(sight_radius_tiles(UnitKind::DeployedRecycler), 0);
     EXPECT_EQ(sight_radius_tiles(UnitKind::DeployedScavenger), 0);
@@ -83,8 +84,48 @@ TEST(Sight, EveryVehicleLooksAsFarAsItsRadarPanelDraws) {
 }
 
 TEST(Sight, ASentrySeesPastItsGun) {
-    EXPECT_GE(static_cast<std::int64_t>(kSentrySightTiles) * Fixed::kOne,
+    EXPECT_GE(static_cast<std::int64_t>(sight_radius_tiles(UnitKind::Turret)) * Fixed::kOne,
               spec_of(UnitKind::Turret).range().raw);
+}
+
+TEST(Sight, ASentrysRadarIsItsSidesKnowledgeNotHalfOfIt) {
+    // G131: the radar panel draws `radar_radius_tiles`; the knowledge grants `sight_radius_tiles`.
+    for (const UnitKind kind :
+         {UnitKind::Turret, UnitKind::DeployedTurret, UnitKind::GunTower, UnitKind::GunSpire}) {
+        EXPECT_EQ(sight_radius_tiles(kind), radar_radius_tiles(kind)) << "kind " << int(kind);
+    }
+    EXPECT_EQ(sight_radius_tiles(UnitKind::Power), 0); // a building still sees nothing
+}
+
+TEST(Sight, ADeployedTurretAloneKnowsAHostileThirtyTilesOffButNotFortyOne) {
+    for (const UnitKind kind :
+         {UnitKind::Turret, UnitKind::DeployedTurret, UnitKind::GunTower, UnitKind::GunSpire}) {
+        for (const int dist : {30, 40, 41}) {
+            const std::vector<Unit> units{unit_at(kind, Side::Player, 1, 50, 50),
+                                          unit_at(UnitKind::Tank, Side::Enemy, 2, 50 + dist, 50)};
+            SideKnowledge side;
+            side.update(units, Side::Player, 1);
+            EXPECT_EQ(side.sighting(UnitId{2}, 1).sight, dist <= 40 ? Sight::Seen : Sight::Unseen)
+                << "kind " << int(kind) << " at " << dist;
+        }
+    }
+    // in a whole sim: the turret 30 tiles from the hostile, every other friend 200 tiles away
+    Sim sim = make({{UnitKind::DeployedTurret, Side::Player, 50, 50},
+                    {UnitKind::Tank, Side::Player, 250, 50},
+                    {UnitKind::Tank, Side::Enemy, 80, 50}},
+                   true);
+    EXPECT_EQ(sim.sighting(Side::Player, sim.units()[2].id).sight, Sight::Seen);
+    EXPECT_TRUE(game::available_to_viewer(sim, viewer_of(sim, sim.units()[1].id), sim.units()[2]));
+}
+
+TEST(Sight, AScoutStillSeesEightyTiles) {
+    const std::vector<Unit> units{unit_at(UnitKind::Scout, Side::Player, 1, 50, 50),
+                                  unit_at(UnitKind::Tank, Side::Enemy, 2, 130, 50),
+                                  unit_at(UnitKind::Tank, Side::Enemy, 3, 131, 50)};
+    SideKnowledge side;
+    side.update(units, Side::Player, 1);
+    EXPECT_EQ(side.sighting(UnitId{2}, 1).sight, Sight::Seen);
+    EXPECT_EQ(side.sighting(UnitId{3}, 1).sight, Sight::Unseen);
 }
 
 TEST(Sight, TheRimCountsAndOneRawBeyondItDoesNot) {
