@@ -484,6 +484,7 @@ Observation observe(const Sim& sim, Side side) {
     observation.ore = sim.ore(side);
     observation.capacity = sim.capacity(side);
     observation.fog = sim.sight_enabled();
+    observation.hits_taken = sim.hits_taken(side); // G127
     for (const Unit& unit : sim.units()) {
         if (!unit.alive || unit.kind == UnitKind::PowerLung) {
             continue; // (a Lung is a component of a structure: no commander's view lists it, N3)

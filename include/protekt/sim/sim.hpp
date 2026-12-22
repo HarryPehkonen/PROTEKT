@@ -447,6 +447,14 @@ public:
     /// The bolts that landed during the most recent step. Output, not state: it is rebuilt by every
     /// step and is not part of the hash.
     [[nodiscard]] const std::vector<Impact>& impacts() const noexcept;
+    /// G127: HOW OFTEN THIS SIDE HAS BEEN HIT, over the battle: one per hit of `impacts()` whose
+    /// victim is of `side` and whose shooter is of the other side (a kill is a hit; a friend's
+    /// stray bolt is none), saturating. What a plan's `when = "attacked"` waits on. DERIVED from
+    /// the impacts every step, so a replay -- a dump -- rebuilds it tick for tick from the scenario
+    /// and the command log, as it rebuilds `knowledge`; NOT hashed, so no battle hashes otherwise.
+    [[nodiscard]] std::uint32_t hits_taken(Side side) const noexcept {
+        return hits_taken_.at(static_cast<std::size_t>(side));
+    }
 
     /// The shots this step made: the firing unit and the unit it was aimed at, or an invalid target
     /// for a shot fired at nothing. Cleared at the start of every step, like `impacts()`, and NOT
@@ -546,6 +554,8 @@ private:
     /// scavenger hashes exactly as before.
     std::array<std::uint16_t, 2> ore_{};
     std::vector<Impact> impacts_{};
+    /// G127: `hits_taken`, indexed by `Side`. Derived from `impacts_`; not hashed.
+    std::array<std::uint32_t, 2> hits_taken_{};
     std::vector<Shot> shots_{};
     std::vector<Landing> landings_{};
     std::vector<Order> pending_{};

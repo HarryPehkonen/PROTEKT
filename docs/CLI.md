@@ -544,6 +544,10 @@ wave that says two (or none) is refused by name and line:
 | `at = 900` | 900 ticks into the battle (a clock) | |
 | `after = "probe"` | `delay` ticks after the earlier wave `probe` was sent (a clock again) | `delay` is for this only |
 | `when = "alien_seen"` | the first think at which the alien side **sights** a human unit (a cause) | nothing else; `delay` is refused |
+| `when = "attacked"` | the first think after one of the scripted side's units was **hit** by the other side (a cause, G127) | nothing else; `delay` is refused |
+
+`when` takes exactly these two causes, `"alien_seen"` and `"attacked"`; any other word is refused
+with the list (`'when' is one of "alien_seen" (...) or "attacked" (...), got the string "..."`).
 
 `when = "alien_seen"` is the first cause there is. Four things it decides, each of them in the trace:
 
@@ -573,6 +577,24 @@ With fog on (the default since G116), the human side is not attacked on a schedu
 vehicle has been seen. `--script-trace` says why it has not gone yet:
 `[4120] wave "answer"  when alien_seen  waiting (nothing sighted, tick 4120)` (or `only remembered`,
 or `sighted, cooldown ends at tick N`), and when it goes, `sent at tick T ... with N unit(s), once`.
+
+**`when = "attacked"` (G127).** The wave is sent on the first think after a unit of the scripted
+side was damaged by the other side -- any unit, a building too, a kill as well as a scratch; which
+one is not asked. It is the sim's own record of every hit (the one the `retaliate` and `defend`
+stances read), counted per side (`Sim::hits_taken`, derived from the hits every step, so a dump
+replays it; not part of the state hash). Once per wave; a hit that came before the wave was loaded
+(a script reloaded in a battle already under fire) does not count -- it waits for the next. No
+cooldown: two `attacked` waves go on the same hit. There is no `ally_attacked`: for a side's plan
+every unit of the side is "us", so it would be this word twice. The trace while it waits:
+`[4120] wave "reserve"  when attacked  waiting: nothing has been hit (tick 4120)`.
+
+```toml
+[[script.waves]]
+name  = "reserve"
+when  = "attacked"
+to    = "gate"
+units = ["tank", "tank"]
+```
 
 `duel.toml`:
 

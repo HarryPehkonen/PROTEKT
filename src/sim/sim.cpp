@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -3943,6 +3944,30 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
     }
 }
 
+/// G127: THE ONE PREDICATE A HIT IS READ BY. A hit counts -- for a posture's `damaged` and
+/// `ally_damaged` (`posture_hits`), for the reveal of whoever fired it (G88, `refresh_sight`), and
+/// for a side's plan waiting on `when = "attacked"` (`tally_hits`) -- when both the victim and the
+/// shooter are in the unit table and they are on DIFFERENT sides. A friend's stray bolt is not an
+/// attack on anyone.
+[[nodiscard]] bool hostile_hit(const Unit* victim, const Unit* shooter) noexcept {
+    return victim != nullptr && shooter != nullptr && shooter->side != victim->side;
+}
+
+/// G127: THE SIDE WAS HIT. Every hostile hit of this step (`hostile_hit`, every damage path's
+/// record in `impacts`) adds one to the victim's side's tally, saturating. A kill is a hit. Read by
+/// the side's commander (`Observation::hits_taken`), which compares it with the tally it last saw.
+void tally_hits(const std::vector<Unit>& units, const std::vector<Impact>& impacts,
+                std::array<std::uint32_t, 2>& hits_taken) noexcept {
+    for (const Impact& impact : impacts) {
+        const Unit* victim = find_const(units, impact.victim);
+        if (!hostile_hit(victim, find_const(units, impact.shooter))) {
+            continue;
+        }
+        std::uint32_t& tally = hits_taken.at(static_cast<std::size_t>(victim->side));
+        tally += tally == std::numeric_limits<std::uint32_t>::max() ? 0U : 1U;
+    }
+}
+
 /// G125: THE HITS A POSTURE ANSWERS, read off the step's own record of every hit (`impacts`, the
 /// one hook every damage path writes, as G88's reveal reads it), after the damage. For each hit by
 /// an enemy whose shooter still stands, the PLACE IT CAME FROM is the shooter's tile as the bolt
@@ -3966,7 +3991,7 @@ void posture_hits(std::vector<Unit>& units, const std::vector<Impact>& impacts,
     for (const Impact& impact : impacts) {
         Unit* victim = find_mut(units, impact.victim);
         const Unit* shooter = find_const(units, impact.shooter);
-        if (victim == nullptr || shooter == nullptr || shooter->side == victim->side) {
+        if (!hostile_hit(victim, shooter)) {
             continue;
         }
         const auto from_x
@@ -4094,7 +4119,7 @@ void Sim::refresh_sight() {
     for (const Impact& impact : impacts_) {
         const Unit* victim = find_const(units_, impact.victim);
         const Unit* shooter = find_const(units_, impact.shooter);
-        if (victim == nullptr || shooter == nullptr || shooter->side == victim->side) {
+        if (!hostile_hit(victim, shooter)) {
             continue; // (a friend's stray bolt tells nobody anything)
         }
         revealed.at(static_cast<std::size_t>(victim->side)).push_back(shooter->id);
@@ -4620,6 +4645,8 @@ void Sim::step(StepTimings* timings) {
     }
     // G125: the hits this step's damage made, for the postures that answer them (`posture_hits`).
     posture_hits(units_, impacts_, scenario_.seed);
+    // G127: and for a side's plan that waits on being hit (`when = "attacked"`).
+    tally_hits(units_, impacts_, hits_taken_);
     if (tracing) {
         meter_.refusals = nullptr;
         for (std::size_t i = 0; i < traced.size() && i < units_.size(); ++i) {

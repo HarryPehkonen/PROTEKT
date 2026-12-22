@@ -136,14 +136,16 @@ bool remembers_human(const sim::Observation& observation) {
 } // namespace
 
 ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& script,
-                                                          const sim::ScriptWave& wave) const {
+                                                          const sim::ScriptWave& wave,
+                                                          const sim::Observation& now) const {
     WaveState state;
     state.name = wave.name;
     state.at = wave.at.value_or(0);
     state.delay = wave.delay;
     state.to = wave.to;
     state.after_name = wave.after;
-    state.when_seen = wave.when == sim::WaveWhen::AlienSeen;
+    state.when = wave.when;
+    state.hits_mark = now.hits_taken; // G127: a hit before the wave was loaded is not its cause
     bool is_point = false;
     for (const sim::ScriptPoint& point : script.points) {
         if (point.name == wave.to) {
@@ -232,8 +234,8 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     std::size_t next = first_wave_unit;
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
-        WaveState state = make_wave(script, wave);
-        for (std::size_t i = 0; i < w && !wave.at.has_value() && !state.when_seen; ++i) {
+        WaveState state = make_wave(script, wave, opening);
+        for (std::size_t i = 0; i < w && !wave.at.has_value() && !state.caused(); ++i) {
             if (script.waves.at(i).name == wave.after) {
                 state.after = static_cast<int>(i);
             }
@@ -291,8 +293,8 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
     int missing = 0;
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
-        WaveState state = make_wave(script, wave);
-        if (!wave.at.has_value() && !state.when_seen) {
+        WaveState state = make_wave(script, wave, now);
+        if (!wave.at.has_value() && !state.caused()) {
             // The new script's own earlier waves first, then a wave already sent.
             for (std::size_t i = 0; i < next.size() && state.after < 0; ++i) {
                 const std::size_t j = next.size() - 1 - i; // latest first
@@ -604,7 +606,11 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
         }
         if (!wave.sent) {
             bool due = false;
-            if (wave.when_seen) {
+            if (wave.when == sim::WaveWhen::Attacked) {
+                // G127: a hit on any unit of the side since the wave was loaded, once.
+                due = observation.hits_taken > wave.hits_mark;
+                wave.why = due ? WaveState::Why::None : WaveState::Why::HitNothing;
+            } else if (wave.when == sim::WaveWhen::AlienSeen) {
                 // G95: a sighting, once per wave, and a cooldown after any wave a sighting sent.
                 const bool sighted = sights_human(observation);
                 const bool cooling
@@ -634,7 +640,7 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
             // A built wave goes out when there is something of it to send.
             wave.sent = due && (!wave.built || !ready.empty());
             wave.sent_tick = wave.sent ? observation.tick : 0;
-            if (wave.sent && wave.when_seen) {
+            if (wave.sent && wave.when == sim::WaveWhen::AlienSeen) {
                 seen_fired_ = true;
                 seen_fired_tick_ = observation.tick;
             }
@@ -1193,8 +1199,10 @@ std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation
     if (wave.after >= 0) {
         line += " after \"" + wave.after_name + "\"";
     }
-    if (wave.when_seen) {
-        line += "  when " + std::string(sim::kWhenAlienSeen);
+    for (const sim::WhenCause& cause : sim::kWhenCauses) {
+        if (wave.when == cause.when) {
+            line += "  when " + std::string(cause.name);
+        }
     }
     if (!wave.sent) {
         const std::string to_go
@@ -1219,6 +1227,8 @@ std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation
         case WaveState::Why::SeenCooldown:
             return line + "  waiting (sighted, cooldown ends at tick "
                    + std::to_string(wave.due_tick) + ", tick " + std::to_string(now) + ")";
+        case WaveState::Why::HitNothing:
+            return line + "  waiting: nothing has been hit (tick " + std::to_string(now) + ")";
         case WaveState::Why::None:
             break;
         }
@@ -1231,7 +1241,7 @@ std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation
     if (!wave.told_sent) {
         wave.told_sent = true;
         return line + "  sent at tick " + std::to_string(wave.sent_tick) + " to \"" + wave.to
-               + "\" with " + std::to_string(alive) + " unit(s)" + (wave.when_seen ? ", once" : "");
+               + "\" with " + std::to_string(alive) + " unit(s)" + (wave.caused() ? ", once" : "");
     }
     if (!wave.told_dead && !wave.ids.empty() && alive == 0 && wave.every == 0) {
         wave.told_dead = true;
@@ -1360,9 +1370,9 @@ ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observat
         out.after = wave.after < 0 ? std::string{} : wave.after_name;
         out.to = wave.to;
         out.built = wave.built;
-        if (wave.when_seen) {
+        if (wave.caused()) {
             if (wave.sent) {
-                out.due = wave.sent_tick; // a sighting has no tick until it came
+                out.due = wave.sent_tick; // a sighting or a hit has no tick until it came
             }
         } else if (wave.after < 0) {
             out.due = wave.at;

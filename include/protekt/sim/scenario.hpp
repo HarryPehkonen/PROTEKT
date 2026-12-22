@@ -113,14 +113,35 @@ struct ScriptPoint {
 
 /// G95: THE FIRST CAUSE. A wave may say `when = "alien_seen"` instead of `at` / `after`: it is sent
 /// on the first think at which this side's shared knowledge holds a SIGHTED human unit
-/// (`Sight::Seen`
-/// -- reached by a radar now, or hurt by it this tick; a remembered `Stale` one is NOT a sighting),
-/// once, and not before `kSeenCooldownTicks` after the last wave that fired on a sighting. With the
-/// knowledge model off every living human unit is known, so it fires on the first think.
-enum class WaveWhen : std::uint8_t { Tick, AlienSeen };
+/// (`Sight::Seen` -- reached by a radar now, or hurt by it this tick; a remembered `Stale` one is
+/// NOT a sighting), once, and not before `kSeenCooldownTicks` after the last wave that fired on a
+/// sighting. With the knowledge model off every living human unit is known, so it fires on the
+/// first think.
+///
+/// G127: THE SECOND CAUSE. `when = "attacked"`: the wave is sent on the first think at which the
+/// side has been HIT (`Sim::hits_taken`, `Observation::hits_taken`: one of its units damaged by the
+/// other side -- the sim's own record of every hit, the one the `damaged` stance trigger reads)
+/// since the wave was loaded, once. Which unit is not asked: a plan runs because a class of thing
+/// dinged. There is no `ally_attacked`: for a side's plan every unit of the side is "us", so it
+/// would be this word again. No cooldown: two `attacked` waves go on the same hit.
+enum class WaveWhen : std::uint8_t { Tick, AlienSeen, Attacked };
 
 inline constexpr std::string_view kWhenAlienSeen = "alien_seen"; ///< the file's word for it
+inline constexpr std::string_view kWhenAttacked = "attacked";    ///< G127
 inline constexpr Tick kSeenCooldownTicks = 900; ///< 30 s between two sightings' waves
+
+/// G127: THE CLOSED LIST of causes, the one table the parser reads a `when` from, refuses an
+/// unknown one with, and the template (`protekt-map scenario`) prints. `Tick` is not in it: a clock
+/// is said with `at` or `after`, never with `when`.
+struct WhenCause {
+    std::string_view name;
+    WaveWhen when;
+    std::string_view means; ///< for the refusal and the template
+};
+inline constexpr std::array<WhenCause, 2> kWhenCauses{{
+    {kWhenAlienSeen, WaveWhen::AlienSeen, "the first time the alien side sees a human unit"},
+    {kWhenAttacked, WaveWhen::Attacked, "the first time one of this side's units is hit"},
+}};
 
 /// G80: ONE WAVE -- units that exist at the enemy base from the start but are HELD until their
 /// moment. The moment is `at` ticks into the battle, or `delay` ticks after the wave named `after`

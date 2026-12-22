@@ -60,6 +60,10 @@ namespace protekt::ai {
 ///   - G95, `when = "alien_seen"`: the wave is due at the first think at which `sights_human` holds
 ///     (a `Seen` human unit; with the model off, any living one) -- ONCE, and not before
 ///     `kSeenCooldownTicks` after the last wave sent this way. `Stale` is not a sighting.
+///   - G127, `when = "attacked"`: the wave is due at the first think at which the side's hit
+///     tally (`Observation::hits_taken`) is past what it was when the wave was loaded (by
+///     `set_script`, or by a `reload` that rebuilt it) -- ONCE, no cooldown. Which unit was hit,
+///     and by whom, is not asked.
 ///   - BUILT WAVES (`ScriptWave::built`): units that appear and match a built wave are CLAIMED by
 ///     it, held, and sent when it is due and at least one is alive; a unit no built wave wants
 ///     defends where it stands, as an unwaved combatant always did.
@@ -254,11 +258,17 @@ private:
             NoUnits,
             SeenNothing,    // G95: no human unit is Seen
             SeenRemembered, // G95: none Seen, some only remembered (Stale)
-            SeenCooldown    // G95: Seen, but another sighting's wave went less than a cooldown ago
+            SeenCooldown,   // G95: Seen, but another sighting's wave went less than a cooldown ago
+            HitNothing      // G127: no unit of the side has been hit since the wave was loaded
         };
         Why why{Why::None};
-        sim::Tick due_tick{};  ///< At / AfterDelay / SeenCooldown: the tick it waits for
-        bool when_seen{false}; ///< G95: sent by a sighting, not by a tick
+        sim::Tick due_tick{}; ///< At / AfterDelay / SeenCooldown: the tick it waits for
+        /// G95/G127: what sends it -- a clock (`Tick`), a sighting, or a hit.
+        sim::WaveWhen when{sim::WaveWhen::Tick};
+        /// G127: the side's hit tally (`Observation::hits_taken`) when the wave was loaded; an
+        /// `attacked` wave is due once the tally has grown past it.
+        std::uint32_t hits_mark{};
+        [[nodiscard]] bool caused() const noexcept { return when != sim::WaveWhen::Tick; }
         bool told_sent{false};
         bool told_dead{false};
     };
@@ -302,7 +312,8 @@ private:
     [[nodiscard]] HoldState* hold_of(sim::UnitId unit);
     [[nodiscard]] bool hold_active(const HoldState& hold) const;
     void bind_economy(const sim::Script& script);
-    [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave) const;
+    [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave,
+                                      const sim::Observation& now) const;
     [[nodiscard]] bool already_ordered(sim::UnitId unit) const;
     void note_base(const sim::Observation& observation);
     // G94

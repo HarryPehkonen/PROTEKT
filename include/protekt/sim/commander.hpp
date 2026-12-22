@@ -70,6 +70,10 @@ struct Observation {
     bool fog{false};
     std::vector<Sighting> sightings{};
     std::vector<UnitView> remembered{};
+    /// G127: THE OBSERVER'S OWN HITS -- `Sim::hits_taken` for this side: how many times the other
+    /// side has hit one of its units so far in the battle. A side knows when it is shot (nothing
+    /// says by whom or where: that is the knowledge model's business). Zero for a hand-built one.
+    std::uint32_t hits_taken{};
 };
 
 /// G86: the enemy units this observation's side KNOWS, as it knows them: every one when the model

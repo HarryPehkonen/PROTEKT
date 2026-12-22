@@ -244,8 +244,8 @@ constexpr std::array<KeySpec, 9> kWaveKeys{{
     {"delay", Shape::Tick, "with 'after': that many ticks later (default 0)", {"", "600", ""}, 2},
     {"when",
      Shape::WhenCause,
-     "when it is sent: the first time an alien unit's side SEES a human unit (say this OR 'at' OR "
-     "'after'); once per wave, and 900 ticks after any other wave sent this way",
+     "when it is sent: on a cause, the first time it happens (say this OR 'at' OR 'after'); once "
+     "per wave. The causes are listed under WHEN A WAVE IS SENT",
      {"", "", "\"alien_seen\""},
      4},
     {"to", Shape::Destination, "required: where it goes", {"\"human\"", "\"ridge\"", "\"enemy\""}},
@@ -460,6 +460,20 @@ constexpr std::size_t kLeash = 6;  ///< G125: metres; left out, `kDefaultLeashMe
 constexpr std::size_t kFleeOn = 7; ///< G125: whole per cent; left out, `kDefaultFleeOn`
 /// kind, count, dx, dy and player. `dy` is never compared, so it needs no index.
 constexpr std::size_t kKeyCount = kGroupKeys.size();
+
+/// G127: every cause `when` accepts, quoted, with what it means, in the table's order:
+/// `"alien_seen" (the first time ...) or "attacked" (the first time ...)`.
+std::string when_causes() {
+    std::string out;
+    for (std::size_t i = 0; i < sim::kWhenCauses.size(); ++i) {
+        const sim::WhenCause& cause = sim::kWhenCauses.at(i);
+        if (i > 0) {
+            out += i + 1 == sim::kWhenCauses.size() ? " or " : ", ";
+        }
+        out += "\"" + std::string(cause.name) + "\" (" + std::string(cause.means) + ")";
+    }
+    return out;
+}
 
 /// "a..b", for a refusal that names a range.
 std::string range_text(int low, int high) {
@@ -1281,13 +1295,15 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
         if (std::string error = once(wave_.has_when); !error.empty()) {
             return error;
         }
-        if (value.text != sim::kWhenAlienSeen) {
-            return at_line(number, "'when' is \"" + std::string(sim::kWhenAlienSeen)
-                                       + "\" (the first time the alien side sees a human unit; "
-                                         "the only cause there is yet), got "
-                                       + describe(value));
+        // G127: the closed list, read from its one table; an unknown cause is refused with it.
+        const auto cause
+            = std::find_if(sim::kWhenCauses.begin(), sim::kWhenCauses.end(),
+                           [&](const sim::WhenCause& c) { return c.name == value.text; });
+        if (cause == sim::kWhenCauses.end()) {
+            return at_line(number,
+                           "'when' is one of " + when_causes() + ", got " + describe(value));
         }
-        wave.when = sim::WaveWhen::AlienSeen;
+        wave.when = cause->when;
     } else if (key == "from") {
         if (std::string error = once(wave_.has_from); !error.empty()) {
             return error;
@@ -2316,13 +2332,16 @@ std::string accepts(Shape shape) {
     case Shape::WaveBefore:
         return "a double-quoted name of a wave written EARLIER in this file";
     case Shape::WhenCause:
-        return "\"" + std::string(sim::kWhenAlienSeen)
+        // G127: every cause of the parser's table, in its order.
+        return "one of " + when_causes() + ". \"" + std::string(sim::kWhenAlienSeen)
                + "\": the alien side has SIGHTED a human unit now (a radar reached it, or it was "
-                 "hurt this tick; a unit only remembered does not count). It is sent ONCE, never "
-                 "sooner than "
+                 "hurt this tick; a unit only remembered does not count), never sooner than "
                + std::to_string(sim::kSeenCooldownTicks)
-               + " ticks after another wave sent this way, so it needs no 'delay'. With "
-                 "[fog] off every human unit is known and it is sent at once";
+               + " ticks after another wave sent this way; with [fog] off every human unit is "
+                 "known and it is sent at once. \""
+               + std::string(sim::kWhenAttacked)
+               + "\": a unit of the wave's side was damaged by the other side since the script "
+                 "was loaded (which unit is not asked). Each is sent ONCE and needs no 'delay'";
     case Shape::WaveAny:
         return "a double-quoted name of a wave of this script";
     case Shape::Destination:
@@ -2441,10 +2460,8 @@ std::string preamble() {
     out += "#\n# WHEN A WAVE IS SENT\n";
     comment(out, "#   ",
             "A wave says exactly one of `at` (ticks into the battle), `after` (a wave written "
-            "earlier, plus `delay`) and `when` (a cause: \""
-                + std::string(sim::kWhenAlienSeen)
-                + "\", the first sighting of a human unit). `delay` needs `after`. `every` needs "
-                  "from = \"built\".");
+            "earlier, plus `delay`) and `when` (a cause: "
+                + when_causes() + "). `delay` needs `after`. `every` needs from = \"built\".");
     return out;
 }
 
