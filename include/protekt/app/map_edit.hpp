@@ -125,6 +125,16 @@ int paint_terrain(MapDoc& map, int cx, int cy, int radius, world::Terrain kind);
 /// document is untouched).
 int remove_scenery(MapDoc& map, int x, int y);
 
+/// G129: THE PLANT BRUSH WITH WIDTH. Stands a plant of `kind` on EVERY tile within the brush disc
+/// (`brush_corners`: the very disc the ground, flatten and paint tools read, so one radius means
+/// one thing) centred on tile (cx, cy), row-major, appended in that order -- the same click on the
+/// same map gives the same file. A tile that ALREADY CARRIES A PLANT (of any kind) is left as it
+/// is, so a plant is never doubled; off-map tiles are not in the disc. Returns how many were added.
+int add_scenery_brush(MapDoc& map, game::SceneryKind kind, int cx, int cy, int radius);
+
+/// G129: ERASES every plant on every tile within the same disc; returns how many plants went.
+int remove_scenery_brush(MapDoc& map, int cx, int cy, int radius);
+
 /// Whether tile (x, y) holds a plant of `kind`.
 [[nodiscard]] bool has_scenery(const MapDoc& map, game::SceneryKind kind, int x, int y);
 

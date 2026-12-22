@@ -79,6 +79,19 @@ namespace {
     return text;
 }
 
+/// G129: the plant cycle. Seven stops: `NONE` first, then the six kinds in their own order. `by`
+/// notches on, wrapping either way; `kind` is left as it was while `none` is on, so the cycle's
+/// place is `none` first and `kind` after it.
+void turn_plant(game::SceneryKind& kind, bool& none, long long by) {
+    constexpr long long stops = static_cast<long long>(game::kSceneryKindCount) + 1;
+    const long long now = none ? 0 : static_cast<long long>(kind) + 1;
+    const long long moved = ((now + by) % stops + stops) % stops;
+    none = moved == 0;
+    if (!none) {
+        kind = static_cast<game::SceneryKind>(moved - 1);
+    }
+}
+
 [[nodiscard]] int highest_corner(const MapDoc& map) {
     return map.heights.empty() ? 0 : *std::max_element(map.heights.begin(), map.heights.end());
 }
@@ -120,8 +133,13 @@ std::string plant_name(game::SceneryKind kind) {
     return name;
 }
 
+std::string plant_name(std::optional<game::SceneryKind> kind) {
+    return kind.has_value() ? plant_name(*kind) : "NONE";
+}
+
 std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten_height,
-                                          world::Terrain kind, game::SceneryKind plant) {
+                                          world::Terrain kind,
+                                          std::optional<game::SceneryKind> plant) {
     // Every label in the HUD font's own letters: it has no `Q`, `/`, `[`, `]` or `^`, and a missing
     // glyph draws as a gap. The tool in hand is the lit row; the others are dim.
     const auto tool_row = [&](std::string_view key, EditTool which, std::string verb) {
@@ -312,10 +330,9 @@ void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
         return;
     }
     if (key.scancode == input::kKeyTab) {
-        // The next kind (Shift: the one before), and the plant brush in hand with it.
-        const std::size_t count = game::kSceneryKindCount;
-        const std::size_t now = static_cast<std::size_t>(plant_kind_);
-        plant_kind_ = static_cast<game::SceneryKind>((now + (key.shift ? count - 1U : 1U)) % count);
+        // The next stop of the cycle -- NONE, then the six kinds (Shift: the one before) -- and the
+        // plant brush in hand with it.
+        turn_plant(plant_kind_, plant_none_, key.shift ? -1 : 1);
         tool_ = EditTool::Scenery;
         return;
     }
@@ -355,10 +372,13 @@ Corner MapEditor::centre(const EditAim& at) const noexcept {
 
 bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
     if (tool_ == EditTool::Scenery) {
-        // `corner` is the TILE here (`centre`). A refusal (the kind is already there) is not a
-        // change.
-        return left ? add_scenery(parsed_.map, plant_kind_, corner.x, corner.y).empty()
-                    : remove_scenery(parsed_.map, corner.x, corner.y) > 0;
+        // `corner` is the TILE here (`centre`), and the brush's own disc (`radius_`, the very
+        // number the ground tools read) is what is planted or cleared. A tile that already carries
+        // a plant is left as it is, so a repeat adds nothing; with NONE in hand a left click
+        // clears, as a right click always did.
+        return left && !plant_none_
+                   ? add_scenery_brush(parsed_.map, plant_kind_, corner.x, corner.y, radius_) > 0
+                   : remove_scenery_brush(parsed_.map, corner.x, corner.y, radius_) > 0;
     }
     if (tool_ == EditTool::Terrain) {
         return left && paint_terrain(parsed_.map, corner.x, corner.y, radius_, terrain_kind_) > 0;
@@ -438,14 +458,12 @@ void MapEditor::click(const input::Click& click) {
         stroke_ = Stroke{click.button, click.shift, click.ctrl};
         break;
     case EditTool::Scenery:
-        if (left) {
-            said = add_scenery(parsed_.map, plant_kind_, corner.x, corner.y);
-            changed = said.empty();
-        } else {
-            changed = remove_scenery(parsed_.map, corner.x, corner.y) > 0;
-            said = changed ? ""
-                           : "no plant on tile " + std::to_string(corner.x) + " "
-                                 + std::to_string(corner.y);
+        changed = brush_at(corner, left, 0);
+        if (!changed) {
+            said = left && !plant_none_
+                       ? "every tile under the brush already carries a plant"
+                       : "no plant under the brush at tile " + std::to_string(corner.x) + " "
+                             + std::to_string(corner.y);
         }
         // The press acts at once; holding it on is a stroke (`stroke`), at the ground brushes'
         // pace.
@@ -563,8 +581,7 @@ EditRequest MapEditor::frame(const input::InputFrame& hands, game::Extent extent
                                                       : moved);
         };
         if (tool_ == EditTool::Scenery) {
-            plant_kind_ = static_cast<game::SceneryKind>(
-                turn(static_cast<std::size_t>(plant_kind_), game::kSceneryKindCount));
+            turn_plant(plant_kind_, plant_none_, hands.wheel);
         } else if (tool_ == EditTool::Terrain) {
             terrain_kind_
                 = static_cast<world::Terrain>(turn(static_cast<std::size_t>(terrain_kind_),
@@ -601,12 +618,16 @@ MapSave MapEditor::save() {
 
 std::string MapEditor::status_line(const std::optional<EditAim>& at) const {
     // Words and digits the HUD font has (no comma, no slash).
-    std::string status = "EDIT  " + word(tool_name(tool_), 13) + "BRUSH " + num(radius_, 4);
+    // The plant tool names what a click will do beside it: `PLANT NONE` erases, `PLANT BUSH`
+    // plants.
+    const std::string tool = tool_ == EditTool::Scenery
+                                 ? tool_name(tool_) + " " + plant_name(current_plant())
+                                 : tool_name(tool_);
+    std::string status = "EDIT  " + word(tool, 13) + "BRUSH " + num(radius_, 4);
     if (tool_ == EditTool::Terrain) {
         status += "  PAINT " + terrain_name(terrain_kind_);
     } else if (tool_ == EditTool::Scenery) {
-        status += "  " + plant_name(plant_kind_) + "  PLANTS "
-                  + num(static_cast<int>(plants_.size()), 4);
+        status += "  PLANTS " + num(static_cast<int>(plants_.size()), 4);
     } else if (tool_ != EditTool::Smooth) {
         status += "  STEP " + num(step(flyer_.held.shift, flyer_.held.ctrl), 4);
     }
@@ -663,17 +684,25 @@ game::Scene MapEditor::scene() {
         const bool brush
             = tool_ == EditTool::Ground || tool_ == EditTool::Flatten || tool_ == EditTool::Smooth;
         if (tool_ == EditTool::Scenery) {
-            // THE PREVIEW: the plant itself, in the pose the click will give it (`scenery_pose` is
-            // a pure function of the tile), inside the tile's outline -- red where that kind
-            // already stands there and a click would be refused.
-            const bool there = has_scenery(parsed_.map, plant_kind_, at->tile_x, at->tile_y);
-            shown = plants_;
-            if (!there) {
-                shown.push_back({plant_kind_, at->tile_x, at->tile_y, 0});
-            }
+            // THE PREVIEW: what a click will leave standing, the plants themselves in the pose the
+            // click will give them (`scenery_pose` is a pure function of the tile), inside the
+            // brush's own square of tiles -- red where the click would change nothing (every tile
+            // already carries a plant, or there is none under the brush to clear).
+            // (only the size and the plants matter to the brush: no copy of the ground per frame)
+            MapDoc after;
+            after.width = parsed_.map.width;
+            after.height = parsed_.map.height;
+            after.scenery = parsed_.map.scenery;
+            const int changes
+                = plant_none_
+                      ? remove_scenery_brush(after, at->tile_x, at->tile_y, radius_)
+                      : add_scenery_brush(after, plant_kind_, at->tile_x, at->tile_y, radius_);
+            shown = scenery_plants(after);
             scene_options.scenery = shown;
             scene_options.deploy_preview
-                = game::DeployPreview{sim::Footprint{at->tile_x, at->tile_y, 1, 1}, !there};
+                = game::DeployPreview{sim::Footprint{at->tile_x - radius_, at->tile_y - radius_,
+                                                     (2 * radius_) + 1, (2 * radius_) + 1},
+                                      changes > 0};
         } else if (tool_ == EditTool::Terrain) {
             // The tiles the paint reaches: the brush's own disc, outlined as its bounding square of
             // tiles, in the kind's colour -- what is about to be laid, seen before the click.
@@ -696,7 +725,7 @@ game::Scene MapEditor::scene() {
     std::string status = status_line(at);
     scene_options.notice = status;
     const std::vector<game::MenuRow> menu
-        = edit_menu_rows(tool_, radius_, flatten_height_, terrain_kind_, plant_kind_);
+        = edit_menu_rows(tool_, radius_, flatten_height_, terrain_kind_, current_plant());
     scene_options.show_menu = true;
     scene_options.menu = &menu;
     return game::build_scene(*world_, scene_options);

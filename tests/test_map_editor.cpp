@@ -918,6 +918,27 @@ std::size_t plants_of(const app::MapDoc& map, game::SceneryKind kind) {
                       [&](const app::MapScenery& p) { return p.kind == kind; }));
 }
 
+/// The brush at radius 0 (one tile), by the key the editor already has.
+void radius_zero(app::MapEditor& editor) {
+    for (int i = 0; i < 9 && editor.radius() > 0; ++i) {
+        (void)editor.frame(keys(input::kKeyLeftBracket), kExtent, kFrameSeconds);
+    }
+    ASSERT_EQ(editor.radius(), 0);
+}
+
+/// Where the plant cycle stands: 0 is NONE, 1.. are the six kinds in order.
+int plant_slot(const app::MapEditor& editor) {
+    return editor.plant_none() ? 0 : static_cast<int>(editor.plant_kind()) + 1;
+}
+
+/// Tabs until the cycle is on `slot`.
+void plant_to_slot(app::MapEditor& editor, int slot) {
+    for (int i = 0; i < 8 && plant_slot(editor) != slot; ++i) {
+        (void)editor.frame(keys(input::kKeyTab), kExtent, kFrameSeconds);
+    }
+    ASSERT_EQ(plant_slot(editor), slot);
+}
+
 input::InputFrame shift_tab() {
     input::InputFrame frame;
     frame.keys.push_back(input::KeyEvent{input::kKeyTab, true, true, false});
@@ -930,16 +951,18 @@ TEST(MapEditorPlants, PTakesTheBrushAndTabChoosesTheKindBothWays) {
     app::MapEditor editor{scratch.load(), scratch.path(), 0};
     (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
     EXPECT_EQ(editor.tool(), app::EditTool::Scenery);
-    const game::SceneryKind first = editor.plant_kind();
+    const int first = plant_slot(editor);
     (void)editor.frame(keys(input::kKeyTab), kExtent, kFrameSeconds);
-    EXPECT_EQ(static_cast<int>(editor.plant_kind()), (static_cast<int>(first) + 1) % 6);
+    EXPECT_EQ(plant_slot(editor), (first + 1) % 7); // G129: NONE and the six kinds
     (void)editor.frame(shift_tab(), kExtent, kFrameSeconds);
-    EXPECT_EQ(editor.plant_kind(), first);
+    EXPECT_EQ(plant_slot(editor), first);
     // All six kinds are reachable, bush and thicket among them, and the menu names the one in hand.
     std::set<std::string> seen;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         (void)editor.frame(keys(input::kKeyTab), kExtent, kFrameSeconds);
-        seen.insert(app::plant_name(editor.plant_kind()));
+        if (!editor.plant_none()) {
+            seen.insert(app::plant_name(editor.plant_kind()));
+        }
     }
     EXPECT_EQ(seen, (std::set<std::string>{"TREE", "ROCK", "SHRUB", "GRASS", "BUSH", "THICKET"}));
     const auto rows = app::edit_menu_rows(app::EditTool::Scenery, 2, 0, world::Terrain::Rough,
@@ -954,6 +977,7 @@ TEST(MapEditorPlants, ALeftClickStandsThePlantOnTheTileAndARightClickErasesIt) {
     const ScratchMap scratch{"protekt_g49b_click.map", proving_ground_text()};
     app::MapEditor editor{scratch.load(), scratch.path(), 0};
     editor.place_camera(over_the_middle());
+    radius_zero(editor);
     (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
     while (editor.plant_kind() != game::SceneryKind::Thicket) {
         (void)editor.frame(keys(input::kKeyTab), kExtent, kFrameSeconds);
@@ -983,6 +1007,7 @@ TEST(MapEditorPlants, THePreviewIsThePlantExactlyWhereTheClickWillStandIt) {
     const ScratchMap scratch{"protekt_g49b_preview.map", proving_ground_text()};
     app::MapEditor editor{scratch.load(), scratch.path(), 0};
     editor.place_camera(over_the_middle());
+    radius_zero(editor);
     (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
     ASSERT_TRUE(editor.doc().scenery.empty());
     const game::Scene before_click = editor.scene();
@@ -1012,6 +1037,7 @@ TEST(MapEditorPlants, AHeldBrushStandingStillLaysOnePlantNotOnePerFrame) {
     const ScratchMap scratch{"protekt_g49b_still.map", proving_ground_text()};
     app::MapEditor editor{scratch.load(), scratch.path(), 0};
     editor.place_camera(over_the_middle());
+    radius_zero(editor);
     (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
     (void)editor.frame(press(input::MouseButton::Left), kExtent, kFrameSeconds);
     for (int i = 0; i < 90; ++i) { // three seconds, past the delay and a score of repeats
@@ -1025,6 +1051,7 @@ TEST(MapEditorPlants, DraggingPaintsAtTheBrushSpacingAndNotOnePerPixel) {
     const ScratchMap scratch{"protekt_g49b_drag.map", proving_ground_text()};
     app::MapEditor editor{scratch.load(), scratch.path(), 0};
     editor.place_camera(over_the_middle());
+    radius_zero(editor);
     (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
     (void)editor.frame(press(input::MouseButton::Left), kExtent, kFrameSeconds);
     const app::EditAim start = editor.aim().value_or(app::EditAim{-1, -1, {}});
@@ -1063,6 +1090,7 @@ TEST(MapEditorPlants, EveryKindPlacedInTheEditorSurvivesASaveAndAReopen) {
     {
         app::MapEditor editor{scratch.load(), scratch.path(), 0};
         editor.place_camera(over_the_middle());
+        radius_zero(editor);
         (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
         for (std::size_t i = 0; i < game::kSceneryKindCount; ++i) {
             const app::EditAim aim = editor.aim().value_or(app::EditAim{});
@@ -1074,7 +1102,7 @@ TEST(MapEditorPlants, EveryKindPlacedInTheEditorSurvivesASaveAndAReopen) {
             input::InputFrame hands;
             hands.mouse_dx = 40.0F;
             (void)editor.frame(hands, kExtent, kFrameSeconds);
-            (void)editor.frame(keys(input::kKeyTab), kExtent, kFrameSeconds);
+            plant_to_slot(editor, ((static_cast<int>(editor.plant_kind()) + 1) % 6) + 1);
         }
         ASSERT_TRUE(editor.save().ok);
     }
@@ -1105,6 +1133,217 @@ TEST(MapEditorPlants, TheDocumentOperationsRefuseWhatIsPointlessAndEraseWholeTil
     EXPECT_EQ(app::remove_scenery(map, 10, 10), 2) << "everything on the tile goes";
     EXPECT_TRUE(map.scenery.empty());
     EXPECT_EQ(plants_of(map, game::SceneryKind::Bush), 0U);
+}
+
+game::Camera over_the_middle_east(float dx);
+
+// ---- G129: NONE IN THE CYCLE, AND A BRUSH WIDER THAN ONE TILE ---------------------------------
+// Harri: "How do I remove plants in the map editor? There should be another choice: None. Also, it
+// would be nice if I could make the brush wider when planting plants."
+
+using TileSet = std::set<std::pair<int, int>>;
+
+/// The tiles (x, y) of every plant in the document, in file order.
+std::vector<std::pair<int, int>> plant_tiles(const app::MapDoc& map) {
+    std::vector<std::pair<int, int>> out;
+    out.reserve(map.scenery.size());
+    for (const app::MapScenery& p : map.scenery) {
+        out.emplace_back(p.x, p.y);
+    }
+    return out;
+}
+
+/// The tiles brush_corners gives at (cx, cy), as pairs: THE disc the ground tools read.
+TileSet disc_tiles(const app::MapDoc& map, int cx, int cy, int radius) {
+    TileSet out;
+    for (const app::Corner& c : app::brush_corners(map, cx, cy, radius)) {
+        out.emplace(c.x, c.y);
+    }
+    return out;
+}
+
+TEST(MapEditorPlantBrush, NoneIsTheFirstStopAndTheStatusLineAndMenuSayPlantNone) {
+    const ScratchMap scratch{"protekt_g129_none.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
+    // Tab from the first kind (Tree) back one, or from NONE on: NONE sits before TREE.
+    plant_to_slot(editor, 1);
+    ASSERT_EQ(editor.plant_kind(), game::SceneryKind::Tree);
+    (void)editor.frame(shift_tab(), kExtent, kFrameSeconds);
+    EXPECT_TRUE(editor.plant_none()) << "NONE is first in the list, one step before TREE";
+    EXPECT_NE(editor.status_line().find("PLANT NONE"), std::string::npos) << editor.status_line();
+    EXPECT_NE(editor.status_line().find("BRUSH"), std::string::npos);
+    const auto rows
+        = app::edit_menu_rows(app::EditTool::Scenery, 2, 0, world::Terrain::Rough, std::nullopt);
+    EXPECT_TRUE(std::any_of(rows.begin(), rows.end(),
+                            [](const game::MenuRow& r) { return r.verb == "PLANT NONE"; }));
+    (void)editor.frame(keys(input::kKeyTab), kExtent, kFrameSeconds);
+    EXPECT_FALSE(editor.plant_none());
+    EXPECT_EQ(editor.plant_kind(), game::SceneryKind::Tree);
+    EXPECT_NE(editor.status_line().find("PLANT TREE"), std::string::npos) << editor.status_line();
+}
+
+TEST(MapEditorPlantBrush, TheDocumentBrushPlantsExactlyTheDiscRowMajorAndNeverDoubles) {
+    app::MapDoc map = app::parse_map(proving_ground_text()).map;
+    map.scenery.clear();
+    for (int radius = 0; radius <= 4; ++radius) {
+        app::MapDoc doc = map;
+        const TileSet disc = disc_tiles(doc, 30, 30, radius);
+        EXPECT_EQ(app::add_scenery_brush(doc, game::SceneryKind::Rock, 30, 30, radius),
+                  static_cast<int>(disc.size()));
+        const std::vector<std::pair<int, int>> laid = plant_tiles(doc);
+        EXPECT_EQ(TileSet(laid.begin(), laid.end()), disc)
+            << "radius " << radius << ": exactly the tiles within it, and no others";
+        EXPECT_TRUE(std::is_sorted(laid.begin(), laid.end(), [](const auto& a, const auto& b) {
+            return a.second != b.second ? a.second < b.second : a.first < b.first;
+        })) << "row-major";
+        // Again: nothing is doubled, and nothing moves.
+        const app::MapDoc once = doc;
+        EXPECT_EQ(app::add_scenery_brush(doc, game::SceneryKind::Rock, 30, 30, radius), 0);
+        EXPECT_EQ(doc, once);
+        // ANOTHER kind on the same tiles is also refused: a tile that carries a plant keeps it.
+        EXPECT_EQ(app::add_scenery_brush(doc, game::SceneryKind::Tree, 30, 30, radius), 0);
+        EXPECT_EQ(doc, once);
+    }
+    EXPECT_EQ(app::add_scenery_brush(map, game::SceneryKind::Tree, 30, 30, 0), 1) << "radius 0";
+}
+
+TEST(MapEditorPlantBrush, TheDocumentBrushOverlapsTheEdgeAndAnExistingPlantIsLeftAsItIs) {
+    app::MapDoc map = app::parse_map(proving_ground_text()).map;
+    map.scenery.clear();
+    // At the corner of the map the disc is cut by it, never wrapped or refused.
+    const int cut = app::add_scenery_brush(map, game::SceneryKind::Bush, 0, 0, 3);
+    EXPECT_EQ(cut, static_cast<int>(disc_tiles(map, 0, 0, 3).size()));
+    for (const app::MapScenery& p : map.scenery) {
+        EXPECT_GE(p.x, 0);
+        EXPECT_GE(p.y, 0);
+    }
+    // A thicket already on one tile stays a thicket; the bush brush plants around it.
+    app::MapDoc doc = app::parse_map(proving_ground_text()).map;
+    doc.scenery.clear();
+    ASSERT_EQ(app::add_scenery(doc, game::SceneryKind::Thicket, 30, 30), "");
+    const int added = app::add_scenery_brush(doc, game::SceneryKind::Bush, 30, 30, 1);
+    EXPECT_EQ(added, static_cast<int>(disc_tiles(doc, 30, 30, 1).size()) - 1);
+    EXPECT_EQ(doc.scenery.front().kind, game::SceneryKind::Thicket);
+    EXPECT_EQ(plants_of(doc, game::SceneryKind::Thicket), 1U);
+}
+
+TEST(MapEditorPlantBrush, TheDocumentBrushClearsExactlyTheDiscAndNothingBeyond) {
+    app::MapDoc map = app::parse_map(proving_ground_text()).map;
+    map.scenery.clear();
+    // A grid of plants over a 21 x 21 patch, so the disc's rim has plants just outside it.
+    for (int y = 20; y <= 40; ++y) {
+        for (int x = 20; x <= 40; ++x) {
+            ASSERT_EQ(app::add_scenery(map, game::SceneryKind::Grass, x, y), "");
+        }
+    }
+    ASSERT_EQ(app::add_scenery(map, game::SceneryKind::Tree, 30, 30), ""); // a second on one tile
+    for (int radius = 0; radius <= 4; ++radius) {
+        app::MapDoc doc = map;
+        const TileSet disc = disc_tiles(doc, 30, 30, radius);
+        const int gone = app::remove_scenery_brush(doc, 30, 30, radius);
+        EXPECT_EQ(gone, static_cast<int>(disc.size()) + 1)
+            << "radius " << radius << " (+ the tree)";
+        for (const app::MapScenery& p : doc.scenery) {
+            EXPECT_EQ(disc.count({p.x, p.y}), 0U) << "a plant is left inside the radius";
+        }
+        EXPECT_EQ(doc.scenery.size(), map.scenery.size() - static_cast<std::size_t>(gone))
+            << "nothing outside the radius was taken";
+    }
+}
+
+TEST(MapEditorPlantBrush, ALeftClickWithNoneClearsTheBrushAndOneClickWithAKindPlantsAClump) {
+    const ScratchMap scratch{"protekt_g129_click.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
+    ASSERT_EQ(editor.radius(), app::kBrushRadiusDefault);
+    plant_to_slot(editor, 3); // a kind
+    const app::EditAim aim = editor.aim().value_or(app::EditAim{-1, -1, {}});
+    ASSERT_GE(aim.tile_x, 0);
+    const TileSet disc = disc_tiles(editor.doc(), aim.tile_x, aim.tile_y, editor.radius());
+    // ONE click with a kind in hand: a clump, the very disc, no more.
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    const std::vector<std::pair<int, int>> laid = plant_tiles(editor.doc());
+    EXPECT_EQ(TileSet(laid.begin(), laid.end()), disc);
+    EXPECT_EQ(laid.size(), disc.size()) << "never two on a tile";
+    EXPECT_TRUE(editor.unsaved());
+    // Then NONE and ONE left click: those under the brush are gone.
+    plant_to_slot(editor, 0);
+    EXPECT_TRUE(editor.plant_none());
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    EXPECT_TRUE(editor.doc().scenery.empty()) << "NONE + left click clears the clump";
+    EXPECT_EQ(editor.message(), "") << "a clear is not a refusal";
+}
+
+TEST(MapEditorPlantBrush, NoneLeavesPlantsOutsideTheBrushAndRightClickStillErases) {
+    const ScratchMap scratch{"protekt_g129_keep.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
+    radius_zero(editor);
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    ASSERT_EQ(editor.doc().scenery.size(), 1U) << "radius 0 is the one tile it always was";
+    const app::MapDoc planted = editor.doc();
+    // NONE, the crosshair well away from it: nothing under the brush, nothing taken.
+    plant_to_slot(editor, 0);
+    editor.place_camera(over_the_middle_east(10.0F));
+    (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.doc(), planted);
+    // A right click erases whatever is chosen, NONE included: back over it.
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+    (void)editor.frame(click(input::MouseButton::Right), kExtent, kFrameSeconds);
+    EXPECT_TRUE(editor.doc().scenery.empty());
+}
+
+TEST(MapEditorPlantBrush, TheStatusLineShowsTheWidthItWillApplyAndTheWheelNeverSetsIt) {
+    const ScratchMap scratch{"protekt_g129_width.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
+    (void)editor.frame(keys(input::kKeyRightBracket), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.radius(), app::kBrushRadiusDefault + 1);
+    const std::string line = editor.status_line();
+    EXPECT_NE(line.find("BRUSH    " + std::to_string(app::kBrushRadiusDefault + 1)),
+              std::string::npos)
+        << line;
+    // The very number the ground tools read.
+    (void)editor.frame(keys(input::kKey1), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.radius(), app::kBrushRadiusDefault + 1);
+    EXPECT_NE(editor.status_line().find("BRUSH    " + std::to_string(app::kBrushRadiusDefault + 1)),
+              std::string::npos);
+}
+
+TEST(MapEditorPlantBrush, AClumpAndAClearSaveAndReopenAsPlanted) {
+    const ScratchMap scratch{"protekt_g129_roundtrip.map", proving_ground_text()};
+    std::vector<app::MapScenery> expected;
+    {
+        app::MapEditor editor{scratch.load(), scratch.path(), 0};
+        editor.place_camera(over_the_middle());
+        (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
+        plant_to_slot(editor, 2);
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        ASSERT_GT(editor.doc().scenery.size(), 1U);
+        // Move off, plant another clump with another kind, then clear the middle of the first.
+        editor.place_camera(over_the_middle_east(10.0F));
+        (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+        plant_to_slot(editor, 5);
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        editor.place_camera(over_the_middle());
+        (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+        radius_zero(editor);
+        plant_to_slot(editor, 0);
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        expected = editor.doc().scenery;
+        ASSERT_TRUE(editor.save().ok);
+    }
+    const app::MapParse back = scratch.load();
+    ASSERT_TRUE(back.ok) << back.error;
+    EXPECT_EQ(back.map.scenery, expected) << "what he planted, where he planted it, in order";
+    ASSERT_FALSE(expected.empty());
+    app::MapEditor reopened{scratch.load(), scratch.path(), 0};
+    EXPECT_EQ(reopened.doc().scenery, expected);
 }
 
 // ---- G75. THE EDITOR IS A WORKING VIEW: NO FOG, AND NOON ----------------------------------------
@@ -1230,22 +1469,24 @@ TEST(MapEditorWheel, TheWheelCyclesThePlantKindBothWaysAndWraps) {
     const ScratchMap scratch{"protekt_g78_plant.map", proving_ground_text()};
     app::MapEditor editor{scratch.load(), scratch.path(), 0};
     (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
-    const int first = static_cast<int>(editor.plant_kind());
+    const int first = plant_slot(editor);
     const int height = editor.flatten_height();
+    const int radius = editor.radius();
     (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds);
-    EXPECT_EQ(static_cast<int>(editor.plant_kind()), (first + 1) % 6);
+    EXPECT_EQ(plant_slot(editor), (first + 1) % 7);
     (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds);
-    EXPECT_EQ(static_cast<int>(editor.plant_kind()), first);
+    EXPECT_EQ(plant_slot(editor), first);
     (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds);
-    EXPECT_EQ(static_cast<int>(editor.plant_kind()), (first + 5) % 6);
-    std::set<std::string> seen;
-    for (int i = 0; i < 6; ++i) {
+    EXPECT_EQ(plant_slot(editor), (first + 6) % 7);
+    std::set<int> seen;
+    for (int i = 0; i < 7; ++i) {
         (void)editor.frame(wheel_by(1), kExtent, kFrameSeconds);
-        seen.insert(app::plant_name(editor.plant_kind()));
+        seen.insert(plant_slot(editor));
     }
-    EXPECT_EQ(seen.size(), 6U) << "six notches reach all six kinds";
-    EXPECT_EQ(static_cast<int>(editor.plant_kind()), (first + 5) % 6) << "six notches come round";
+    EXPECT_EQ(seen.size(), 7U) << "seven notches reach NONE and all six kinds";
+    EXPECT_EQ(plant_slot(editor), (first + 6) % 7) << "seven notches come round";
     EXPECT_EQ(editor.flatten_height(), height);
+    EXPECT_EQ(editor.radius(), radius) << "the wheel never sets a brush width";
 }
 
 TEST(MapEditorWheel, EveryOtherToolKeepsTheWheelAsTheFlattenHeight) {
@@ -1301,7 +1542,9 @@ TEST(MapEditorWheel, TheBrushPaintsTheKindTheWheelChoseAndTheSaveReadsItBack) {
                            kFrameSeconds); // the crosshair is read per frame
         tree_at = editor.aim().value_or(app::EditAim{});
         (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
-        (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds); // Tree back one: Thicket
+        (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds); // Tree back one: NONE (G129)
+        EXPECT_TRUE(editor.plant_none());
+        (void)editor.frame(wheel_by(-1), kExtent, kFrameSeconds); // and one more: Thicket
         ASSERT_EQ(editor.plant_kind(), game::SceneryKind::Thicket);
         editor.place_camera(over_the_middle_east(-16.0F));
         (void)editor.frame(input::InputFrame{}, kExtent,

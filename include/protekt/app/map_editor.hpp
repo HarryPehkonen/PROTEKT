@@ -55,20 +55,22 @@ namespace protekt::app {
 ///              tile under the crosshair. 7 FLAT, 8 ROUGH, 9 RIDGE, 0 CRATER choose the kind (and
 ///              take the tool in hand). The preview is the brush's square drawn in the kind's own
 ///              colour (`terrain_preview_colour`), the HUD and the menu name the kind (G44).
-///   P PLANT   (G49b) left click STANDS a plant of the chosen kind on the TILE under the crosshair
-///              (`add_scenery`), right click ERASES every plant on that tile (`remove_scenery`).
-///              TAB chooses the next kind (Shift+TAB the one before): tree, rock, shrub, grass,
-///              bush, thicket; the HUD and the menu name it. BEFORE THE CLICK the plant itself is
-///              drawn where it will stand -- its pose is a pure function of the tile
-///              (`game::scenery_pose`), so the preview is exact -- inside the tile's outline, which
-///              is red where the click would be refused (that kind already stands there). HELD, it
-///              keeps the ground brushes' cadence exactly (G25): nothing inside
-///              `kEditRepeatDelaySeconds`, then one a `kEditRepeatSeconds` (10 a second at the
-///              most) wherever the crosshair is, and a drag lays one each `max(1, radius)` tiles of
-///              the way -- the brush radius is the DRAG'S SPACING, never a scatter. A brush held
-///              STILL lays one plant and then nothing, since a second of the same kind on a tile
-///              would be drawn on the first. A plant is drawn and nothing else: it may go on any
-///              tile, solid or not.
+///   P PLANT   (G49b, G129) left click STANDS a plant of the chosen kind on EVERY free tile
+///              under the brush (`add_scenery_brush`: the very disc and the very radius the ground
+///              tools read, filled row-major, a tile that already carries a plant left as it is, so
+///              never doubled); right click ERASES every plant under the brush
+///              (`remove_scenery_brush`). TAB chooses the next stop of the cycle (Shift+TAB the one
+///              before; the WHEEL turns it too, G78): NONE, tree, rock, shrub, grass, bush,
+///              thicket. With NONE chosen a LEFT click erases as the right does; the HUD and the
+///              menu read `PLANT NONE` or `PLANT <kind>`. BEFORE THE CLICK what it will leave
+///              standing is drawn -- each plant's pose is a pure function of its tile
+///              (`game::scenery_pose`), so the preview is exact -- inside the brush's square of
+///              tiles, which is red where the click would change nothing. HELD, it keeps the ground
+///              brushes' cadence exactly (G25): nothing inside `kEditRepeatDelaySeconds`, then one
+///              a `kEditRepeatSeconds` (10 a second at the most) wherever the crosshair is, and a
+///              drag lays one clump each `max(1, radius)` tiles of the way. A brush held STILL lays
+///              its clump and then nothing, since a tile that carries a plant takes no second. A
+///              plant is drawn and nothing else: it may go on any tile, solid or not.
 ///   M SMOOTH  (G74) left click takes the edge off the ground under the brush (`smooth_ground`);
 ///              HELD, it keeps going: one pass at the press, then one a `kEditRepeatSeconds` (10 a
 ///              second) after `kEditRepeatDelaySeconds` -- on the clock, never per frame -- so
@@ -189,6 +191,12 @@ public:
     [[nodiscard]] int flatten_height() const noexcept { return flatten_height_; }
     [[nodiscard]] world::Terrain terrain_kind() const noexcept { return terrain_kind_; }
     [[nodiscard]] game::SceneryKind plant_kind() const noexcept { return plant_kind_; }
+    /// The plant cycle's stop: the kind in hand, or none at all (`NONE`).
+    [[nodiscard]] std::optional<game::SceneryKind> current_plant() const noexcept {
+        return plant_none_ ? std::nullopt : std::optional<game::SceneryKind>{plant_kind_};
+    }
+    /// G129: `NONE` is chosen in the plant cycle: a left click ERASES instead of planting.
+    [[nodiscard]] bool plant_none() const noexcept { return plant_none_; }
     [[nodiscard]] bool unsaved() const noexcept { return unsaved_; }
     /// What the last action said ("saved ...", a refusal); empty when it said nothing.
     [[nodiscard]] std::string_view message() const noexcept { return message_; }
@@ -221,7 +229,8 @@ private:
     /// made again from it.
     std::vector<game::SceneryPlant> plants_{};
     game::SceneryKind plant_kind_{game::SceneryKind::Bush};
-    FlyCamera flyer_{}; ///< the camera and its keys (G98: one flyer, the watch's too)
+    bool plant_none_{false}; ///< G129: the cycle's first stop, `NONE`: left click erases
+    FlyCamera flyer_{};      ///< the camera and its keys (G98: one flyer, the watch's too)
     game::Extent extent_{1280, 720};
     std::optional<game::Aim> crosshair_{};
     EditTool tool_{EditTool::Ground};
@@ -277,11 +286,13 @@ private:
 
 /// G49b: the kind's name in the HUD font's own letters ("BUSH", "THICKET").
 [[nodiscard]] std::string plant_name(game::SceneryKind kind);
+/// G129: the same for the plant cycle's stops: a kind, or `NONE` (no kind: a click erases).
+[[nodiscard]] std::string plant_name(std::optional<game::SceneryKind> kind);
 
 /// The rows the edit mode's left menu draws: the seven tools (the one in hand marked `>`), the
 /// brush, and the three ways out. A pure function of the editor's state.
 [[nodiscard]] std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius,
                                                         int flatten_height, world::Terrain kind,
-                                                        game::SceneryKind plant);
+                                                        std::optional<game::SceneryKind> plant);
 
 } // namespace protekt::app

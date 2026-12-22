@@ -129,7 +129,7 @@ reach. The line along the top says the tool, the brush, the step, and the corner
 | `3` | **PLAYER SPAWN** | moves your base to the tile | -- |
 | `4` | **ENEMY SPAWN** | moves the enemy's base to the tile | -- |
 | `5` | **POOL** | puts a biometal pool on the tile | takes the pool off the tile |
-| `P` | **PLANT** (G49b) | stands the chosen plant on the tile under the crosshair | erases every plant on the tile |
+| `P` | **PLANT** (G49b, G129) | stands the chosen plant on every free tile under the brush; with **NONE** chosen it ERASES every plant under the brush instead | erases every plant under the brush |
 
 - **The step.** One click of RAISE or LOWER moves the corner at the brush's centre **8 height units** (a quarter
   of a metre; 64 to a 2 m tile); **`Shift`+click is the coarse step, 32** (a metre), **`Ctrl`+click the fine
@@ -137,12 +137,17 @@ reach. The line along the top says the tool, the brush, the step, and the corner
   least 1), so clicking again and again builds a HILL, not a cylinder.
 - **The brush.** `[` and `]` (or `-` and `=`) set its radius, **0 to 8 corners**, 2 to start: 0 is the one corner
   under the crosshair, 1 a 3 x 3 square, 8 a disc 17 corners (34 m) across.
-- **Plants (G49b).** `P` takes the plant brush; **`Tab` chooses the kind** (`Shift`+`Tab` the one before): tree,
-  rock, shrub, grass, **bush, thicket**. The menu and the top line name it in big letters. **The plant itself is
-  drawn where it will stand, before you click** (its place in the tile is fixed by the tile, so the preview is
-  exact), inside the tile's outline, red where that kind already stands there. Holding the button down paints
-  along the drag at the ground brushes' own pace, and **the brush radius is the spacing of a drag** (a plant
-  each `radius` tiles), never a scatter; standing still lays one and no more. A plant is drawn and nothing else.
+- **Plants (G49b, G129).** `P` takes the plant brush; **`Tab` chooses the next stop of the cycle** (`Shift`+`Tab`
+  the one before, and the **mouse wheel** turns it too: up is the next): **NONE**, tree, rock, shrub, grass,
+  **bush, thicket**. The menu and the top line read `PLANT <kind>` in big letters, and **`PLANT NONE` is the eraser**:
+  a left click clears every plant under the brush (a right click always did, whatever is chosen). **The brush width
+  applies**: it is the same `[` `]` (or `-` `=`) radius the ground tools use, so a click plants **every free tile
+  within it** (a clump; 0 is the one tile) or, with NONE, clears them. A tile that already carries a plant is left as
+  it is, so a plant is never doubled; the tiles are filled row by row, so the same click on the same map writes the
+  same file. **What a click will leave standing is drawn before you click**, inside the brush's square of tiles, red
+  where the click would change nothing. Holding the button down paints along the drag at the ground brushes' own
+  pace, **the radius is also the spacing of a drag**; standing still adds nothing more. A plant is drawn and nothing
+  else.
 - **The flatten height.** Right click with FLATTEN picks it up off the ground; the **mouse wheel** nudges it by 8 a
   notch (Shift 32, Ctrl 1), in any tool. FLATTEN has no falloff: the pad's edge is crisp.
 - **Pools.** A map that names no pool plays the pools its seed lays, and the edit mode shows those. The first pool

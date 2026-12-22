@@ -291,4 +291,46 @@ int remove_scenery(MapDoc& map, int x, int y) {
     return count;
 }
 
+int add_scenery_brush(MapDoc& map, game::SceneryKind kind, int cx, int cy, int radius) {
+    // The tiles that carry a plant already, of any kind: one lookup for the whole disc, so a click
+    // is one pass and a held brush that comes back to the same place adds nothing.
+    std::vector<char> taken(
+        static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height), 0);
+    for (const MapScenery& plant : map.scenery) {
+        if (on_map(map, plant.x, plant.y)) {
+            taken[static_cast<std::size_t>(map.index(plant.x, plant.y))] = 1;
+        }
+    }
+    int added = 0;
+    for (const Corner& tile : brush_corners(map, cx, cy, radius)) { // row-major, on the map
+        char& there = taken[static_cast<std::size_t>(map.index(tile.x, tile.y))];
+        if (there == 0) {
+            there = 1;
+            MapScenery plant;
+            plant.kind = kind;
+            plant.x = tile.x;
+            plant.y = tile.y;
+            map.scenery.push_back(plant);
+            ++added;
+        }
+    }
+    return added;
+}
+
+int remove_scenery_brush(MapDoc& map, int cx, int cy, int radius) {
+    std::vector<char> under(
+        static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height), 0);
+    for (const Corner& tile : brush_corners(map, cx, cy, radius)) {
+        under[static_cast<std::size_t>(map.index(tile.x, tile.y))] = 1;
+    }
+    const auto gone
+        = std::remove_if(map.scenery.begin(), map.scenery.end(), [&](const MapScenery& plant) {
+              return on_map(map, plant.x, plant.y)
+                     && under[static_cast<std::size_t>(map.index(plant.x, plant.y))] != 0;
+          });
+    const int count = static_cast<int>(map.scenery.end() - gone);
+    map.scenery.erase(gone, map.scenery.end());
+    return count;
+}
+
 } // namespace protekt::app
