@@ -1089,6 +1089,11 @@ struct MenuRows {
         in_row = false;
         row_live = false;
     };
+    // G126: a row's glyphs can leave ONE scanline with no full-ink pixel in it (`8 Stance` does:
+    // the 8's waist and the S's spine meet on an anti-aliased line), which split one row into
+    // two. A row is closed only by a gap wider than that; rows are ~31 px apart at 720.
+    constexpr int kRowGapPixels = 2;
+    int blank = 0;
     for (int y = top; y < bottom; ++y) {
         bool live_here = false;
         bool dim_here = false;
@@ -1107,9 +1112,12 @@ struct MenuRows {
             }
         }
         if (!live_here && !dim_here) {
-            close_row();
+            if (++blank > kRowGapPixels) {
+                close_row();
+            }
             continue;
         }
+        blank = 0;
         in_row = true;
         row_live = row_live || live_here;
     }
@@ -1124,9 +1132,9 @@ TEST_F(GameCliTest, TheMenuIsOnScreenWhenTheRowSelectsTheRecycler) {
     // F7 selects the recycler (the starting force sits one key per kind: tanks F1, hover tank F2,
     // turrets F3, mortar bike F4, rocket tank F5, scavenger F6, recycler F7; the factory takes no
     // F key, and neither does the tank you sit in), and that selection's command menu is drawn
-    // down the left of the frame: six rows: five live (SPACE, TAB, 1 FOLLOW ME, 2 GO TO NAV,
-    // 3 DEPLOY) and `~ ROTATE BUILDINGS` dim, because a recycler that has not deployed has nothing
-    // to rotate -- and not one row before the key is pressed.
+    // down the left of the frame: seven rows: six live (SPACE, TAB, 1 FOLLOW ME, 2 GO TO NAV,
+    // 3 DEPLOY, and G126's 8 STANCE) and `~ ROTATE BUILDINGS` dim, because a recycler that has not
+    // deployed has nothing to rotate -- and not one row before the key is pressed.
     const std::string before = temp_path("menu-before.ppm");
     const std::string after = temp_path("menu-after.ppm");
     std::string err;
@@ -1152,7 +1160,8 @@ TEST_F(GameCliTest, TheMenuIsOnScreenWhenTheRowSelectsTheRecycler) {
     const MenuRows menu
         = menu_rows_in_band(read_ppm(after), kTopFraction, kBottomFraction, kMenuColumn);
     EXPECT_EQ(empty.total(), 0) << "a frame with no menu must draw no rows in that band";
-    EXPECT_EQ(menu.live, 5) << "SPACE, TAB, ~, 1 FOLLOW ME and 2 GO TO NAV are the live rows";
+    EXPECT_EQ(menu.live, 6)
+        << "SPACE, TAB, 1 FOLLOW ME, 2 GO TO NAV, 3 DEPLOY and 8 STANCE are the live rows";
     EXPECT_EQ(menu.dim, 1) << "`~` is dim: an undeployed recycler has nothing to rotate";
 }
 

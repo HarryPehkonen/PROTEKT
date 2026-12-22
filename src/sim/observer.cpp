@@ -444,6 +444,10 @@ const char* to_string(OrderKind kind) noexcept {
         return "boost";
     case OrderKind::CancelSite:
         return "cancelsite";
+    case OrderKind::SetPosture:
+        return "setposture";
+    case OrderKind::SetFleeOn:
+        return "setfleeon";
     }
     return "unknown";
 }

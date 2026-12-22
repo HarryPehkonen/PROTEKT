@@ -164,6 +164,8 @@ const std::vector<TargetRow>& Session::attack_targets() const noexcept {
 }
 
 bool Session::construct_armed() const noexcept { return interaction_.construct_armed(); }
+bool Session::stance_armed() const noexcept { return interaction_.stance_armed(); }
+bool Session::flee_armed() const noexcept { return interaction_.flee_armed(); }
 
 std::uint32_t Session::held_batch() const noexcept { return interaction_.held_batch(); }
 

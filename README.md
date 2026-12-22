@@ -641,6 +641,24 @@ Only units that can drive and fight move for an approaching stance; anything tha
 takes, is the order's from then on -- except a guard order, which moves its post, and a scavenger's deploy on
 a pool, which is its job. `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 1..100) are group keys.
 
+**SETTING A STANCE IN PLAY (G126).** Select any unit of yours that can drive (a tank, a turret, a
+scavenger, a truck, a Constructor, an undeployed recycler) and its menu has **`8 Stance`**, its right
+column naming the stance it is on now (`STAND`, `HUNT`, ...) or **`MIXED`** when the selected units are not
+all on one. `8` opens the STANCE panel, numbered **1 STAND, 2 SEEK, 3 HUNT, 4 LEASH, 5 RETALIATE, 6 DEFEND,
+7 WITHDRAW**; a row's right column reads `NOW` when every selected unit is on it, or how many are when only
+some are. A digit sets that stance for **every** selected unit (the line says `LEASH: 3 units.`), closes the
+panel and leaves the selection standing, so `8` shows the change. The panel's **`8 Flee On`** (its value at
+the right, `25%`, or `MIXED`) opens **1 10%, 2 25%, 3 50%, 4 75%, 5 100%**. `Tab` or `Escape` closes a
+panel. The unit takes the stance **where it stands**: it is posted there, an errand of its old stance's own
+stops, and a unit an order took for good answers to the stance again once that order is done. It is the very
+setter the file's `stance` and `flee_on` go through, and it counts as a stance written for that unit -- so
+`8 1 STAND` on a scavenger turns its pool `withdraw` off (bait), and `8 7 WITHDRAW` makes it run
+when hurt wherever it is. **The
+tank you drive is never set**: it is your keyboard's (with only it selected the row is dim). A unit of yours
+that is on any stance but `stand` wears the word over its name when you point at it (or lock it with `T`),
+so a scavenger on `HUNT` says so with no menu open; a posted scavenger reads `WITHDRAW`, the stance it will
+act on. Replays carry the choices as `setposture <unit> <row>` and `setfleeon <unit> <per cent>`.
+
 ### One builder, one site; cancelling a site (G114)
 
 A Constructor builds **one site at a time**. The site it was sent to (placing a building sends it) is

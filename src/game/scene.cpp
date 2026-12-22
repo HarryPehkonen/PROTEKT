@@ -8,6 +8,7 @@
 #include "protekt/game/kick.hpp"
 #include "protekt/game/kind_icon.hpp"
 #include "protekt/game/lamps.hpp"
+#include "protekt/game/menu.hpp"
 #include "protekt/game/nav_marks.hpp"
 #include "protekt/game/pick.hpp"
 #include "protekt/game/radar.hpp"
@@ -4742,6 +4743,14 @@ void append_unit_bars(std::vector<SceneVertex>& out, const SceneOptions& options
         };
         if (unit.id != options.attack_target) {
             label(kind_label(unit.kind, faction_of(options.factions, unit.side)), 0.0F, next);
+            // G126: THE POSTURE, one plate above the name -- his own units only, and only off
+            // `stand` (`posture_readout`), so a battle with no stance in it draws as it did and a
+            // looted scavenger on HUNT says so wherever he points at it, menu or no menu.
+            if (const std::string posture = posture_readout(unit, options.viewer_side);
+                !posture.empty()) {
+                const float plate_h = (5.0F * kLetterCellPixels) + (2.0F * kLetterPlatePadPixels);
+                label(posture, 0.0F, next + plate_h + outline);
+            }
         }
         const Projected middle = attack_point(options, unit);
         if (middle.depth > math::kNearPlane) {
@@ -4841,6 +4850,8 @@ std::array<std::uint8_t, 5> mount_glyph(char glyph) {
         return {0b00100, 0b00100, 0b11111, 0b00100, 0b00100};
     case '~': // the command menu's tilde key (RB0.5); no other drawn string carries one
         return {0b00000, 0b01000, 0b10101, 0b00010, 0b00000};
+    case '%': // G126: the FLEE ON panel's per cents ("25%"); no other drawn string carries one
+        return {0b11001, 0b11010, 0b00100, 0b01011, 0b10011};
     default:
         return {};
     }

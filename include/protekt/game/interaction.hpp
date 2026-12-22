@@ -246,6 +246,16 @@ public:
     /// placed yet); the panel stays up through a press, TAB and Escape close it. Player intent,
     /// held here and never in the sim.
     [[nodiscard]] bool construct_armed() const noexcept;
+    /// G126: `8 Stance` has opened the STANCE panel: the menu IS the panel while this is true. A
+    /// digit 1-7 sets that posture (`kStanceLadder`) for every selected unit but the driven one,
+    /// through `orders::SetPosture`, and closes the panel back to the unit's menu -- the selection
+    /// STAYS, because a stance is a setting, not an errand, and he may want `8` again to see it or
+    /// set `flee_on`. `8` opens the FLEE ON panel. TAB and Escape close it (and are spent doing
+    /// so); the movement keys pass over it; any other key closes it and does its own job.
+    [[nodiscard]] bool stance_armed() const noexcept;
+    /// G126: the FLEE ON panel is open: a digit 1-5 sets `kFleeOnChoices` through
+    /// `orders::SetFleeOn` for the same units, and closes it. Settled as the stance panel is.
+    [[nodiscard]] bool flee_armed() const noexcept;
     /// The batch token of a shift run still being typed -- pressed, held back, not yet ordered --
     /// or 0 when none is. The command row reserves its function key on the press with this; shift
     /// going up queues the run under the same token, and a Tab drops it.
@@ -397,6 +407,13 @@ private:
     /// `3 Construct`: open the panel, or refuse when the Constructor is the craft being driven.
     void arm_construct();
     void disarm_construct() noexcept;
+    /// G126: `8 Stance`: open the panel, or refuse when nothing but the driven craft is selected.
+    void arm_stance(const sim::Sim& sim);
+    /// G126: a key while the stance or flee panel is open. True when the panel took it.
+    bool stance_key(const input::KeyEvent& key, const sim::Sim& sim);
+    /// G126: the SetPosture / SetFleeOn order for every unit `stance_summary` counts.
+    void set_posture(const sim::Sim& sim, sim::Posture posture);
+    void set_flee_on(const sim::Sim& sim, int per_cent);
     /// `~` while a building is armed: turn it a quarter, which swaps its footprint's two sides.
     void rotate_placing() noexcept;
     /// SPACE while a building is armed: place it where the reticle meets the ground, or refuse out
@@ -440,6 +457,8 @@ private:
     bool attack_armed_{false};
     bool repair_armed_{false};
     bool construct_armed_{false};
+    bool stance_armed_{false};         ///< G126: the STANCE panel is open
+    bool flee_armed_{false};           ///< G126: the FLEE ON panel is open
     std::optional<Placing> placing_{}; ///< the building armed in the open panel (round 17, J3)
     bool unit_list_armed_{false};
     bool nav_list_armed_{false};

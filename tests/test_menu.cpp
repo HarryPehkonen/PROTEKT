@@ -199,16 +199,19 @@ TEST(Menu, TheSecondRowClosesTheMenu) {
 
 TEST(Menu, TheKeysAreNotContiguousAndTheGapIsDrawn) {
     const std::vector<MenuRow> rows = menu_rows(query(MenuSubject::Harvester));
-    ASSERT_EQ(rows.size(), 10U);
-    const std::vector<std::string> want{"SPACE", "TAB", "~", "1", "2", "3", "4", "5", "9", "0"};
+    ASSERT_EQ(rows.size(), 11U);
+    // G126: `8 Stance` took the last key of the reference's 6-7-8 gap (the turret took 6 and 7),
+    // so the gap a harvester draws is 6 and 7.
+    const std::vector<std::string> want{"SPACE", "TAB", "~", "1", "2", "3",
+                                        "4",     "5",   "8", "9", "0"};
     EXPECT_EQ(keys_of(rows), want);
-    // The three keys the menu skips are NOT drawn. Numbering rows by their position would draw
+    // The two keys the menu skips are NOT drawn. Numbering rows by their position would draw
     // them.
-    for (const std::string_view absent : {"6", "7", "8"}) {
+    for (const std::string_view absent : {"6", "7"}) {
         EXPECT_EQ(row_for(rows, absent), nullptr)
             << "key " << absent << " draws a row: the gap is not being left open";
     }
-    // With teeth: those three keys ARE drawn one selection away, on the build list, so the absence
+    // With teeth: those keys ARE drawn one selection away, on the build list, so the absence
     // above is this menu's shape and not a ban on the keys.
     const std::vector<MenuRow> build = menu_rows(deployed(999));
     EXPECT_NE(row_for(build, "6"), nullptr);
@@ -222,7 +225,7 @@ TEST(Menu, TheRowOrderIsNotKeyOrder) {
     // SPACE, TAB, ~ -- so the drawn order is no key order at all: 9 and 0 are drawn LAST, below the
     // gap 1-5 they do not sort beside.
     const std::vector<MenuRow> rows = menu_rows(query(MenuSubject::Harvester));
-    ASSERT_EQ(rows.size(), 10U);
+    ASSERT_EQ(rows.size(), 11U);
     const bool sorted = std::is_sorted(
         rows.begin(), rows.end(), [](const MenuRow& a, const MenuRow& b) { return a.key < b.key; });
     EXPECT_FALSE(sorted)
@@ -232,7 +235,7 @@ TEST(Menu, TheRowOrderIsNotKeyOrder) {
     // And a key's POSITION is not its number: on the recycler's menu `3 DEPLOY` is the SIXTH row,
     // because the state row, TAB and `~` sit above the digits.
     const std::vector<MenuRow> recycler = menu_rows(query(MenuSubject::Recycler));
-    ASSERT_EQ(recycler.size(), 6U);
+    ASSERT_EQ(recycler.size(), 7U) << "SPACE, TAB, ~, 1, 2, 3 and G126's 8 Stance";
     EXPECT_EQ(recycler.at(5).key, "3");
     EXPECT_EQ(recycler.at(5).verb, "Deploy");
     EXPECT_EQ(recycler.at(3).key, "1")
@@ -694,8 +697,8 @@ TEST(Menu, ATurretOwnsTheVehiclesRowsAndTwoOfItsOwn) {
     in.group = true;
     in.deployed = true;
     const std::vector<MenuRow> rows = menu_rows(in);
-    const std::vector<std::string> want{"SPACE", "TAB", "~", "1", "2", "3",
-                                        "4",     "5",   "6", "7", "9", "0"};
+    const std::vector<std::string> want{"SPACE", "TAB", "~", "1", "2", "3", "4",
+                                        "5",     "6",   "7", "8", "9", "0"}; // 8: G126's Stance
     ASSERT_EQ(keys_of(rows), want);
     EXPECT_EQ(row_for(rows, "1")->verb, "Follow Me");
     EXPECT_EQ(row_for(rows, "2")->verb, "Go to Nav");
@@ -762,7 +765,7 @@ TEST(Menu, AScavengersDeployPromptIsNeverAPermanentRow) {
     const std::vector<MenuRow> rows = menu_rows(in);
     EXPECT_EQ(rows.front().key, "SPACE");
     EXPECT_EQ(rows.front().verb, "Deploy");
-    EXPECT_EQ(rows.size(), 10U) << "the prompt replaces the state row's verb and adds no row";
+    EXPECT_EQ(rows.size(), 11U) << "the prompt replaces the state row's verb and adds no row";
     in.armed = ArmedCommand{MenuCommand::Build, "x"};
     EXPECT_EQ(menu_rows(in).front().verb, "x") << "an armed command owns SPACE";
 }

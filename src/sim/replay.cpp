@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <variant>
 
@@ -48,6 +49,8 @@ constexpr std::array<VerbInfo, kOrderKindCount> kVerbs{{
     {"jump", OrderKind::Jump},
     {"boost", OrderKind::Boost},
     {"cancelsite", OrderKind::CancelSite},
+    {"setposture", OrderKind::SetPosture},
+    {"setfleeon", OrderKind::SetFleeOn},
 }};
 
 const VerbInfo* find_verb(OrderKind kind) {
@@ -111,6 +114,10 @@ OrderPayload blank_payload(OrderKind kind) {
         return orders::Boost{};
     case OrderKind::CancelSite:
         return orders::CancelSite{};
+    case OrderKind::SetPosture:
+        return orders::SetPosture{};
+    case OrderKind::SetFleeOn:
+        return orders::SetFleeOn{};
     }
     return orders::Stop{};
 }
@@ -173,6 +180,13 @@ OrderPayload payload_from(OrderKind kind, const OrderFields& f) {
         return orders::Boost{f.positions.at(0).floor_int() != 0};
     case OrderKind::CancelSite:
         return orders::CancelSite{};
+    case OrderKind::SetPosture:
+        // Out of range is carried as written: the sim refuses a row `kPostures` does not have.
+        return orders::SetPosture{static_cast<Posture>(
+            std::clamp(f.positions.at(0).floor_int(), 0, static_cast<int>(UINT8_MAX)))};
+    case OrderKind::SetFleeOn:
+        return orders::SetFleeOn{static_cast<std::uint8_t>(
+            std::clamp(f.positions.at(0).floor_int(), 0, static_cast<int>(UINT8_MAX)))};
     }
     return orders::Stop{};
 }

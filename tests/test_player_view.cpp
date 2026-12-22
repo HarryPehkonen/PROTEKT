@@ -282,7 +282,8 @@ TEST(PlayerView, ASelectedRecyclerAsksForTheRecyclerMenu) {
     game::MenuInput in;
     in.subject = game::menu_subject_of(rig.sim, selected);
     const std::vector<game::MenuRow> rows = game::menu_rows(in);
-    ASSERT_EQ(rows.size(), 6U) << "SPACE, TAB, ~, then 1 FOLLOW ME, 2 GO TO NAV, 3 DEPLOY";
+    ASSERT_EQ(rows.size(), 7U)
+        << "SPACE, TAB, ~, then 1 FOLLOW ME, 2 GO TO NAV, 3 DEPLOY, and G126's 8 STANCE";
     EXPECT_EQ(rows.at(3).verb, "Follow Me");
     EXPECT_EQ(rows.at(4).verb, "Go to Nav");
     EXPECT_EQ(rows.at(5).key, "3");
@@ -315,7 +316,8 @@ TEST(PlayerView, TheSkirmishRecyclerIsLabelledRecyclerAndAsksForTheSixRowMenu) {
     in.subject = game::menu_subject_of(sim, selected);
     ASSERT_EQ(in.subject, game::MenuSubject::Recycler);
     const std::vector<game::MenuRow> rows = game::menu_rows(in);
-    ASSERT_EQ(rows.size(), 6U) << "SPACE, TAB, ~, then 1 FOLLOW ME, 2 GO TO NAV, 3 DEPLOY";
+    ASSERT_EQ(rows.size(), 7U)
+        << "SPACE, TAB, ~, then 1 FOLLOW ME, 2 GO TO NAV, 3 DEPLOY, and G126's 8 STANCE";
     EXPECT_EQ(rows.at(5).key, "3");
     EXPECT_EQ(rows.at(5).verb, "Deploy");
 }

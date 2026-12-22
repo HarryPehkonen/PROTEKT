@@ -146,6 +146,14 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
         return unit->kind == UnitKind::Recycler
                && deploy_site_ok(seed, units, deploy->tile_x, deploy->tile_y);
     }
+    // G126: A POSTURE names a row of the table, and `flee_on` is a whole per cent in the range the
+    // file's own key takes. Any living unit that takes orders may be told either.
+    if (const auto* set = std::get_if<orders::SetPosture>(&order.payload)) {
+        return static_cast<std::size_t>(set->posture) < kPostures.size();
+    }
+    if (const auto* set = std::get_if<orders::SetFleeOn>(&order.payload)) {
+        return set->per_cent >= kMinFleeOn && set->per_cent <= kMaxFleeOn;
+    }
     // PLACE is a Constructor's, for a kind it may place and a site `place_ok` accepts. The bank is
     // not asked here (this function sees no bank): `Sim::enqueue` and the apply step ask it.
     if (const auto* placed = std::get_if<orders::Place>(&order.payload)) {
@@ -412,6 +420,8 @@ void sweep_deploy_ground(std::vector<Scrap>& scraps, std::uint64_t seed,
     case OrderKind::CancelSite:
     case OrderKind::Jump:
     case OrderKind::Boost:
+    case OrderKind::SetPosture: // G126: it IS the stance, not an order that outranks one
+    case OrderKind::SetFleeOn:
         return false;
     }
     return false;
@@ -733,6 +743,19 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         unit.build_left = 0;
         break;
     }
+    case OrderKind::SetPosture:
+        if (const auto* o = std::get_if<orders::SetPosture>(&order.payload)) {
+            // G126: the stance menu's choice, through the setter the file's `stance` uses -- and
+            // WRITTEN for this unit, as a group's stance is, so a posted scavenger's default is
+            // off once he has said what it does.
+            take_posture(unit, o->posture, true);
+        }
+        break;
+    case OrderKind::SetFleeOn:
+        if (const auto* o = std::get_if<orders::SetFleeOn>(&order.payload)) {
+            take_flee_on(unit, o->per_cent); // G126: the setter the file's `flee_on` uses
+        }
+        break;
     case OrderKind::Jump:
         // Off the ground at the launch speed. The route is dropped: a jump is a hop along the line
         // it was begun on, so the unit steers straight at its goal while it is in the air
@@ -3550,19 +3573,45 @@ void posture_halt(Unit& unit) noexcept {
     unit.vy = Fixed::zero();
 }
 
+} // namespace
+
 /// G125: the posture a unit ACTS on this beat. Its own (`Unit::posture`), except THE POSTED
 /// SCAVENGER: one sent to a biometal pool (a `Deploy` there, or the pool remembered while it is
 /// away from it) whose GROUP wrote no stance is posted at the pool with `withdraw` BY DEFAULT, so
 /// being shot at does not cost it its job -- it runs, and goes back to work when its radar is
 /// clear. The side's stance does not reach it there; a stance written for its group does (bait, his
 /// tactic).
-[[nodiscard]] Posture acting_posture(const Unit& unit) noexcept {
+Posture acting_posture(const Unit& unit) noexcept {
     if (unit.kind == UnitKind::Scavenger && !unit.posture_written
         && (unit.stance == Stance::Deploy || unit.post == PostKind::Pool)) {
         return Posture::Withdraw;
     }
     return unit.posture;
 }
+
+void take_posture(Unit& unit, Posture posture, bool written) noexcept {
+    // A unit on its posture's OWN errand (a walk to a sighting, the return leg, a flight) stops
+    // it: that walk was the old posture's. An errand an ORDER gave it is its order's and runs on.
+    // A fresh unit (spawned, or just made) holds none of this, so for it this is the bare three
+    // assignments and the post the spawn path always gave.
+    const bool own_errand = unit.posture_leg == PostureLeg::Approach
+                            || unit.posture_leg == PostureLeg::Return
+                            || unit.posture_leg == PostureLeg::Flee;
+    clear_return_state(unit);
+    unit.posture_leg = PostureLeg::Free;
+    if (own_errand) {
+        posture_halt(unit);
+    }
+    unit.posture = posture;
+    unit.posture_written = written;
+    post_where_it_stands(unit);
+}
+
+void take_flee_on(Unit& unit, int per_cent) noexcept {
+    unit.flee_on = static_cast<std::uint8_t>(std::clamp(per_cent, kMinFleeOn, kMaxFleeOn));
+}
+
+namespace {
 
 /// G125: within `tiles` whole tiles (a circle, raw) of (`x`, `y`).
 [[nodiscard]] bool within_tiles(const Unit& unit, Fixed x, Fixed y, std::int64_t tiles) noexcept {
@@ -3984,10 +4033,8 @@ Sim Sim::create(const Scenario& scenario) {
             tile = nearest_passable(scenario.seed, placed, x, y);
         }
         sim.units_.push_back(fresh_unit(sim.next_id_++, spawn.kind, spawn.side, tile));
-        sim.units_.back().posture = spawn.posture;     // G124
         sim.units_.back().leash_raw = spawn.leash_raw; // G125, the scenario's, like the posture
-        sim.units_.back().flee_on = spawn.flee_on;
-        sim.units_.back().posture_written = spawn.posture_written;
+        take_flee_on(sim.units_.back(), spawn.flee_on);
         if (has_footprint(spawn.kind)) {
             centre_on_footprint(sim.units_.back(), site);
         }
@@ -3997,7 +4044,9 @@ Sim Sim::create(const Scenario& scenario) {
         if (spawn.kind == UnitKind::ServiceTruck) {
             face_along(sim.units_.back(), spawn.face_x, spawn.face_y);
         }
-        post_where_it_stands(sim.units_.back()); // G125: where it stands is its post
+        // G124/G125/G126: the scenario's stance, and its post where it stands, through THE ONE
+        // SETTER the stance menu's order uses (`orders::SetPosture`).
+        take_posture(sim.units_.back(), spawn.posture, spawn.posture_written);
     }
     // N3: every structure that STANDS from the first tick comes with its Lung, appended after every
     // spawn so no spawned unit's id moves.
@@ -4566,8 +4615,8 @@ void Sim::step(StepTimings* timings) {
     // G124: what a producer made takes its side's posture (`Scenario::postures`); G125: and, if
     // the posture has one, its post where it was made.
     for (std::size_t i = made_from; i < units_.size(); ++i) {
-        units_[i].posture = scenario_.postures.at(static_cast<std::size_t>(units_[i].side));
-        post_where_it_stands(units_[i]);
+        take_posture(units_[i], scenario_.postures.at(static_cast<std::size_t>(units_[i].side)),
+                     false);
     }
     // G125: the hits this step's damage made, for the postures that answer them (`posture_hits`).
     posture_hits(units_, impacts_, scenario_.seed);

@@ -94,6 +94,9 @@ public:
     [[nodiscard]] bool repair_armed() const noexcept;
     /// The Constructor's CONSTRUCT panel is open (round 17, J1): the menu IS the panel.
     [[nodiscard]] bool construct_armed() const noexcept;
+    /// G126: the STANCE panel / the FLEE ON panel is open (see `Interaction::stance_armed`).
+    [[nodiscard]] bool stance_armed() const noexcept;
+    [[nodiscard]] bool flee_armed() const noexcept;
     /// A shift run still being typed (see `Interaction::held_batch`): its token, or 0.
     [[nodiscard]] std::uint32_t held_batch() const noexcept;
     [[nodiscard]] const std::vector<TargetRow>& repair_targets() const noexcept;

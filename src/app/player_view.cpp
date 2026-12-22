@@ -223,6 +223,13 @@ std::vector<game::MenuRow> menu_for(const sim::Sim& sim, const game::Session& se
     game::MenuInput in{game::menu_subject_of(sim, session.selection().units()),
                        game::faction_of(options.factions, sim::Side::Player), game::ArmedCommand{},
                        menu_target_of(sim, options), static_cast<int>(sim.ore(sim::Side::Player))};
+    // G126: what the selection stands on, for `8 Stance` and its two panels.
+    in.stance = game::stance_summary(sim, session.selection().units(), session.driven());
+    if (session.flee_armed()) {
+        in.flee_panel = true; // `8 Stance -> 8 Flee On`: the panel is the menu
+    } else if (session.stance_armed()) {
+        in.stance_panel = true; // `8 Stance`: the panel is the menu
+    }
     if (attack_armed) {
         // `vehicle menu -> 3 Attack`: the list is the menu (AW), its rows named by the hostiles'
         // own faction.

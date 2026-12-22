@@ -132,6 +132,27 @@ protected:
 /// leaves its scavengers, recyclers and trucks at their work. `Stand` is never.
 [[nodiscard]] bool posture_governs(UnitKind kind, Posture posture) noexcept;
 
+/// G125: the posture a unit ACTS on now: its own (`Unit::posture`), except THE POSTED SCAVENGER --
+/// one sent to a biometal pool whose posture nobody WROTE for it acts as `withdraw` by default.
+/// Public since G126 so the stance menu and the HUD readout name what the unit really does, and
+/// not the field: a menu that says STAND over a scavenger that will run is a menu that lies.
+[[nodiscard]] Posture acting_posture(const Unit& unit) noexcept;
+
+/// G126: THE ONE POSTURE SETTER. The scenario's `stance` (at spawn, and for what a producer makes)
+/// and the stance menu's `orders::SetPosture` both go through it, so the two paths cannot set a
+/// posture differently. The unit takes `posture` WHERE IT STANDS: its old posture's return-leg
+/// state is dropped (never `provoked`, which is for the battle), an errand of the old posture's own
+/// (a walk to a sighting, the return leg, a flight) is halted, the leg is free -- so a unit an
+/// order took for good (`PostureLeg::Ordered`) answers to a posture again once its order is done --
+/// and a posture with a post (`posture_has_post`) is posted here. `written` is whether it was said
+/// for THIS unit (its group's stance, or his menu), which is what turns a posted scavenger's
+/// `withdraw` default off. For a fresh unit it is exactly what the spawn path always did.
+void take_posture(Unit& unit, Posture posture, bool written) noexcept;
+
+/// G126: THE ONE `flee_on` SETTER, for the file's `flee_on` and the menu's `orders::SetFleeOn`:
+/// a whole per cent, clamped to `kMinFleeOn..kMaxFleeOn`.
+void take_flee_on(Unit& unit, int per_cent) noexcept;
+
 /// THE ROLL, readable (G7): the velocity (raw units per tick) a unit nobody drives gains in its
 /// FIRST tick at rest at (`x`, `y`) on the seed's ground -- gravity past friction, which is its
 /// acceleration from rest in raw a tick^2 (`slide_tick`). Zero wherever friction holds (25.6 a tile

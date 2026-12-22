@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstddef>
 #include <optional>
 #include <utility>
@@ -395,6 +396,106 @@ void append_nav_rows(std::vector<MenuRow>& rows, const std::vector<NavRow>& list
     }
 }
 
+/// The keys the stance panels are pressed with, statics so a row's key view outlives the row.
+constexpr std::array<std::string_view, 8> kPanelKeys{"1", "2", "3", "4", "5", "6", "7", "8"};
+
+/// "25%": a `flee_on` as the menu writes it.
+[[nodiscard]] std::string per_cent_text(int per_cent) { return std::to_string(per_cent) + "%"; }
+
+/// A panel row's RIGHT column: NOW when every counted unit already holds it, how many do when only
+/// some do (a mixed selection), nothing when none does.
+[[nodiscard]] std::string holders_text(int holders, int units) {
+    if (holders <= 0) {
+        return {};
+    }
+    return holders == units ? std::string{kStanceNow} : std::to_string(holders);
+}
+
+/// The posture every counted unit acts on, or none when they differ (or none was counted).
+[[nodiscard]] std::optional<sim::Posture> shared_posture(const StanceSummary& summary) {
+    for (std::size_t i = 0; i < summary.postures.size(); ++i) {
+        if (summary.units > 0 && summary.postures.at(i) == summary.units) {
+            return static_cast<sim::Posture>(i);
+        }
+    }
+    return std::nullopt;
+}
+
+/// G126: `8 Stance`, its right column the posture the selection is on, or MIXED. Dim with nothing
+/// to set it for (only the driven craft selected): a stance it obeyed would fight his keyboard.
+[[nodiscard]] MenuRow stance_row(const MenuInput& in) {
+    const bool live = in.stance.units > 0;
+    MenuRow row{kStanceKey, std::string{kVerbStance}, live,
+                live ? MenuDim::None : MenuDim::DoesNotApply};
+    if (live) {
+        const std::optional<sim::Posture> shared = shared_posture(in.stance);
+        row.right = shared.has_value() ? posture_word(*shared) : std::string{kStanceMixed};
+    }
+    return row;
+}
+
+/// Whether `subject`'s menu carries `8 Stance`: every subject that is a hull which can drive.
+[[nodiscard]] bool subject_takes_stance(MenuSubject subject) noexcept {
+    switch (subject) {
+    case MenuSubject::Recycler:
+    case MenuSubject::Harvester:
+    case MenuSubject::Turret:
+    case MenuSubject::Vehicle:
+    case MenuSubject::ServiceTruck:
+    case MenuSubject::Constructor:
+        return true;
+    case MenuSubject::None:
+    case MenuSubject::Deployment:
+    case MenuSubject::Factory:
+    case MenuSubject::Site:
+        break;
+    }
+    return false;
+}
+
+/// `8 Stance` in its key's place: above `9`, or last on a menu with no `9`.
+void insert_stance_row(std::vector<MenuRow>& rows, const MenuInput& in) {
+    const auto nine
+        = std::find_if(rows.begin(), rows.end(), [](const MenuRow& row) { return row.key == "9"; });
+    rows.insert(nine, stance_row(in));
+}
+
+/// THE STANCE PANEL: `TAB Close Menu`, the `STANCE` heading, the seven postures in the brief's
+/// order (`kStanceLadder`), then `8 Flee On` reading the selection's `flee_on`.
+void append_stance_panel(std::vector<MenuRow>& rows, const MenuInput& in) {
+    rows.push_back(MenuRow{kRowKeyTab, std::string{kVerbCloseMenu}, true, MenuDim::None});
+    MenuRow heading{std::string_view{}, std::string{kStanceHeading}, true, MenuDim::None};
+    heading.heading = true;
+    rows.push_back(std::move(heading));
+    for (std::size_t i = 0; i < kStanceLadder.size(); ++i) {
+        const sim::Posture posture = kStanceLadder.at(i);
+        MenuRow row{kPanelKeys.at(i), posture_word(posture), true, MenuDim::None};
+        row.right = holders_text(in.stance.postures.at(static_cast<std::size_t>(posture)),
+                                 in.stance.units);
+        rows.push_back(std::move(row));
+    }
+    MenuRow flee{kPanelKeys.at(kStanceLadder.size()), std::string{kVerbFleeOn}, true,
+                 MenuDim::None};
+    if (in.stance.units > 0) {
+        flee.right = in.stance.flee_on.has_value() ? per_cent_text(*in.stance.flee_on)
+                                                   : std::string{kStanceMixed};
+    }
+    rows.push_back(std::move(flee));
+}
+
+/// THE FLEE ON PANEL: `TAB Close Menu`, the `FLEE ON` heading, the five choices.
+void append_flee_panel(std::vector<MenuRow>& rows, const MenuInput& in) {
+    rows.push_back(MenuRow{kRowKeyTab, std::string{kVerbCloseMenu}, true, MenuDim::None});
+    MenuRow heading{std::string_view{}, std::string{kFleeOnHeading}, true, MenuDim::None};
+    heading.heading = true;
+    rows.push_back(std::move(heading));
+    for (std::size_t i = 0; i < kFleeOnChoices.size(); ++i) {
+        MenuRow row{kPanelKeys.at(i), per_cent_text(kFleeOnChoices.at(i)), true, MenuDim::None};
+        row.right = holders_text(in.stance.flee_choices.at(i), in.stance.units);
+        rows.push_back(std::move(row));
+    }
+}
+
 } // namespace
 
 namespace {
@@ -720,6 +821,58 @@ std::span<const BuildItem> construct_items(Faction faction) noexcept {
 
 std::string metres_text(int metres) { return std::to_string(metres) + "m"; }
 
+bool takes_stance(sim::UnitKind kind) noexcept {
+    // A stance moves a hull or nothing (`posture_governs` asks the same two facts per row): a kind
+    // that cannot drive is never offered one, and a deployed scavenger takes no order at all.
+    return kind != sim::UnitKind::DeployedScavenger && sim::profile(kind).mobile
+           && sim::spec_of(kind).max_speed.raw > 0;
+}
+
+StanceSummary stance_summary(const sim::Sim& sim, std::span<const sim::UnitId> selected,
+                             sim::UnitId driven) {
+    StanceSummary summary;
+    bool flee_agrees = true;
+    for (const sim::UnitId id : selected) {
+        const sim::Unit* unit = sim.find(id);
+        if (unit == nullptr || !unit->alive || unit->side != sim::Side::Player || id == driven
+            || !takes_stance(unit->kind) || sim::under_construction(*unit)) {
+            continue;
+        }
+        ++summary.postures.at(static_cast<std::size_t>(sim::acting_posture(*unit)));
+        const int flee_on = unit->flee_on;
+        const auto choice = std::find(kFleeOnChoices.begin(), kFleeOnChoices.end(), flee_on);
+        if (choice != kFleeOnChoices.end()) {
+            ++summary.flee_choices.at(static_cast<std::size_t>(choice - kFleeOnChoices.begin()));
+        }
+        if (summary.units == 0) {
+            summary.flee_on = flee_on;
+        } else if (summary.flee_on != flee_on) {
+            flee_agrees = false;
+        }
+        ++summary.units;
+    }
+    if (!flee_agrees) {
+        summary.flee_on.reset();
+    }
+    return summary;
+}
+
+std::string posture_word(sim::Posture posture) {
+    std::string word{sim::posture_row(posture).name};
+    std::transform(word.begin(), word.end(), word.begin(), [](char c) {
+        return static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    });
+    return word;
+}
+
+std::string posture_readout(const sim::Unit& unit, sim::Side viewer) {
+    const sim::Posture posture = sim::acting_posture(unit);
+    if (!unit.alive || unit.side != viewer || posture == sim::Posture::Stand) {
+        return {};
+    }
+    return posture_word(posture);
+}
+
 std::span<const BuildItem> build_items(Faction faction, MenuSubject subject) noexcept {
     switch (subject) {
     case MenuSubject::Deployment:
@@ -838,6 +991,15 @@ std::vector<MenuRow> menu_rows(const MenuInput& in) {
         append_nav_rows(rows, *in.nav_list);
         return rows;
     }
+    // ... and so are the stance panels (G126): `8 Stance`, then its `8 Flee On`.
+    if (subject_takes_stance(in.subject) && in.flee_panel) {
+        append_flee_panel(rows, in);
+        return rows;
+    }
+    if (subject_takes_stance(in.subject) && in.stance_panel) {
+        append_stance_panel(rows, in);
+        return rows;
+    }
     // ... and so is the Constructor's CONSTRUCT panel (round 17, J1): `3 Construct`.
     if (in.construct_panel && in.subject == MenuSubject::Constructor) {
         append_construct_panel(rows, in);
@@ -892,6 +1054,9 @@ std::vector<MenuRow> menu_rows(const MenuInput& in) {
     case MenuSubject::None:
         // Answered above. Listed so a new subject is a compile-time finding, not a silent gap.
         break;
+    }
+    if (subject_takes_stance(in.subject)) {
+        insert_stance_row(rows, in); // G126: `8 Stance`, in the gap the reference left
     }
     return rows;
 }

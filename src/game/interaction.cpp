@@ -322,6 +322,9 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
                 continue;
             }
         }
+        if ((stance_armed_ || flee_armed_) && stance_key(key, sim)) {
+            continue;
+        }
         if (construct_armed_) {
             // The CONSTRUCT panel is up (`3 Construct` opened it). Unlike the lists it STAYS up
             // through a press: a digit is a ROW, refused in words, and the player may try another.
@@ -547,6 +550,8 @@ bool Interaction::tilde_steps() const noexcept { return stepping_ && selection_.
 const std::vector<TargetRow>& Interaction::attack_targets() const noexcept { return targets_; }
 
 bool Interaction::construct_armed() const noexcept { return construct_armed_; }
+bool Interaction::stance_armed() const noexcept { return stance_armed_; }
+bool Interaction::flee_armed() const noexcept { return flee_armed_; }
 
 std::uint32_t Interaction::held_batch() const noexcept {
     if (held_.empty()) {
@@ -784,6 +789,7 @@ void Interaction::menu_digit(const sim::Sim& sim, const SceneOptions& options, i
     in.ore = static_cast<int>(sim.ore(sim::Side::Player));
     in.group = selection_.units().size() > 1;
     in.deployed = any_deployed_turret(sim, selection_.units());
+    in.stance = stance_summary(sim, selection_.units(), driven_); // `8 Stance`'s ink (G126)
     const std::vector<MenuRow> rows = menu_rows(in);
     const char label = static_cast<char>('0' + digit);
     const auto row = std::find_if(rows.begin(), rows.end(), [&label](const MenuRow& candidate) {
@@ -828,10 +834,17 @@ void Interaction::menu_digit(const sim::Sim& sim, const SceneOptions& options, i
     // Deploy only ARMS a click, so its sequence is not complete until the click lands. A row the
     // model dims, or draws no digit for, is not a command: the digit does nothing, as it did before
     // the menu was routed. Only the rows below can act yet; the rest stay inert.
+    if (row != rows.end() && row->verb == kVerbStance && !row->enabled) {
+        // G126: dim because only the craft he drives is selected, and that one is his keyboard's.
+        refuse("You are driving that one; its stance is your hands.");
+        return;
+    }
     if (row == rows.end() || !row->enabled) {
         return;
     }
-    if (row->verb == kVerbFollowMe) {
+    if (row->verb == kVerbStance) {
+        arm_stance(sim);
+    } else if (row->verb == kVerbFollowMe) {
         follow_driven(sim);
     } else if (row->verb == kVerbHold) {
         hold_selection(sim);
@@ -856,6 +869,88 @@ void Interaction::menu_digit(const sim::Sim& sim, const SceneOptions& options, i
     } else if (row->verb == kVerbUndeploy) {
         undeploy_selection(sim);
     }
+}
+
+void Interaction::arm_stance(const sim::Sim& sim) {
+    if (stance_summary(sim, selection_.units(), driven_).units == 0) {
+        refuse("You are driving that one; its stance is your hands.");
+        return;
+    }
+    stance_armed_ = true;
+    flee_armed_ = false;
+}
+
+bool Interaction::stance_key(const input::KeyEvent& key, const sim::Sim& sim) {
+    // THE MOVEMENT KEYS AND THE BOOST pass over the panel, as they do the CONSTRUCT panel's: they
+    // drive the hull he is in, and he may well be driving while he sets a stance.
+    if (key.scancode == input::kKeyW || key.scancode == input::kKeyA || key.scancode == input::kKeyS
+        || key.scancode == input::kKeyD || key.scancode == input::kKeyE) {
+        return true;
+    }
+    const bool flee = flee_armed_;
+    stance_armed_ = false;
+    flee_armed_ = false;
+    // The selection the panel was opened for may have gone (a death, a function key elsewhere).
+    if (stance_summary(sim, selection_.units(), driven_).units == 0) {
+        return false;
+    }
+    const int digit = input::mark_digit(key);
+    if (digit >= 1 && !flee && digit <= static_cast<int>(kStanceLadder.size())) {
+        set_posture(sim, kStanceLadder.at(static_cast<std::size_t>(digit - 1)));
+        return true;
+    }
+    if (digit == static_cast<int>(kStanceLadder.size()) + 1 && !flee) {
+        flee_armed_ = true; // `8 Flee On`
+        return true;
+    }
+    if (digit >= 1 && flee && digit <= static_cast<int>(kFleeOnChoices.size())) {
+        set_flee_on(sim, kFleeOnChoices.at(static_cast<std::size_t>(digit - 1)));
+        return true;
+    }
+    if (digit >= 0) {
+        // A number the panel has no row for: said, and the panel stays up for another try.
+        stance_armed_ = !flee;
+        flee_armed_ = flee;
+        refuse("There is no choice on that key.");
+        return true;
+    }
+    // TAB and Escape close it and are spent doing so: the unit's own menu is back. Any other key
+    // closes it and then does its own job.
+    return key.scancode == input::kKeyTab || key.scancode == input::kKeyEscape;
+}
+
+void Interaction::set_posture(const sim::Sim& sim, sim::Posture posture) {
+    // Every unit the summary counts -- never the driven craft -- in ascending id, as every `cmd::`
+    // verb orders them. The same units `8 Stance`'s right column was counted over.
+    const std::span<const sim::UnitId> held = selection_.units();
+    std::vector<sim::UnitId> chosen(held.begin(), held.end());
+    std::sort(chosen.begin(), chosen.end());
+    int set = 0;
+    for (const sim::UnitId id : chosen) {
+        if (stance_summary(sim, std::span<const sim::UnitId>{&id, 1}, driven_).units == 1) {
+            pending_.push_back(sim::Order{id, sim::orders::SetPosture{posture}});
+            ++set;
+        }
+    }
+    // Not a refusal: the composed sentence rides the same owned line a refusal does.
+    refuse_owned(posture_word(posture)
+                 + (set == 1 ? std::string{": 1 unit."} : ": " + std::to_string(set) + " units."));
+}
+
+void Interaction::set_flee_on(const sim::Sim& sim, int per_cent) {
+    const std::span<const sim::UnitId> held = selection_.units();
+    std::vector<sim::UnitId> chosen(held.begin(), held.end());
+    std::sort(chosen.begin(), chosen.end());
+    int set = 0;
+    for (const sim::UnitId id : chosen) {
+        if (stance_summary(sim, std::span<const sim::UnitId>{&id, 1}, driven_).units == 1) {
+            pending_.push_back(
+                sim::Order{id, sim::orders::SetFleeOn{static_cast<std::uint8_t>(per_cent)}});
+            ++set;
+        }
+    }
+    refuse_owned("FLEE ON " + std::to_string(per_cent)
+                 + "%: " + (set == 1 ? std::string{"1 unit."} : std::to_string(set) + " units."));
 }
 
 void Interaction::queue_build(const sim::Sim& sim, const BuildItem& item, bool shift) {

@@ -467,9 +467,10 @@ struct Unit {
     /// leaves the unit; hashed only when set, so a battle nobody boosts in hashes as before.
     bool grip_released{};
     /// G124: THE POSTURE (`posture.hpp`): what this unit does with what it knows when it holds no
-    /// order. Set once, at spawn (or when a producer makes it), from the scenario's `stance`, and
-    /// never changed after. Not in the hash: it is a pure function of the scenario text, which a
-    /// dump carries. `Stand` (zero) for every unit of every battle before G124.
+    /// order. Set at spawn (or when a producer makes it) from the scenario's `stance`, and since
+    /// G126 by the stance menu's `orders::SetPosture` -- both through `take_posture`. Not in the
+    /// hash: it is a function of the scenario text and the command log, both of which a dump
+    /// carries. `Stand` (zero) for every unit of every battle before G124.
     Posture posture{};
     /// G124: where the posture's errand stands (`PostureLeg`). Hashed, and written by the dump,
     /// only for a unit whose posture is not `Stand`, so a battle with no stance in it hashes and
@@ -497,12 +498,14 @@ struct Unit {
     /// on it acts on what its own radar sees, as `seek` does. Never cleared.
     bool provoked{};
     /// G125: the leash (`leash`, metres in the file) as a raw distance, and `flee_on` (per cent).
-    /// Like `posture`, pure functions of the scenario text, so neither is hashed nor dumped.
+    /// Like `posture`, functions of the scenario text (and, for `flee_on` since G126, of the menu's
+    /// `orders::SetFleeOn` in the command log), so neither is hashed nor dumped.
     std::int32_t leash_raw{leash_raw_of(kDefaultLeashMetres)};
     std::uint8_t flee_on{kDefaultFleeOn};
-    /// G125: the stance was written for this unit's GROUP (not inherited from its side). A
-    /// scavenger at a pool with none of its own is posted there with `withdraw` BY DEFAULT; one its
-    /// group gave a stance keeps it (bait is a tactic). Scenario text again: not hashed.
+    /// G125: the stance was written for this unit's GROUP (not inherited from its side), or (G126)
+    /// chosen for it from the stance menu. A scavenger at a pool with none of its own is posted
+    /// there with `withdraw` BY DEFAULT; one given a stance keeps it (bait is a tactic). Scenario
+    /// text and command log again: not hashed.
     bool posture_written{};
 };
 

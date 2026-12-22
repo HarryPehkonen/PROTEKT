@@ -257,6 +257,24 @@ struct Boost {
 /// recycled for half, never cancelled. Not `CancelBuild`, which empties a producer's unit queue.
 struct CancelSite {};
 
+/// G126: TAKE A POSTURE (`posture.hpp`), where the unit stands NOW: the stance menu's `8 Stance`
+/// row. Applied through `take_posture`, THE ONE SETTER the scenario's `stance` also goes through
+/// at spawn, so a posture set in play and a posture written in the file are the same values: the
+/// row, the post where it stands (`posture_has_post`), a free leg, and "written for this unit"
+/// (which is what lets him turn a posted scavenger's `withdraw` default off: bait). It is no order
+/// of the HULL (`orders_the_hull`): it sets what the unit does when it has none. Refused for a
+/// value that names no row of `kPostures`.
+struct SetPosture {
+    Posture posture{};
+};
+
+/// G126: `flee_on`, the per cent of the hull at or below which a fleeing posture runs: the stance
+/// menu's `8 Flee On` row. Applied through `take_flee_on`, the setter the scenario's `flee_on` also
+/// goes through. Refused outside `kMinFleeOn..kMaxFleeOn`.
+struct SetFleeOn {
+    std::uint8_t per_cent{kDefaultFleeOn};
+};
+
 } // namespace orders
 
 using OrderPayload
@@ -265,7 +283,7 @@ using OrderPayload
                    orders::FireLob, orders::Deploy, orders::Recycle, orders::FireFan,
                    orders::FireRocket, orders::TakeControl, orders::Build, orders::Undeploy,
                    orders::Defend, orders::CancelBuild, orders::Repair, orders::Place, orders::Jump,
-                   orders::Boost, orders::CancelSite>;
+                   orders::Boost, orders::CancelSite, orders::SetPosture, orders::SetFleeOn>;
 
 /// How each payload alternative is named and reported. This is the payload's index, in the
 /// payload's order, and the assertions below make that true rather than intended.
@@ -306,9 +324,12 @@ enum class OrderKind : std::uint8_t {
     Boost = 22,
     /// Appended after Boost, never inserted, for the reason every value above was.
     CancelSite = 23,
+    /// Appended after CancelSite, never inserted, for the reason every value above was (G126).
+    SetPosture = 24,
+    SetFleeOn = 25,
 };
 
-inline constexpr std::size_t kOrderKindCount = static_cast<std::size_t>(OrderKind::CancelSite) + 1;
+inline constexpr std::size_t kOrderKindCount = static_cast<std::size_t>(OrderKind::SetFleeOn) + 1;
 
 static_assert(std::variant_size_v<OrderPayload> == kOrderKindCount,
               "every alternative needs a kind, and every kind an alternative");
@@ -343,6 +364,8 @@ static_assert(std::is_same_v<PayloadOf<OrderKind::Place>, orders::Place>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::Jump>, orders::Jump>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::Boost>, orders::Boost>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::CancelSite>, orders::CancelSite>);
+static_assert(std::is_same_v<PayloadOf<OrderKind::SetPosture>, orders::SetPosture>);
+static_assert(std::is_same_v<PayloadOf<OrderKind::SetFleeOn>, orders::SetFleeOn>);
 
 /// The kind is the payload's own index. There is no second field that can disagree with it, which
 /// is precisely what the flat record could not promise.
@@ -458,6 +481,14 @@ struct OrderFields {
     } else if (const auto* p = std::get_if<orders::Boost>(&payload)) {
         // The key's state as a whole number, 0 or 1, read back with `floor_int`.
         out.positions[0] = Fixed::from_int(p->held ? 1 : 0);
+        out.position_count = 1;
+    } else if (const auto* p = std::get_if<orders::SetPosture>(&payload)) {
+        // G126: the row's index in `kPostures` as a whole number, read back with `floor_int`.
+        out.positions[0] = Fixed::from_int(static_cast<std::int32_t>(p->posture));
+        out.position_count = 1;
+    } else if (const auto* p = std::get_if<orders::SetFleeOn>(&payload)) {
+        // G126: the per cent as a whole number, read back with `floor_int`.
+        out.positions[0] = Fixed::from_int(static_cast<std::int32_t>(p->per_cent));
         out.position_count = 1;
     } else if (const auto* p = std::get_if<orders::Recycle>(&payload)) {
         // The recycler as the target and nothing else: the destination is read from the unit when

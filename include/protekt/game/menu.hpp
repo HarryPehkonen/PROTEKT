@@ -12,6 +12,7 @@
 
 #include "protekt/game/faction.hpp"
 #include "protekt/game/targets.hpp"
+#include "protekt/sim/posture.hpp"
 #include "protekt/sim/sim.hpp"
 #include "protekt/sim/units.hpp"
 
@@ -238,6 +239,52 @@ struct ConstructRequirement {
 /// BUILDING, never power. A later slice adds rows HERE and nowhere else.
 [[nodiscard]] ConstructRequirement construct_requirement(Faction faction, std::size_t row) noexcept;
 
+/// G126: THE STANCE MENU (protekt-plan/SCRIPT-LANGUAGE.md, the stance table). A selected unit's
+/// menu carries `8 Stance`, which opens the STANCE panel: the seven postures as numbered rows, and
+/// `8 Flee On`, which opens the five `flee_on` choices. A number, never a text box.
+///
+/// THE NUMBERS, as the brief wrote them: 1 STAND, 2 SEEK, 3 HUNT, 4 LEASH, 5 RETALIATE, 6 DEFEND,
+/// 7 WITHDRAW. NOT the table's own order (`kPostures`, which is its rows' history), so the panel
+/// reads THIS list and the choice is sent as the `sim::Posture` it names.
+inline constexpr std::array<sim::Posture, 7> kStanceLadder{
+    sim::Posture::Stand,     sim::Posture::Seek,   sim::Posture::Hunt,     sim::Posture::Leash,
+    sim::Posture::Retaliate, sim::Posture::Defend, sim::Posture::Withdraw,
+};
+static_assert(kStanceLadder.size() == sim::kPostures.size(), "every posture has a number");
+/// The `flee_on` choices, per cent of the hull, in key order: 1 is 10, 5 is 100 (the coward).
+inline constexpr std::array<int, 5> kFleeOnChoices{10, 25, 50, 75, 100};
+static_assert(kFleeOnChoices.front() >= sim::kMinFleeOn
+              && kFleeOnChoices.back() <= sim::kMaxFleeOn);
+
+/// What the selection's units stand on, for the `8 Stance` row and the two panels. Counted over
+/// the units a stance can be set for: the selection's living units of the player's side that take
+/// a stance (`takes_stance`), and NEVER the driven craft -- he drives that one by hand.
+struct StanceSummary {
+    int units{};                                           ///< how many were counted
+    std::array<int, sim::kPostures.size()> postures{};     ///< by `sim::Posture` value
+    std::array<int, kFleeOnChoices.size()> flee_choices{}; ///< by `kFleeOnChoices` index
+    /// The `flee_on` every counted unit shares, or none when they differ (or none was counted).
+    std::optional<int> flee_on{};
+};
+
+/// The summary of `selected` (ids not in the sim, dead, the enemy's, the driven one and kinds
+/// that take no stance are not counted). The posture counted is the one each ACTS on
+/// (`sim::acting_posture`), so a posted scavenger reads WITHDRAW, which is what it will do.
+[[nodiscard]] StanceSummary
+stance_summary(const sim::Sim& sim, std::span<const sim::UnitId> selected, sim::UnitId driven);
+
+/// Whether a unit of `kind` is offered a stance: anything that can drive (a stance moves a hull or
+/// nothing). Buildings, sites and a deployed scavenger (which takes no order at all) are not.
+[[nodiscard]] bool takes_stance(sim::UnitKind kind) noexcept;
+
+/// A posture as the menu and the HUD write it: the file's word in capitals, "LEASH".
+[[nodiscard]] std::string posture_word(sim::Posture posture);
+
+/// G126: THE POSTURE READOUT -- the word the HUD writes over a pointed-at unit (requirement 5),
+/// or empty. Only for the VIEWER's own units (an enemy's posture is not his to read) and only when
+/// it is not `stand`, the default, so a battle with no stance in it draws what it always drew.
+[[nodiscard]] std::string posture_readout(const sim::Unit& unit, sim::Side viewer);
+
 /// Everything the rows are a function of. No file, no clock, no sim: the caller derives each field
 /// from what it already holds (the selection, `Interaction`'s armed state, the banked scrap and
 /// what the cursor is over).
@@ -328,6 +375,15 @@ struct MenuInput {
     /// Some POWERED building stands (`power_stands`): the thing a new consumer has to touch. False
     /// by default, like `standing`: a caller that does not know draws every power row as unreached.
     bool powered_node{false};
+    /// G126: what the selection stands on (`stance_summary`). Read by `8 Stance` (its right column
+    /// names the posture, or MIXED; dim with nothing counted) and by the two panels. Zero by
+    /// default: a caller that does not know draws the row dimmed.
+    StanceSummary stance{};
+    /// G126: the STANCE panel is open (`8 Stance` opened it): the menu IS the panel. Honoured only
+    /// for a subject that carries `8 Stance`.
+    bool stance_panel{false};
+    /// G126: the FLEE ON panel is open (the stance panel's `8 Flee On`): the menu IS that panel.
+    bool flee_panel{false};
 };
 
 /// WHY a row is dimmed. The values are exhaustive on purpose: `None` means the row is NOT dimmed,
@@ -499,6 +555,17 @@ inline constexpr std::string_view kConstructHeading{"CONSTRUCT"};
 /// A turret's own two rows (TURRET-CMD). Harri's words, both: "defend" and "un-deploy".
 inline constexpr std::string_view kVerbDefend{"Defend"};
 inline constexpr std::string_view kVerbUndeploy{"Undeploy"};
+/// G126: the stance menu's words. `8` is the key: the one digit no selection's menu drew (the
+/// reference's gap was 6, 7 and 8, and the turret took 6 and 7).
+inline constexpr std::string_view kStanceKey{"8"};
+inline constexpr std::string_view kVerbStance{"Stance"};
+inline constexpr std::string_view kVerbFleeOn{"Flee On"};
+inline constexpr std::string_view kStanceHeading{"STANCE"};
+inline constexpr std::string_view kFleeOnHeading{"FLEE ON"};
+/// The right column of `8 Stance` / `8 Flee On` when the counted units do not agree.
+inline constexpr std::string_view kStanceMixed{"MIXED"};
+/// The right column of a panel row every counted unit already holds.
+inline constexpr std::string_view kStanceNow{"NOW"};
 
 /// A distance as a row's RIGHT column draws it: whole metres and an `m`, "68m". The one spelling,
 /// for the nav chain's rows, the armed deploy's state row and the attack list alike.

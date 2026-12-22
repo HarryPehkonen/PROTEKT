@@ -180,6 +180,8 @@ TEST(Replay, EveryOrderKindSurvivesARoundTripAndNoneIsDropped) {
         Command{22, Order{UnitId{7}, orders::Jump{}}},
         Command{23, Order{UnitId{8}, orders::Boost{true}}},
         Command{24, Order{UnitId{9}, orders::CancelSite{}}},
+        Command{25, Order{UnitId{2}, orders::SetPosture{Posture::Leash}}},
+        Command{26, Order{UnitId{3}, orders::SetFleeOn{75}}},
     };
     ASSERT_EQ(r.commands.size(), kOrderKindCount) << "this test must cover every kind";
     for (std::size_t i = 0; i < r.commands.size(); ++i) {
@@ -207,6 +209,10 @@ TEST(Replay, EveryOrderKindSurvivesARoundTripAndNoneIsDropped) {
         << "a boost carries the key's state, held, as a whole-tile position (G10): " << text;
     EXPECT_NE(text.find("24 cancelsite 9\n"), std::string::npos)
         << "a site's cancel carries the site and nothing else (G114): " << text;
+    EXPECT_NE(text.find("25 setposture 2 196608\n"), std::string::npos)
+        << "a posture is its row's index as a whole-number position (G126): " << text;
+    EXPECT_NE(text.find("26 setfleeon 3 4915200\n"), std::string::npos)
+        << "flee_on is its per cent as a whole-number position (G126): " << text;
     EXPECT_NE(text.find("15 takecontrol 4\n"), std::string::npos)
         << "taking the helm carries a unit and nothing else: " << text;
     EXPECT_NE(text.find("16 build 2 589824 786432\n"), std::string::npos)
