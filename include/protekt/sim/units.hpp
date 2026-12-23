@@ -779,6 +779,16 @@ inline constexpr std::uint16_t kShoveYieldTicks = 45;
 /// out from the goal's tile, up to this many, rows in order within a ring), asked on a beat of
 /// `kGoalShoveBeatTicks` (phased by unit id) so a refusal does not search every tick.
 inline constexpr int kGoalShoveRadiusTiles = 4;
+
+/// G137: HOW FAR A TURRET WHOSE DEPLOY SPOT IS TAKEN will go for a free one: the nearest free tile
+/// on square rings round the point it was sent to, as far as this many tiles (a 7 x 7 square: forty
+/// eight tiles, where a hold is three). Past it the deploy is refused and the order ends.
+inline constexpr int kDeployReachTiles = 3;
+
+/// G137: HOW MANY TIMES one deploy order may move its turret on to a new spot before it is refused:
+/// a turret stops within a tile of the spot it is sent to, so it can stand on a tile that is taken
+/// beside a spot that is free, and it is sent on; this is the bound on that.
+inline constexpr std::uint8_t kDeployMoveLimit = 6;
 inline constexpr std::uint32_t kGoalShoveBeatTicks = 8;
 
 // THE MORTAR BIKE'S SHOOT-AND-SCOOT (Harri, 2026-11-03: "they go to a spot, fire their mortar, and

@@ -422,6 +422,26 @@ struct ScavengeNote {
 };
 using ScavengeSink = std::function<void(const ScavengeNote&)>;
 
+/// G137: WHAT A DEPLOY SAYS WHEN IT IS REFUSED. A deployer (a turret, a recycler) may not stand on
+/// ground another unit's footprint -- or another deployer's site, counting -- already covers
+/// (`claimed_ground`). `Moved`: a turret found its spot taken and went on to the nearest free one
+/// (`tile_x`/`tile_y`, new). `NoRoom`: nothing free within `kDeployReachTiles` (or, for a recycler,
+/// its site is taken): the order ends, the unit stands idle. `blocker` is the unit whose footprint
+/// is in the way (invalid when the ground itself is the reason). Told ONCE per refusal, the tick
+/// it happens. An observer's: never hashed, never replayed, nothing reads it back.
+struct DeployNote {
+    enum class Kind : std::uint8_t { Moved, NoRoom };
+    Kind kind{Kind::Moved};
+    std::uint32_t tick{};
+    UnitId unit{};
+    UnitId blocker{};
+    std::uint16_t blocked_x{}; ///< the tile (or, for a site, its north-west tile) that was taken
+    std::uint16_t blocked_y{};
+    std::uint16_t new_x{}; ///< `Moved`: the free tile it goes to instead
+    std::uint16_t new_y{};
+};
+using DeploySink = std::function<void(const DeployNote&)>;
+
 class Sim final : public OrderSink {
 public:
     [[nodiscard]] static Sim create(const Scenario& scenario);
@@ -544,6 +564,10 @@ public:
     /// to the state, so the battle is the same with it as without. An empty `sink` turns it off.
     void scavenge_notes(ScavengeSink sink) { scavenge_sink_ = std::move(sink); }
 
+    /// G137: from now on `sink` is handed each `DeployNote`, the tick it happens. Writes nothing to
+    /// the state, so the battle is the same with it as without. An empty `sink` turns it off.
+    void deploy_notes(DeploySink sink) { deploy_sink_ = std::move(sink); }
+
     /// A hash of the ENTIRE simulation state that can be replayed (units, projectiles and tick).
     /// The determinism oracle: a replay must reproduce it exactly, on any machine.
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
@@ -601,6 +625,7 @@ private:
     /// replay: an observer's.
     TraceSink trace_sink_{};
     ScavengeSink scavenge_sink_{}; ///< G133: an observer's, as the trace is
+    DeploySink deploy_sink_{};     ///< G137: likewise
     UnitId trace_only_{};
     std::uint32_t trace_from_{};
     /// `collected`'s tally, per `Side`. Not hashed.

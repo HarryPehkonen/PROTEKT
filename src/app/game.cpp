@@ -825,6 +825,10 @@ public:
         sim_.scavenge_notes([out](const sim::ScavengeNote& note) {
             *out << '[' << note.tick << "] " << sim::scavenge_note_line(note) << '\n';
         });
+        // G137: a deploy refused for another's footprint says so in the same stream.
+        sim_.deploy_notes([out](const sim::DeployNote& note) {
+            *out << '[' << note.tick << "] " << sim::deploy_note_line(note) << '\n';
+        });
     }
     /// G118: how big the world is, for the free camera's limits (the report and the script watch
     /// are told the same by their own calls).

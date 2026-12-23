@@ -2215,6 +2215,63 @@ bool wants_to_leave(const Unit& unit) noexcept {
     return false;
 }
 
+/// G140: WHO HOLDS THE GROUND `tile` for a turret about to deploy there: the lowest-id other living
+/// unit whose footprint covers it -- a building's box, a deploying recycler's site, a deployed
+/// turret's tile, the tile of a turret whose own count is running. A site is not PUSHED (the mover
+/// still skips it) but it is not BUILT OVER either. Invalid when the tile is free.
+[[nodiscard]] UnitId deploy_blocker(const std::vector<Unit>& units, const Unit& self,
+                                    TileXY tile) noexcept {
+    for (const Unit& other : units) {
+        if (!other.alive || other.id == self.id) {
+            continue;
+        }
+        bool holds = false;
+        if (has_footprint(other.kind)) {
+            holds = footprint_around(other).covers(tile.x, tile.y);
+        } else if (other.kind == UnitKind::Recycler && other.deploy_ticks != 0) {
+            holds = footprint_around(UnitKind::DeployedRecycler, other.guard_x, other.guard_y)
+                        .covers(tile.x, tile.y);
+        } else if (other.kind == UnitKind::DeployedTurret
+                   || (other.kind == UnitKind::Turret && other.deploy_ticks != 0)) {
+            const TileXY at = tile_of(other.x, other.y);
+            holds = at.x == tile.x && at.y == tile.y;
+        }
+        if (holds) {
+            return other.id; // units are in id order: the first is the lowest
+        }
+    }
+    return UnitId{};
+}
+
+/// G140: the nearest free tile to `spot` within `kDeployReachTiles`, on square rings out from it
+/// (ring 0 is the spot), row-major within a ring; never `avoid` (the tile it stands on, taken).
+[[nodiscard]] bool free_deploy_tile(std::uint64_t seed, const std::vector<Unit>& units,
+                                    const Unit& self, TileXY spot, const TileXY* avoid,
+                                    TileXY& found) noexcept {
+    for (int ring = 0; ring <= kDeployReachTiles; ++ring) {
+        for (int dy = -ring; dy <= ring; ++dy) {
+            for (int dx = -ring; dx <= ring; ++dx) {
+                if (std::max(std::abs(dx), std::abs(dy)) != ring) {
+                    continue;
+                }
+                const int tx = spot.x + dx;
+                const int ty = spot.y + dy;
+                if (tx < 0 || ty < 0 || tx >= kRouteTiles || ty >= kRouteTiles
+                    || (avoid != nullptr && tx == avoid->x && ty == avoid->y)
+                    || !tile_passable(seed, tx, ty)) {
+                    continue;
+                }
+                const TileXY here{static_cast<std::uint8_t>(tx), static_cast<std::uint8_t>(ty)};
+                if (deploy_blocker(units, self, here).value == 0) {
+                    found = here;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 /// THE TURRET'S DEPLOY AND UN-DEPLOY (TURRET-CMD). Called for every living turret, plain or
 /// deployed, before it is steered; returns true when it is not to be steered this tick.
 ///
@@ -2230,7 +2287,7 @@ bool wants_to_leave(const Unit& unit) noexcept {
 /// A count once begun runs to the end: Stop does not put the gun back. Both ways go through
 /// `deploy_ticks`, which on a deployed turret is the un-deploy's count.
 bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scraps, Unit& unit,
-                        std::uint64_t seed) noexcept {
+                        std::uint64_t seed, std::uint32_t tick, const DeploySink* sink) noexcept {
     if (unit.kind == UnitKind::DeployedTurret) {
         unit.vx = Fixed::zero();
         unit.vy = Fixed::zero();
@@ -2295,6 +2352,56 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
     unit.vy = Fixed::zero();
     // The one tile it stands on is what it takes: the deploy rule, as the recycler's.
     const TileXY under = tile_of(unit.x, unit.y);
+    // G140: ONE DEPLOY, ONE FOOTPRINT. Not on ground another's footprint holds: look for the
+    // nearest free tile round the spot it was sent to and drive on there; told once, the tick it
+    // happens. Only a count not yet begun is asked -- a count begun holds its own tile.
+    if (unit.stance == Stance::Deploy && unit.deploy_ticks == 0) {
+        // The SPOT it was sent to is asked as well as the tile it stands on: a turret that stopped
+        // on a free tile beside a taken spot still says the spot was taken.
+        const TileXY sent = tile_of(unit.guard_x, unit.guard_y);
+        UnitId blocker = deploy_blocker(units, unit, sent);
+        if (blocker.value == 0) {
+            blocker = deploy_blocker(units, unit, under);
+        }
+        if (blocker.value != 0) {
+            DeployNote note{};
+            note.tick = tick;
+            note.unit = unit.id;
+            note.blocker = blocker;
+            const bool spot_taken = deploy_blocker(units, unit, sent).value != 0;
+            note.blocked_x = spot_taken ? sent.x : under.x;
+            note.blocked_y = spot_taken ? sent.y : under.y;
+            TileXY free_tile{};
+            // Never the tile it stands on while that is taken; free, it is a fine place to go.
+            const TileXY* taken_under
+                = deploy_blocker(units, unit, under).value != 0 ? &under : nullptr;
+            const TileXY spot = sent;
+            // `fetch_beats` (a scavenger's, never a turret's) counts the moves of this order.
+            const bool moves_left = unit.fetch_beats < kDeployMoveLimit;
+            if (moves_left && free_deploy_tile(seed, units, unit, spot, taken_under, free_tile)) {
+                ++unit.fetch_beats;
+                unit.guard_x = tile_centre_of(free_tile.x);
+                unit.guard_y = tile_centre_of(free_tile.y);
+                unit.route.age = kRouteAgeFresh;
+                note.kind = DeployNote::Kind::Moved;
+                note.new_x = free_tile.x;
+                note.new_y = free_tile.y;
+                if (sink != nullptr && *sink) {
+                    (*sink)(note);
+                }
+                return false; // on its way to the new spot
+            }
+            unit.stance = Stance::Idle;
+            unit.fetch_beats = 0;
+            unit.route = Route{};
+            unit.route.failure = RouteFailure::NoRoute;
+            note.kind = DeployNote::Kind::NoRoom;
+            if (sink != nullptr && *sink) {
+                (*sink)(note);
+            }
+            return false;
+        }
+    }
     sweep_deploy_ground(scraps, seed, units, Footprint{under.x, under.y, 1, 1});
     if (++unit.deploy_ticks < deploy_count_ticks(unit)) {
         return true;
@@ -2303,6 +2410,7 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
     unit.stance = Stance::Idle;
     unit.target = UnitId{};
     unit.deploy_ticks = 0;
+    unit.fetch_beats = 0;
     unit.route = Route{};
     unit.detour = Detour{};
     return true;
@@ -4338,7 +4446,8 @@ void Sim::step(StepTimings* timings) {
             held(unit);
             continue;
         }
-        if (is_turret(unit.kind) && turret_deploy_step(units_, scraps_, unit, seed)) {
+        if (is_turret(unit.kind)
+            && turret_deploy_step(units_, scraps_, unit, seed, tick_, &deploy_sink_)) {
             held(unit);
             continue;
         }

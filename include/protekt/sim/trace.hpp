@@ -57,4 +57,10 @@ namespace protekt::sim {
 /// the planner failed -- and nothing it did not.
 [[nodiscard]] std::string scavenge_note_line(const ScavengeNote& note);
 
+/// G137: ONE LINE for a `DeployNote`, the form `--script-trace` carries (the caller prefixes
+/// `[tick] `):
+///   deploy refused: footprint blocked by unit 16: unit 21 at tile (129,235), goes to (128,235)
+///   deploy refused: footprint blocked by unit 16: unit 21 at tile (129,235), no free footprint ...
+[[nodiscard]] std::string deploy_note_line(const DeployNote& note);
+
 } // namespace protekt::sim

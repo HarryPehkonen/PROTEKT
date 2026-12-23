@@ -226,4 +226,22 @@ std::string scavenge_note_line(const ScavengeNote& note) {
            + ")";
 }
 
+std::string deploy_note_line(const DeployNote& note) {
+    const auto tile = [](std::uint16_t x, std::uint16_t y) {
+        return "(" + std::to_string(x) + "," + std::to_string(y) + ")";
+    };
+    std::string line = "deploy refused: footprint blocked by ";
+    line += note.blocker.value != 0 ? "unit " + std::to_string(note.blocker.value)
+                                    : std::string("ground no unit may stand on");
+    line += ": unit " + std::to_string(note.unit.value) + " at tile "
+            + tile(note.blocked_x, note.blocked_y);
+    if (note.kind == DeployNote::Kind::Moved) {
+        line += ", goes to " + tile(note.new_x, note.new_y) + " instead";
+    } else {
+        line += ", no free footprint within " + std::to_string(kDeployReachTiles)
+                + " tiles: the order ends";
+    }
+    return line;
+}
+
 } // namespace protekt::sim
