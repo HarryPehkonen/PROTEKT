@@ -21,13 +21,14 @@ struct Candidate {
 /// `found` nearest first (ties to the lower id), cut to the list's length and keyed 1-9 then 0. The
 /// radius test and the order are integer arithmetic on the sim's own Fixed, so they cannot disagree
 /// between machines; the float is for the printed metres and nothing else.
-[[nodiscard]] std::vector<TargetRow> ranked(std::vector<Candidate> found) {
+[[nodiscard]] std::vector<TargetRow> ranked(std::vector<Candidate> found,
+                                            std::size_t cap = kAttackListRows) {
     std::sort(found.begin(), found.end(), [](const Candidate& a, const Candidate& b) {
         return a.d2 != b.d2 ? a.d2 < b.d2 : a.unit->id < b.unit->id;
     });
     std::vector<TargetRow> rows;
-    rows.reserve(std::min(found.size(), kAttackListRows));
-    for (std::size_t i = 0; i < found.size() && i < kAttackListRows; ++i) {
+    rows.reserve(std::min(found.size(), cap));
+    for (std::size_t i = 0; i < found.size() && i < cap; ++i) {
         const float tiles
             = std::sqrt(static_cast<float>(found.at(i).d2)) / static_cast<float>(sim::Fixed::kOne);
         rows.push_back(TargetRow{static_cast<int>((i + 1) % kAttackListRows),
@@ -70,7 +71,8 @@ std::vector<TargetRow> nearest_enemies(const sim::Sim& sim, sim::Side from, sim:
 }
 
 std::vector<TargetRow> nearest_wounded(const sim::Sim& sim, sim::Side side, sim::UnitId centre,
-                                       int radius_tiles, std::span<const sim::UnitId> trucks) {
+                                       int radius_tiles, std::span<const sim::UnitId> trucks,
+                                       std::size_t cap) {
     const sim::Unit* origin = sim.find(centre);
     if (origin == nullptr || !origin->alive || origin->side != side) {
         return {};
@@ -97,7 +99,7 @@ std::vector<TargetRow> nearest_wounded(const sim::Sim& sim, sim::Side side, sim:
             found.push_back(Candidate{d2, &unit});
         }
     }
-    return ranked(std::move(found));
+    return ranked(std::move(found), cap);
 }
 
 } // namespace protekt::game

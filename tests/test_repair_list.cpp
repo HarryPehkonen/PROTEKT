@@ -464,4 +464,146 @@ TEST(RepairList, EscapeLeavesTheListWithoutOrderingAnything) {
     EXPECT_EQ(first_key(rows_now(y, session)), "SPACE") << "the truck's own menu again";
 }
 
+// ------------------------------------------------------------------ G139: the list keeps its
+// numbers
+
+namespace {
+
+/// Mend `id` to full health. The sim has no setter (the truck's own mending is slow); the Yard owns
+/// its sim non-const, so writing through the accessor is defined.
+void mend(Yard& y, UnitId id) {
+    sim::Unit* unit
+        = const_cast<sim::Unit*>(y.sim.find(id)); // NOLINT(cppcoreguidelines-pro-type-const-cast)
+    ASSERT_NE(unit, nullptr);
+    unit->hp = sim::spec_of(unit->kind).hp;
+}
+
+[[nodiscard]] UnitId tank_at(const Yard& y, int tiles) {
+    for (const sim::Unit& unit : y.sim.units()) {
+        if (unit.kind == UnitKind::Tank && unit.id != y.driven
+            && static_cast<int>(unit.x.raw / sim::Fixed::kOne) == kHomeX + tiles) {
+            return unit.id;
+        }
+    }
+    return UnitId{};
+}
+
+void idle(const Yard& y, Session& session, std::vector<sim::Order>& orders) {
+    session.frame(InputFrame{}, y.sim, y.options, orders);
+}
+
+} // namespace
+
+TEST(RepairListKeepsItsNumbers, ArmingBindsDigitsOneTwoThreeToTheThreeWoundedInOrder) {
+    Yard y = make_yard({hurt_tank(8), hurt_tank(4), hurt_tank(6)});
+    Session session{y.driven};
+    std::vector<sim::Order> orders;
+    open_list(y, session, orders);
+    const std::vector<MenuRow> list = list_of(rows_now(y, session));
+    ASSERT_EQ(list.size(), 3U);
+    EXPECT_EQ(list.at(0).unit, tank_at(y, 4));
+    EXPECT_EQ(list.at(1).unit, tank_at(y, 6));
+    EXPECT_EQ(list.at(2).unit, tank_at(y, 8));
+    EXPECT_EQ(list.at(0).key, "1");
+    EXPECT_EQ(list.at(1).key, "2");
+    EXPECT_EQ(list.at(2).key, "3");
+}
+
+TEST(RepairListKeepsItsNumbers, AMendedMiddlePatientLeavesAGapAndNothingMoves) {
+    Yard y = make_yard({hurt_tank(4), hurt_tank(6), hurt_tank(8)});
+    Session session{y.driven};
+    std::vector<sim::Order> orders;
+    open_list(y, session, orders);
+    const UnitId first = tank_at(y, 4);
+    const UnitId third = tank_at(y, 8);
+    mend(y, tank_at(y, 6));
+    idle(y, session, orders);
+
+    const std::vector<MenuRow> list = list_of(rows_now(y, session));
+    ASSERT_EQ(list.size(), 3U) << "the hole keeps its row";
+    EXPECT_EQ(list.at(0).key, "1");
+    EXPECT_EQ(list.at(0).unit, first);
+    EXPECT_TRUE(list.at(1).key.empty()) << "a gap: no digit drawn";
+    EXPECT_TRUE(list.at(1).verb.empty()) << "a gap: no name drawn";
+    EXPECT_FALSE(list.at(1).unit.valid()) << "a gap leads to nothing";
+    EXPECT_FALSE(list.at(1).leads);
+    EXPECT_EQ(list.at(2).key, "3");
+    EXPECT_EQ(list.at(2).unit, third) << "the third is still the third";
+}
+
+TEST(RepairListKeepsItsNumbers, PressingTheGapsDigitDoesNothingButSayWhy) {
+    Yard y = make_yard({hurt_tank(4), hurt_tank(6), hurt_tank(8)});
+    Session session{y.driven};
+    std::vector<sim::Order> orders;
+    open_list(y, session, orders);
+    mend(y, tank_at(y, 6));
+    idle(y, session, orders);
+    orders.clear();
+    session.frame(key_frame(input::kKey1 + 1), y.sim, y.options, orders);
+    EXPECT_TRUE(trucks_orders(y, orders).empty()) << "not the tank that slid up into 2";
+    EXPECT_EQ(session.message(), "that one is repaired.");
+}
+
+TEST(RepairListKeepsItsNumbers, PressingThreeAfterTheGapStillSendsTheTruckToTheThird) {
+    Yard y = make_yard({hurt_tank(4), hurt_tank(6), hurt_tank(8)});
+    Session session{y.driven};
+    std::vector<sim::Order> orders;
+    open_list(y, session, orders);
+    mend(y, tank_at(y, 6));
+    idle(y, session, orders);
+    orders.clear();
+    session.frame(key_frame(input::kKey1 + 2), y.sim, y.options, orders);
+    const std::vector<sim::Order> mine = trucks_orders(y, orders);
+    ASSERT_EQ(mine.size(), 1U);
+    EXPECT_EQ(std::get<sim::orders::Repair>(mine.front().payload).target, tank_at(y, 8));
+}
+
+TEST(RepairListKeepsItsNumbers, ARowThatStaysListedKeepsItsDistanceCurrent) {
+    Yard y = make_yard({hurt_tank(4), hurt_tank(8)});
+    Session session{y.driven};
+    std::vector<sim::Order> orders;
+    open_list(y, session, orders);
+    EXPECT_EQ(list_of(rows_now(y, session)).at(1).right, metres_of(8));
+    // The second tank is driven off to 12 tiles; its row follows it.
+    sim::Unit* unit = const_cast<sim::Unit*>(y.sim.find(tank_at(y, 8))); // NOLINT
+    ASSERT_NE(unit, nullptr);
+    unit->x = sim::Fixed::from_int(kHomeX + 12);
+    idle(y, session, orders);
+    EXPECT_EQ(list_of(rows_now(y, session)).at(1).right, metres_of(12));
+}
+
+TEST(RepairListKeepsItsNumbers, APatientWoundedAfterTheListOpenedTakesNoRow) {
+    Yard y = make_yard(
+        {hurt_tank(4), hurt_tank(8), {UnitKind::Tank, Side::Player, kHomeX + 6, kHomeY}});
+    Session session{y.driven};
+    std::vector<sim::Order> orders;
+    open_list(y, session, orders);
+    ASSERT_EQ(list_of(rows_now(y, session)).size(), 2U);
+    sim::Unit* late = nullptr;
+    for (const sim::Unit& unit : y.sim.units()) {
+        if (unit.kind == UnitKind::Tank && unit.id != y.driven
+            && static_cast<int>(unit.x.raw / sim::Fixed::kOne) == kHomeX + 6) {
+            late = const_cast<sim::Unit*>(&unit); // NOLINT
+        }
+    }
+    ASSERT_NE(late, nullptr);
+    late->hp = kHurt;
+    idle(y, session, orders);
+    const std::vector<MenuRow> list = list_of(rows_now(y, session));
+    ASSERT_EQ(list.size(), 2U) << "a digit that changes meaning mid-list is the shuffle again";
+    EXPECT_EQ(list.at(1).unit, tank_at(y, 8));
+}
+
+TEST(RepairListKeepsItsNumbers, AListOfOneStaysOpenAndWhenEveryoneIsMendedItCloses) {
+    Yard y = make_yard({hurt_tank(4)});
+    Session session{y.driven};
+    std::vector<sim::Order> orders;
+    open_list(y, session, orders);
+    EXPECT_EQ(list_of(rows_now(y, session)).size(), 1U) << "one row is a list, as before";
+    mend(y, tank_at(y, 4));
+    idle(y, session, orders);
+    EXPECT_FALSE(session.repair_armed());
+    EXPECT_EQ(first_key(rows_now(y, session)), "SPACE") << "the truck's own menu again";
+}
+
 } // namespace protekt::game

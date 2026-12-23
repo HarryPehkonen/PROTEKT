@@ -364,6 +364,14 @@ void append_unit_rows(std::vector<MenuRow>& rows, const MenuInput& in,
                       sim::UnitId mine = sim::UnitId{}) {
     rows.reserve(rows.size() + list.size());
     for (const TargetRow& entry : list) {
+        if (entry.blank) {
+            // G139: a mended patient's slot is a GAP -- no key, no name, nothing to lead to -- so
+            // the rows below keep their places and their digits.
+            MenuRow gap{std::string_view{}, std::string{}, false, MenuDim::DoesNotApply};
+            gap.leads = false;
+            rows.push_back(std::move(gap));
+            continue;
+        }
         // `TargetRow::key` is the digit (1-9, 0 for the tenth); its position is the digit less one.
         // The row naming `mine` (the driven hull, given by the repair list alone) reads as his.
         const bool his = mine.valid() && entry.id == mine;

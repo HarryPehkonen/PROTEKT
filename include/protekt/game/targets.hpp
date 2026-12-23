@@ -19,6 +19,9 @@ struct TargetRow {
     sim::UnitKind kind{};
     sim::UnitId id{};
     int metres{}; ///< whole metres, tiles * kMetresPerTile, rounded half up
+    /// G139: a HOLE in the repair list -- the slot's patient is mended (or dead, or out of reach).
+    /// It keeps its key and draws as a gap; it names no unit, so `id` is empty.
+    bool blank{false};
 };
 
 /// The nearest living hostiles of `from`'s side, within `radius_tiles` of `centre`, nearest first,
@@ -44,9 +47,11 @@ struct TargetRow {
 /// service my tank"), 0 m away, so first; the crosshair's `repair_target` still never offers it,
 /// because a player cannot point at the hull he sits in. EMPTY when
 /// `centre` is not a living unit of `side`. Pure: same sim, same list. The reach is the caller's:
-/// the driven craft's radar (`viewer_radar_radius`).
+/// the driven craft's radar (`viewer_radar_radius`). `cap` is how many rows; the open repair list
+/// (G139) asks for every patient so that a bound slot is found however many are hurt.
 [[nodiscard]] std::vector<TargetRow> nearest_wounded(const sim::Sim& sim, sim::Side side,
                                                      sim::UnitId centre, int radius_tiles,
-                                                     std::span<const sim::UnitId> trucks);
+                                                     std::span<const sim::UnitId> trucks,
+                                                     std::size_t cap = kAttackListRows);
 
 } // namespace protekt::game

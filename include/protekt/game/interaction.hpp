@@ -412,6 +412,13 @@ private:
     /// list, or refuse when there are none. A refusal leaves nothing open.
     void arm_repair_list(const sim::Sim& sim);
     void disarm_repair() noexcept;
+    /// G139: while the list is open, rebuild `repairs_` from the slots bound at arming: a slot
+    /// whose patient is still hurt keeps its row (distance refreshed), any other becomes a blank
+    /// row in its own place. Nothing is added, so no digit ever changes meaning. Closes the list
+    /// when no slot is left.
+    void refresh_repair_list(const sim::Sim& sim);
+    /// The service trucks among the orderable selection (the ones a repair would send).
+    [[nodiscard]] std::vector<sim::UnitId> selected_trucks(const sim::Sim& sim) const;
     /// `3 Construct`: open the panel, or refuse when the Constructor is the craft being driven.
     void arm_construct();
     void disarm_construct() noexcept;
@@ -494,6 +501,8 @@ private:
     std::array<bool, 2> shift_keys_{};
     std::vector<TargetRow> targets_{};
     std::vector<TargetRow> repairs_{}; ///< the open repair list's rows; empty when it is not open
+    /// G139: who held each digit when `3 Repair` opened. Never reordered, never added to.
+    std::vector<TargetRow> repair_slots_{};
     bool trigger_held_{false}; ///< the left button is down (G51): ask again as the gun is ready
     bool has_fired_{false};
     sim::Tick last_shot_tick_{};

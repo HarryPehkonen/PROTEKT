@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -102,6 +103,11 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
         const sim::Unit* unit = sim.find(id);
         return unit != nullptr && unit->alive && unit->side == sim::Side::Player;
     });
+    // G139: the open repair list is live -- its patients' distances move, and a mended one is a
+    // hole.
+    if (repair_armed_) {
+        refresh_repair_list(sim);
+    }
     // The assist follows its target only while there is one to draw: dead, or no longer drawn by
     // the world view (out of the radar's reach, off the meshed ground), it is let go.
     if (assist_.valid()) {
@@ -1510,13 +1516,7 @@ void Interaction::disarm_attack() noexcept {
 }
 
 void Interaction::arm_repair_list(const sim::Sim& sim) {
-    std::vector<sim::UnitId> trucks;
-    for (const sim::UnitId id : orderable()) {
-        const sim::Unit* unit = sim.find(id);
-        if (unit != nullptr && unit->kind == sim::UnitKind::ServiceTruck) {
-            trucks.push_back(id);
-        }
-    }
+    const std::vector<sim::UnitId> trucks = selected_trucks(sim);
     if (trucks.empty()) {
         refuse("You are driving that one; select another unit to give orders.");
         return;
@@ -1530,8 +1530,48 @@ void Interaction::arm_repair_list(const sim::Sim& sim) {
         refuse("nothing within radar range needs repair.");
         return;
     }
+    // The digits are bound HERE and kept (G139): a patient that heals later leaves a hole in its
+    // slot, it does not let the ones below move up.
+    repair_slots_ = rows;
     repairs_ = std::move(rows);
     repair_armed_ = true;
+}
+
+std::vector<sim::UnitId> Interaction::selected_trucks(const sim::Sim& sim) const {
+    std::vector<sim::UnitId> trucks;
+    for (const sim::UnitId id : orderable()) {
+        const sim::Unit* unit = sim.find(id);
+        if (unit != nullptr && unit->kind == sim::UnitKind::ServiceTruck) {
+            trucks.push_back(id);
+        }
+    }
+    return trucks;
+}
+
+void Interaction::refresh_repair_list(const sim::Sim& sim) {
+    // Every hurt friend in reach, uncapped: a slot's patient must be found wherever it ranks now.
+    const std::vector<TargetRow> hurt
+        = nearest_wounded(sim, sim::Side::Player, driven_, viewer_radar_radius(sim, driven_),
+                          selected_trucks(sim), std::numeric_limits<std::size_t>::max());
+    bool any_left = false;
+    repairs_.clear();
+    for (const TargetRow& slot : repair_slots_) {
+        const auto now = std::find_if(hurt.begin(), hurt.end(),
+                                      [&slot](const TargetRow& row) { return row.id == slot.id; });
+        if (now == hurt.end()) {
+            repairs_.push_back(TargetRow{slot.key, slot.kind, sim::UnitId{}, 0, true});
+            continue;
+        }
+        any_left = true;
+        repairs_.push_back(TargetRow{slot.key, slot.kind, slot.id, now->metres});
+    }
+    // A patient hurt AFTER the list opened is not added: a digit that changed meaning mid-list is
+    // the shuffle again. With every slot mended there is nothing left to choose, so it closes.
+    if (!any_left) {
+        disarm_repair();
+        message_ = "everyone on the list is repaired.";
+        owned_ = false;
+    }
 }
 
 void Interaction::arm_construct() {
@@ -1651,6 +1691,7 @@ void Interaction::construct_row(const sim::Sim& sim, const SceneOptions& options
 void Interaction::disarm_repair() noexcept {
     repair_armed_ = false;
     repairs_.clear();
+    repair_slots_.clear();
 }
 
 void Interaction::repair_row(const sim::Sim& sim, const std::vector<TargetRow>& rows, int key) {
@@ -1659,6 +1700,10 @@ void Interaction::repair_row(const sim::Sim& sim, const std::vector<TargetRow>& 
     });
     if (row == rows.end()) {
         refuse("no patient on that key.");
+        return;
+    }
+    if (row->blank) {
+        refuse("that one is repaired.");
         return;
     }
     // The board has moved since the list opened: a patient that has died, or been mended, is no
