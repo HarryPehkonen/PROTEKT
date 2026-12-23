@@ -1879,6 +1879,10 @@ Damaged factory_down_to(std::uint16_t hp) {
     scenario.seed = 42;
     scenario.spawns.push_back(Spawn{UnitKind::Factory, Side::Player, 50, 50});
     scenario.spawns.push_back(Spawn{UnitKind::Tank, Side::Enemy, 55, 52});
+    // G134: a factory is BLIND and a seat lends no radius of its own, so the world would hide the
+    // tank beside it from a watched frame and show it to an unwatched one. A friendly tank out of
+    // gun range (37 tiles) whose radar reaches the enemy keeps both frames' world the same.
+    scenario.spawns.push_back(Spawn{UnitKind::Tank, Side::Player, 50, 87});
     auto sim = protekt::sim::Sim::create(scenario);
     protekt::sim::UnitId factory{};
     for (const auto& unit : sim.units()) {

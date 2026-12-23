@@ -257,6 +257,17 @@ private:
 [[nodiscard]] float radar_blip_alpha(const sim::Unit& hostile, sim::Tick tick,
                                      const RadarActivity* activity = nullptr) noexcept;
 
+/// G134: the panel's marks as `side` KNOWS them -- `radar_marks` (the geometry, centred on
+/// `viewer`, reaching `radius_tiles`) put through `side_sees`, so a dot never means a live unit the
+/// side cannot see. A hostile the side sees is drawn as before (through the sweep, `radar_detect`);
+/// one it only REMEMBERS (`Sight::Stale`) is a steady hollow dot at the place it is remembered,
+/// never its true one; anything else is not drawn. Friends, the base, the seat and the arrow are as
+/// `radar_marks` has them. The world view draws nothing for Stale, on purpose: panel-only.
+[[nodiscard]] std::vector<RadarMark> side_radar_marks(const sim::Sim& sim, sim::Side side,
+                                                      sim::UnitId viewer, float yaw_radians,
+                                                      const RadarPanel& panel, int radius_tiles,
+                                                      const RadarActivity* activity);
+
 /// One hostile the radar shows now, and how strongly.
 struct RadarDetection {
     sim::UnitId unit{};

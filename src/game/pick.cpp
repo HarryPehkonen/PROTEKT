@@ -113,31 +113,14 @@ bool hidden_by_reach(const sim::Sim& sim, const SceneOptions& options, const sim
     if (options.see_all || unit.side == options.viewer_side) { // G98: the observer sees all
         return false;
     }
-    // G86: WITH THE KNOWLEDGE MODEL ON, the viewer sees what its whole side's radars reach this
-    // tick -- the union of every friendly unit's, a scout's included -- and not just the driven
-    // craft's. This is the one choke point the world draw, the pick, the aim marks and the
-    // attack list all ask (`available_to_viewer`), so a unit hidden here is neither drawn nor
-    // offered. A Stale (remembered) unit is NOT drawn: the live unit would show where it is now.
-    if (sim.sight_enabled()) {
-        return sim.sighting(options.viewer_side, unit.id).sight != sim::Sight::Seen;
+    // G134: ONE predicate, `side_sees`, for the world, the pick, the attack list, the radar panel
+    // and the world map. With the knowledge model on that is exactly `Sight::Seen` (a Stale unit is
+    // NOT drawn here: the live unit would show where it is now); with it off, the union of every
+    // living friendly radar (G115). A dead seat lends no reach of its own.
+    if (!sim.sight_enabled() && sim.find(options.viewer_unit) == nullptr) {
+        return false; // an observer frame: no radar to be limited by
     }
-    const sim::Unit* viewer = sim.find(options.viewer_unit);
-    if (viewer == nullptr) {
-        return false;
-    }
-    // G115, RADARS ARE SHARED, in this mode too: the viewer sees what ANY living friendly radar
-    // reaches (a scavenger's sighting forty tiles away is his), plus -- as before -- what the
-    // driven craft's own reach covers, which keeps a dead craft's last view
-    // (`viewer_radar_radius`).
-    const auto tiles = [](const sim::Fixed& value) {
-        return static_cast<float>(value.raw) / static_cast<float>(sim::Fixed::kOne);
-    };
-    const float distance
-        = std::hypot(tiles(unit.x) - tiles(viewer->x), tiles(unit.y) - tiles(viewer->y));
-    if (distance <= static_cast<float>(viewer_radar_radius(sim, options.viewer_unit))) {
-        return false;
-    }
-    return !side_radar_reaches(sim.units(), options.viewer_side, unit);
+    return !side_sees(sim, options.viewer_side, unit);
 }
 
 bool outside_drawn_radius(const SceneOptions& options, const sim::Unit& unit) noexcept {

@@ -4331,11 +4331,11 @@ void append_target_diamond(std::vector<SceneVertex>& out, const SceneOptions& op
 /// opinion of where the unit is.
 [[nodiscard]] std::vector<RadarMark> frame_radar_marks(const SceneOptions& options,
                                                        const sim::Sim& sim) {
-    // Through the detection model: a stationary hostile is on the panel only as a sweep passes.
-    return radar_detect(radar_marks(sim.units(), options.viewer_unit, options.camera.yaw,
-                                    radar_panel(options.extent),
-                                    viewer_radar_radius(sim, options.viewer_unit)),
-                        sim.units(), sim.tick(), options.radar_activity);
+    // Through the knowledge model (G134) and the detection model: a hostile is on the panel only
+    // where the side sees it, and a stationary one only as a sweep passes.
+    return side_radar_marks(sim, options.viewer_side, options.viewer_unit, options.camera.yaw,
+                            radar_panel(options.extent),
+                            viewer_radar_radius(sim, options.viewer_unit), options.radar_activity);
 }
 
 /// The radar, drawn in PANEL PIXELS: every corner goes through `ray_point`, the same pixel-to-world

@@ -4,6 +4,8 @@
 // here runs and nothing moves.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -11,6 +13,7 @@
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/game/interaction.hpp"
 #include "protekt/game/pick.hpp"
+#include "protekt/game/radar.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/game/targets.hpp"
 #include "protekt/sim/commander.hpp"
@@ -300,6 +303,175 @@ TEST(Sight, TheScenarioKeyIsOnByDefaultAndSaysOffWhenAsked) {
     EXPECT_TRUE(
         skirmish(1, app::load_scenario_data(groups + "[fog]\nenabled = true\n").data).sight);
     EXPECT_TRUE(skirmish(1).sight);
+}
+
+// ----------------------------------------------------- G134: the radar panel obeys the knowledge
+
+namespace {
+
+const game::RadarPanel kPanel134{0.0F, 0.0F, 200.0F, 100.0F};
+
+std::vector<game::RadarMark> panel_of(const Sim& sim, UnitId seat) {
+    return game::side_radar_marks(sim, Side::Player, seat, 0.0F, kPanel134,
+                                  game::viewer_radar_radius(sim, seat), nullptr);
+}
+
+std::size_t hostile_marks(const std::vector<game::RadarMark>& marks, bool hollow = false) {
+    std::size_t count = 0;
+    for (const game::RadarMark& mark : marks) {
+        count += (mark.tone == game::RadarTone::Hostile
+                  && (mark.shape == game::RadarShape::Hollow) == hollow)
+                     ? 1U
+                     : 0U;
+    }
+    return count;
+}
+
+/// A BLIND seat (a factory) with a hostile tank `near` tiles east and a friendly scavenger `far`
+/// tiles east: the seat's own radar reaches nothing, as the dead seat's reached nothing.
+Sim blind_seat(int near_tiles, int scav_tiles, bool sight) {
+    std::vector<Spawn> spawns{{UnitKind::Factory, Side::Player, 50, 50},
+                              {UnitKind::Tank, Side::Enemy, 50 + near_tiles, 50}};
+    if (scav_tiles > 0) {
+        spawns.push_back({UnitKind::Scavenger, Side::Player, 50 + scav_tiles, 50});
+    }
+    Sim sim = make(std::move(spawns), sight);
+    sim.step();
+    return sim;
+}
+
+} // namespace
+
+TEST(RadarKnowledge, AHostileNextToTheSeatNobodySeesIsNotOnThePanel) {
+    for (const bool sight : {true, false}) {
+        const Sim sim = blind_seat(2, 52, sight); // the nearest friend is 50 from it: out of reach
+        const UnitId seat = sim.units()[0].id;
+        ASSERT_EQ(game::side_sees(sim, Side::Player, sim.units()[1]), false) << sight;
+        EXPECT_EQ(hostile_marks(panel_of(sim, seat)), 0U) << "fog " << sight;
+        EXPECT_TRUE(game::hidden_by_reach(sim, viewer_of(sim, seat), sim.units()[1]));
+    }
+}
+
+TEST(RadarKnowledge, TheSameHostileIsOnThePanelOnceAFriendlyRadarReachesIt) {
+    for (const bool sight : {true, false}) {
+        const Sim sim = blind_seat(2, 30, sight); // the scavenger's 40 reaches it
+        const UnitId seat = sim.units()[0].id;
+        ASSERT_TRUE(game::side_sees(sim, Side::Player, sim.units()[1])) << sight;
+        EXPECT_EQ(hostile_marks(panel_of(sim, seat)), 1U) << "fog " << sight;
+    }
+}
+
+TEST(RadarKnowledge, ADeadSeatConjuresNoRadius) {
+    for (const bool sight : {true, false}) {
+        Sim sim = make({{UnitKind::Tank, Side::Player, 50, 50},
+                        {UnitKind::Tank, Side::Enemy, 52, 50},
+                        {UnitKind::Tank, Side::Enemy, 52, 52},
+                        {UnitKind::Tank, Side::Enemy, 48, 50},
+                        {UnitKind::Scavenger, Side::Player, 102, 50}},
+                       sight);
+        for (std::size_t enemy = 1; enemy <= 3; ++enemy) {
+            sim.enqueue(Order{sim.units()[enemy].id, orders::Attack{sim.units()[0].id}});
+        }
+        for (int i = 0; i < 6000 && sim.units()[0].alive; ++i) {
+            sim.step();
+        }
+        for (int i = 0; i < 1000; ++i) {
+            sim.step(); // past the memory (900): nothing is remembered either
+        }
+        ASSERT_FALSE(sim.units()[0].alive) << "the seat never died";
+        const Unit* ghost = nullptr;
+        for (const Unit& unit : sim.units()) {
+            if (unit.side == Side::Enemy && unit.alive && ghost == nullptr) {
+                ghost = &unit;
+            }
+        }
+        ASSERT_NE(ghost, nullptr) << "no enemy survived the seat";
+        ASSERT_EQ(game::side_sees(sim, Side::Player, *ghost), false) << sight;
+        ASSERT_LE(std::hypot(static_cast<double>(ghost->x.raw - sim.units()[0].x.raw),
+                             static_cast<double>(ghost->y.raw - sim.units()[0].y.raw))
+                      / Fixed::kOne,
+                  40.0)
+            << "it stands inside the panel's reach of the corpse";
+        // Through a whole sweep, so a stationary ghost has its moment on the old panel too.
+        int lit = 0;
+        for (int i = 0; i < 1200; ++i) {
+            sim.step();
+            const std::vector<game::RadarMark> marks = panel_of(sim, sim.units()[0].id);
+            ASSERT_EQ(hostile_marks(marks) + hostile_marks(marks, true), 0U)
+                << "fog " << sight << " tick " << sim.tick();
+            lit += game::radar_blip_alpha(*ghost, sim.tick(), nullptr) > 0.0F ? 1 : 0;
+        }
+        EXPECT_GT(lit, 0) << "the sweep never lit the ghost: the test could not have failed";
+        EXPECT_TRUE(game::hidden_by_reach(sim, viewer_of(sim, sim.units()[0].id), *ghost));
+    }
+}
+
+TEST(RadarKnowledge, ARememberedContactIsAHollowDotAtWhereItWasNeverASolidOne) {
+    Sim sim = make({{UnitKind::Factory, Side::Player, 50, 50},
+                    {UnitKind::Tank, Side::Enemy, 85, 50},
+                    {UnitKind::Scout, Side::Player, 50, 60}},
+                   true);
+    sim.step();
+    const UnitId seat = sim.units()[0].id;
+    ASSERT_EQ(sim.sighting(Side::Player, sim.units()[1].id).sight, Sight::Seen);
+    EXPECT_EQ(hostile_marks(panel_of(sim, seat)), 1U);
+    sim.enqueue(Order{sim.units()[2].id, orders::MoveTo{Fixed::from_int(2), Fixed::from_int(50)}});
+    for (int i = 0; i < 400; ++i) {
+        sim.step();
+    }
+    ASSERT_EQ(sim.sighting(Side::Player, sim.units()[1].id).sight, Sight::Stale);
+    const std::vector<game::RadarMark> marks = panel_of(sim, seat);
+    EXPECT_EQ(hostile_marks(marks), 0U) << "never a solid dot for what is not seen";
+    EXPECT_EQ(hostile_marks(marks, true), 1U) << "a hollow one: remembered";
+    EXPECT_TRUE(game::hidden_by_reach(sim, viewer_of(sim, seat), sim.units()[1]))
+        << "the world draws nothing for Stale, on purpose";
+}
+
+TEST(RadarKnowledge, ThePanelAndTheWorldAgreeUnitByUnitOnWhatIsSeen) {
+    for (const bool sight : {true, false}) {
+        // A blind seat, one scavenger (40): two hostiles in the seat's reach that nobody sees, one
+        // that the scavenger sees inside it, one the scavenger sees beyond it, one nobody sees.
+        Sim sim = make({{UnitKind::Factory, Side::Player, 50, 50},
+                        {UnitKind::Scavenger, Side::Player, 50, 95},
+                        {UnitKind::Tank, Side::Enemy, 60, 50},
+                        {UnitKind::Tank, Side::Enemy, 55, 70},
+                        {UnitKind::Tank, Side::Enemy, 80, 50},
+                        {UnitKind::Tank, Side::Enemy, 50, 130},
+                        {UnitKind::Tank, Side::Enemy, 120, 120}},
+                       sight);
+        sim.step();
+        const UnitId seat = sim.units()[0].id;
+        const game::SceneOptions options = viewer_of(sim, seat);
+        const std::vector<game::RadarMark> marks = panel_of(sim, seat);
+        int compared = 0;
+        for (const Unit& unit : sim.units()) {
+            if (unit.side == Side::Player) {
+                continue;
+            }
+            const bool in_world = !game::hidden_by_reach(sim, options, unit);
+            const bool on_panel
+                = std::any_of(marks.begin(), marks.end(), [&](const game::RadarMark& mark) {
+                      return mark.unit == unit.id && mark.shape != game::RadarShape::Hollow;
+                  });
+            const float dx = static_cast<float>(unit.x.raw - sim.units()[0].x.raw) / Fixed::kOne;
+            const float dy = static_cast<float>(unit.y.raw - sim.units()[0].y.raw) / Fixed::kOne;
+            const bool in_reach
+                = std::hypot(dx, dy) <= static_cast<float>(game::viewer_radar_radius(sim, seat));
+            // The panel's reach is its scale; inside it, seen means drawn (a sweep may dim a
+            // stationary one: alpha, not presence, is the detection's business) and drawn means
+            // seen.
+            if (on_panel) {
+                EXPECT_TRUE(in_world) << "a dot for a unit the world hides, fog " << sight;
+            }
+            if (in_world && in_reach && game::radar_blip_alpha(unit, sim.tick(), nullptr) > 0.0F) {
+                EXPECT_TRUE(on_panel) << "a seen unit with no dot, fog " << sight;
+            }
+            ++compared;
+        }
+        EXPECT_EQ(compared, 5);
+        EXPECT_FALSE(game::side_sees(sim, Side::Player, sim.units()[2])) << "the case that bites";
+        EXPECT_TRUE(game::side_sees(sim, Side::Player, sim.units()[3]));
+    }
 }
 
 } // namespace protekt::sim

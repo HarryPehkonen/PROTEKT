@@ -103,6 +103,42 @@ std::vector<RadarDetection> side_detections(const sim::Sim& sim, sim::Side side,
     return detections;
 }
 
+std::vector<RadarMark> side_radar_marks(const sim::Sim& sim, sim::Side side, sim::UnitId viewer,
+                                        float yaw_radians, const RadarPanel& panel,
+                                        int radius_tiles, const RadarActivity* activity) {
+    // A remembered unit is placed where it was remembered: the copy carries that place, nothing
+    // else.
+    std::vector<sim::Unit> placed(sim.units().begin(), sim.units().end());
+    const auto remembered = [&](const sim::Unit& unit) -> const sim::Memory* {
+        if (!sim.sight_enabled() || !unit.alive || unit.side == side
+            || sim.sighting(side, unit.id).sight != sim::Sight::Stale) {
+            return nullptr;
+        }
+        return sim.knowledge(side).find(unit.id);
+    };
+    for (sim::Unit& unit : placed) {
+        if (const sim::Memory* memory = remembered(unit)) {
+            unit.x = memory->then.x;
+            unit.y = memory->then.y;
+        }
+    }
+    std::vector<RadarMark> seen;
+    std::vector<RadarMark> stale;
+    for (RadarMark& mark : radar_marks(placed, viewer, yaw_radians, panel, radius_tiles)) {
+        const sim::Unit* unit = mark.tone == RadarTone::Hostile ? sim.find(mark.unit) : nullptr;
+        // Not a hostile (you, friends, base): as radar_marks has it. A hostile: only if seen.
+        if (unit == nullptr || side_sees(sim, side, *unit)) {
+            seen.push_back(mark);
+        } else if (remembered(*unit) != nullptr) {
+            mark.shape = RadarShape::Hollow;
+            stale.push_back(mark);
+        }
+    }
+    std::vector<RadarMark> shown = radar_detect(std::move(seen), sim.units(), sim.tick(), activity);
+    shown.insert(shown.end(), stale.begin(), stale.end());
+    return shown;
+}
+
 RadarPanel radar_panel(Extent extent) noexcept {
     const float width = static_cast<float>(extent.width);
     const float height = static_cast<float>(extent.height);
