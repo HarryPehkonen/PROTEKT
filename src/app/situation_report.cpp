@@ -1,5 +1,6 @@
 #include "protekt/app/situation_report.hpp"
 
+#include <array>
 #include <cstddef>
 #include <fstream>
 #include <string>
@@ -95,6 +96,24 @@ std::string situation_report(const sim::Observation& observation,
                       + flag(hold.active) + " from " + (hold.from.empty() ? "-" : hold.from));
     }
 
+    // G136: ONE NAME FOR ONE THING. An asset is counted under its plain kind (`asset_kind`, read
+    // from the deploy table the sim's own transition reads), its deployed form beside it. Kinds in
+    // enum order, none that the side lacks. The per-unit rows below are unchanged.
+    std::array<int, sim::kUnitKindCount> held{};
+    std::array<int, sim::kUnitKindCount> deployed{};
+    for (const sim::UnitView& unit : observation.own) {
+        const auto at = static_cast<std::size_t>(sim::asset_kind(unit.kind));
+        if (at < held.size()) {
+            ++held.at(at);
+            deployed.at(at) += sim::is_deployed_form(unit.kind) ? 1 : 0;
+        }
+    }
+    for (std::size_t at = 0; at < held.size(); ++at) {
+        if (held.at(at) != 0) {
+            line(out, std::string("own-count ") + sim::to_string(static_cast<sim::UnitKind>(at))
+                          + ' ' + num(held.at(at)) + " deployed " + num(deployed.at(at)));
+        }
+    }
     for (const sim::UnitView& unit : observation.own) {
         unit_line(out, "own", unit, true);
     }

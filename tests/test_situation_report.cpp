@@ -87,6 +87,7 @@ units = ["tank"]
 struct Parsed {
     std::map<std::string, std::string> single; ///< tick, side, map, scrap, phase, pools, litter
     std::vector<std::string> own;
+    std::vector<std::string> counts; ///< G136: `own-count NAME N deployed M`
     std::vector<std::string> enemy;
     std::vector<std::string> pools;
     std::vector<std::string> waves;
@@ -110,7 +111,9 @@ Parsed parse(const std::string& text) {
         const std::size_t space = row.find(' ');
         const std::string key = row.substr(0, space);
         const std::string rest = space == std::string::npos ? "" : row.substr(space + 1);
-        if (key == "own") {
+        if (key == "own-count") {
+            parsed.counts.push_back(rest);
+        } else if (key == "own") {
             parsed.own.push_back(rest);
         } else if (key == "enemy") {
             parsed.enemy.push_back(rest);
@@ -270,3 +273,48 @@ TEST(SituationReport, WritingOneChangesNothingInTheBattle) {
 }
 
 } // namespace
+
+namespace {
+
+/// A hand-built own list: `deployed` is how many of the `count` stand in their deployed form.
+void add_units(Observation& view, UnitKind plain, int count, int deployed) {
+    for (int i = 0; i < count; ++i) {
+        UnitView unit;
+        unit.id = UnitId{static_cast<std::uint32_t>(view.own.size() + 1)};
+        unit.kind = i < deployed ? deployed_form(plain) : plain;
+        unit.side = Side::Enemy;
+        unit.hp = 10;
+        view.own.push_back(unit);
+    }
+}
+
+} // namespace
+
+// G136: a deployed turret is a turret. His dump: three turrets, two of them deployed.
+TEST(SituationReport, ADeployedTurretCountsAsATurret) {
+    Observation view;
+    add_units(view, UnitKind::Tank, 3, 0);
+    add_units(view, UnitKind::Turret, 3, 2);
+    add_units(view, UnitKind::Scavenger, 4, 3);
+    add_units(view, UnitKind::Recycler, 2, 2);
+    ScriptedCommander commander;
+    const Parsed parsed = parse(situation_report(view, commander, kW, kH));
+    ASSERT_EQ(parsed.counts.size(), 4U);
+    EXPECT_EQ(parsed.counts.at(0), "tank 3 deployed 0");
+    EXPECT_EQ(parsed.counts.at(1), "turret 3 deployed 2");
+    EXPECT_EQ(parsed.counts.at(2), "scavenger 4 deployed 3");
+    EXPECT_EQ(parsed.counts.at(3), "recycler 2 deployed 2");
+    // the detail is still there, and still names the kind as the sim does
+    ASSERT_EQ(parsed.own.size(), 12U);
+    int deployed_rows = 0;
+    for (const std::string& row : parsed.own) {
+        deployed_rows += row.find(" deployedturret ") != std::string::npos ? 1 : 0;
+    }
+    EXPECT_EQ(deployed_rows, 2);
+}
+
+TEST(SituationReport, NoUnitsNoCountLines) {
+    Observation view;
+    ScriptedCommander commander;
+    EXPECT_TRUE(parse(situation_report(view, commander, kW, kH)).counts.empty());
+}

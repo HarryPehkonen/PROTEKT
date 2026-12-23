@@ -1881,7 +1881,7 @@ bool scavenger_deploy_step(const std::vector<Unit>& units, const std::vector<Poo
     if (unit.deploy_ticks < deploy_count_ticks(unit)) {
         return true;
     }
-    unit.kind = UnitKind::DeployedScavenger;
+    unit.kind = deployed_form(unit.kind);
     unit.x = unit.guard_x;
     unit.y = unit.guard_y;
     unit.stance = Stance::Idle;
@@ -2066,7 +2066,7 @@ bool deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scraps, Uni
     // The transformation, IN PLACE: the same entry in the table, so the same id, and the hit points
     // it has now -- deploying neither heals nor wounds it. It settles on the site's centre, which
     // is what puts its footprint on the site's four tiles.
-    unit.kind = UnitKind::DeployedRecycler;
+    unit.kind = deployed_form(unit.kind);
     unit.x = unit.guard_x;
     unit.y = unit.guard_y;
     unit.stance = Stance::Idle;
@@ -2251,7 +2251,7 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
         if (++unit.deploy_ticks < deploy_count_ticks(unit)) {
             return true;
         }
-        unit.kind = UnitKind::Turret;
+        unit.kind = plain_form(unit.kind);
         unit.deploy_ticks = 0;
         unit.still_ticks = 0; // off its mount: it crawls, and mounts again as any turret does
         unit.unmount_ticks = 0;
@@ -2299,7 +2299,7 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
     if (++unit.deploy_ticks < deploy_count_ticks(unit)) {
         return true;
     }
-    unit.kind = UnitKind::DeployedTurret;
+    unit.kind = deployed_form(unit.kind);
     unit.stance = Stance::Idle;
     unit.target = UnitId{};
     unit.deploy_ticks = 0;

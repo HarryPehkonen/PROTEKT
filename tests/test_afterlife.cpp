@@ -256,9 +256,8 @@ void aim_at(Death& d, sim::UnitId unit) {
                     * game::kMetresPerTile;
     const float z = static_cast<float>(u->y.raw) / static_cast<float>(sim::Fixed::kOne)
                     * game::kMetresPerTile;
-    const game::Projected p
-        = game::project(d.options.camera, kExtent, x,
-                        game::ground_metres(kSeed, u->x, u->y) + 0.9F, z);
+    const game::Projected p = game::project(d.options.camera, kExtent, x,
+                                            game::ground_metres(kSeed, u->x, u->y) + 0.9F, z);
     d.options.aim = game::Aim{p.x, p.y};
 }
 

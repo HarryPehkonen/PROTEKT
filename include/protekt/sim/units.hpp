@@ -160,6 +160,66 @@ inline constexpr int kUnitKindCount = 36;
     return kind == UnitKind::Turret || kind == UnitKind::DeployedTurret;
 }
 
+/// G136: THE DEPLOY PAIRS -- the one table of "this kind turns into that kind when its countdown
+/// ends". The sim's three deploy transitions (`deployed_form`) and the turret's take-down
+/// (`plain_form`), and every count that must name an asset once (`asset_kind`: the situation
+/// report), read THIS and nothing else, so the transition and the grouping cannot drift. A new
+/// two-form kind is one row here.
+struct DeployPair {
+    UnitKind plain;
+    UnitKind deployed;
+};
+inline constexpr std::array<DeployPair, 3> kDeployPairs{{
+    {UnitKind::Recycler, UnitKind::DeployedRecycler},
+    {UnitKind::Scavenger, UnitKind::DeployedScavenger},
+    {UnitKind::Turret, UnitKind::DeployedTurret},
+}};
+
+/// Whether `kind` has a deployed form (it is the plain half of a pair).
+[[nodiscard]] constexpr bool has_deployed_form(UnitKind kind) noexcept {
+    for (const DeployPair& pair : kDeployPairs) {
+        if (pair.plain == kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// What `kind` becomes when it deploys; `kind` itself when it has no deployed form.
+[[nodiscard]] constexpr UnitKind deployed_form(UnitKind kind) noexcept {
+    for (const DeployPair& pair : kDeployPairs) {
+        if (pair.plain == kind) {
+            return pair.deployed;
+        }
+    }
+    return kind;
+}
+
+/// Whether `kind` is the deployed half of a pair.
+[[nodiscard]] constexpr bool is_deployed_form(UnitKind kind) noexcept {
+    for (const DeployPair& pair : kDeployPairs) {
+        if (pair.deployed == kind) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// What a deployed `kind` goes back to (only the turret does, in play; the table is symmetric
+/// all the same); `kind` itself when it is not a deployed form.
+[[nodiscard]] constexpr UnitKind plain_form(UnitKind kind) noexcept {
+    for (const DeployPair& pair : kDeployPairs) {
+        if (pair.deployed == kind) {
+            return pair.plain;
+        }
+    }
+    return kind;
+}
+
+/// THE ONE NAME of an asset: its plain kind, whichever form it stands in. Anything that groups
+/// or counts units by kind for a reader asks this.
+[[nodiscard]] constexpr UnitKind asset_kind(UnitKind kind) noexcept { return plain_form(kind); }
+
 /// The kinds that build: the factory, and the recycler once it has deployed. Chosen BY KIND, never
 /// as "the one building" -- a side may have several, and each has a queue of its own.
 [[nodiscard]] constexpr bool is_producer(UnitKind kind) noexcept {
