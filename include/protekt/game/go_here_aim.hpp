@@ -45,4 +45,12 @@ struct GoHereOffer {
                                         std::span<const sim::UnitId> selected,
                                         sim::UnitId driven) noexcept;
 
+/// G141: THE SITE UNDER THE MARK -- the player's own living unit the crosshair is on, when it is a
+/// site under construction (`sim::under_construction`, the sim's own test, and the same one
+/// `CancelSite` is judged by), or an invalid id. A finished building, an enemy's site, ground and
+/// sky answer nothing. The menu's `1 Cancel Site` row and the key's order both read this one
+/// function, so the row cannot be offered where the key would do nothing. Needs `options.aim`.
+[[nodiscard]] sim::UnitId site_under_mark(const sim::Sim& sim,
+                                          const SceneOptions& options) noexcept;
+
 } // namespace protekt::game

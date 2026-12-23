@@ -271,6 +271,9 @@ std::vector<game::MenuRow> menu_for(const sim::Sim& sim, const game::Session& se
     in.deploy = deploy_offer_now(sim, session, options).has_value();
     in.go_here = go_here_offer_now(sim, session, options).has_value();
     in.follow = follow_offer(sim, session, options).valid();
+    // G141: with nothing selected, a site under the mark offers its own cancel (the key reads the
+    // same `site_under_mark`).
+    in.site_mark = session.selection().empty() && game::site_under_mark(sim, options).valid();
     if (session.deploy_armed()) {
         // `un-deployed recycler menu -> 3`: the state row names the deploy and reads the distance
         // to the ground under the reticle, by the nav chain's own rule (`nav_metres`).

@@ -52,4 +52,17 @@ sim::UnitId follow_target(const sim::Sim& sim, const SceneOptions& options,
     return hit->id;
 }
 
+sim::UnitId site_under_mark(const sim::Sim& sim, const SceneOptions& options) noexcept {
+    if (!options.aim.has_value()) {
+        return sim::UnitId{};
+    }
+    const Pick picked = pick(sim, options, options.aim->x, options.aim->y);
+    const sim::Unit* hit = picked.has_unit() ? sim.find(picked.unit) : nullptr;
+    if (hit == nullptr || !hit->alive || hit->side != sim::Side::Player
+        || !sim::under_construction(*hit)) {
+        return sim::UnitId{};
+    }
+    return hit->id;
+}
+
 } // namespace protekt::game

@@ -392,6 +392,14 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
             // selected it is the TOP MENU's, and there `1` and `2` are the buildings (the menu
             // spec: a left menu owns its keys, the top menu is reachable only without one).
             if (selection_.empty()) {
+                // G141: `1` over his own site is that site's `Cancel Site` -- the row the menu
+                // offers (`MenuInput::site_mark`), settled BEFORE the top menu's building key.
+                if (const sim::UnitId site = site_under_mark(sim, options);
+                    digit == 1 && site.valid()) {
+                    pending_.push_back(sim::Order{site, sim::orders::CancelSite{}});
+                    message_ = "site cancelled: its scrap is back, as far as the store holds it.";
+                    continue;
+                }
                 bring_up_building(sim, digit);
             } else {
                 menu_digit(sim, options, digit, key.shift);

@@ -333,6 +333,11 @@ struct MenuInput {
     /// reads `SPACE Follow`. The last contextual prompt, after go here -- ignored wherever any of
     /// the offers before it, or an armed command, owns SPACE.
     bool follow{false};
+    /// G141: NOTHING IS SELECTED and the crosshair is on one of the player's own sites under
+    /// construction (`site_under_mark`): the menu offers `1 Cancel Site` for THAT site. Honoured
+    /// only for an empty selection (`MenuSubject::None`): a selection that owns a menu owns its `1`
+    /// (Follow Me, ...), and a selected site already has the row -- so it is never offered twice.
+    bool site_mark{false};
     /// A selected turret is DEPLOYED: `7 Undeploy` applies. False draws the row dimmed
     /// (`DoesNotApply`), like `5 Pick Me Up` when you are not outside a vehicle.
     bool deployed{false};
