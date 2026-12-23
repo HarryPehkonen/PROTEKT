@@ -361,7 +361,9 @@ struct Rig {
         probe_options.viewer_unit = probe.units().at(0).id;
         probe_options.aim = Aim{640.0F, 700.0F};
         const NavAim aim = nav_aim(probe, probe_options);
-        units.push_back({UnitKind::RelayBunker, Side::Player, aim.tile_x - 4, aim.tile_y});
+        // Flush against the west side of a 4x4 centred on the aimed tile (G143: it starts one
+        // west).
+        units.push_back({UnitKind::RelayBunker, Side::Player, aim.tile_x - 5, aim.tile_y});
     }
     sim::Scenario scenario{kSeed, units};
     scenario.store_capacity = 400;
@@ -473,10 +475,10 @@ TEST(PowerPanel, OnePressArmsPowerAndThePreviewCarriesItsCostAndFootprint) {
     const DeployPreview preview = placement_preview(r.sim, *armed, aim.tile_x, aim.tile_y);
     EXPECT_EQ(preview.site.width, 4);
     EXPECT_EQ(preview.site.height, 4);
-    EXPECT_EQ(preview.site.x, aim.tile_x);
-    EXPECT_EQ(preview.site.y, aim.tile_y);
-    EXPECT_EQ(preview.valid,
-              sim::place_ok(kSeed, r.sim.units(), UnitKind::Power, false, aim.tile_x, aim.tile_y));
+    EXPECT_EQ(preview.site.x, aim.tile_x - 1) << "G143: centred on the aimed tile";
+    EXPECT_EQ(preview.site.y, aim.tile_y - 1);
+    EXPECT_EQ(preview.valid, sim::place_ok(kSeed, r.sim.units(), UnitKind::Power, false,
+                                           preview.site.x, preview.site.y));
 }
 
 TEST(PowerPanel, ThePreviewIsRedWhereTheSimWouldRefuse) {
@@ -492,13 +494,13 @@ TEST(PowerPanel, ThePreviewIsRedWhereTheSimWouldRefuse) {
     EXPECT_FALSE(placement_preview(r.sim, armed, -1, 5).valid) << "off the map";
     const Block b = open_block(kSeed);
     // A relay bunker beside the open site connects it (L5); without one the site is red.
-    EXPECT_FALSE(placement_preview(r.sim, armed, b.x + 4, b.y + 5).valid) << "nothing to touch";
+    EXPECT_FALSE(placement_preview(r.sim, armed, b.x + 5, b.y + 6).valid) << "nothing to touch";
     sim::Scenario scenario{kSeed,
                            {{UnitKind::Tank, Side::Player, 60, 60},
                             {UnitKind::Constructor, Side::Player, 61, 60},
                             {UnitKind::RelayBunker, Side::Player, b.x, b.y + 5}}};
     const sim::Sim with_hub = sim::Sim::create(scenario);
-    EXPECT_TRUE(placement_preview(with_hub, armed, b.x + 4, b.y + 5).valid);
+    EXPECT_TRUE(placement_preview(with_hub, armed, b.x + 5, b.y + 6).valid);
 }
 
 TEST(PowerPanel, SpacePlacesItOneOrderOnTheConstructorAndNothingIsChargedByTheGameLayer) {
@@ -518,8 +520,8 @@ TEST(PowerPanel, SpacePlacesItOneOrderOnTheConstructorAndNothingIsChargedByTheGa
     const auto* order = std::get_if<sim::orders::Place>(&mine.front().payload);
     ASSERT_NE(order, nullptr);
     EXPECT_EQ(order->kind, UnitKind::Power);
-    EXPECT_EQ(order->tile_x, aim.tile_x);
-    EXPECT_EQ(order->tile_y, aim.tile_y);
+    EXPECT_EQ(order->tile_x, aim.tile_x - 1) << "the order names the outline's north-west tile";
+    EXPECT_EQ(order->tile_y, aim.tile_y - 1);
     EXPECT_FALSE(order->turned);
     EXPECT_EQ(r.sim.ore(Side::Player), 400U) << "the sim charges, when the building stands";
     EXPECT_FALSE(session.placing().has_value()) << "a placed building disarms";

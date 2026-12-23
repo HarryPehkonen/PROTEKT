@@ -352,6 +352,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_building_scale.cpp tests/test_building_cache.cpp tests/test_terrain_bake.cpp
         tests/test_vehicle_cache.cpp
         tests/test_placement_ghost.cpp
+        tests/test_placement_anchor.cpp
         tests/test_buildings.cpp
         tests/test_gun_tower.cpp
         tests/test_power_lung.cpp

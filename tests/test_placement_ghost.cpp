@@ -148,8 +148,8 @@ TEST(PlacementGhost, IsTintedByTheSimsOwnVerdictAsTheSiteMovesBetweenLegalAndIll
     };
     bool legal = false;
     bool illegal = true;
-    const std::array<float, 3> green = tint_at(t.x + 6, t.y + 6, legal);
-    const std::array<float, 3> red = tint_at(t.x + 28, t.y + 10, illegal);
+    const std::array<float, 3> green = tint_at(t.x + 9, t.y + 7, legal);
+    const std::array<float, 3> red = tint_at(t.x + 31, t.y + 11, illegal);
     ASSERT_TRUE(legal) << "the clear site must be one the sim allows";
     ASSERT_FALSE(illegal) << "the site on the factory must be one the sim refuses";
     EXPECT_EQ(green, (std::array<float, 3>{game::kDeployPreviewColour.at(0),
@@ -162,7 +162,7 @@ TEST(PlacementGhost, IsTintedByTheSimsOwnVerdictAsTheSiteMovesBetweenLegalAndIll
     EXPECT_GT(red.at(0), red.at(1));
     // And back: the tint follows the site, not the first frame.
     bool again = false;
-    EXPECT_EQ(tint_at(t.x + 6, t.y + 6, again), green);
+    EXPECT_EQ(tint_at(t.x + 9, t.y + 7, again), green);
     EXPECT_TRUE(again);
 }
 

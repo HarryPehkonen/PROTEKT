@@ -410,7 +410,9 @@ struct Rig {
 /// are pinned in test_power_reach.cpp. ROUND 19, L5 (EVERY building must touch the connected
 /// network, bar a relay bunker and a recycler): that third piece is now a RELAY BUNKER, a hub, not
 /// a plant, because a plant alone is not something a new building may stand against.
-[[nodiscard]] Rig make_rig(std::uint16_t ore) {
+/// `bunker_dx` is where the relay bunker stands, in tiles east of the aimed one: -4 is flush with
+/// the west side of a footprint that starts AT the aimed tile.
+[[nodiscard]] Rig make_rig(std::uint16_t ore, int bunker_dx = -4) {
     int aim_x = 0;
     int aim_y = 0;
     {
@@ -433,7 +435,7 @@ struct Rig {
                             {UnitKind::Constructor, Side::Player, 61, 60},
                             {UnitKind::Power, Side::Player, 30, 30},
                             {UnitKind::Power, Side::Player, 34, 30},
-                            {UnitKind::RelayBunker, Side::Player, aim_x - 4, aim_y},
+                            {UnitKind::RelayBunker, Side::Player, aim_x + bunker_dx, aim_y},
                             {UnitKind::Factory, Side::Player, 30, 38},
                             {UnitKind::Armory, Side::Player, 40, 30},
                             {UnitKind::ServiceBay, Side::Player, 40, 38},
@@ -517,7 +519,8 @@ TEST(BuildingPanel, EachPressArmsItsBuildingOnItsFootprintAndSpacePlacesIt) {
 TEST(BuildingPanel, ThePressRaisesTheBuildingAndChargesItsCostThroughTheSimsOrder) {
     for (std::size_t i = 0; i < kEight.size(); ++i) {
         const Want& w = kEight.at(i);
-        Rig r = make_rig(400);
+        // Flush against the east side of the centred footprint (G143).
+        Rig r = make_rig(400, w.width - ((w.width - 1) / 2));
         Session session{r.driven};
         std::vector<sim::Order> orders;
         open_panel(r, session, orders);

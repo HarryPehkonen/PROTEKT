@@ -98,17 +98,26 @@ bool placement_connected(const sim::Sim& sim, const Placing& placing, int tile_x
                           sim::footprint_at(placing.size, tile_x, tile_y));
 }
 
+bool placement_fits(const sim::Sim& sim, const Placing& placing,
+                    const sim::Footprint& site) noexcept {
+    // Asked first: the sim's `footprint_at` slides a corner near the east or south edge back onto
+    // the map, which would stand the building somewhere the outline is not.
+    return site.x >= 0 && site.y >= 0 && site.x + site.width <= sim::kMapTiles
+           && site.y + site.height <= sim::kMapTiles
+           && sim::place_ok(sim.seed(), sim.units(), placing.kind, placing.turned, site.x, site.y);
+}
+
 DeployPreview placement_preview(const sim::Sim& sim, const Placing& placing, int tile_x,
                                 int tile_y) noexcept {
-    // The footprint as the sim will stand it (clipped onto the map) and the SIM'S verdict on it:
-    // green is a promise that SPACE places there, red that it refuses -- never re-derived here.
+    // The footprint round the pointed tile and the SIM'S verdict on it: green is a promise that
+    // SPACE places exactly there, red that it refuses.
     // The GHOST rides on the same preview, so its tint is the grid's own verdict, from this one
     // call: the building and its turn, for the scene to draw as the model it already has.
-    return DeployPreview{
-        sim::footprint_at(placing.size, tile_x, tile_y),
-        sim::place_ok(sim.seed(), sim.units(), placing.kind, placing.turned, tile_x, tile_y)
-            && placement_connected(sim, placing, tile_x, tile_y),
-        placing.kind, placing.turned};
+    const sim::Footprint site = placement_site(placing.size, tile_x, tile_y);
+    return DeployPreview{site,
+                         placement_fits(sim, placing, site)
+                             && placement_connected(sim, placing, site.x, site.y),
+                         placing.kind, placing.turned};
 }
 
 } // namespace protekt::game

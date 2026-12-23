@@ -1616,17 +1616,13 @@ void Interaction::place_at_crosshair(const sim::Sim& sim, const SceneOptions& op
     if (!picked.has_tile()) {
         return; // the reticle is off the ground: SPACE places nothing, and the arming survives
     }
-    // The SIM'S verdict, the one the preview is coloured from: a refusal here is out loud, charges
-    // nothing and leaves the building armed so the player can aim elsewhere.
-    if (!sim::place_ok(sim.seed(), sim.units(), armed->kind, armed->turned, picked.tile_x,
-                       picked.tile_y)) {
-        refuse("There is no room to build there.");
-        return;
-    }
-    // POWER MUST REACH IT (K4): a consumer on a spot no powered building touches is refused, out
-    // loud, naming the connection. The preview is coloured from the same rule.
-    if (!placement_connected(sim, *armed, picked.tile_x, picked.tile_y)) {
-        refuse(kRefusalNotConnected);
+    // The preview's own answer, from its own call: the rectangle it drew and whether it was green.
+    // A refusal here is out loud, charges nothing and leaves the building armed so the player can
+    // aim elsewhere. It names why: no room, or (K4) nothing powered touches the spot.
+    const DeployPreview preview = placement_preview(sim, *armed, picked.tile_x, picked.tile_y);
+    if (!preview.valid) {
+        refuse(placement_fits(sim, *armed, preview.site) ? kRefusalNotConnected
+                                                         : "There is no room to build there.");
         return;
     }
     if (static_cast<int>(sim.ore(sim::Side::Player)) < armed->cost) {
@@ -1644,7 +1640,7 @@ void Interaction::place_at_crosshair(const sim::Sim& sim, const SceneOptions& op
     std::sort(roster.begin(), roster.end());
     pending_.push_back(
         sim::Order{roster.front(),
-                   sim::orders::Place{armed->kind, picked.tile_x, picked.tile_y, armed->turned}});
+                   sim::orders::Place{armed->kind, preview.site.x, preview.site.y, armed->turned}});
     placing_.reset(); // placed: the panel stays up, and the next row arms the next building
     message_ = "Building.";
 }

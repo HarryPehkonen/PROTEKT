@@ -312,20 +312,21 @@ TEST(PowerReach, TheArmedGunTowerIsGreenBesideARelayBunkerAndRedAwayFromIt) {
     const std::vector<NetworkBuilding> net = network_of(r.sim, Side::Player);
     ASSERT_EQ(net.size(), 1U) << "the relay bunker stands and has a footprint";
     const Placing tower{UnitKind::GunTower, false, 0, sim::footprint_of(UnitKind::GunTower)};
-    EXPECT_TRUE(placement_preview(r.sim, tower, aim.tile_x, aim.tile_y).valid)
+    EXPECT_TRUE(placement_preview(r.sim, tower, aim.tile_x + 1, aim.tile_y + 1).valid)
         << "touches the relay bunker";
-    EXPECT_FALSE(placement_preview(r.sim, tower, aim.tile_x - 2, aim.tile_y).valid)
+    EXPECT_FALSE(placement_preview(r.sim, tower, aim.tile_x - 1, aim.tile_y + 1).valid)
         << "the tower would end two tiles short of it: nothing connected touches";
     const Placing plant{UnitKind::Power, false, 30, sim::footprint_of(UnitKind::Power)};
-    EXPECT_FALSE(placement_preview(r.sim, plant, aim.tile_x - 2, aim.tile_y).valid)
+    EXPECT_FALSE(placement_preview(r.sim, plant, aim.tile_x - 1, aim.tile_y + 1).valid)
         << "ROUND 19, L5: a plant is connected by touching like every row, it is no exception";
 }
 
 TEST(PowerReach, SpaceRefusesAGunTowerThatNothingConnectedTouchesAndNamesTheConnection) {
     const NavAim aim = aimed();
     ASSERT_TRUE(aim.on_ground());
-    // The plant is six tiles from the aimed tile: the 4x4 tower ends at tile +3, so two tiles of
-    // gap (ROUND 19, L1: every building is four times as wide, so the old offsets moved with it).
+    // The plant is six tiles from the aimed tile: the 4x4 tower ends at tile +2 (G143: centred on
+    // the aim), so three tiles of gap (ROUND 19, L1: every building is four times as wide, so the
+    // old offsets moved with it).
     Rig r = make_rig({{UnitKind::RelayBunker, Side::Player, aim.tile_x + 6, aim.tile_y},
                       {UnitKind::Power, Side::Player, aim.tile_x + 30, aim.tile_y}});
     Session session{r.driven};
@@ -345,7 +346,7 @@ TEST(PowerReach, SpaceRefusesAGunTowerThatNothingConnectedTouchesAndNamesTheConn
 TEST(PowerReach, SpacePlacesAGunTowerThatTouchesARelayBunker) {
     const NavAim aim = aimed();
     ASSERT_TRUE(aim.on_ground());
-    Rig r = make_rig({{UnitKind::RelayBunker, Side::Player, aim.tile_x + 4, aim.tile_y},
+    Rig r = make_rig({{UnitKind::RelayBunker, Side::Player, aim.tile_x + 3, aim.tile_y},
                       {UnitKind::Power, Side::Player, aim.tile_x + 30, aim.tile_y}});
     Session session{r.driven};
     std::vector<sim::Order> orders;
@@ -389,7 +390,8 @@ TEST(ConnectionRule, EveryRowIsRefusedWhereNothingConnectedTouchesAndAcceptedWhe
             << static_cast<int>(kind) << " stands clear of everything";
     }
     EXPECT_FALSE(
-        placement_preview(r.sim, placing_of(UnitKind::Armory), aim.tile_x - 3, aim.tile_y).valid)
+        placement_preview(r.sim, placing_of(UnitKind::Armory), aim.tile_x - 2, aim.tile_y + 1)
+            .valid)
         << "the preview carries the same verdict";
 }
 

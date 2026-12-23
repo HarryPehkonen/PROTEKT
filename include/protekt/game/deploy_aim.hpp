@@ -63,9 +63,28 @@ struct DeployOffer {
 inline constexpr std::string_view kRefusalNotConnected
     = "Needs power: nothing powered touches that spot.";
 
-/// The preview an armed building (`Interaction::placing`) draws at the tile the reticle meets: its
-/// footprint as turned, and `valid` -- `sim::place_ok`'s own answer, so the colour is a claim about
-/// what SPACE will do. The same function the app draws from and the tests read.
+/// THE ANCHOR (G143): the rectangle a building of `size` takes when the player points at tile
+/// (`tile_x`, `tile_y`). The pointed tile is its CENTRE tile. An even side has two, and the pointed
+/// one is the NORTH-WEST of them: a side of n tiles starts (n - 1) / 2 before the pointed tile, so
+/// a 2x2 reaches one tile east and south of it, and a 4x4 one west and north, two east and south.
+/// Never clipped: a rectangle off the map is returned as it is, and `placement_fits` refuses it.
+/// The preview and SPACE both get their rectangle here (through `placement_preview`), and the
+/// sim's `Place` order is given its north-west corner.
+[[nodiscard]] constexpr sim::Footprint placement_site(sim::FootprintSize size, int tile_x,
+                                                      int tile_y) noexcept {
+    return sim::Footprint{tile_x - ((size.width - 1) / 2), tile_y - ((size.height - 1) / 2),
+                          size.width, size.height};
+}
+
+/// Whether the sim would stand `placing` on `site`: wholly on the map (never slid back onto it)
+/// and `sim::place_ok`. Power's reach is `placement_connected`'s question.
+[[nodiscard]] bool placement_fits(const sim::Sim& sim, const Placing& placing,
+                                  const sim::Footprint& site) noexcept;
+
+/// The preview an armed building (`Interaction::placing`) draws at the tile the reticle meets
+/// (`tile_x`, `tile_y`): `placement_site` round that tile, and `valid` -- `placement_fits` and
+/// `placement_connected`, so the colour is a claim about what SPACE will do. The same function the
+/// app draws from, SPACE places from and the tests read.
 [[nodiscard]] DeployPreview placement_preview(const sim::Sim& sim, const Placing& placing,
                                               int tile_x, int tile_y) noexcept;
 
