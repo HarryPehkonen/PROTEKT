@@ -244,4 +244,19 @@ std::string deploy_note_line(const DeployNote& note) {
     return line;
 }
 
+std::string build_note_line(const BuildNote& note) {
+    const auto tile = [](std::uint16_t x, std::uint16_t y) {
+        return "(" + std::to_string(x) + "," + std::to_string(y) + ")";
+    };
+    std::string line = "build given up: unit " + std::to_string(note.unit.value)
+                       + " cannot reach site " + std::to_string(note.site.value) + " at tile "
+                       + tile(note.site_x, note.site_y) + ": ";
+    line += note.blocked_known ? "could not enter tile " + tile(note.blocked_x, note.blocked_y)
+                               : std::string("no tile was refused it");
+    line += ", " + std::to_string(note.replans) + " replans spent, no nearer for "
+            + std::to_string(note.no_progress)
+            + " ticks: the order ends, the site stays to be cancelled";
+    return line;
+}
+
 } // namespace protekt::sim

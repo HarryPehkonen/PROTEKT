@@ -63,4 +63,10 @@ namespace protekt::sim {
 ///   deploy refused: footprint blocked by unit 16: unit 21 at tile (129,235), no free footprint ...
 [[nodiscard]] std::string deploy_note_line(const DeployNote& note);
 
+/// G142: ONE LINE for a `BuildNote`, the form `--script-trace` carries (the caller prefixes
+/// `[tick] `):
+///   build given up: unit 12 cannot reach site 31 at tile (24,39): could not enter tile (26,43),
+///   3 replans spent, no nearer for 300 ticks: the order ends, the site stays to be cancelled
+[[nodiscard]] std::string build_note_line(const BuildNote& note);
+
 } // namespace protekt::sim

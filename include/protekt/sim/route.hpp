@@ -64,6 +64,23 @@ inline constexpr int kGoalSearchTiles = 24;
 /// keeps being put back where it began is going round in a loop no stall circle can see.
 inline constexpr std::uint8_t kReplanBudget = 8;
 
+/// A BUILDER THAT CANNOT REACH ITS SITE GIVES UP AND SAYS SO (G142). His constructor ground for
+/// 1,590 ticks at a power site: the mover refused the step onto an impassable tile (and the slide
+/// with it) every few ticks, its stall circle was re-anchored every ten, `replan` never passed 1,
+/// and `fail` stayed `none` -- the order never ended.
+///
+/// (1) TRY ANOTHER ROUTE FIRST. A build order whose mover has been refused the WANTED step onto
+/// impassable ground `kBuildPushTicks` times (cumulative, not consecutive: his refusals came one
+/// tick in four) plans again at once, the tile it pushed at shunned so the new plan goes round it;
+/// at most `kBuildReplans` such plans per order.
+inline constexpr std::uint8_t kBuildPushTicks = 6;
+inline constexpr std::uint8_t kBuildReplans = 3;
+/// (2) GIVE UP LAST. With those replans spent, a builder that has come no nearer to its site by a
+/// whole tile, and reached no waypoint, for this many ticks (ten seconds) ends its order with
+/// `NoRoute`. Real progress (a tile nearer than ever, a waypoint reached) restarts the count, and
+/// a tile nearer than ever gives the replans back, as `note_progress` does the stall's.
+inline constexpr std::uint16_t kBuildStallTicks = 300;
+
 /// SHUNNED LOCATIONS (G32). Harri, 2026-11-30: "Can we 'shun' some paths or locations temporarily?
 /// ... That 'shunned paths' could be dangerous. Maybe it should be 'shunned locations'."
 ///
@@ -215,6 +232,15 @@ struct Route {
     /// progress, and `note_progress` gives it its stall replans back.
     std::int32_t closest_raw{};
     std::uint8_t strays{}; ///< times this order's route stopped serving the unit (`kReplanBudget`)
+    /// G142, a BUILD order's own counters. Not hashed: what they change (a plan, the order's end)
+    /// is -- the route, `failure` and the stance are.
+    std::uint8_t build_pushes{};  ///< refused wanted steps since the last plan (`kBuildPushTicks`)
+    std::uint8_t build_replans{}; ///< plans those asked for this order (`kBuildReplans`)
+    std::uint16_t
+        no_progress_ticks{};   ///< ticks with no tile nearer and no waypoint (`kBuildStallTicks`)
+    bool blocked_known{false}; ///< `blocked_*` is the last tile the mover refused it
+    std::uint8_t blocked_x{};
+    std::uint8_t blocked_y{};
     /// G13's FALLBACK: the last plan round a friend in this unit's way found NO way round it (and
     /// no way out). Only then may the unit SHOVE that friend (Harri, 2026-11-25: "If there is no
     /// way around, pushing is completely acceptable"). Set and cleared by that plan, made no more
@@ -936,6 +962,50 @@ inline void note_progress(Route& route, std::int64_t dist_raw) noexcept {
 /// (what the trace and the log already report). Returns true, and sets the failure, when so.
 [[nodiscard]] inline bool stall_gives_up(Route& route) noexcept {
     if (route.stall_ticks < kStallReplanTicks || route.stall_replans < kStallReplanBudget) {
+        return false;
+    }
+    route.failure = RouteFailure::NoRoute;
+    return true;
+}
+
+/// G142, ONE TICK of a build order's no-progress count: `nearer` is a whole tile nearer than ever
+/// (`note_progress` moved the mark), `waypoint` a waypoint reached this tick. Either restarts the
+/// count; a tile nearer than ever also gives the replans back. Not `stall_ticks`: that counter is
+/// re-anchored every time the unit lurches out of its circle, which is the whole defect.
+inline void build_tick(Route& route, bool nearer, bool waypoint) noexcept {
+    if (nearer) {
+        route.build_replans = 0;
+        route.build_pushes = 0;
+    }
+    if (nearer || waypoint) {
+        route.no_progress_ticks = 0;
+    } else if (route.no_progress_ticks < 0xFFFF) {
+        ++route.no_progress_ticks;
+    }
+}
+
+/// G142: the mover refused the WANTED step onto impassable ground, at `tile`. True when the route
+/// is to be planned again (and that plan is counted): `kBuildPushTicks` refusals since the last,
+/// with replans left.
+[[nodiscard]] inline bool build_push_wants_replan(Route& route, TileXY tile) noexcept {
+    route.blocked_known = true;
+    route.blocked_x = tile.x;
+    route.blocked_y = tile.y;
+    if (++route.build_pushes < kBuildPushTicks) {
+        return false;
+    }
+    route.build_pushes = 0;
+    if (route.build_replans >= kBuildReplans) {
+        return false;
+    }
+    ++route.build_replans;
+    return true;
+}
+
+/// G142: the replans are spent and the builder has come no nearer for `kBuildStallTicks`: the order
+/// ends, `NoRoute`. True, with the failure set, when so.
+[[nodiscard]] inline bool build_gives_up(Route& route) noexcept {
+    if (route.build_replans < kBuildReplans || route.no_progress_ticks < kBuildStallTicks) {
         return false;
     }
     route.failure = RouteFailure::NoRoute;

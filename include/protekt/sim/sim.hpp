@@ -372,6 +372,8 @@ struct DetourTally {
     std::uint64_t expanded{};
 };
 
+struct BuildNote;
+
 /// The planner's cost meters, carried through a step: output, never state.
 struct PlanMeter {
     std::uint32_t plans{}; ///< A* plans run (`Sim::route_plans`)
@@ -381,6 +383,8 @@ struct PlanMeter {
     /// Where the mover writes the steps it refuses (G30, `Sim::trace`). Null unless the unit being
     /// moved is being traced: the mover then pays a pointer test on a refusal, and nothing else.
     StepRefusals* refusals{nullptr};
+    /// G142: where a builder that gives up says so (`Sim::build_notes`). Null: nobody listens.
+    const std::function<void(const BuildNote&)>* build_notes{nullptr};
 };
 
 /// ONE TRACED UNIT, ONE TICK (G30): what `Sim::trace` hands its sink after the tick has run. Plain
@@ -441,6 +445,25 @@ struct DeployNote {
     std::uint16_t new_y{};
 };
 using DeploySink = std::function<void(const DeployNote&)>;
+
+/// G142: A BUILDER THAT GAVE UP. A Constructor on a build order could not reach its site: its
+/// route was planned again `replans` times and it came no nearer for `no_progress` ticks, so the
+/// order ended (`RouteFailure::NoRoute`). The site STANDS -- it is the player's to cancel. `site`
+/// is the site's centre tile, `blocked` the last tile the mover refused it (`blocked_known` false:
+/// none was refused). Told ONCE, the tick it happens. An observer's: never hashed, never replayed.
+struct BuildNote {
+    std::uint32_t tick{};
+    UnitId unit{};
+    UnitId site{};
+    std::uint16_t site_x{};
+    std::uint16_t site_y{};
+    bool blocked_known{false};
+    std::uint16_t blocked_x{};
+    std::uint16_t blocked_y{};
+    std::uint16_t replans{};
+    std::uint16_t no_progress{};
+};
+using BuildSink = std::function<void(const BuildNote&)>;
 
 class Sim final : public OrderSink {
 public:
@@ -568,6 +591,10 @@ public:
     /// the state, so the battle is the same with it as without. An empty `sink` turns it off.
     void deploy_notes(DeploySink sink) { deploy_sink_ = std::move(sink); }
 
+    /// G142: from now on `sink` is handed each `BuildNote`, the tick a builder gives up its site.
+    /// Writes nothing to the state. An empty `sink` turns it off.
+    void build_notes(BuildSink sink) { build_sink_ = std::move(sink); }
+
     /// A hash of the ENTIRE simulation state that can be replayed (units, projectiles and tick).
     /// The determinism oracle: a replay must reproduce it exactly, on any machine.
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
@@ -626,6 +653,7 @@ private:
     TraceSink trace_sink_{};
     ScavengeSink scavenge_sink_{}; ///< G133: an observer's, as the trace is
     DeploySink deploy_sink_{};     ///< G137: likewise
+    BuildSink build_sink_{};       ///< G142: likewise
     UnitId trace_only_{};
     std::uint32_t trace_from_{};
     /// `collected`'s tally, per `Side`. Not hashed.

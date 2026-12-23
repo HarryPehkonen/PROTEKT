@@ -829,6 +829,10 @@ public:
         sim_.deploy_notes([out](const sim::DeployNote& note) {
             *out << '[' << note.tick << "] " << sim::deploy_note_line(note) << '\n';
         });
+        // G142: a builder that could not reach its site and gave the order up says so too.
+        sim_.build_notes([out](const sim::BuildNote& note) {
+            *out << '[' << note.tick << "] " << sim::build_note_line(note) << '\n';
+        });
     }
     /// G118: how big the world is, for the free camera's limits (the report and the script watch
     /// are told the same by their own calls).

@@ -1210,7 +1210,11 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
         route.stall_ticks = 0;
         route.strays = 0;
         route.stall_replans = 0;
-        route.closest_raw = 0; // a new order measures its own progress
+        route.closest_raw = 0;  // a new order measures its own progress
+        route.build_pushes = 0; // G142: and a build order its own pushes, replans and patience
+        route.build_replans = 0;
+        route.no_progress_ticks = 0;
+        route.blocked_known = false;
         replan = route.failure != RouteFailure::None;
     } else if (route.age < kRouteAgeFresh - 1) {
         ++route.age; // never reaches the order marker by counting
@@ -2898,6 +2902,8 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
         unit.route = Route{}; // nothing planned is followed, so nothing planned is kept
     }
     const bool hopping = airborne(unit) || direct;
+    const std::int32_t closest_before = unit.route.closest_raw;
+    bool reached_waypoint = false;
     if (!hopping) {
         update_route(unit, goal_x, goal_y, ground, meter);
         // A DEPLOY on ground the slope will not let it hold is refused by name: the turret would
@@ -2951,8 +2957,35 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
         }
         unit.route.from = wp;
         ++unit.route.next;
+        reached_waypoint = true;
         aim_x = goal_x;
         aim_y = goal_y;
+    }
+    // G142: A BUILDER THAT CANNOT REACH ITS SITE GIVES UP AND SAYS SO. The count is its own (the
+    // stall circle is re-anchored by every lurch): a tile nearer than ever, or a waypoint reached,
+    // is progress; the replans (`move`) spent and none for `kBuildStallTicks`, the order ends.
+    if (!hopping && unit.stance == Stance::Build) {
+        const bool nearer = closest_before != 0 && unit.route.closest_raw != closest_before;
+        build_tick(unit.route, nearer, reached_waypoint);
+        if (build_gives_up(unit.route)) {
+            if (meter.build_notes != nullptr && *meter.build_notes) {
+                BuildNote note{};
+                note.tick = meter.tick;
+                note.unit = unit.id;
+                note.site = unit.target;
+                const TileXY at = tile_of(goal_x, goal_y);
+                note.site_x = at.x;
+                note.site_y = at.y;
+                note.blocked_known = unit.route.blocked_known;
+                note.blocked_x = unit.route.blocked_x;
+                note.blocked_y = unit.route.blocked_y;
+                note.replans = unit.route.build_replans;
+                note.no_progress = unit.route.no_progress_ticks;
+                (*meter.build_notes)(note);
+            }
+            refuse_order(unit); // the SITE stays: it is his to cancel
+            return;
+        }
     }
     const std::int64_t dist = isqrt(dist2(unit.x, unit.y, aim_x, aim_y));
     if (dist == 0) {
@@ -3175,6 +3208,37 @@ void plan_around_friends(const WorldGround& ground, Unit& unit, const Unit& in_t
     return Step{hand * px * length / gap, hand * py * length / gap};
 }
 
+/// G142: TRY ANOTHER ROUTE FIRST. A builder whose mover was refused the WANTED step onto
+/// impassable ground (the trace's `want:impassable@x,y`) is pushing at a tile its route says it may
+/// cross -- a stale route, or one the planner and the mover disagree on. After `kBuildPushTicks`
+/// such refusals the route is invalidated and planned again, here and now, by the same planner
+/// `update_route` asks (`plan_drive`), with the tile it pushed at shunned so that the new plan goes
+/// round it. It is done HERE and not in `steer` because only the mover knows the ground said no:
+/// `steer` has already chosen the velocity, and the route it chose it from was a good one as far as
+/// the planner could tell. At most `kBuildReplans` per order; the end of the order is `steer`'s.
+void build_pushed(const WorldGround& ground, Unit& unit, const StepRefusals& refused,
+                  PlanMeter& meter) noexcept {
+    if (refused.count == 0 || !unit.route.has_goal || airborne(unit)) {
+        return;
+    }
+    const StepRefusal& first = refused.list.at(0);
+    if (first.why != Refusal::Impassable || first.stage != StepStage::Wanted || first.tile_x < 0
+        || first.tile_y < 0 || first.tile_x >= kMapTiles || first.tile_y >= kMapTiles) {
+        return;
+    }
+    const TileXY tile{static_cast<std::uint8_t>(first.tile_x),
+                      static_cast<std::uint8_t>(first.tile_y)};
+    if (!build_push_wants_replan(unit.route, tile)) {
+        return;
+    }
+    const TileXY goal = tile_of(unit.guard_x, unit.guard_y);
+    if (!(tile == tile_of(unit.x, unit.y)) && !(tile == goal)) {
+        unit.shuns.add(tile, meter.tick);
+    }
+    ++meter.plans;
+    plan_drive(ground, unit, goal, unit.route, meter.detours, meter.tick);
+}
+
 // Moves a unit by the step `plan_step` chose: straight on where it can, along a rim where it must,
 // and around an obstacle it cannot pass. The choice itself lives in sim/steering.hpp, which is the
 // seam a planned route will plug into.
@@ -3211,7 +3275,14 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
         unit.vy = Fixed::zero();
         unit.shove_ticks = 0;
     };
-    StepPlan plan = plan_step(request, ground, meter.refusals);
+    // A builder's refusals are read whether or not it is traced (`build_pushed`).
+    StepRefusals pushed;
+    StepRefusals* const record
+        = unit.stance == Stance::Build && meter.refusals == nullptr ? &pushed : meter.refusals;
+    StepPlan plan = plan_step(request, ground, record);
+    if (unit.stance == Stance::Build && record != nullptr) {
+        build_pushed(ground, unit, *record, meter);
+    }
     if (!plan.moved) {
         unit.detour = plan.detour;
         unit.vx = Fixed::zero();
@@ -4429,6 +4500,7 @@ void Sim::step(StepTimings* timings) {
         const bool watched = tracing && (!trace_only_.valid() || unit.id == trace_only_);
         meter_.refusals = watched ? &traced[slot].refusals : nullptr;
         meter_.tick = tick_;
+        meter_.build_notes = &build_sink_;
         const std::uint32_t plans_before = meter_.plans;
         // The deploy, before the mover: it may stand the recycler still, or turn it into a
         // building that does not move at all.
