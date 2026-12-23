@@ -57,6 +57,7 @@
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
+#include "protekt/sim/trace.hpp"
 #include "protekt/world/ground.hpp"
 #include "protekt/world/world.hpp"
 
@@ -791,6 +792,7 @@ public:
         if (path == "-") {
             err << live_line << '\n';
             enemy_.set_trace(&err);
+            trace_scavengers(&err);
             return true;
         }
         trace_file_.open(path, std::ios::binary | std::ios::trunc);
@@ -799,7 +801,15 @@ public:
         }
         trace_file_ << live_line << '\n';
         enemy_.set_trace(&trace_file_);
+        trace_scavengers(&trace_file_);
         return true;
+    }
+    /// G133: both sides' scavenger notes (a wait at a pile, an emergency pickup) join the script
+    /// trace, one line each, stamped as the commander's are. An observer's: it reads, never writes.
+    void trace_scavengers(std::ostream* out) {
+        sim_.scavenge_notes([out](const sim::ScavengeNote& note) {
+            *out << '[' << note.tick << "] " << sim::scavenge_note_line(note) << '\n';
+        });
     }
     /// G118: how big the world is, for the free camera's limits (the report and the script watch
     /// are told the same by their own calls).

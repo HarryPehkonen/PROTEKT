@@ -1642,6 +1642,18 @@ void settle_litter(std::vector<Scrap>& scraps, std::size_t first, std::uint64_t 
 
 namespace {
 
+/// G133: another living, grounded unit standing on `tile` (the lowest id when several), or an
+/// invalid id. The tile a unit stands on is `tile_of` its position, as everywhere else.
+UnitId holder_of_tile(const std::vector<Unit>& units, const Unit& self, TileXY tile) noexcept {
+    for (const Unit& other : units) {
+        if (other.alive && other.id != self.id && !airborne(other)
+            && tile_of(other.x, other.y) == tile) {
+            return other.id;
+        }
+    }
+    return UnitId{};
+}
+
 /// SCAVENGING BY A TRIP (C2, AR). Called for every living scavenger before it is steered, in
 /// ascending unit order, so a piece a lower id took this tick is already gone when a higher id
 /// looks.
@@ -1671,7 +1683,8 @@ namespace {
 /// and never comes here: its pool is drawn in by `store_step`, with no pile and no trip.
 void scavenge_step(std::vector<Scrap>& scraps, const std::vector<Unit>& units,
                    std::array<std::uint16_t, 2>& ore, std::array<std::uint32_t, 2>& collected,
-                   Unit& unit, std::uint32_t tick, std::uint16_t capacity) noexcept {
+                   Unit& unit, std::uint32_t tick, std::uint16_t capacity, std::uint64_t seed,
+                   const ScavengeSink* sink) noexcept {
     const bool fetching = unit.stance == Stance::Fetch;
     if (unit.stance != Stance::Idle && !fetching) {
         return;
@@ -1725,6 +1738,47 @@ void scavenge_step(std::vector<Scrap>& scraps, const std::vector<Unit>& units,
             ++unit.fetch_beats;
         }
         const TileXY pile_tile = tile_of(scraps.at(pick).x, scraps.at(pick).y);
+        // G133: EMERGENCY REACH. After `kScavengeTryBeats` on this pile, and only when the pile's
+        // own tile is one a unit cannot stand on or another unit holds, the scavenger takes it from
+        // `kScavengeEmergencyRadiusRaw` instead of `kScavengeCollectRadiusRaw`. THE ACCEPTED RISK
+        // (Harri's choice, G133): there is NO line-of-ground test here, so a scavenger may take a
+        // piece through a cliff face it could never drive round -- a tractor beam through rock, for
+        // a moment, on screen. That is the trade against a unit that waits for ever. The same act
+        // otherwise: the piece goes, the bank is credited, the unit is idle again.
+        if (unit.fetch_beats >= kScavengeTryBeats) {
+            const std::int64_t d2 = dist2(unit.x, unit.y, scraps.at(pick).x, scraps.at(pick).y);
+            const bool standable_tile = standable(seed, units, pile_tile.x, pile_tile.y);
+            const UnitId holder = holder_of_tile(units, unit, pile_tile);
+            const bool in_reach = d2 <= static_cast<std::int64_t>(kScavengeEmergencyRadiusRaw)
+                                            * kScavengeEmergencyRadiusRaw;
+            ScavengeNote note{
+                ScavengeNote::Kind::Waiting,
+                tick,
+                unit.id,
+                pile_tile.x,
+                pile_tile.y,
+                static_cast<std::uint16_t>(
+                    std::min<std::int64_t>(isqrt_floor(d2) * 10 / Fixed::kOne, 0xFFFF)),
+                standable_tile,
+                holder,
+                unit.route.failure != RouteFailure::None && unit.route.goal == pile_tile,
+                in_reach};
+            if (in_reach && (!standable_tile || holder.value != 0)) {
+                note.kind = ScavengeNote::Kind::Took;
+                if (sink != nullptr && *sink) {
+                    (*sink)(note);
+                }
+                scraps.erase(scraps.begin() + static_cast<std::ptrdiff_t>(pick));
+                unit.stance = Stance::Idle;
+                unit.fetch_beats = 0;
+                bank = static_cast<std::uint16_t>(std::min(static_cast<int>(bank) + 1, 0xFFFF));
+                ++collected.at(static_cast<std::size_t>(unit.side));
+                return;
+            }
+            if (unit.fetch_beats == kScavengeTryBeats && sink != nullptr && *sink) {
+                (*sink)(note); // once per crossing: the beat the count reaches the try period
+            }
+        }
         const bool no_route = unit.route.failure != RouteFailure::None
                               && unit.route.goal == pile_tile
                               && !(tile_of(unit.x, unit.y) == pile_tile);
@@ -4314,7 +4368,8 @@ void Sim::step(StepTimings* timings) {
         if (unit.kind == UnitKind::Scavenger) {
             auto_deploy_step(units_, scenario_.pools, scraps_, unit, tick_);
             scavenge_step(scraps_, units_, ore_, collected_, unit, tick_,
-                          store_capacity(units_, unit.side, scenario_.store_capacity));
+                          store_capacity(units_, unit.side, scenario_.store_capacity), seed,
+                          &scavenge_sink_);
         }
         if (!prof.mobile) {
             unit.vx = Fixed::zero();

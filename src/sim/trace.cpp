@@ -205,4 +205,25 @@ std::string trace_line(const UnitTick& tick, std::uint64_t seed) {
     return out;
 }
 
+std::string scavenge_note_line(const ScavengeNote& note) {
+    const std::string pile
+        = "(" + std::to_string(note.pile_x) + "," + std::to_string(note.pile_y) + ")";
+    const std::string away = std::to_string(note.tenths) + " tenths of a tile";
+    std::string facts
+        = std::string("pile tile ") + (note.pile_standable ? "standable" : "NOT standable") + ", "
+          + (note.holder.value != 0 ? "held by unit " + std::to_string(note.holder.value)
+                                    : std::string("held by nobody"))
+          + ", route " + (note.route_failed ? "failed" : "no failure noted");
+    if (note.kind == ScavengeNote::Kind::Took) {
+        return "scavenge unit " + std::to_string(note.unit.value)
+               + " emergency reach: took the piece at " + pile + " from " + away + " (" + facts
+               + ")";
+    }
+    return "scavenge unit " + std::to_string(note.unit.value) + " has tried for "
+           + std::to_string(kScavengeTryTicks) + " ticks without a pickup at pile " + pile + ": "
+           + away + " off, collect radius is 10 tenths, emergency reach is "
+           + std::string(note.in_emergency_reach ? "in range" : "out of range") + " (" + facts
+           + ")";
+}
+
 } // namespace protekt::sim

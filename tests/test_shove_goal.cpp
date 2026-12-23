@@ -196,9 +196,16 @@ TEST(ShoveGoal, AShoveWithNowhereToGoIsRefusedAndSaidNotSilent) {
     const Unit before = *s.sim.find(s.other);
     for (int tick = 0; tick < 200; ++tick) {
         s.sim.step();
+        if (tick == protekt::sim::kScavengeTryTicks - 10) {
+            // G133: before the try period the pile stays where it lies, under the truck.
+            EXPECT_FALSE(s.sim.scraps().empty());
+        }
     }
     EXPECT_FALSE(moved(*s.sim.find(s.other), before)) << "it was shoved into a wall or a body";
-    EXPECT_FALSE(s.sim.scraps().empty());
+    // G133 MOVED THIS: the truck holds the pile's tile and the scavenger waits a tile and a half
+    // off, which is the very case emergency reach is for -- after the try period it takes the
+    // piece without shoving anyone. Until then (the check above) it waited for ever.
+    EXPECT_TRUE(s.sim.scraps().empty()) << "emergency reach should have taken it";
     EXPECT_GE(count(s, "shove refused"), 2) << "the mover keeps trying, and says so each time";
     EXPECT_EQ(count(s, ":shoved"), 0);
 }

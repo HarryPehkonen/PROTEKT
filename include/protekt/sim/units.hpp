@@ -780,6 +780,22 @@ inline constexpr int kScavengeIntervalTicks = kTicksPerSecond;
 /// where the scraps are"); the deployed scavenger's pool is a different thing and has no radius.
 inline constexpr std::int32_t kScavengeCollectRadiusRaw = kArriveRadiusRaw;
 
+/// G133: HOW LONG A SCAVENGER TRIES BEFORE THE LAST RESORT: 150 ticks, five seconds -- Harri's
+/// "after they have tried for a while". Counted in the beats the trip already carries
+/// (`fetch_beats`, one per `kScavengeIntervalTicks` held on the same pile without a pickup), so it
+/// adds no state. An ordinary trip lands inside it; a unit that is still short of the pile after it
+/// is stuck, not slow.
+inline constexpr int kScavengeTryTicks = 150;
+inline constexpr int kScavengeTryBeats = kScavengeTryTicks / kScavengeIntervalTicks;
+
+/// G133: EMERGENCY REACH -- three tiles instead of one, once `kScavengeTryTicks` have passed and
+/// the pile's own tile is not standable or another unit holds it. Three because the rim of a tile a
+/// unit cannot enter is about one tile and a quarter from the pile's centre (body radius plus the
+/// half tile), and a neighbour holding the tile keeps the next one a body gap (0.75) further off:
+/// two and a half measured, three leaves room without making the reach a way to pick up across a
+/// battlefield. A dial, Harri's.
+inline constexpr std::int32_t kScavengeEmergencyRadiusRaw = 3 << 16;
+
 /// The recycler's hull, and the deployed recycler's. The recycler's is BORROWED from the tank (see
 /// its spec entry). The deployed recycler's equals it -- a building that heals or wounds itself by
 /// deploying would make the countdown a repair bay -- and it is a DEFAULT, Harri's to change: it is

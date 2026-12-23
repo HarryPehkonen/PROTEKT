@@ -403,6 +403,25 @@ struct UnitTick {
 };
 using TraceSink = std::function<void(const UnitTick&)>;
 
+/// G133: WHAT A SCAVENGER SAYS ABOUT A PILE IT CANNOT TAKE. Two kinds, each told once: `Waiting`,
+/// the tick its trip reaches `kScavengeTryBeats` without a pickup (what the sim measures about why
+/// not), and `Took`, the tick it takes the piece by emergency reach. Distances are in TENTHS of a
+/// tile, integers. An observer's: never hashed, never replayed, nothing reads it back.
+struct ScavengeNote {
+    enum class Kind : std::uint8_t { Waiting, Took };
+    Kind kind{Kind::Waiting};
+    std::uint32_t tick{};
+    UnitId unit{};
+    std::uint8_t pile_x{};
+    std::uint8_t pile_y{};
+    std::uint16_t tenths{};         ///< the unit's own distance to the piece
+    bool pile_standable{true};      ///< the pile's tile is ground a unit may stand on
+    UnitId holder{};                ///< another unit standing on the pile's tile (invalid: none)
+    bool route_failed{false};       ///< the planner has said it found no route to the pile's tile
+    bool in_emergency_reach{false}; ///< inside `kScavengeEmergencyRadiusRaw`
+};
+using ScavengeSink = std::function<void(const ScavengeNote&)>;
+
 class Sim final : public OrderSink {
 public:
     [[nodiscard]] static Sim create(const Scenario& scenario);
@@ -521,6 +540,10 @@ public:
     /// and, on a step the mover refuses, a pointer test. An empty `sink` turns it off.
     void trace(TraceSink sink, UnitId only = UnitId{}, std::uint32_t from_tick = 0);
 
+    /// G133: from now on `sink` is handed each `ScavengeNote`, the tick it happens. Writes nothing
+    /// to the state, so the battle is the same with it as without. An empty `sink` turns it off.
+    void scavenge_notes(ScavengeSink sink) { scavenge_sink_ = std::move(sink); }
+
     /// A hash of the ENTIRE simulation state that can be replayed (units, projectiles and tick).
     /// The determinism oracle: a replay must reproduce it exactly, on any machine.
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
@@ -577,6 +600,7 @@ private:
     /// The trace (G30): the sink, whom it follows, from when. Never hashed, never copied into a
     /// replay: an observer's.
     TraceSink trace_sink_{};
+    ScavengeSink scavenge_sink_{}; ///< G133: an observer's, as the trace is
     UnitId trace_only_{};
     std::uint32_t trace_from_{};
     /// `collected`'s tally, per `Side`. Not hashed.

@@ -49,4 +49,12 @@ namespace protekt::sim {
 [[nodiscard]] const char* to_string(GoalShove shove) noexcept;
 [[nodiscard]] const char* to_string(RouteFailure failure) noexcept;
 
+/// G133: ONE LINE for a `ScavengeNote`, the form `--script-trace` carries (the caller prefixes
+/// `[tick] `). Integers only: the distance is in tenths of a tile, so `24` is 2.4 tiles.
+///   scavenge unit 12 waiting at pile (95,215): 24 tenths of a tile away, ...
+///   scavenge unit 12 emergency reach: took the piece at (95,215) from 24 tenths of a tile ...
+/// It says what the sim MEASURED -- whether the pile's tile is standable, who stands on it, whether
+/// the planner failed -- and nothing it did not.
+[[nodiscard]] std::string scavenge_note_line(const ScavengeNote& note);
+
 } // namespace protekt::sim
