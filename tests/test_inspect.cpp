@@ -293,6 +293,46 @@ TEST(Inspector, ArmedTheKeyToggles_IsTakenOutOfTheFrame_AndEntersAtTheEyeHeHas) 
     EXPECT_EQ(ctrl.keys.size(), 1U);
 }
 
+/// An eye riding a hull on a hillside: the hull's up leans off world up.
+game::Camera eye_on_a_slope() {
+    game::Camera eye = some_eye();
+    eye.up = math::Vec3{0.3F, 0.9539392F, 0.0F}; // unit length, leaning toward +x
+    return eye;
+}
+
+TEST(Inspector, EnteringFromASlopeIsLevel_WithTheSamePlaceAndHeading) {
+    app::Inspector inspector{true};
+    input::InputFrame hands = pressing(input::kKeyI);
+    ASSERT_TRUE(inspector.take_key(hands, eye_on_a_slope()));
+    const game::Camera& cam = inspector.camera();
+    EXPECT_EQ(cam.up, (math::Vec3{0.0F, 1.0F, 0.0F})) << "the world is level: no roll";
+    const game::Camera hull = eye_on_a_slope();
+    EXPECT_EQ(cam.x, hull.x);
+    EXPECT_EQ(cam.y, hull.y);
+    EXPECT_EQ(cam.z, hull.z);
+    EXPECT_EQ(cam.yaw, hull.yaw);
+    EXPECT_EQ(cam.pitch, hull.pitch) << "he looks where he looked; only the roll goes";
+}
+
+TEST(Inspector, LeavingGivesTheSeatBackItsOwnFrameAndAngles) {
+    // The seat's camera is derived afresh from the sim every frame and is never handed to the
+    // inspector, so the inspector's level eye must not leak into it: the eye passed on the next
+    // entry is the hull's again, and a flat-ground entry is unchanged.
+    app::Inspector inspector{true};
+    const game::Camera seat = eye_on_a_slope();
+    input::InputFrame on = pressing(input::kKeyI);
+    ASSERT_TRUE(inspector.take_key(on, seat));
+    input::InputFrame off = pressing(input::kKeyI);
+    ASSERT_TRUE(inspector.take_key(off, seat));
+    EXPECT_FALSE(inspector.active());
+    EXPECT_EQ(seat.up, eye_on_a_slope().up);
+    EXPECT_EQ(seat.yaw, eye_on_a_slope().yaw);
+    EXPECT_EQ(seat.pitch, eye_on_a_slope().pitch);
+    input::InputFrame flat = pressing(input::kKeyI);
+    ASSERT_TRUE(inspector.take_key(flat, some_eye()));
+    EXPECT_EQ(inspector.camera().up, some_eye().up) << "flat ground enters as it always did";
+}
+
 TEST(Inspector, TheEditModesFlyerMovesIt_AndNothingMovesWhileInactive) {
     app::Inspector inspector{true};
     input::InputFrame fly{};

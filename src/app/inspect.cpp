@@ -19,6 +19,11 @@ bool Inspector::take_key(input::InputFrame& hands, const game::Camera& eye) {
             if (active_) {
                 flyer_ = FlyCamera{}; // no key held over from the last visit
                 flyer_.camera = eye;
+                // LEVEL (G138): the hull's lean is the seat's, not the observer's. Place, yaw and
+                // pitch are kept (the view direction is theirs alone); only the roll goes, as the
+                // editor's `place_camera` does. The seat's camera is derived afresh, so leaving
+                // restores it by not having touched it.
+                flyer_.camera.up = math::Vec3{0.0F, 1.0F, 0.0F};
             }
         }
     }
