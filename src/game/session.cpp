@@ -74,14 +74,20 @@ void Session::frame(const input::InputFrame& frame, const sim::Sim& sim,
     input.throttle = destroyed_ ? 0.0F : (keys_.forward ? 1.0F : 0.0F) - (keys_.back ? 1.0F : 0.0F);
     // Increasing the yaw turns toward +X, which is the RIGHT of the screen, so A subtracts.
     input.turn = (keys_.right ? 1.0F : 0.0F) - (keys_.left ? 1.0F : 0.0F);
+    if (spectating_) {
+        // G135: the keys fly a free camera, not a dead hull; the session still TRACKS them (above),
+        // so a key let go in the afterlife is not held on the day he is back in a seat.
+        input.throttle = 0.0F;
+        input.turn = 0.0F;
+    }
     // The same keys strafe a hover tank; the commander reads whichever fits the unit it drives.
     input.strafe = input.turn;
     // E: the boost. The same held key the scene's hover reads (`keys().boost`), so the hull that
     // rises is the hull the ground lets go of (G10).
-    input.boost = !destroyed_ && keys_.boost;
+    input.boost = !destroyed_ && !spectating_ && keys_.boost;
     // The mouse looks. Moving it right looks right, and moving it down looks down.
-    input.look_yaw = frame.mouse_dx * kLookRadiansPerPixel;
-    input.look_pitch = -frame.mouse_dy * kLookRadiansPerPixel;
+    input.look_yaw = spectating_ ? 0.0F : frame.mouse_dx * kLookRadiansPerPixel;
+    input.look_pitch = spectating_ ? 0.0F : -frame.mouse_dy * kLookRadiansPerPixel;
     player_.set_input(input);
 
     // The driven tank's own order goes first, so the tank the player is sitting in has moved before
@@ -92,7 +98,11 @@ void Session::frame(const input::InputFrame& frame, const sim::Sim& sim,
 
     if (!destroyed_) {
         const sim::UnitId driven_before = interaction_.driven();
-        interaction_.handle(frame, sim, options);
+        if (spectating_) {
+            interaction_.hop_only(frame, sim, options); // G135: a dead seat's only verb
+        } else {
+            interaction_.handle(frame, sim, options);
+        }
         if (interaction_.driven() != driven_before) {
             player_.reset_helm(); // a new tank starts from a standstill; the view is kept
         }

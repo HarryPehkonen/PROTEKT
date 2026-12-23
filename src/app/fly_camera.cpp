@@ -69,10 +69,10 @@ void FlyCamera::fly(const input::InputFrame& hands, float seconds, std::uint64_t
                           (static_cast<float>(width_tiles) * game::kMetresPerTile) + margin);
     camera.z = std::clamp(camera.z, -margin,
                           (static_cast<float>(height_tiles) * game::kMetresPerTile) + margin);
-    const float floor = game::ground_metres(seed, camera.x / game::kMetresPerTile,
-                                            camera.z / game::kMetresPerTile)
-                        + eye_clearance;
-    camera.y = std::max(camera.y, floor);
+    const float ground = game::ground_metres(seed, camera.x / game::kMetresPerTile,
+                                             camera.z / game::kMetresPerTile);
+    camera.y = std::min(camera.y, ground + max_clearance); // (G135) no ceiling unless one is set
+    camera.y = std::max(camera.y, ground + eye_clearance); // the floor wins over the ceiling
 }
 
 } // namespace protekt::app

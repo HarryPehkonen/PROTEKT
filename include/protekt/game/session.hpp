@@ -123,6 +123,14 @@ public:
     /// True once the driven tank has been destroyed: the view is a spectator's from then on.
     [[nodiscard]] bool destroyed() const noexcept;
 
+    /// G135 (`--afterlife`): the seat is dead and the view is a free camera. While true the hull
+    /// takes no throttle, turn or boost, the mouse turns no turret, and of every key and click only
+    /// X is read, to hop into another of his vehicles (`Interaction::hop_only`). The caller sets it
+    /// each frame from the sim; a hop that lands in a living unit ends it on the next call. False
+    /// is today's session, byte for byte.
+    void spectate(bool on) noexcept { spectating_ = on; }
+    [[nodiscard]] bool spectating() const noexcept { return spectating_; }
+
 private:
     PlayerCommander player_;
     Interaction interaction_;
@@ -131,7 +139,8 @@ private:
     DarkLamps dark_lamps_;
     bool headed_{false}; ///< the spawn heading is chosen once, from the terrain, on the first frame
     bool destroyed_{false};
-    sim::UnitId helm_{}; ///< the hull the sim was last told the player drives (TakeControl)
+    bool spectating_{false}; ///< G135: a dead seat flying free; never set unless `--afterlife`
+    sim::UnitId helm_{};     ///< the hull the sim was last told the player drives (TakeControl)
     std::string_view destroyed_message_{};
 };
 

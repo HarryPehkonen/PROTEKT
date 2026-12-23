@@ -676,7 +676,21 @@ std::vector<sim::UnitId> Interaction::orderable() const {
     return roster;
 }
 
-void Interaction::swap_to_crosshair(const sim::Sim& sim, const SceneOptions& options) {
+void Interaction::hop_only(const input::InputFrame& frame, const sim::Sim& sim,
+                           const SceneOptions& options) {
+    message_ = std::string_view{};
+    owned_ = false;
+    pending_.clear();
+    shot_voice_ = false;
+    for (const input::KeyEvent& key : frame.keys) {
+        if (key.pressed && key.scancode == input::kKeyX && !key.ctrl && !key.alt) {
+            swap_to_crosshair(sim, options, false);
+        }
+    }
+}
+
+void Interaction::swap_to_crosshair(const sim::Sim& sim, const SceneOptions& options,
+                                    bool stop_vacated) {
     if (!options.aim.has_value()) {
         refuse("There is nothing under the crosshair to swap into.");
         return;
@@ -701,10 +715,12 @@ void Interaction::swap_to_crosshair(const sim::Sim& sim, const SceneOptions& opt
         // The old tank would otherwise trundle off on its last MoveTo with nobody at the helm: Stop
         // idles it and the sim's steering zeroes its velocity. It is an ordinary unit from now on.
         const sim::UnitId vacated = driven_;
-        const std::vector<sim::UnitId> roster{vacated};
-        const std::vector<sim::Order> stop = cmd::stop(roster);
-        remembered_.erase(vacated); // a Stop forgets; remember() skips the driven tank, as it was
-        pending_.insert(pending_.end(), stop.begin(), stop.end());
+        if (stop_vacated) { // G135: a dead seat's hop (`hop_only`) gives the dead hull no order
+            const std::vector<sim::UnitId> roster{vacated};
+            const std::vector<sim::Order> stop = cmd::stop(roster);
+            remembered_.erase(vacated); // a Stop forgets; remember() skips the driven tank
+            pending_.insert(pending_.end(), stop.begin(), stop.end());
+        }
         driven_ = hit->id;
         // A hull may be blocked from the weapon the old one had up: the selection must never name
         // a weapon this kind cannot carry, so it falls to the first the new kind allows. Nothing is

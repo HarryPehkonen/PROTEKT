@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "protekt/ai/scripted.hpp"
+#include "protekt/app/afterlife.hpp"
 #include "protekt/app/args.hpp"
 #include "protekt/app/audio.hpp"
 #include "protekt/app/audio_pipeline.hpp"
@@ -218,6 +219,11 @@ struct Options {
     /// `--inspect` (G118): ARMS the inspect key (I): freeze the battle, fly the camera, see every
     /// unit, and come back to the same tick and hash. Without the flag the key is nobody's.
     bool inspect{false};
+    /// `--afterlife` (G135): when the seat he drives dies the camera is a free flyer (WASD, Q/E,
+    /// Shift, the mouse) and X still hops into another of his vehicles. Off by default: THE ONE
+    /// LINE that makes it the default is this member's initialiser, and the parser's `--afterlife`
+    /// would then want a `--no-afterlife` beside it.
+    bool afterlife{false};
     /// `--click FRAME left|right` (repeatable): that mouse button clicked on that frame (1-based),
     /// so a capture can show the edit mode's brush with nobody at the mouse.
     struct ClickPress {
@@ -314,7 +320,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 49> kGameOptions{{
+constexpr std::array<OptionSpec, 50> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -351,6 +357,10 @@ constexpr std::array<OptionSpec, 49> kGameOptions{{
      "G118: arm the I key: it freezes the battle (no tick, no order) and flies a free camera that "
      "sees every unit, WASD Q/E Shift and the mouse; I again returns to the same tick and hash "
      "(a development switch: it changes no rule)"},
+    {"--afterlife", "",
+     "G135: when the unit you drive dies the camera is yours: WASD Q/E Shift and the mouse fly it "
+     "over the map, the battle runs on, and X still hops into another of your vehicles (off: the "
+     "view stays on the wreck)"},
     {"--headless", "", "render offscreen, no window"},
     {"--frames", "N", "run exactly N frames, unpaced (default 0: until the window closes)"},
     {"--width", "N", "window or frame width in pixels (default 1280)"},
@@ -666,6 +676,8 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             options.watch = true;
         } else if (arg == "--inspect") {
             options.inspect = true;
+        } else if (arg == "--afterlife") {
+            options.afterlife = true;
         } else if (arg == "--click") {
             std::string_view button;
             Options::ClickPress press;
@@ -738,7 +750,7 @@ public:
     Game(Options options, sim::Sim sim, const game::Session& session, const AudioPipeline& pipeline)
         : options_(std::move(options)), sim_(std::move(sim)), session_(session),
           terrain_cache_(options_.seed), stats_(sim_), inspect_(options_.inspect),
-          pipeline_(pipeline),
+          afterlife_(options_.afterlife), pipeline_(pipeline),
           // 30 Hz is the rate the sim is designed and balanced at: 6 tiles/s at 30 ticks/s is the
           // 12 m/s hover tank in docs/PLAN.md. A stall is capped at 250 ms of catch-up.
           play_clock_(std::chrono::nanoseconds{1'000'000'000LL / 30},
@@ -750,6 +762,9 @@ public:
     /// G73: the eye as the battle draws it now, before the view-kick's heave -- where the edit
     /// mode starts when F12 leaves the battle.
     [[nodiscard]] game::Camera eye() const {
+        if (afterlife_.active()) {
+            return afterlife_.camera(); // G135: the eye he has is the one he is flying
+        }
         return camera_yawed(camera_for(sim_, session_, options_.seed, hover_.z()),
                             options_.look_yaw_centirad);
     }
@@ -968,12 +983,7 @@ public:
         if (!inspect_.armed()) {
             return;
         }
-        float seconds = 1.0F / static_cast<float>(sim::kTicksPerSecond); // a scripted frame
-        if (options_.frames == 0) {
-            const auto now = std::chrono::steady_clock::now();
-            seconds = std::min(std::chrono::duration<float>(now - last_fly_).count(), 0.1F);
-            last_fly_ = now;
-        }
+        const float seconds = fly_seconds();
         const bool was = inspect_.active();
         if (inspect_.take_key(hands, eye())) {
             if (inspect_.active() != was) {
@@ -997,6 +1007,49 @@ public:
     }
     [[nodiscard]] bool inspecting() const noexcept { return inspect_.active(); }
 
+    /// THE SECONDS A FREE CAMERA FLIES THIS FRAME: a scripted frame is one tick's worth, a played
+    /// one the wall clock since the last, capped. Read every frame it is wanted, so the first
+    /// flying frame is not credited with the time since the last one.
+    float fly_seconds() {
+        if (options_.frames != 0) {
+            return 1.0F / static_cast<float>(sim::kTicksPerSecond);
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::min(std::chrono::duration<float>(now - last_fly_).count(), 0.1F);
+        last_fly_ = now;
+        return seconds;
+    }
+
+    /// G135 THE AFTERLIFE. With `--afterlife`, once a frame and before `command`: while the seat is
+    /// alive remember the eye it has; once it is dead the free camera starts there and flies by
+    /// this frame's hands. The session is told it is spectating (so it reads X and nothing else)
+    /// and its trigger is let go. Nothing here touches the sim; a frozen eye (inspect) and the
+    /// pause hold the camera where it is, and a flag that is off returns before reading anything.
+    void take_afterlife(const input::InputFrame& hands) {
+        if (!afterlife_.armed()) {
+            return;
+        }
+        const float seconds = fly_seconds();
+        if (inspect_.active()) {
+            return;
+        }
+        const sim::UnitId seat = session_.driven();
+        const bool dead = seat.valid() && !is_alive(sim_, seat);
+        if (!dead) {
+            living_eye_ = eye();
+        }
+        afterlife_.update(dead, living_eye_);
+        session_.spectate(afterlife_.active());
+        if (afterlife_.active()) {
+            // (The keys are tracked by `Session::frame` itself, so one let go is not held on
+            // return.)
+            session_.release_trigger();
+            if (!paused_) {
+                afterlife_.fly(hands, seconds, options_.seed, world_width_, world_height_);
+            }
+        }
+    }
+
     /// THE CLOCK NOW (G66): the one place the current time of day is worked out, so the picture and
     /// the dump cannot disagree. Game time is the sim's tick: a paused frame does not move it.
     [[nodiscard]] float day_time_now() const {
@@ -1018,6 +1071,10 @@ public:
         scene_options.day_time = day_time_now();
         scene_options.camera = camera_yawed(camera_for(sim_, session_, options_.seed, hover_.z()),
                                             options_.look_yaw_centirad);
+        if (afterlife_.active()) {
+            scene_options.camera
+                = afterlife_.camera(); // G135: the crosshair picks from where he flies
+        }
         scene_options.extent = extent;
         scene_options.radius_tiles = kWorldViewRadiusTiles; // you see as far as your radar reaches
         scene_options.aim = game::aim_from(hands, extent);
@@ -1046,13 +1103,21 @@ public:
             = !session_.go_armed() && !session_.attack_armed() && !session_.tilde_steps()
               && menu_for(sim_, session_, scene_options, session_.attack_armed()).empty();
         input::InputFrame rest = hands;
-        rest.keys = nav_menu_.handle(hands.keys, nav_marks_, game::nav_aim(sim_, scene_options),
-                                     top_menu);
+        if (!afterlife_.active()) { // a dead seat opens no menu: the session reads only its X
+            rest.keys = nav_menu_.handle(hands.keys, nav_marks_, game::nav_aim(sim_, scene_options),
+                                         top_menu);
+        }
         if (!nav_menu_.message().empty()) {
             out << "protekt-game: " << nav_menu_.message() << '\n';
         }
         std::vector<sim::Order> orders;
         session_.frame(rest, sim_, scene_options, orders);
+        if (afterlife_.active() && is_alive(sim_, session_.driven())) {
+            // He hopped into a living vehicle: the free camera is over, this frame already shows
+            // the new seat.
+            afterlife_.update(false, living_eye_);
+            session_.spectate(false);
+        }
         // G81: a newer script is applied HERE, between two ticks -- after the last step and before
         // this tick's think -- and its tick and bytes are kept for the dump.
         const sim::Observation enemy_view = sim::observe(sim_, sim::Side::Enemy);
@@ -1170,11 +1235,14 @@ public:
         }
         // A3: the view heaves up for an instant when the driven gun fires (`game::ViewKick`). The
         // DRAWN camera only: the aim, the turret and the sim never see it.
+        const bool flying = afterlife_.active(); // G135: a dead seat, a free camera, no instruments
         const float heave = paused_ ? 0.0F : view_kick_.heave(sim_.tick());
-        scene_options.camera = game::kicked_camera(
-            camera_yawed(camera_for(sim_, session_, options_.seed, hover_.z()),
-                         options_.look_yaw_centirad),
-            heave);
+        scene_options.camera
+            = flying ? afterlife_.camera()
+                     : game::kicked_camera(
+                           camera_yawed(camera_for(sim_, session_, options_.seed, hover_.z()),
+                                        options_.look_yaw_centirad),
+                           heave);
         // G69: the muzzle's light is a lamp at the barrel (`light_flashes_`), not a wash over the
         // whole world: `muzzle_flash` stays zero here. Paused, nothing is alight.
         scene_options.flashes = paused_ ? nullptr : &light_flashes_;
@@ -1208,7 +1276,7 @@ public:
         scene_options.nav_marks = &nav_marks_;
         scene_options.radar_activity = &radar_activity_;
         scene_options.row = &row_;
-        if (session_.deploy_armed()) {
+        if (session_.deploy_armed() && !flying) {
             // The footprint the armed deploy would build, where the reticle meets the ground: the
             // same tile SPACE would deploy at, clipped onto the map the way the sim clips it.
             if (const game::NavAim aim = game::nav_aim(sim_, scene_options); aim.on_ground()) {
@@ -1217,7 +1285,8 @@ public:
                     site, sim::deploy_site_ok(sim_.seed(), sim_.units(), aim.tile_x, aim.tile_y)};
             }
         }
-        if (const std::optional<game::Placing> placing = session_.placing()) {
+        if (const std::optional<game::Placing> placing
+            = flying ? std::nullopt : session_.placing()) {
             // The building armed in the CONSTRUCT panel: its footprint, turned as it is, on the
             // ground under the reticle -- green where the sim would place it, red where not.
             if (const game::NavAim aim = game::nav_aim(sim_, scene_options); aim.on_ground()) {
@@ -1227,7 +1296,9 @@ public:
         }
         scene_options.show_radar_mesh = !options_.no_radar_mesh;
         scene_options.show_world_map = world_map_;
-        if (session_.go_armed()) {
+        if (flying) {
+            scene_options.notice = afterlife_.notice(); // he is a spectator, and the HUD says so
+        } else if (session_.go_armed()) {
             // Never expires: the prompt is on screen for exactly as long as the mode lasts.
             scene_options.notice = std::string(game::kGoPrompt);
         } else if (sim_.tick() < notice_until_) {
@@ -1242,11 +1313,11 @@ public:
         // `menu_for`) and for the red line, label and bar the scene draws from it. The nav chain
         // owns SPACE while it is open, so nothing is offered then.
         // The nav chain's own white line, to the tile SPACE GET NAV would mark.
-        if (nav_menu_.state() == game::NavState::Placing) {
+        if (nav_menu_.state() == game::NavState::Placing && !flying) {
             scene_options.nav_spot
                 = app::nav_line_target(nav_menu_.state(), game::nav_aim(sim_, scene_options));
         }
-        if (nav_menu_.state() == game::NavState::Closed) {
+        if (nav_menu_.state() == game::NavState::Closed && !flying) {
             scene_options.attack_target = attack_offer(sim_, session_, scene_options);
             scene_options.repair_target = repair_offer(sim_, session_, scene_options);
             scene_options.deploy_pool = deploy_line_target(sim_, session_, scene_options);
@@ -1257,7 +1328,8 @@ public:
         // the frame. An open nav chain is the left menu; it can only have opened from the top
         // menu, so no selection menu is shown with it.
         const std::vector<game::MenuRow> menu
-            = nav_menu_.state() != game::NavState::Closed
+            = flying ? std::vector<game::MenuRow>{} // a dead seat is offered no command
+              : nav_menu_.state() != game::NavState::Closed
                   ? game::nav_menu_rows(nav_menu_.state(), nav_marks_,
                                         game::nav_aim(sim_, scene_options), scene_options.camera)
                   : menu_for(sim_, session_, scene_options, session_.attack_armed());
@@ -1343,6 +1415,9 @@ private:
     game::BattleStats stats_;
     /// G118: the inspect key's state and the free camera. A view: never in the sim or its hash.
     Inspector inspect_;
+    /// G135: `--afterlife`'s free camera, and the eye the battle had while the seat still lived.
+    Afterlife afterlife_;
+    game::Camera living_eye_{};
     std::chrono::steady_clock::time_point last_fly_{std::chrono::steady_clock::now()};
     ai::ScriptedCommander enemy_;
     std::optional<ScriptWatch> script_watch_{};
@@ -1532,6 +1607,7 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
         }
         script_hands(options, frame, hands);
         game.take_inspect_key(hands, out); // G118: before every other key reads the frame
+        game.take_afterlife(hands);        // G135: a dead seat's eye; the flag off reads nothing
         if (!game.inspecting() && edit_door(hands)) { // no editing under a frozen eye
             if (!options.mapfile.empty()) {
                 out << "protekt-game: F12, so leaving the battle for the edit mode at frame "
@@ -1796,8 +1872,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
-        const std::array<std::pair<bool, std::string_view>, 6> unwatched = {
+        const std::array<std::pair<bool, std::string_view>, 7> unwatched = {
             {{options.edit, "--edit"},
+             {options.afterlife, "--afterlife (nobody is driven in a watch, so no seat can die)"},
              {options.inspect, "--inspect (a watch already sees every unit, with no fog for you)"},
              {options.alien, "--alien (nobody is driven in a watch: [script.human] is the player "
                              "side's, [script.alien] the enemy's)"},

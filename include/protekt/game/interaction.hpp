@@ -172,6 +172,13 @@ public:
     /// it is, and `message()` says why.
     void handle(const input::InputFrame& frame, const sim::Sim& sim, const SceneOptions& options);
 
+    /// A DEAD SEAT'S HANDS (G135, `--afterlife`): the one thing a spectator may do. Reads the frame
+    /// for a bare X press and nothing else -- no click, no other key, no prompt -- and answers it
+    /// as `handle` would (the unit under the crosshair, if his own and drivable). The vehicle he
+    /// leaves is dead, so no Stop is queued for it: nothing here orders anything but the hop
+    /// itself.
+    void hop_only(const input::InputFrame& frame, const sim::Sim& sim, const SceneOptions& options);
+
     /// The retreat -> repair -> return loop, and nothing else. Every own, living, non-driven tank
     /// at or below `UtilityTuning::retreat_hp` is ordered to its home factory (none alive: it keeps
     /// fighting), every frame, over whatever it was doing; once it is back at or above `return_hp`
@@ -307,7 +314,8 @@ private:
     [[nodiscard]] std::vector<sim::UnitId> orderable() const;
 
     /// X: drive the own, living, other tank under the crosshair; refuse with a reason otherwise.
-    void swap_to_crosshair(const sim::Sim& sim, const SceneOptions& options);
+    void swap_to_crosshair(const sim::Sim& sim, const SceneOptions& options,
+                           bool stop_vacated = true);
     void move_to_crosshair_ground(const sim::Sim& sim, const SceneOptions& options);
     void follow_crosshair_unit(const sim::Sim& sim, const SceneOptions& options);
     /// F1-F10: select the whole group the command row holds under that key (`options.row`). A key

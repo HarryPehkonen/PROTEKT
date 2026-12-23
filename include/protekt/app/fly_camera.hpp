@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 #include "protekt/game/scene.hpp"
 #include "protekt/input/input.hpp"
@@ -22,6 +23,10 @@ struct FlyCamera {
     game::Camera camera{};
     /// The least height of the eye over the ground under it, now (G73).
     float eye_clearance{kEditEyeClearanceMetres};
+    /// The most height of the eye over the ground under it (G135). Unbounded for the editor and the
+    /// watch, as they always were; the afterlife sets it so a look straight down stays on drawn
+    /// ground.
+    float max_clearance{std::numeric_limits<float>::infinity()};
     struct Held {
         bool forward{};
         bool back{};
