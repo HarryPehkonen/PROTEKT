@@ -45,6 +45,11 @@ public:
 
     [[nodiscard]] const game::Camera& camera() const noexcept { return flyer_.camera; }
 
+    /// G150 THE INSTRUMENT, the flyer's half of one frame's trace line: how many key events `hands`
+    /// carried and which (a scancode, `+` pressed or `-` let go), the flags the flyer holds after
+    /// them, the seconds it flew by and where the eye is. Reads only.
+    [[nodiscard]] std::string trace(const input::InputFrame& hands, float seconds) const;
+
     /// The HUD line while armed and dead: that he is a spectator, and what the keys do. Words and
     /// digits the HUD font has. Empty when it is not active.
     [[nodiscard]] std::string notice() const;
@@ -54,5 +59,8 @@ private:
     bool active_{false};
     FlyCamera flyer_{};
 };
+
+/// The key events of a frame as the trace prints them: `2 keys [26+ 8-]`.
+[[nodiscard]] std::string trace_keys(const input::InputFrame& hands);
 
 } // namespace protekt::app

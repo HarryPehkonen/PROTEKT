@@ -1,10 +1,13 @@
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <span>
 #include <string_view>
 
 #include "protekt/game/radar.hpp"
+#include "protekt/input/input.hpp"
 
 namespace protekt::app {
 
@@ -46,5 +49,15 @@ inline constexpr int kWorldViewRadiusTiles = game::kRadarRadiusTiles;
 /// `--load FILE` (G149) plays on from a dump instead (load.hpp): it carries its own map, scenario
 /// and seed, and one saved by another build warns on `err` and plays anyway.
 int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std::ostream& err);
+
+/// Hands put into a BATTLE's frame from outside (G150): called once a frame with the 0-based frame
+/// number, after the window and the scripted flags filled `hands`, and before anything reads them.
+/// A headless presenter has no hands and the flags can press only a few named keys, so this is how
+/// a test plays the app's own loop -- with `--frames 0` on the clock a player has.
+using HandsSource = std::function<void(std::uint32_t frame, input::InputFrame& hands)>;
+
+/// The same game with `extra` hands in every battle frame; an empty source adds none.
+int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std::ostream& err,
+                 const HandsSource& extra);
 
 } // namespace protekt::app

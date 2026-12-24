@@ -833,6 +833,7 @@ public:
                                     const std::string& live_line) {
         if (path == "-") {
             err << live_line << '\n';
+            trace_ = &err;
             enemy_.set_trace(&err);
             trace_scavengers(&err);
             return true;
@@ -842,6 +843,7 @@ public:
             return false;
         }
         trace_file_ << live_line << '\n';
+        trace_ = &trace_file_;
         enemy_.set_trace(&trace_file_);
         trace_scavengers(&trace_file_);
         return true;
@@ -1020,7 +1022,6 @@ public:
         if (!inspect_.armed()) {
             return;
         }
-        const float seconds = fly_seconds();
         const bool was = inspect_.active();
         if (inspect_.take_key(hands, eye())) {
             if (inspect_.active() != was) {
@@ -1038,23 +1039,26 @@ public:
         if (inspect_.active()) {
             session_.track_keys(hands);
             session_.release_trigger();
-            inspect_.fly(hands, seconds, options_.seed, world_width_, world_height_,
+            inspect_.fly(hands, fly_seconds_, options_.seed, world_width_, world_height_,
                          kInspectViewRadiusTiles);
         }
     }
     [[nodiscard]] bool inspecting() const noexcept { return inspect_.active(); }
 
     /// THE SECONDS A FREE CAMERA FLIES THIS FRAME: a scripted frame is one tick's worth, a played
-    /// one the wall clock since the last, capped. Read every frame it is wanted, so the first
-    /// flying frame is not credited with the time since the last one.
-    float fly_seconds() {
+    /// one the wall clock since the last, capped. Read ONCE a frame, by the loop, for both free
+    /// cameras: each used to read it for itself, and with `--inspect` and `--afterlife` both armed
+    /// the second read found the clock just reset, so a dead seat's keys were held and flew it by
+    /// no time at all (G150). Every frame, so the first flying one is not credited with the time
+    /// since the last flight.
+    void read_fly_clock() {
         if (options_.frames != 0) {
-            return 1.0F / static_cast<float>(sim::kTicksPerSecond);
+            fly_seconds_ = 1.0F / static_cast<float>(sim::kTicksPerSecond);
+            return;
         }
         const auto now = std::chrono::steady_clock::now();
-        const float seconds = std::min(std::chrono::duration<float>(now - last_fly_).count(), 0.1F);
+        fly_seconds_ = std::min(std::chrono::duration<float>(now - last_fly_).count(), 0.1F);
         last_fly_ = now;
-        return seconds;
     }
 
     /// G135 THE AFTERLIFE. With `--afterlife`, once a frame and before `command`: while the seat is
@@ -1063,10 +1067,10 @@ public:
     /// and its trigger is let go. Nothing here touches the sim; a frozen eye (inspect) and the
     /// pause hold the camera where it is, and a flag that is off returns before reading anything.
     void take_afterlife(const input::InputFrame& hands) {
+        afterlife_line_.clear();
         if (!afterlife_.armed()) {
             return;
         }
-        const float seconds = fly_seconds();
         if (inspect_.active()) {
             return;
         }
@@ -1082,9 +1086,29 @@ public:
             // return.)
             session_.release_trigger();
             if (!paused_) {
-                afterlife_.fly(hands, seconds, options_.seed, world_width_, world_height_);
+                afterlife_.fly(hands, fly_seconds_, options_.seed, world_width_, world_height_);
+            }
+            if (trace_ != nullptr) {
+                afterlife_line_ = afterlife_.trace(hands, paused_ ? 0.0F : fly_seconds_);
             }
         }
+    }
+
+    /// G150 THE INSTRUMENT: one line a frame on the `--script-trace` stream while the seat was dead
+    /// under `--afterlife` -- what the flyer was given and made of it, then what the session's hop
+    /// reader was given (`rest`, the frame after every earlier reader) and what it answered. Off
+    /// without a trace, and a reader only.
+    void trace_afterlife(const input::InputFrame& rest) const {
+        if (trace_ == nullptr || afterlife_line_.empty()) {
+            return;
+        }
+        *trace_ << '[' << sim_.tick() << "] afterlife: " << afterlife_line_ << " | hop reader "
+                << trace_keys(rest) << (paused_ ? " paused" : "") << " driving "
+                << session_.driven().value;
+        if (!paused_ && !session_.message().empty()) {
+            *trace_ << ": " << session_.message();
+        }
+        *trace_ << '\n';
     }
 
     /// THE CLOCK NOW (G66): the one place the current time of day is worked out, so the picture and
@@ -1126,6 +1150,7 @@ public:
         if (paused_ || inspect_.active()) {
             // A held trigger does not outlive the menu: its release would be swallowed here.
             session_.release_trigger();
+            trace_afterlife(hands);
             // Nothing is asked of the sim: not the player's orders, not the enemy's reply. An order
             // enqueued now would sit in the hashed pending list and the battle would depend on
             // when the menu was opened.
@@ -1149,6 +1174,7 @@ public:
         }
         std::vector<sim::Order> orders;
         session_.frame(rest, sim_, scene_options, orders);
+        trace_afterlife(rest);
         if (afterlife_.active() && is_alive(sim_, session_.driven())) {
             // He hopped into a living vehicle: the free camera is over, this frame already shows
             // the new seat.
@@ -1471,11 +1497,14 @@ private:
     Afterlife afterlife_;
     game::Camera living_eye_{};
     std::chrono::steady_clock::time_point last_fly_{std::chrono::steady_clock::now()};
+    float fly_seconds_{0.0F}; ///< this frame's, as `read_fly_clock` left it
     ai::ScriptedCommander enemy_;
     std::optional<ScriptWatch> script_watch_{};
     std::vector<ScriptVersion> loaded_versions_{}; ///< G149: the loaded dump's
     std::ofstream trace_file_{};                   ///< G90
-    std::string report_path_{};                    ///< G83
+    std::ostream* trace_{nullptr}; ///< G150: where `--script-trace` goes, if it does
+    std::string afterlife_line_{}; ///< G150: this frame's trace, the flyer's half; empty: no line
+    std::string report_path_{};    ///< G83
     sim::Tick next_report_tick_{0};
     bool report_warned_{false};
     int world_width_{sim::kMapTiles};
@@ -1627,7 +1656,7 @@ void ask_for_the_capture(GamePresenter& presenter, const Options& options, std::
 /// Plays frames from `frame` (the run's own count, shared by every phase) until the count runs out,
 /// the window closes, the player quits, or F12 asks for the edit mode.
 PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std::uint32_t& frame,
-              std::ostream& out, std::ostream& err) {
+              const HandsSource& extra, std::ostream& out, std::ostream& err) {
     // G54: the slow frame log. Off reads no clock: `FrameLap` is inert and the build is not timed.
     // G64: a headless run is read by eye through this log, so it is on there by default too -- a
     // scripted WINDOWED run (--frames N, a capture) stays quiet unless asked, as before. In
@@ -1661,6 +1690,10 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
             return PhaseEnd::Done;
         }
         script_hands(options, frame, hands);
+        if (extra) {
+            extra(frame, hands);
+        }
+        game.read_fly_clock();
         game.take_inspect_key(hands, out); // G118: before every other key reads the frame
         game.take_afterlife(hands);        // G135: a dead seat's eye; the flag off reads nothing
         if (!game.inspecting() && edit_door(hands)) { // no editing under a frozen eye
@@ -1924,6 +1957,11 @@ std::optional<Dump> read_save(Options& options, std::ostream& err) {
 } // namespace
 
 int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
+    return run_game_cli(args, out, err, HandsSource{});
+}
+
+int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std::ostream& err,
+                 const HandsSource& extra) {
     Options options;
     if (const int code = parse_args(args, options, err); code != 0) {
         return code;
@@ -2063,7 +2101,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --fullscreen needs a window; --headless has none\n";
             return 2;
         }
-        if (options.frames == 0) {
+        if (options.frames == 0 && !extra) { // (G150: hands from outside can quit a windowless run)
 #ifdef PROTEKT_HAVE_WINDOW
             if (options.headless) {
                 err << "protekt-game: --headless needs --frames N (there is no window to close)\n";
@@ -2425,7 +2463,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                              map_text}
                 : DumpSource{},
             scenario_source);
-        end = play(game, *presenter, options, frame, out, err);
+        end = play(game, *presenter, options, frame, extra, out, err);
         if (end == PhaseEnd::Edit) {
             // G73: the edit mode starts where he was, not over the south edge.
             eye_to_edit = game.eye();

@@ -482,4 +482,261 @@ at    = 30
     EXPECT_NE(refused.err.find("--watch takes no --afterlife"), std::string::npos) << refused.err;
 }
 
+// ------------------------------------------------------------- the app's own loop (G150)
+
+/// The Proving Ground with the two bases 16 tiles apart: four enemy tanks are sent at once and
+/// kill the seat at tick 318. A second tank of his stands on flat
+/// ground at (54, 8), 38 tiles from it, where none of them
+/// goes for some seconds after the death.
+fs::path close_quarters_map() {
+    std::ifstream in(fs::path(PROTEKT_SOURCE_DIR) / "assets" / "maps" / "proving_ground.map");
+    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto move = [&text](const std::string& from, const std::string& to) {
+        const std::size_t at = text.find(from);
+        ASSERT_NE(at, std::string::npos) << from;
+        text.replace(at, from.size(), to);
+    };
+    move("side = \"player\"\nx = 6\ny = 6\n", "side = \"player\"\nx = 24\ny = 32\n");
+    move("side = \"enemy\"\nx = 57\ny = 57\n", "side = \"enemy\"\nx = 40\ny = 32\n");
+    fs::path path = scratch("near.map");
+    std::ofstream(path) << text;
+    return path;
+}
+
+constexpr std::string_view kSeatAndSpare = R"([[human.group]]
+kind = "tank"
+player = true
+dx = 0
+dy = 0
+
+[[human.group]]
+kind = "tank"
+count = 1
+dx = 30
+dy = -24
+
+[[alien.group]]
+kind = "tank"
+count = 4
+dx = 0
+dy = 0
+
+[script.alien]
+[[script.alien.waves]]
+name  = "kill"
+to    = "human"
+units = ["tank", "tank", "tank", "tank"]
+at    = 1
+)";
+
+/// That battle saved at tick 240, a few seconds before the seat dies: a loaded save reaches the
+/// death on the WALL CLOCK without a test waiting out the whole battle.
+fs::path dying_save() {
+    static const fs::path kSave = [] {
+        const fs::path scenario = scratch("dying.toml");
+        std::ofstream(scenario) << kSeatAndSpare;
+        const std::string map = close_quarters_map().string();
+        const std::string composition = scenario.string();
+        const std::string dir = scenario.parent_path().string();
+        const std::vector<std::string_view> args{"--headless", "--no-sound", "--width",
+                                                 "64",         "--height",   "48",
+                                                 "--frames",   "9",          "--ticks-per-frame",
+                                                 "30",         "--mapfile",  map,
+                                                 "--scenario", composition,  "--key",
+                                                 "9",          "p",          "--dump-dir",
+                                                 dir};
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(app::run_game_cli(args, out, err), 0) << err.str();
+        for (const auto& entry : fs::directory_iterator(scenario.parent_path())) {
+            if (entry.path().extension() == ".txt") {
+                return entry.path();
+            }
+        }
+        ADD_FAILURE() << "no dump was written: " << out.str();
+        return fs::path{};
+    }();
+    return kSave;
+}
+
+/// One afterlife line of the script trace, as the instrument prints it.
+struct Seen {
+    int lines{};
+    float x{};
+    float y{};
+    float z{};
+    float yaw{};
+    float pitch{};
+    std::string text;
+};
+
+Seen last_seen(const std::string& trace) {
+    Seen seen;
+    std::istringstream in(trace);
+    for (std::string line; std::getline(in, line);) {
+        if (line.find("] afterlife: ") == std::string::npos) {
+            continue;
+        }
+        ++seen.lines;
+        seen.text = line;
+        std::istringstream eye(line.substr(line.find(" eye ") + 5));
+        std::string word;
+        eye >> seen.x >> seen.y >> seen.z >> word >> seen.yaw >> word >> seen.pitch;
+    }
+    return seen;
+}
+
+/// The mouse motion that puts the crosshair on the middle of the spare tank from where he is.
+void look_at_the_spare(const Seen& seen, InputFrame& hands) {
+    const float dx = (54.0F * game::kMetresPerTile) - seen.x;
+    const float dz = (8.0F * game::kMetresPerTile) - seen.z;
+    const float yaw = std::atan2(dx, dz);
+    const float pitch = std::atan2(0.9F - seen.y, std::hypot(dx, dz));
+    hands.mouse_dx = game::Camera::wrap_angle(yaw - seen.yaw) / game::kLookRadiansPerPixel;
+    hands.mouse_dy = (seen.pitch - pitch) / game::kLookRadiansPerPixel;
+}
+
+/// What one visit to the afterlife did, played through `run_game_cli`'s own frame loop.
+struct Visit {
+    Seen arrived;  ///< the frame he looked, and pressed F1 and Tab; before any flight key
+    Seen forward;  ///< after W was held, looking at the spare tank
+    Seen risen;    ///< after E was held
+    bool hopped{}; ///< X, with the crosshair on the spare, drove it
+    std::string trace;
+    int code{};
+};
+
+/// A PLAYER'S run (`--frames 0`: the wall clock, which a scripted run never reads) from the save
+/// to the seat's death, then the hands of a man at the keyboard, then Ctrl+Q.
+Visit visit(const std::vector<std::string>& extra) {
+    const std::string save = dying_save().string();
+    std::vector<std::string> words{"--headless",      "--no-sound", "--width",        "64",
+                                   "--height",        "48",         "--frames",       "0",
+                                   "--load",          save,         "--script-trace", "-",
+                                   "--slow-frame-ms", "0"};
+    words.insert(words.end(), extra.begin(), extra.end());
+    const std::vector<std::string_view> args(words.begin(), words.end());
+    std::ostringstream out;
+    std::ostringstream err;
+    Visit visit;
+    const auto started = std::chrono::steady_clock::now();
+    const auto tap = [](InputFrame& hands, std::int32_t code) {
+        hands.keys.push_back(KeyEvent{code, true, false});
+        hands.keys.push_back(KeyEvent{code, false, false});
+    };
+    // Each key is held until he has flown a metre by it, or for a second and a half: a slow machine
+    // is not hurried and a fast one is not asked to cover ground in a count of short frames.
+    enum class Step : std::uint8_t { Alive, Looked, Forward, Rising, Hopping };
+    Step step = Step::Alive;
+    auto since = started;
+    const auto held_for = [&since](float seconds) {
+        return std::chrono::steady_clock::now() - since > std::chrono::duration<float>(seconds);
+    };
+    const auto next = [&](Step to) {
+        step = to;
+        since = std::chrono::steady_clock::now();
+    };
+    visit.code = app::run_game_cli(args, out, err, [&](std::uint32_t, InputFrame& hands) {
+        const Seen seen = last_seen(err.str());
+        visit.hopped = seen.text.find("swapped") != std::string::npos;
+        if (visit.hopped || held_for(step == Step::Alive ? 60.0F : 5.0F)) {
+            hands.keys.push_back(KeyEvent{input::kKeyQ, true, false, true}); // Ctrl+Q
+        } else if (step == Step::Alive && seen.lines > 0) {
+            look_at_the_spare(seen, hands);
+            tap(hands, input::kKeyF1);
+            tap(hands, input::kKeyTab);
+            next(Step::Looked);
+        } else if (step == Step::Looked) {
+            visit.arrived = seen;
+            hands.keys.push_back(KeyEvent{input::kKeyW, true, false});
+            next(Step::Forward);
+        } else if (step == Step::Forward
+                   && (std::hypot(seen.x - visit.arrived.x, seen.z - visit.arrived.z) > 1.0F
+                       || held_for(1.5F))) {
+            visit.forward = seen;
+            hands.keys.push_back(KeyEvent{input::kKeyW, false, false});
+            hands.keys.push_back(KeyEvent{input::kKeyE, true, false});
+            next(Step::Rising);
+        } else if (step == Step::Rising && (seen.y > visit.forward.y + 1.0F || held_for(1.5F))) {
+            visit.risen = seen;
+            hands.keys.push_back(KeyEvent{input::kKeyE, false, false});
+            next(Step::Hopping);
+        } else if (step == Step::Hopping) {
+            look_at_the_spare(seen, hands);
+            tap(hands, input::kKeyX);
+        }
+    });
+    visit.trace = err.str();
+    return visit;
+}
+
+/// `--inspect` beside it is how the keys died (G150): two free cameras read one stopwatch.
+void expect_he_flies_and_hops(const std::vector<std::string>& flags) {
+    const Visit v = visit(flags);
+    ASSERT_EQ(v.code, 0) << v.trace;
+    ASSERT_GT(v.risen.lines, 0) << "the seat never died, or the loop never flew: " << v.trace;
+    EXPECT_NE(v.forward.text.find("held W------"), std::string::npos) << v.forward.text;
+    EXPECT_NEAR(v.arrived.yaw, 2.2455F, 0.01F) << "the mouse looks";
+    EXPECT_GT(v.forward.x, v.arrived.x + 0.5F) << "a held W must fly him forward\n"
+                                               << v.forward.text;
+    EXPECT_LT(v.forward.z, v.arrived.z - 0.5F) << "... along the view\n" << v.forward.text;
+    EXPECT_GT(v.risen.y, v.forward.y + 0.5F) << "a held E must raise him\n" << v.risen.text;
+    EXPECT_TRUE(v.hopped) << "X over his own tank must seat him in it\n" << v.trace;
+    // A spectator takes no orders: F1 and Tab reach the reader, and it says and does nothing.
+    EXPECT_NE(v.arrived.text.find("hop reader 4 keys [58+ 58- 43+ 43-] driving 1"),
+              std::string::npos)
+        << v.arrived.text;
+    EXPECT_EQ(v.arrived.text.substr(v.arrived.text.size() - 9), "driving 1") << "no message";
+}
+
+TEST(AfterlifeLoop, OnThePlayersClockWFliesERisesAndXHops) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    expect_he_flies_and_hops({"--afterlife"});
+}
+
+TEST(AfterlifeLoop, WithInspectArmedTooWStillFliesERisesAndXHops) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    expect_he_flies_and_hops({"--afterlife", "--inspect"});
+}
+
+TEST(AfterlifeLoop, WithoutTheFlagAHeldWOnADeadSeatMovesNothing) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    const auto run = [](bool holding_w) {
+        const fs::path ppm = scratch("dead.ppm");
+        const std::string save = dying_save().string();
+        const std::string picture = ppm.string();
+        const std::vector<std::string_view> args{
+            "--headless", "--no-sound", "--width",           "64", "--height", "48",
+            "--frames",   "60",         "--ticks-per-frame", "3",  "--load",   save,
+            "--capture",  picture,      "--script-trace",    "-"};
+        std::ostringstream out;
+        std::ostringstream err;
+        Ran ran;
+        ran.code = app::run_game_cli(args, out, err, [&](std::uint32_t frame, InputFrame& hands) {
+            // (Not E: today it lifts even a wreck's eye, `Hover::advance`.)
+            if (holding_w && frame == 45) { // tick 375: dead since 318
+                hands.keys.push_back(KeyEvent{input::kKeyW, true, false});
+            }
+        });
+        ran.out = out.str();
+        ran.err = err.str();
+        std::ifstream in(ppm, std::ios::binary);
+        ran.ppm.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return ran;
+    };
+    const Ran still = run(false);
+    const Ran held = run(true);
+    ASSERT_EQ(held.code, 0) << held.err;
+    ASSERT_FALSE(held.ppm.empty());
+    EXPECT_EQ(held.err.find("] afterlife: "), std::string::npos) << "the instrument is the flag's";
+    EXPECT_EQ(held.tick_and_hash(), still.tick_and_hash());
+    EXPECT_TRUE(held.ppm == still.ppm) << "the view stays on the wreck";
+}
+
 } // namespace
