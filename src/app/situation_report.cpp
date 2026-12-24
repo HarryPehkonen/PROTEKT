@@ -6,6 +6,7 @@
 #include <string>
 #include <system_error>
 
+#include "protekt/game/cap_notice.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/units.hpp"
 
@@ -48,6 +49,11 @@ std::string situation_report(const sim::Observation& observation,
     // reading code. (Not `own units:` -- a line that opens `own` is a unit row to every reader.)
     line(out, "units " + num(static_cast<long long>(observation.own.size())) + " / "
                   + num(sim::kMaxSideUnits));
+    // G146: a build this side WANTS and the cap refuses, in the very words the player's own line
+    // uses (`unit_cap_message`). A note, so no parser sees a new fact.
+    if (sim::at_unit_cap(static_cast<int>(observation.own.size())) && !plan.economy.build.empty()) {
+        line(out, "# " + game::unit_cap_message());
+    }
     line(out, "scrap " + num(observation.ore) + " capacity " + num(observation.capacity));
 
     std::size_t sent = 0;

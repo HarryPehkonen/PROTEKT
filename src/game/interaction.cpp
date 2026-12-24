@@ -16,6 +16,7 @@
 #include "protekt/cmd/command.hpp"
 #include "protekt/game/assist.hpp"
 #include "protekt/game/attack_aim.hpp"
+#include "protekt/game/cap_notice.hpp"
 #include "protekt/game/deploy_aim.hpp"
 #include "protekt/game/go_here_aim.hpp"
 #include "protekt/game/menu.hpp"
@@ -493,6 +494,14 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
             }
         }
     }
+    // G146: a shifted batch pressed under the cap and let go at it: the sim will drop every build
+    // of it, so the frame that sends them says why.
+    if (side_full(sim, sim::Side::Player)
+        && std::any_of(pending_.begin(), pending_.end(), [](const sim::Order& order) {
+               return order.kind() == sim::OrderKind::Build;
+           })) {
+        refuse_owned(unit_cap_message());
+    }
 }
 
 void Interaction::tend(const sim::Observation& own_side) {
@@ -839,6 +848,14 @@ void Interaction::menu_digit(const sim::Sim& sim, const SceneOptions& options, i
                   return candidate.key == row->key;
               });
         if (item != items.end()) {
+            // G146: AT THE UNIT CAP the cap is the reason, whatever else is short or busy: more
+            // scrap or an empty queue would not help. The sim refuses the order all the same.
+            if (item->kind.has_value() && side_full(sim, sim::Side::Player)) {
+                held_.clear();
+                shift_batch_ = 0;
+                refuse_owned(unit_cap_message());
+                return;
+            }
             if (!row->enabled) {
                 // Refused WHOLE: a shifted batch holds its earlier presses back until shift goes
                 // up, and those go too, so letting go cannot order part of a refused batch.
@@ -1616,6 +1633,11 @@ void Interaction::place_at_crosshair(const sim::Sim& sim, const SceneOptions& op
     if (!picked.has_tile()) {
         return; // the reticle is off the ground: SPACE places nothing, and the arming survives
     }
+    // G146: the unit cap first: no other spot would answer it.
+    if (side_full(sim, sim::Side::Player)) {
+        refuse_owned(unit_cap_message());
+        return;
+    }
     // The preview's own answer, from its own call: the rectangle it drew and whether it was green.
     // A refusal here is out loud, charges nothing and leaves the building armed so the player can
     // aim elsewhere. It names why: no room, or (K4) nothing powered touches the spot.
@@ -1660,6 +1682,10 @@ void Interaction::construct_row(const sim::Sim& sim, const SceneOptions& options
     });
     if (row == rows.end()) {
         refuse("There is no building on that key.");
+        return;
+    }
+    if (side_full(sim, sim::Side::Player)) { // G146: a site is a unit, so no row can be built
+        refuse_owned(unit_cap_message());
         return;
     }
     if (!row->enabled) {

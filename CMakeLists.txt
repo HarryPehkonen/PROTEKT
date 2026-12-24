@@ -145,6 +145,7 @@ add_library(protekt_game STATIC
     src/game/store_gauge.cpp
     src/game/stats.cpp
     src/game/nav_marks.cpp
+    src/game/cap_notice.cpp
     src/game/row.cpp
     src/game/kind_icon.cpp
     src/game/vehicle_shape.cpp
@@ -430,6 +431,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_script_economy.cpp
         tests/test_script_economy_keep.cpp
         tests/test_unit_cap.cpp
+        tests/test_cap_notice.cpp
         tests/test_script_trace.cpp
         tests/test_script_when.cpp
         tests/test_script_attacked.cpp

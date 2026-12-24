@@ -38,6 +38,7 @@
 #include "protekt/app/watch.hpp"
 #include "protekt/audio/mixer.hpp"
 #include "protekt/game/aim.hpp"
+#include "protekt/game/cap_notice.hpp"
 #include "protekt/game/deploy_aim.hpp"
 #include "protekt/game/flashes.hpp"
 #include "protekt/game/kick.hpp"
@@ -1153,12 +1154,27 @@ public:
         for (const input::KeyEvent& key : rest.keys) {
             if ((input::function_key(key) != 0 || input::mark_digit(key) >= 0)
                 && !session_.message().empty()) {
-                notice_ = std::string(session_.message());
-                notice_until_ = sim_.tick() + kNoticeTicks;
+                hold_notice(std::string(session_.message()));
             }
+        }
+        // G146: the unit cap's refusal is held whatever key it answered (SPACE places a building,
+        // letting go of shift sends a batch), and a queue that stops at the cap says so unasked.
+        const std::string capped = game::unit_cap_message();
+        const bool stopped = cap_notice_.update(sim_);
+        if (stopped || session_.message() == capped) {
+            hold_notice(capped);
+        }
+        if (stopped && session_.message() != capped) {
+            out << "protekt-game: " << capped << '\n';
         }
         announce(out);
         return scene_options;
+    }
+
+    /// Keeps `text` on the notice line for `kNoticeTicks`.
+    void hold_notice(std::string text) {
+        notice_ = std::move(text);
+        notice_until_ = sim_.tick() + kNoticeTicks;
     }
 
     /// Says the session's message once, when it changes. The sim's answer to a trigger arrives in
@@ -1443,6 +1459,7 @@ private:
     static constexpr sim::Tick kNoticeTicks = 3 * sim::kTicksPerSecond;
     std::string notice_;
     sim::Tick notice_until_{0};
+    game::UnitCapNotice cap_notice_; ///< G146: the player's queue stopped at the unit cap
     /// The command row (ROW-SLOTS): which key holds which units. Refreshed once per frame, right
     /// after the sim steps, so the input of the next frame and the picture of this one agree.
     game::RowState row_;
