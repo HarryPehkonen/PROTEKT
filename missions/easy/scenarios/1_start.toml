@@ -9,27 +9,40 @@
 #                --script-trace -
 #
 # THE COMPOSITION IS WRITTEN OUT because a file must carry one: the parser refuses a scenario
-# with no [[group]] ("a scenario needs units, 1..100 a side") -- there is no "use the built-in
+# with no [[group]] ("a scenario needs units, 1..64 a side") -- there is no "use the built-in
 # composition" form yet.  These thirteen lines ARE the built-in composition, copied from
 # `sim::default_data`, so this plan starts from exactly the usual base and only changes the
 # ORDER of work.  Offsets are from each side's base centre and are mirrored for the alien.
 #
-# Points are ABSOLUTE map tiles.  The map is the proving ground, 64x64: human base in the
-# north-west at (6,6), the alien's in the south-east at (57,57).
+# Points are ABSOLUTE map tiles.  The map is the proving ground, 255x255: human base in the
+# north-west at (6,6), the alien's in the south-east at (148,167).
 
-[[group]]
+[[human.group]]
 kind = "tank"
+player = true
 count = 1
 dx = 8
 dy = 2
 
-[[group]]
+[[human.group]]
 kind = "scavenger"
 count = 1
 dx = 1
 dy = -3
 
-[[group]]
+[[human.group]]
+kind = "recycler"
+count = 1
+dx = -3
+dy = -3
+
+[[alien.group]]
+kind = "scavenger"
+count = 1
+dx = 1
+dy = -3
+
+[[alien.group]]
 kind = "recycler"
 count = 1
 dx = -3
@@ -40,7 +53,11 @@ dy = -3
 [script.points]
 # The north-west corner of the 8x8 patch of open ground beside the alien base -- the yard
 # `assets/scenarios/alien_economy.toml` already deploys on, so it is known ground.
-yard = [48, 40]
+yard = [170,170]
+mouth_north = [128,236]
+mouth_north_repair = [124,239]
+mouth_south = [115,217]
+mouth_south_repair = [111,214]
 
 [script.economy]
 # 1. DEPLOY: the recycler drives there and stands.
@@ -52,4 +69,12 @@ mine = true
 # 3. BUILD: scavengers, round and round, out of the scrap the digging banks -- so two come
 #    first, and one that is killed is replaced.  (The list loops for ever: there is no count
 #    in the format yet, which is written down as an open gap rather than pretended away.)
-build = ["scavenger"]
+build = ["tank", "turret", "scavenger"]
+
+[[script.holds]]
+at = "mouth_north"
+units = ["turret", "turret", "turret"]
+
+[[script.holds]]
+at = "mouth_south"
+units = ["turret", "turret", "turret"]
