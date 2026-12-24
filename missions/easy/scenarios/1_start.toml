@@ -3,19 +3,31 @@
 # What this plan asks for, in his words: a recycler that deploys beside the alien base, two
 # scavengers built and sent to dig.  Nothing attacks.  This is the floor the rest is built on.
 #
-# Play it today (the directory form is not built yet -- see ../mission.toml):
-#   protekt-game --mapfile missions/easy/map.map \
-#                --scenario missions/easy/scenarios/1_start.toml \
-#                --script-trace -
+# BOTH SIDES ARE SCRIPTED NOW, and each in its own section.  The section for the side you DRIVE
+# is ignored, which is what makes one file do all three jobs:
+#
+#   PLAY IT AS THE HUMAN (the way it has always played -- your side is yours to command):
+#     protekt-game --mapfile missions/easy/map.map \
+#                  --scenario missions/easy/scenarios/1_start.toml --script-trace -
+#     [script.human] is ignored; [script.alien] drives the enemy, exactly as before.
+#
+#   PLAY IT AS THE ALIEN (`--alien`): [script.alien] is ignored and [script.human] drives the
+#     humans, so you fight a scripted side from the other chair.
+#
+#   WATCH BOTH SIDES (`--watch`): nobody is driven, both sections run, and the battle plays out
+#     -- free camera, WASD / Q / E / Shift, and no fog for the watcher.
 #
 # THE COMPOSITION IS WRITTEN OUT because a file must carry one: the parser refuses a scenario
-# with no [[group]] ("a scenario needs units, 1..64 a side") -- there is no "use the built-in
-# composition" form yet.  These thirteen lines ARE the built-in composition, copied from
-# `sim::default_data`, so this plan starts from exactly the usual base and only changes the
-# ORDER of work.  Offsets are from each side's base centre and are mirrored for the alien.
+# with no [[group]] ("a scenario needs units, 1..64 a side").  These blocks are the built-in
+# composition, and the offsets are from each side's own base centre, unmirrored per side.
 #
-# Points are ABSOLUTE map tiles.  The map is the proving ground, 255x255: human base in the
-# north-west at (6,6), the alien's in the south-east at (148,167).
+# THE GROUND: missions/easy/map.map, 256x256, seed 42 -- human base (25,45), alien base (147,166).
+# The two mouths sit in the southern funnel, where the central river's tail and the southern water
+# leave a land bridge between them: the alien holds the gap, the human comes down the west side.
+#
+# A POINT IS ABSOLUTE UNLESS IT IS IN A `.of.<side>` TABLE.  [script.alien.points] holds map
+# tiles, which is what his map edits have always been authored against; the human's are relative
+# to its own base (`.of.human`), so moving that base moves its plan with it.
 
 [[human.group]]
 kind = "tank"
@@ -48,33 +60,81 @@ count = 1
 dx = -3
 dy = -3
 
-[script]
+# ---------------------------------------------------------------- THE ALIEN SIDE (the enemy)
+# THE POSTURE OF EVERY UNIT OF A SIDE is `stance`, and it lives in the side's own table.  The
+# others, from the least patient to the most: "hunt" (goes looking, never returns), "retaliate"
+# (ignores what it sees, hunts whoever shoots it, latched all battle), "seek" (attacks what its
+# own radar finds, back when the radar is clear), "leash" (chases, but never past `leash` metres
+# from its post), "stand" (the default: hold the post, fire at what walks into reach), "defend"
+# (goes to the place a friend was hit from), "withdraw" (flees when badly hurt -- `flee_on` is
+# the per cent, 0 is never).  A GROUP may carry its own, which outranks the side's.
+[alien]
+stance = "stand"
 
-[script.points]
+[script.alien.points]
 # The north-west corner of the 8x8 patch of open ground beside the alien base -- the yard
 # `assets/scenarios/alien_economy.toml` already deploys on, so it is known ground.
 yard = [170,170]
+# The two mouths of the southern funnel, and the ground behind each one for the trucks.
 mouth_north = [128,236]
 mouth_north_repair = [124,239]
 mouth_south = [115,217]
 mouth_south_repair = [111,214]
 
-[script.economy]
+[script.alien.economy]
 # 1. DEPLOY: the recycler drives there and stands.
 deploy = "yard"
-# 2. MINE: each idle scavenger takes the nearest free biometal pool and deploys on it.  A pool
-#    another scavenger already holds is not taken, and a spot with no room is refused and
-#    retried -- so "they deploy when the space around them is clear" is the sim's own rule.
+# 2. MINE: each idle scavenger takes the nearest free biometal pool and deploys on it.
 mine = true
-# 3. BUILD: scavengers, round and round, out of the scrap the digging banks -- so two come
-#    first, and one that is killed is replaced.  (The list loops for ever: there is no count
-#    in the format yet, which is written down as an open gap rather than pretended away.)
+# 3. BUILD: from the scrap the digging banks, round and round.  The list LOOPS FOR EVER --
+#    there is no count in the format -- so this says "always some of each", not "three".
+#    It needs a FACTORY standing (the composition has none: the alien's producer is what it
+#    builds with a Constructor, so this line waits until one exists and says so in the trace).
 build = ["tank", "turret", "scavenger"]
 
-[[script.holds]]
+[[script.alien.holds]]
 at = "mouth_north"
 units = ["turret", "turret", "turret"]
 
-[[script.holds]]
+[[script.alien.holds]]
 at = "mouth_south"
 units = ["turret", "turret", "turret"]
+
+# ---------------------------------------------------------------- THE HUMAN SIDE (you, or the AI)
+# IGNORED whenever you are driving the humans -- so everything in this section is invisible to
+# your usual game and only runs when you take the alien chair or watch.
+[human]
+# "seek": the humans attack what their own radar finds and come back when it is clear.  A
+# scripted side that only stands would never leave its base, and this file's purpose in the
+# watch is to be a fight.
+stance = "seek"
+
+[script.human.points.of.human]
+# Offsets from the human base, so a map edit that moves the base moves the plan with it.
+# The yard is where the recycler already stands at the start: known-clear ground by construction.
+yard = [-3, -3]
+
+[script.human.economy]
+deploy = "yard"
+mine = true
+# Same list as the alien's, and the same caveat: no factory at the start, so this waits for one.
+build = ["tank", "turret", "scavenger"]
+
+# THE HUMAN'S ATTACK.  `from = "start"` means the units the side already has -- no producer
+# needed, which is why this wave can fire at all in a file with no factory.  `to = "enemy"` is
+# RELATIVE: in [script.human] it means the alien side, and the parser refuses a plan that aims
+# at its own side, so this is the spelling that cannot silently turn into self-harm.
+[[script.human.waves]]
+name = "the tank goes south"
+at = 3600
+from = "start"
+to = "enemy"
+units = ["tank"]
+
+[[script.human.waves]]
+name = "and again"
+after = "the tank goes south"
+delay = 1800
+from = "start"
+to = "enemy"
+units = ["tank", "scavenger"]
