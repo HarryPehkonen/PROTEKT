@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "protekt/sim/spec.hpp"
+
 namespace protekt::game {
 
 std::string unit_cap_message() {

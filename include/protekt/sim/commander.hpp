@@ -8,6 +8,7 @@
 #include "protekt/sim/pool.hpp"
 #include "protekt/sim/scrap.hpp"
 #include "protekt/sim/sight.hpp"
+#include "protekt/sim/spec.hpp"
 #include "protekt/sim/units.hpp"
 
 namespace protekt::sim {
@@ -107,5 +108,15 @@ protected:
 /// Living units only, in ascending id order. The sim builds this -- it decides what a commander may
 /// know -- which is why it is declared here and not in the AI's header.
 [[nodiscard]] Observation observe(const Sim& sim, Side side);
+
+/// How many of its own units the view's side has against the unit cap (G147): `side_unit_count`
+/// asked of a view, whose `own` lists the living. The same `is_commandable`, so the two agree.
+[[nodiscard]] constexpr int own_unit_count(const Observation& observation) noexcept {
+    int count = 0;
+    for (const UnitView& unit : observation.own) {
+        count += is_commandable(unit.kind) ? 1 : 0;
+    }
+    return count;
+}
 
 } // namespace protekt::sim

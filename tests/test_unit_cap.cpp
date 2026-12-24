@@ -1,9 +1,11 @@
 // G132: ONE UNIT CAP, BOTH SIDES. A side may HAVE `kMaxSideUnits` (100) units -- what it opens with
 // (the scenario parser refuses more) and what it makes (a producer at the cap idles, says so once,
-// and a placement is refused). The count is of UNITS: a wreck or a pile of litter is not one, a
-// unit in the middle of deploying is the one unit it will become, a Power Lung is a component.
+// and a placement is refused). G147: the count is of what he can COMMAND (`is_commandable`): a
+// deployed turret is one, a deployed scavenger and every structure are not. A wreck or a pile of
+// litter is no unit at all, and a unit in the middle of deploying is still the kind it was.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <sstream>
@@ -13,9 +15,11 @@
 #include "protekt/ai/scripted.hpp"
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/app/situation_report.hpp"
+#include "protekt/game/menu.hpp"
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
+#include "protekt/sim/spec.hpp"
 #include "protekt/world/ground.hpp"
 
 namespace {
@@ -51,7 +55,8 @@ Block open_block() {
 }
 
 /// A side with a Factory, a Recycler, a Scavenger beside the Recycler and `others` more
-/// Scavengers on a grid: `2 + 1 + others` units, a bank of 400 and room to build.
+/// Scavengers on a grid: `2 + others` units that count (the Factory does not), a bank of 400 and
+/// room to build.
 Sim yard(Side side, int others, std::vector<Scrap> litter = {}) {
     const Block block = open_block();
     EXPECT_GE(block.x, 0);
@@ -111,12 +116,140 @@ TEST(UnitCap, APowerLungAndTheDeadAreNotUnits) {
     EXPECT_TRUE(counts_toward_cap(tank));
 }
 
+// ---------------------------------------------------------------- G147: what counts
+
+bool counts(UnitKind kind) {
+    Unit unit;
+    unit.kind = kind;
+    unit.alive = true;
+    return counts_toward_cap(unit);
+}
+
+TEST(UnitCapCount, ADeployedTurretCounts) { EXPECT_TRUE(counts(UnitKind::DeployedTurret)); }
+TEST(UnitCapCount, ATurretOnWheelsCounts) { EXPECT_TRUE(counts(UnitKind::Turret)); }
+TEST(UnitCapCount, AScavengerOnWheelsCounts) { EXPECT_TRUE(counts(UnitKind::Scavenger)); }
+TEST(UnitCapCount, ADeployedScavengerDoesNot) { EXPECT_FALSE(counts(UnitKind::DeployedScavenger)); }
+TEST(UnitCapCount, AGunTowerDoesNot) { EXPECT_FALSE(counts(UnitKind::GunTower)); }
+TEST(UnitCapCount, AGunSpireDoesNot) { EXPECT_FALSE(counts(UnitKind::GunSpire)); }
+TEST(UnitCapCount, APowerPlantDoesNot) { EXPECT_FALSE(counts(UnitKind::Power)); }
+TEST(UnitCapCount, AFactoryDoesNot) { EXPECT_FALSE(counts(UnitKind::Factory)); }
+TEST(UnitCapCount, ADeployedRecyclerDoesNot) { EXPECT_FALSE(counts(UnitKind::DeployedRecycler)); }
+/// Until it deploys it is a vehicle on a function key that takes a move order.
+TEST(UnitCapCount, ARecyclerOnWheelsCounts) { EXPECT_TRUE(counts(UnitKind::Recycler)); }
+
+TEST(UnitCapCount, EveryKindFallsOnTheSideItsOwnCommandMenuPutsIt) {
+    // The menus are a second, independent account of what he can command: a kind with no menu, or
+    // one that is only a building's, is not his to send anywhere. A new kind is asked here too.
+    using protekt::game::MenuSubject;
+    for (int k = 0; k < kUnitKindCount; ++k) {
+        const auto kind = static_cast<UnitKind>(k);
+        const MenuSubject menu = protekt::game::menu_subject_of_kind(kind);
+        const bool commanded = menu != MenuSubject::None && menu != MenuSubject::Factory
+                               && menu != MenuSubject::Deployment;
+        EXPECT_EQ(counts(kind), commanded) << spec_of(kind).name;
+        EXPECT_TRUE(!is_queueable(kind) || counts(kind))
+            << spec_of(kind).name << ": what a producer makes must count, or nothing stops it";
+    }
+}
+
+/// `scavengers` on wheels, and beside them a factory and every borderline structure -- a power
+/// plant, a gun tower, a deployed scavenger -- and, if asked, a deployed turret.
+Sim base(Side side, int scavengers, bool turret) {
+    const Block block = open_block();
+    Scenario scenario{kSeed, {}};
+    scenario.spawns.push_back({UnitKind::Factory, side, block.x + 4, block.y + 4});
+    scenario.spawns.push_back({UnitKind::Power, side, block.x + 4, block.y + 14});
+    scenario.spawns.push_back({UnitKind::GunTower, side, block.x + 4, block.y + 20});
+    scenario.spawns.push_back({UnitKind::DeployedScavenger, side, block.x + 11, block.y + 21});
+    if (turret) {
+        scenario.spawns.push_back({UnitKind::DeployedTurret, side, block.x + 11, block.y + 18});
+    }
+    for (int i = 0; i < scavengers; ++i) {
+        scenario.spawns.push_back({UnitKind::Scavenger, side, block.x + 14 + ((i % 12) * 2),
+                                   block.y + 1 + ((i / 12) * 2)});
+    }
+    scenario.store_capacity = 400;
+    scenario.start_ore = 400;
+    scenario.start_ore_enemy = 400;
+    return Sim::create(scenario);
+}
+
+TEST(UnitCapCount, AtNinetyNineCommandableOneMoreIsBuiltWhateverStandsBesideThem) {
+    for (const Side side : {Side::Player, Side::Enemy}) {
+        SCOPED_TRACE(side == Side::Player ? "player" : "enemy");
+        Sim sim = base(side, 99, false);
+        ASSERT_EQ(sim.units().size(), 103U);
+        EXPECT_EQ(count(sim, side), 99);
+        const UnitId factory = first_of(sim, side, UnitKind::Factory);
+        sim.enqueue(Order{factory, orders::Build{UnitKind::Scavenger, 1}});
+        run(sim, 400);
+        EXPECT_EQ(count(sim, side), 100) << "the hundredth was built";
+        const std::size_t log = sim.command_log().size();
+        sim.enqueue(Order{factory, orders::Build{UnitKind::Scavenger, 1}});
+        EXPECT_EQ(sim.command_log().size(), log) << "and the next is refused";
+    }
+}
+
+TEST(UnitCapCount, ADeployedTurretIsTheHundredth) {
+    for (const Side side : {Side::Player, Side::Enemy}) {
+        Sim sim = base(side, 99, true);
+        EXPECT_EQ(count(sim, side), 100);
+        sim.enqueue(
+            Order{first_of(sim, side, UnitKind::Factory), orders::Build{UnitKind::Scavenger, 1}});
+        EXPECT_TRUE(sim.command_log().empty());
+    }
+}
+
+TEST(UnitCapCount, AScavengerThatDeploysGivesItsPlaceBack) {
+    const Block block = open_block();
+    Scenario scenario{kSeed, {}};
+    for (int i = 0; i < 100; ++i) {
+        scenario.spawns.push_back({UnitKind::Scavenger, Side::Player, block.x + 14 + ((i % 12) * 2),
+                                   block.y + 1 + ((i / 12) * 2)});
+    }
+    scenario.pools.push_back(Pool{block.x + 10, block.y + 1});
+    Sim sim = Sim::create(scenario);
+    ASSERT_EQ(count(sim, Side::Player), 100);
+    sim.enqueue(Order{sim.units().front().id, orders::Deploy{block.x + 10, block.y + 1}});
+    for (int i = 0; i < 2000 && sim.units().front().kind == UnitKind::Scavenger; ++i) {
+        ASSERT_EQ(count(sim, Side::Player), 100)
+            << "on its way, and counting down, it still counts";
+        sim.step();
+    }
+    ASSERT_EQ(sim.units().front().kind, UnitKind::DeployedScavenger);
+    EXPECT_EQ(count(sim, Side::Player), 99);
+}
+
+TEST(UnitCapCount, TheSituationReportAndTheCommanderCountAsTheCapDoes) {
+    Script script;
+    script.points = {ScriptPoint{"yard", 20, 20}};
+    script.economy.build = {UnitKind::Scavenger};
+    for (const bool turret : {false, true}) {
+        SCOPED_TRACE(turret ? "100" : "99");
+        const Sim sim = base(Side::Enemy, 99, turret);
+        const Observation seen = observe(sim, Side::Enemy);
+        ScriptedCommander commander;
+        commander.set_script(script, seen);
+        const std::string text = protekt::app::situation_report(seen, commander, 128, 128);
+        EXPECT_NE(text.find("\nunits " + std::to_string(count(sim, Side::Enemy)) + " / 100\n"),
+                  std::string::npos)
+            << text;
+        EXPECT_EQ(text.find("side at its unit cap (100)") != std::string::npos, turret) << text;
+        std::vector<Order> orders;
+        commander.think(seen, orders);
+        const auto builds = std::count_if(orders.begin(), orders.end(), [](const Order& order) {
+            return order.kind() == OrderKind::Build;
+        });
+        EXPECT_EQ(builds, turret ? 0 : 1);
+    }
+}
+
 // ---------------------------------------------------------------- production, BOTH sides
 
 TEST(UnitCap, AProducerStopsAtOneHundredAndResumesAfterALoss) {
     for (const Side side : {Side::Player, Side::Enemy}) {
         SCOPED_TRACE(side == Side::Player ? "player" : "enemy");
-        Sim sim = yard(side, 96); // factory + recycler + 1 + 96 = 99
+        Sim sim = yard(side, 97); // recycler + 1 + 97 = 99, and a factory
         ASSERT_EQ(count(sim, side), 99);
         const UnitId factory = first_of(sim, side, UnitKind::Factory);
         // Two scavengers asked for in ONE batch: the first makes the hundredth, the second waits.
@@ -147,7 +280,7 @@ TEST(UnitCap, AProducerStopsAtOneHundredAndResumesAfterALoss) {
 
 TEST(UnitCap, ABuildOrderAtTheCapIsNotQueued) {
     for (const Side side : {Side::Player, Side::Enemy}) {
-        Sim sim = yard(side, 97); // exactly 100
+        Sim sim = yard(side, 98); // exactly 100
         ASSERT_EQ(count(sim, side), 100);
         const UnitId factory = first_of(sim, side, UnitKind::Factory);
         sim.enqueue(Order{factory, orders::Build{UnitKind::Scavenger, 0}});
@@ -165,7 +298,7 @@ TEST(UnitCap, AWreckAndAPieceOfLitterAreNotUnits) {
         litter.push_back(
             Scrap{Fixed::from_int(open_block().x + 12 + i), Fixed::from_int(open_block().y + 12)});
     }
-    Sim sim = yard(Side::Enemy, 95, litter); // 98 units
+    Sim sim = yard(Side::Enemy, 96, litter); // 98 units
     ASSERT_EQ(count(sim, Side::Enemy), 98);
     ASSERT_GE(sim.scraps().size(), 6U) << "the litter is on the ground";
     // The recycler ate a scavenger: its wreck-or-refund is not a unit, and a dead one is not one.
@@ -264,11 +397,27 @@ TEST(UnitCap, TheGroupsAndTheWavesTogetherAreCappedToo) {
     EXPECT_NE(over.error.find("100"), std::string::npos) << over.error;
 }
 
+TEST(UnitCapCount, AScenarioFileCountsAsTheCapDoes) {
+    using protekt::app::load_scenario_data;
+    const std::string hundred = group("group", "tank", 64, 8) + group("group", "turret", 36, 2);
+    const auto fits = load_scenario_data(hundred + group("group", "factory", 1, 0)
+                                         + group("group", "deployed_recycler", 1, -8));
+    EXPECT_TRUE(fits.ok) << fits.error;
+    const std::string script = "[script]\n\n[script.points]\ngate = [60, 20]\n\n"
+                               "[[script.waves]]\nname = \"w\"\nat = 100\nto = \"gate\"\n";
+    const std::string factory = group("group", "factory", 1, 0);
+    const std::string side = group("group", "tank", 64, 8) + group("group", "turret", 35, 2);
+    const auto wave = load_scenario_data(side + factory + script + "units = [\"tank\"]\n");
+    EXPECT_TRUE(wave.ok) << wave.error;
+    EXPECT_FALSE(load_scenario_data(hundred + factory + script + "units = [\"tank\"]\n").ok);
+}
+
 // ---------------------------------------------------------------- the commander and its report
 
+/// A Factory (which does not count) and `units` scavengers (which do).
 Observation seen_with(int units) {
     Observation seen;
-    for (int i = 0; i < units; ++i) {
+    for (int i = 0; i <= units; ++i) {
         UnitView v;
         v.id = UnitId{static_cast<std::uint32_t>(i + 1)};
         v.kind = i == 0 ? UnitKind::Factory : UnitKind::Scavenger;

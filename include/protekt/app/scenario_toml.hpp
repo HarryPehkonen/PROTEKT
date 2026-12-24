@@ -37,7 +37,7 @@ struct ScenarioParse {
 ///     mortar_bike, rocket_tank, scavenger, recycler,
 ///     deployed_recycler or scout;
 ///   * `count` is 1..kMaxGroupCount, `dx` and `dy` are within +-kMaxOffset, and the groups total
-///     at most kMaxSideUnits units a side.
+///     at most kMaxSideUnits units a side, counted as the cap counts (`sim::is_commandable`).
 ///
 /// N4, the INITIAL CONDITIONS PER SIDE: the tables `[human]` and `[alien]` (each at most once, any
 /// place before or between the groups) with the keys, each at most once:

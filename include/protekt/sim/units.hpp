@@ -1690,24 +1690,8 @@ struct UnitProfile {
 /// examples carry eleven). It binds what a side opens with (the scenario parser refuses more) and
 /// what it makes: a producer at the cap idles (`production_step`) and a `Place` is refused
 /// (`order_is_valid`), both asking `at_unit_cap`. One number for both sides; no per-side override.
+/// WHAT counts against it is `is_commandable` (spec.hpp, G147): what he can command, no building.
 inline constexpr int kMaxSideUnits = 100;
-
-/// Whether `unit` is one of its side's units for the cap: a living unit that is not a Power Lung (a
-/// component of a structure, listed in no commander's view). A wreck is not a unit (it is `Scrap`,
-/// in no unit table at all); a unit mid-deploy IS the one unit it will become (a deploy changes the
-/// kind of the entry, it never adds one); a building site (K3) is the building it will be.
-[[nodiscard]] constexpr bool counts_toward_cap(const Unit& unit) noexcept {
-    return unit.alive && unit.kind != UnitKind::PowerLung;
-}
-
-/// How many units `side` has, for the cap.
-[[nodiscard]] inline int side_unit_count(std::span<const Unit> units, Side side) noexcept {
-    int count = 0;
-    for (const Unit& unit : units) {
-        count += (unit.side == side && counts_toward_cap(unit)) ? 1 : 0;
-    }
-    return count;
-}
 
 /// THE ONE PREDICATE: a side holding `count` units may make no more.
 [[nodiscard]] constexpr bool at_unit_cap(int count) noexcept { return count >= kMaxSideUnits; }

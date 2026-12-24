@@ -47,11 +47,12 @@ std::string situation_report(const sim::Observation& observation,
     line(out, "map " + num(width) + ' ' + num(height));
     // G132: how full the side is against the one cap, so a manager sees the ceiling without
     // reading code. (Not `own units:` -- a line that opens `own` is a unit row to every reader.)
-    line(out, "units " + num(static_cast<long long>(observation.own.size())) + " / "
-                  + num(sim::kMaxSideUnits));
+    // G147: counted as the cap counts, so it is fewer than the `own` rows below by the buildings.
+    const int units = sim::own_unit_count(observation);
+    line(out, "units " + num(units) + " / " + num(sim::kMaxSideUnits));
     // G146: a build this side WANTS and the cap refuses, in the very words the player's own line
     // uses (`unit_cap_message`). A note, so no parser sees a new fact.
-    if (sim::at_unit_cap(static_cast<int>(observation.own.size())) && !plan.economy.build.empty()) {
+    if (sim::at_unit_cap(units) && !plan.economy.build.empty()) {
         line(out, "# " + game::unit_cap_message());
     }
     line(out, "scrap " + num(observation.ore) + " capacity " + num(observation.capacity));

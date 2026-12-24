@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include "protekt/sim/fixed.hpp"
 #include "protekt/sim/projectile.hpp"
@@ -551,6 +552,33 @@ static_assert(every_bolt_outflies_its_range(),
     const auto index = static_cast<std::size_t>(kind);
     return index < kUnitSpecs.size() && kUnitSpecs.at(index).cost != 0
            && kUnitSpecs.at(index).build_ticks != 0 && !has_footprint(kind) && !is_placeable(kind);
+}
+
+/// G147: WHETHER A UNIT OF `kind` IS HIS TO COMMAND -- the one rule for what counts against the
+/// unit cap (his ruling: "only count the units that I can select with a function key ... Count all
+/// turrets, but not DEPLOYED scavengers"). A PROPERTY, not a list, so a new kind lands on the right
+/// side by itself: it can be sent somewhere. It drives, or it is a turret, whose deployed form has
+/// no speed but takes a move order by packing up first. Every structure (the gun tower included),
+/// the deployed recycler, the deployed scavenger and a Power Lung can never be sent anywhere. A
+/// factory's `Build` is an order to a queue, not to a unit.
+[[nodiscard]] constexpr bool is_commandable(UnitKind kind) noexcept {
+    return spec_of(kind).max_speed.raw > 0 || is_turret(kind);
+}
+
+/// Whether `unit` counts against its side's cap (`kMaxSideUnits`): living, and commandable. A wreck
+/// is not a unit (it is `Scrap`, in no unit table at all); a unit mid-deploy is still the kind it
+/// was, so a scavenger gives its place back on the tick it becomes a fixture, not before.
+[[nodiscard]] constexpr bool counts_toward_cap(const Unit& unit) noexcept {
+    return unit.alive && is_commandable(unit.kind);
+}
+
+/// How many units `side` has, for the cap.
+[[nodiscard]] constexpr int side_unit_count(std::span<const Unit> units, Side side) noexcept {
+    int count = 0;
+    for (const Unit& unit : units) {
+        count += (unit.side == side && counts_toward_cap(unit)) ? 1 : 0;
+    }
+    return count;
 }
 
 } // namespace protekt::sim

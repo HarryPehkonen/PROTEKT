@@ -450,7 +450,7 @@ negative `--look-yaw` is fine.
 
 A scenario is a list of `[[group]]` tables. Each needs `kind` (a quoted name), `count` (1 to 64),
 `dx` and `dy` (-32 to 32); all four are required. Both sides get the same list, the alien side mirrored.
-There must be a `tank`: the first one is the one you drive. Up to 100 units a side (G132: the one cap, `sim::kMaxSideUnits`, for what a side opens with AND for what it makes -- a producer at the cap idles). The kinds are
+There must be a `tank`: the first one is the one you drive. Up to 100 units a side (G132: the one cap, `sim::kMaxSideUnits`, for what a side opens with AND for what it makes -- a producer at the cap idles; G147: only units you can command count, so a deployed turret does and a building or a deployed scavenger does not). The kinds are
 `tank`, `turret`, `factory`, `hover_tank`, `mortar_bike`, `rocket_tank`, `scavenger`, `recycler`,
 `deployed_recycler`, `scout`.
 

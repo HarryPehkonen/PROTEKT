@@ -1622,7 +1622,8 @@ std::string Reader::check_one_script_names() {
         const sim::ScriptWave& wave = script.waves.at(i);
         const int line = part().wave_lines.at(i);
         if (!wave.built) {
-            wave_units += static_cast<int>(wave.units.size());
+            wave_units += static_cast<int>(std::count_if(wave.units.begin(), wave.units.end(),
+                                                         sim::is_commandable)); // G147
         } else {
             if (script.economy.build.empty()) {
                 return at_line(line, "wave \"" + wave.name
@@ -1996,7 +1997,8 @@ std::string Reader::close_group() {
         }
     }
     int& total = pending_.side == 0 ? side_units_ : own_units_.at(pending_.side - 1);
-    total += pending_.group.count;
+    // G147: only what counts against the cap: a building or a deployed scavenger takes no place.
+    total += sim::is_commandable(pending_.group.kind) ? pending_.group.count : 0;
     if (total > sim::kMaxSideUnits) {
         return at_line(pending_.header_line, "this group takes a side to " + std::to_string(total)
                                                  + " units, and the most is "

@@ -1684,7 +1684,7 @@ void Interaction::construct_row(const sim::Sim& sim, const SceneOptions& options
         refuse("There is no building on that key.");
         return;
     }
-    if (side_full(sim, sim::Side::Player)) { // G146: a site is a unit, so no row can be built
+    if (side_full(sim, sim::Side::Player)) { // G146: G132 refuses a site too
         refuse_owned(unit_cap_message());
         return;
     }

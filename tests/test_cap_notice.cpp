@@ -88,16 +88,18 @@ void select_maker(Rig& rig) {
     FAIL() << "the maker cannot be selected";
 }
 
-/// A driven tank, a `maker` and scavengers up to `player` units for him, `enemy` scavengers for
-/// the other side, and `ore` in his bank.
+/// A driven tank, a `maker` and scavengers up to `player` units that COUNT for him (G147: a
+/// factory does not, a constructor does), `enemy` scavengers for the other side, and `ore` in his
+/// bank.
 Rig make_rig(UnitKind maker, int player, int enemy = 0, std::uint16_t ore = 400) {
     const Spot block = open_block();
     EXPECT_GE(block.x, 0);
     sim::Scenario scenario{kSeed, {}};
     scenario.spawns.push_back({UnitKind::Tank, Side::Player, block.x + 1, block.y + 22});
     scenario.spawns.push_back({maker, Side::Player, block.x + 4, block.y + 4});
-    for (int i = 0; i < player - 2 + enemy; ++i) {
-        scenario.spawns.push_back({UnitKind::Scavenger, i < player - 2 ? Side::Player : Side::Enemy,
+    const int own = player - (maker == UnitKind::Factory ? 1 : 2);
+    for (int i = 0; i < own + enemy; ++i) {
+        scenario.spawns.push_back({UnitKind::Scavenger, i < own ? Side::Player : Side::Enemy,
                                    block.x + 14 + ((i % 25)), block.y + 1 + ((i / 25) * 2)});
     }
     scenario.store_capacity = 400;
@@ -262,9 +264,10 @@ TEST(CapNotice, AFullSideWithNothingQueuedAndAFullEnemyAreSilent) {
 
 // ------------------------------------------------------------------------- the enemy's own attempt
 
+/// A factory (which does not count) and `units` scavengers (which do).
 sim::Observation enemy_view(int units) {
     sim::Observation seen;
-    for (int i = 0; i < units; ++i) {
+    for (int i = 0; i <= units; ++i) {
         sim::UnitView v;
         v.id = sim::UnitId{static_cast<std::uint32_t>(i + 1)};
         v.kind = i == 0 ? UnitKind::Factory : UnitKind::Scavenger;
@@ -302,7 +305,8 @@ TEST(CapNotice, TheEnemysAttemptGoesToTheReportAndTheTraceLineIsUnchanged) {
 
 // ---------------------------------------------------------------------- the whole game, headless
 
-/// Plays a side of `units` -- a deployed recycler, a tank, scouts -- through the real loop, brings
+/// Plays a side of `units` -- a tank, scouts, scavengers, and a deployed recycler that does not
+/// count -- through the real loop, brings
 /// the recycler up (`1`), presses its first build row, and returns what the game said.
 std::string play(int units) {
     const std::filesystem::path path = std::filesystem::temp_directory_path()
@@ -317,7 +321,7 @@ std::string play(int units) {
         group("tank", 1, 8, 2);
         group("deployed_recycler", 1, 0, 0);
         group("scout", 60, 12, 6);
-        group("scavenger", units - 62, 12, -8);
+        group("scavenger", units - 61, 12, -8);
     }
     std::ostringstream out;
     std::ostringstream err;

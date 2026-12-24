@@ -396,9 +396,9 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
     build_busy_ = 0;
     build_no_fit_ = false;
     build_ordered_ = false;
-    // G132: THE UNIT CAP, asked of the view (its `own` lists the living, no Power Lung: the very
-    // set `side_unit_count` counts) with the sim's one predicate.
-    build_capped_ = sim::at_unit_cap(static_cast<int>(observation.own.size()));
+    // G132: THE UNIT CAP, asked of the view with the sim's one predicate. G147: `own_unit_count`,
+    // what the side can command, never `own.size()` -- its buildings are in that list too.
+    build_capped_ = sim::at_unit_cap(sim::own_unit_count(observation));
     // DEPLOY: the first recycler on wheels that holds no order goes to the site.
     if (has_site_ && !deploy_done_ && !deploy_gave_up_) {
         deploy_done_ = std::any_of(

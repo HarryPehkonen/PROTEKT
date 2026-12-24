@@ -159,7 +159,9 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
     // not asked here (this function sees no bank): `Sim::enqueue` and the apply step ask it.
     if (const auto* placed = std::get_if<orders::Place>(&order.payload)) {
         return unit->kind == UnitKind::Constructor
-               && !at_unit_cap(side_unit_count(units, unit->side)) // G132: a site is a unit
+               // G132: a side at its cap places nothing either. (G147: a building takes no place
+               // under the cap any more, but the refusal is G132's and was not asked to move.)
+               && !at_unit_cap(side_unit_count(units, unit->side))
                && place_ok(seed, units, placed->kind, placed->turned, placed->tile_x,
                            placed->tile_y);
     }
