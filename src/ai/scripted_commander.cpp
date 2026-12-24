@@ -133,6 +133,30 @@ bool remembers_human(const sim::Observation& observation) {
                           [](const sim::Sighting& s) { return s.sight == sim::Sight::Stale; });
 }
 
+/// G151: the buildings this side knows of, its own and the other's, as `seat_holds` asks for them.
+std::vector<sim::Unit> known_buildings(const sim::Observation& now) {
+    std::vector<sim::Unit> buildings;
+    const auto take = [&buildings](const std::vector<sim::UnitView>& views) {
+        for (const sim::UnitView& view : views) {
+            if (!sim::has_footprint(view.kind)) {
+                continue;
+            }
+            sim::Unit& unit = buildings.emplace_back();
+            unit.id = view.id;
+            unit.kind = view.kind;
+            unit.side = view.side;
+            unit.x = sim::Fixed::from_raw(view.raw_x);
+            unit.y = sim::Fixed::from_raw(view.raw_y);
+            unit.turned = view.turned;
+            unit.hp = view.hp;
+            unit.alive = true;
+        }
+    };
+    take(now.own);
+    take(sim::known_enemies(now));
+    return buildings;
+}
+
 } // namespace
 
 ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& script,
@@ -186,9 +210,14 @@ void ScriptedCommander::bind_economy(const sim::Script& script, bool keep) {
     deploy_gave_up_ = false;
 }
 
-void ScriptedCommander::bind_holds(const sim::Script& script) {
+void ScriptedCommander::bind_holds(const sim::Script& script, const sim::Observation& now) {
     holds_.clear();
-    for (const sim::ScriptHold& hold : script.holds) {
+    std::vector<std::vector<sim::HoldSeat>> seats;
+    if (now.terrain.has_value() && !script.holds.empty()) {
+        seats = sim::seat_holds(script, *now.terrain, known_buildings(now), now.volumes);
+    }
+    for (std::size_t i = 0; i < script.holds.size(); ++i) {
+        const sim::ScriptHold& hold = script.holds.at(i);
         HoldState state;
         state.at = hold.at;
         state.from = hold.from;
@@ -197,11 +226,18 @@ void ScriptedCommander::bind_holds(const sim::Script& script) {
         state.point_found = false;
         for (const sim::ScriptPoint& point : script.points) {
             if (point.name == hold.at) {
-                state.x = point.x;
-                state.y = point.y;
                 state.point_found = true;
+                if (seats.empty()) { // a hand-built view knows no ground to seat anyone on
+                    for (const sim::UnitKind kind : hold.units) {
+                        state.seats.push_back(sim::HoldSeat{kind, point.x, point.y, false});
+                    }
+                }
             }
         }
+        if (!seats.empty()) {
+            state.seats = std::move(seats.at(i));
+        }
+        state.seats.resize(hold.units.size());
         holds_.push_back(std::move(state));
     }
 }
@@ -220,7 +256,7 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     version_ = 1;
     told_deploy_done_ = false;
     bind_economy(script, false);
-    bind_holds(script);
+    bind_holds(script, opening);
     if (trace_ != nullptr) {
         trace_at(opening.tick) << "script loaded (version 1): " << script.waves.size()
                                << " wave(s), " << script.holds.size() << " hold(s)\n";
@@ -330,7 +366,7 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
     waves_ = std::move(next);
     const bool keep_economy = !script.economy_written;
     bind_economy(script, keep_economy);
-    bind_holds(script);
+    bind_holds(script, now);
     scripted_ = true;
     ++version_;
     told_deploy_done_ = false;
@@ -719,9 +755,12 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
             if (!contains_raw(hold->ordered, unit.id.value)) {
                 hold->ordered.push_back(unit.id.value);
                 const bool turret = sim::is_turret(unit.kind);
-                // Already up on the point (a reload kept the same hold): nothing to take down.
-                const bool up_there = unit.kind == sim::UnitKind::DeployedTurret
-                                      && unit.x == hold->x && unit.y == hold->y;
+                const auto slot = std::find(hold->ids.begin(), hold->ids.end(), unit.id);
+                const sim::HoldSeat& seat
+                    = hold->seats.at(static_cast<std::size_t>(slot - hold->ids.begin()));
+                // Already up on its seat (a reload kept the same hold): nothing to take down.
+                const bool up_there = unit.kind == sim::UnitKind::DeployedTurret && unit.x == seat.x
+                                      && unit.y == seat.y;
                 if (trace_ != nullptr) { // G90: said on the hold's line, from this very decision
                     hold->sent_now += (hold->sent_now.empty() ? "" : ", ");
                     hold->sent_now
@@ -730,11 +769,11 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
                            + (turret ? (up_there ? " already up" : " to deploy") : " to guard");
                 }
                 if (turret && !up_there) {
-                    out.push_back(sim::Order{unit.id, sim::orders::Deploy{hold->x, hold->y}});
+                    out.push_back(sim::Order{unit.id, sim::orders::Deploy{seat.x, seat.y}});
                 } else if (!turret) {
                     out.push_back(
-                        sim::Order{unit.id, sim::orders::GuardAt{sim::Fixed::from_int(hold->x),
-                                                                 sim::Fixed::from_int(hold->y)}});
+                        sim::Order{unit.id, sim::orders::GuardAt{sim::Fixed::from_int(seat.x),
+                                                                 sim::Fixed::from_int(seat.y)}});
                 }
             }
             continue; // ordered, once; the default posts below never override a hold

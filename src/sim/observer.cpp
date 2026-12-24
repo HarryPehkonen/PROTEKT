@@ -467,7 +467,9 @@ UnitView view_of(const Unit& unit) {
                     unit.vx.raw,
                     unit.vy.raw,
                     unit.stance == Stance::Idle,
-                    is_producer(unit.kind) ? unit.queue.count : std::uint8_t{0}};
+                    is_producer(unit.kind) ? unit.queue.count : std::uint8_t{0},
+                    Posture{},
+                    unit.turned};
 }
 
 } // namespace
@@ -479,6 +481,7 @@ Observation observe(const Sim& sim, Side side) {
     Observation observation{};
     observation.tick = sim.tick();
     observation.terrain = sim.seed();
+    observation.volumes = sim.volumes(); // G151
     observation.pools = sim.pools();
     observation.scrap = sim.scraps();
     observation.ore = sim.ore(side);

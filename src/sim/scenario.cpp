@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -493,6 +494,91 @@ std::string check_script_sites(const Script& script, std::uint64_t seed,
     return {};
 }
 
+namespace {
+
+/// The middle of a turret's tile, the corner any other kind guards: where a `HoldSeat` stands, raw.
+std::array<std::int64_t, 2> seat_at(const HoldSeat& seat) noexcept {
+    const std::int64_t half = is_turret(seat.kind) ? Fixed::kOne / 2 : 0;
+    return {(std::int64_t{seat.x} * Fixed::kOne) + half,
+            (std::int64_t{seat.y} * Fixed::kOne) + half};
+}
+
+/// The tiles of the seat square as offsets from its middle, nearest first, rows in order on a tie.
+std::vector<std::array<int, 2>> seat_offsets() {
+    std::vector<std::array<int, 2>> offsets;
+    for (int dy = -kHoldSeatTiles; dy <= kHoldSeatTiles; ++dy) {
+        for (int dx = -kHoldSeatTiles; dx <= kHoldSeatTiles; ++dx) {
+            offsets.push_back({dx, dy});
+        }
+    }
+    std::stable_sort(offsets.begin(), offsets.end(), [](const auto& a, const auto& b) {
+        return (a[0] * a[0]) + (a[1] * a[1]) < (b[0] * b[0]) + (b[1] * b[1]);
+    });
+    return offsets;
+}
+
+} // namespace
+
+std::vector<std::vector<HoldSeat>> seat_holds(const Script& script, std::uint64_t seed,
+                                              std::span<const Unit> units,
+                                              std::span<const PlacedVolume> volumes) {
+    std::vector<Unit> buildings;
+    std::copy_if(units.begin(), units.end(), std::back_inserter(buildings),
+                 [](const Unit& unit) { return unit.alive && has_footprint(unit.kind); });
+    const auto point_named = [&script](const std::string& name) {
+        return std::find_if(script.points.begin(), script.points.end(),
+                            [&name](const ScriptPoint& p) { return p.name == name; });
+    };
+    const auto yard = point_named(script.economy.deploy);
+    const bool has_yard = !script.economy.deploy.empty() && yard != script.points.end();
+    const std::vector<std::array<int, 2>> offsets = seat_offsets();
+    std::vector<HoldSeat> given;
+    const auto clear = [&given](const HoldSeat& seat) {
+        const auto at = seat_at(seat);
+        return std::none_of(given.begin(), given.end(), [&](const HoldSeat& other) {
+            const auto there = seat_at(other);
+            const std::int64_t dx = at[0] - there[0];
+            const std::int64_t dy = at[1] - there[1];
+            const std::int64_t keep = clearance(seat.kind, other.kind);
+            return (dx * dx) + (dy * dy) < keep * keep;
+        });
+    };
+    std::vector<std::vector<HoldSeat>> seats;
+    for (const ScriptHold& hold : script.holds) {
+        std::vector<HoldSeat>& mine = seats.emplace_back();
+        const auto point = point_named(hold.at);
+        for (const UnitKind kind : hold.units) {
+            HoldSeat seat{kind, 0, 0, false};
+            if (point == script.points.end()) {
+                mine.push_back(seat);
+                continue;
+            }
+            for (const auto& [dx, dy] : offsets) {
+                seat.x = point->x + dx;
+                seat.y = point->y + dy;
+                // The point is not asked about here: `check_script_holds` has, by name.
+                const bool the_point = dx == 0 && dy == 0;
+                if (clear(seat)
+                    && (the_point
+                        || ((!has_yard || !footprint_at(yard->x, yard->y).covers(seat.x, seat.y))
+                            && seat_reached(seed, buildings, volumes, kind, point->x, point->y,
+                                            seat.x, seat.y)))) {
+                    seat.seated = true;
+                    break;
+                }
+            }
+            if (seat.seated) {
+                given.push_back(seat);
+            } else {
+                seat.x = point->x;
+                seat.y = point->y;
+            }
+            mine.push_back(seat);
+        }
+    }
+    return seats;
+}
+
 std::string check_script_holds(const Script& script, std::uint64_t seed,
                                std::span<const Unit> units, std::span<const PlacedVolume> volumes,
                                Side side) {
@@ -542,6 +628,18 @@ std::string check_script_holds(const Script& script, std::uint64_t seed,
                        + std::string(spec_of(kind).name)
                        + "' is a building or the point is ground no unit may enter";
             }
+        }
+    }
+    const std::vector<std::vector<HoldSeat>> seats = seat_holds(script, seed, units, volumes);
+    for (std::size_t i = 0; i < seats.size(); ++i) {
+        const std::vector<HoldSeat>& hold = seats.at(i);
+        const auto room = std::count_if(hold.begin(), hold.end(),
+                                        [](const HoldSeat& seat) { return seat.seated; });
+        if (static_cast<std::size_t>(room) != hold.size()) {
+            return "the hold at '" + script.holds.at(i).at + "' has room for "
+                   + std::to_string(room) + " of its " + std::to_string(hold.size())
+                   + " units to stand clear of one another within " + std::to_string(kHoldSeatTiles)
+                   + " tiles of the point";
         }
     }
     return {};

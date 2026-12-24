@@ -10,6 +10,7 @@
 #include "protekt/sim/sight.hpp"
 #include "protekt/sim/spec.hpp"
 #include "protekt/sim/units.hpp"
+#include "protekt/sim/volume.hpp"
 
 namespace protekt::sim {
 
@@ -42,6 +43,8 @@ struct UnitView {
     /// `Stand`, because a side does not know what the other's file told its units. Last, and
     /// `Stand` by default, so a hand-built view stands.
     Posture posture{};
+    /// G151: a building stood turned (`Unit::turned`): which way its footprint lies.
+    bool turned{false};
 };
 
 struct Observation {
@@ -75,6 +78,9 @@ struct Observation {
     /// side has hit one of its units so far in the battle. A side knows when it is shot (nothing
     /// says by whom or where: that is the knowledge model's business). Zero for a hand-built one.
     std::uint32_t hits_taken{};
+    /// G151: the rest of THE GROUND (`terrain`): the map's volumes, which stop a unit too tall for
+    /// them. Empty for a hand-built one.
+    std::vector<PlacedVolume> volumes{};
 };
 
 /// G86: the enemy units this observation's side KNOWS, as it knows them: every one when the model

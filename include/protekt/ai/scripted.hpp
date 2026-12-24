@@ -285,8 +285,7 @@ private:
     struct HoldState {
         std::string at{};
         std::string from{};
-        std::int32_t x{};
-        std::int32_t y{};
+        std::vector<sim::HoldSeat> seats{}; ///< G151: where each slot's unit goes: never one point
         std::vector<sim::UnitKind> kinds{};
         std::vector<sim::UnitId> ids{};
         std::vector<std::uint32_t> ordered{}; ///< ids already given their one order here
@@ -314,7 +313,7 @@ private:
                                 const sim::UnitView& scout) const;
     [[nodiscard]] bool on_mission(sim::UnitId unit) const;
     void claim_built(const sim::Observation& observation);
-    void bind_holds(const sim::Script& script);
+    void bind_holds(const sim::Script& script, const sim::Observation& now);
     void fill_holds(const sim::Observation& observation);
     /// G84: the hold `unit` fills, or null. Issues its order once, when the hold is active.
     [[nodiscard]] HoldState* hold_of(sim::UnitId unit);

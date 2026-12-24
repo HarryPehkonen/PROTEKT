@@ -272,6 +272,13 @@ enum class HoldGround : std::uint8_t {
                                      std::span<const PlacedVolume> volumes, const Unit& unit,
                                      int tile_x, int tile_y);
 
+/// G151: whether a unit of `kind` that got to tile (`from_x`, `from_y`) could stand and be held on
+/// tile (`tile_x`, `tile_y`) near it instead: the planner's own route from the one to the other
+/// (`plan_route`, no more than `kDetourBudgetBuilding` tiles: it is asked of neighbours).
+[[nodiscard]] bool seat_reached(std::uint64_t seed, std::span<const Unit> units,
+                                std::span<const PlacedVolume> volumes, UnitKind kind, int from_x,
+                                int from_y, int tile_x, int tile_y);
+
 /// Whether a deploy aimed at tile (`tile_x`, `tile_y`) has somewhere to stand: the tile is on the
 /// map, and every tile of `footprint_at(tile_x, tile_y)` is ground a unit may enter
 /// (`tile_passable`) and inside no other building's footprint (`building_blocks`). Asked when the

@@ -189,8 +189,9 @@ struct ScriptEconomy {
 /// built ones as they appear -- holds take their built units BEFORE the waves do, so a repeating
 /// wave cannot starve a hold). A turret is ordered `Deploy` on the point's tile (it crawls there,
 /// puts its gun up and is rooted); every other kind `GuardAt` the point (it goes, then defends it
-/// rather than charging). `from`, when said, is a wave's name: the hold is ordered only once that
-/// wave has been sent.
+/// rather than charging). G151: no two units are sent to one place -- the first has the point, each
+/// other its own seat beside it (`seat_holds`). `from`, when said, is a wave's name: the hold is
+/// ordered only once that wave has been sent.
 struct ScriptHold {
     std::string at{};
     std::vector<UnitKind> units{};
@@ -263,13 +264,39 @@ struct Script {
 [[nodiscard]] std::string check_script_sites(const Script& script, std::uint64_t seed,
                                              std::span<const Unit> units);
 
+/// G151: THE PLACE OF ONE UNIT OF A HOLD. A turret's is the tile it deploys on (it stands in the
+/// middle); any other kind's is the corner a `GuardAt` names, as the point itself always was.
+struct HoldSeat {
+    UnitKind kind{};
+    int x{};
+    int y{};
+    /// False when no ground within `kHoldSeatTiles` would take it: it has the point, as before.
+    bool seated{false};
+};
+
+/// G151: how far (Chebyshev, tiles) from its point a hold seats its units: 17 x 17 tiles.
+inline constexpr int kHoldSeatTiles = 8;
+
+/// G151: A HOLD GIVES EACH OF ITS UNITS ITS OWN PLACE -- one inner entry per entry of
+/// `ScriptHold::units`, in the holds' order. The point first, then the nearest tiles to it (by
+/// distance, rows in order on a tie) that are at least `clearance` of the two kinds from every seat
+/// given out before (the other holds' too), outside the footprint of the economy's deploy site, and
+/// that the unit can get to from the point and stand on (`seat_reached`). Only the BUILDINGS among
+/// `units` count: a vehicle may move, and the hold's own turrets must not close their seats to
+/// themselves when a script is loaded again. A hold of one unit is seated on its point.
+[[nodiscard]] std::vector<std::vector<HoldSeat>> seat_holds(const Script& script,
+                                                            std::uint64_t seed,
+                                                            std::span<const Unit> units,
+                                                            std::span<const PlacedVolume> volumes);
+
 /// G84: whether every unit a hold names can get to its point, asked of the ENEMY units that stand
 /// at tick 0 (`hold_ground`: the planner's own route over the real ground and bodies, and a tile
 /// the unit can stand and hold on). Empty when they can; otherwise the reason, NAMING THE POINT
 /// and the unit that cannot go. A kind with no unit at tick 0 (one only the factory makes) is
 /// asked of the ground alone -- the parser and `check_script` already ask that of every point. A
 /// point inside the footprint of the economy's deploy site is refused too: open at tick 0, it is
-/// the recycler's wall later.
+/// the recycler's wall later. G151: and a hold is refused when its units could not all stand round
+/// the point TOGETHER (`seat_holds`).
 [[nodiscard]] std::string check_script_holds(const Script& script, std::uint64_t seed,
                                              std::span<const Unit> units,
                                              std::span<const PlacedVolume> volumes,
