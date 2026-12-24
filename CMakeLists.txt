@@ -406,6 +406,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_scavenger.cpp
         tests/test_pools.cpp
         tests/test_auto_deploy.cpp
+        tests/test_arrival.cpp
         tests/test_store_gauge.cpp
         tests/test_pool_vent.cpp
         tests/test_pool_balance.cpp

@@ -253,14 +253,22 @@ TEST(Routing, AGoalOnACraterIsApproachedAndTheDriveEndsBesideIt) {
     const UnitId tank{2};
     const Fixed start_x = sim.find(tank)->x;
     sim.enqueue(Order{tank, orders::MoveTo{Fixed::from_int(goal_x), Fixed::from_int(goal_y)}});
+    bool planned = false; // it had a route while it drove
+    bool beside = true;   // ... and every route it had ended beside the goal
     for (int tick = 0; tick < 1500; ++tick) {
         sim.step();
+        const Route& route = sim.find(tank)->route;
+        planned = planned || (route.has_goal && route.count > 0);
+        beside = beside && (!route.has_goal || route.ring_goal);
     }
     const Unit* unit = sim.find(tank);
-    EXPECT_TRUE(unit->route.has_goal) << "it tried to plan";
+    EXPECT_TRUE(planned) << "it never had a route";
+    EXPECT_TRUE(beside) << "the route says the goal itself cannot be entered";
+    // G145: at the end of that route the order is over: Idle, nothing left planned.
+    EXPECT_EQ(unit->stance, Stance::Idle);
+    EXPECT_FALSE(unit->route.has_goal);
+    EXPECT_EQ(unit->route.count, 0);
     EXPECT_EQ(unit->route.failure, RouteFailure::None) << "and the plan found ground beside it";
-    EXPECT_GT(unit->route.count, 0);
-    EXPECT_TRUE(unit->route.ring_goal) << "the route says the goal itself cannot be entered";
     EXPECT_GT(std::abs((static_cast<double>(unit->x.raw) / Fixed::kOne)
                        - (static_cast<double>(start_x.raw) / Fixed::kOne)),
               5.0)

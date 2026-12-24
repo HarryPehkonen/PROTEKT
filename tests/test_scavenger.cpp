@@ -173,17 +173,24 @@ TEST(Scavenger, AWreckIsBankedPieceByPieceOnTrips) {
 
 TEST(Scavenger, AnOrderOutranksScavengingEvenOverScrap) {
     // Told to go somewhere, it goes there and takes NOTHING on the way: only an idle scavenger
-    // collects, and the player leads it to new litter with an order.
+    // collects, and the player leads it to new litter with an order. G145: the order ends when it
+    // arrives, so THERE it is idle, and collects what it was led to (it used to stand on it).
     Sim sim = Sim::create(fetch_battle());
     ASSERT_TRUE(step_until(sim, 600, [](const Sim& s) { return !s.scraps().empty(); }));
     const std::size_t pieces = sim.scraps().size();
     const Scrap target = sim.scraps().at(0);
     sim.enqueue(Order{sim.units().at(1).id, protekt::sim::orders::MoveTo{target.x, target.y}});
-    for (int i = 0; i < 600; ++i) {
+    sim.step();
+    int driving = 0;
+    for (; driving < 600 && sim.units().at(1).stance == Stance::MoveTo; ++driving) {
+        ASSERT_EQ(sim.ore(Side::Player), 0) << "tick " << driving;
+        ASSERT_EQ(sim.scraps().size(), pieces) << "it took litter on its way, tick " << driving;
         sim.step();
     }
-    EXPECT_EQ(sim.ore(Side::Player), 0);
-    EXPECT_EQ(sim.scraps().size(), pieces) << "it drove over the litter and took none of it";
+    EXPECT_GT(driving, 0) << "it was there already: the setup is wrong";
+    EXPECT_LT(driving, 600) << "it never arrived";
+    EXPECT_TRUE(step_until(sim, 600, [](const Sim& s) { return s.scraps().empty(); }))
+        << "arrived, it is idle: it collects what lies there";
 }
 
 TEST(Scavenger, TwoRunsOfTheSameBattleBankTheSameOre) {

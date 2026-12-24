@@ -1144,9 +1144,9 @@ bool ScriptedCommander::think_search(const sim::Observation& observation, const 
         start(memo.wound_x, memo.wound_y);
     }
     // Still driving to the current leg: leave it alone until it arrives, is refused, or its time
-    // is up. (A MoveTo that has arrived does NOT go idle in the sim -- it stays a MoveTo, at rest
-    // -- so arrival is read from where the unit is: within two tiles of the goal, the sim's own
-    // stop radius being one; and "stopped" from its velocity, twice running.)
+    // is up. (Arrival is read from where the unit is -- within two tiles of the goal, the sim's own
+    // stop radius being one -- so the next leg goes out before the sim ends this one (G145: a
+    // MoveTo that has arrived goes idle); and "stopped" from its velocity, twice running.)
     if (memo.leg >= 0) {
         const std::int64_t gx = (static_cast<std::int64_t>(memo.tx) << 16) - unit.raw_x;
         const std::int64_t gy = (static_cast<std::int64_t>(memo.ty) << 16) - unit.raw_y;

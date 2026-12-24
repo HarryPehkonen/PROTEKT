@@ -243,7 +243,8 @@ TEST(DeployRetry, ANewOrderStartsThePatienceAfresh) {
     ASSERT_GT(rig->unit().patience.retries, 0);
     rig->sim.enqueue(Order{rig->turret, orders::MoveTo{rig->unit().x, rig->unit().y}});
     rig->run(2);
-    EXPECT_EQ(rig->unit().stance, Stance::MoveTo);
+    // G145: a move to the spot it stands on is over at once (it used to stay a MoveTo for ever).
+    EXPECT_EQ(rig->unit().stance, Stance::Idle);
     EXPECT_EQ(rig->unit().patience.retries, 0);
     EXPECT_EQ(rig->unit().patience.wait, 0);
 }

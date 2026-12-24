@@ -206,7 +206,8 @@ TEST(IdleGuns, AnAttackOrderKeepsItsNamedTargetWhenANearerHostileAppears) {
 
 /// G111: the tank at (x, y) is sent 30 tiles west; `prey_side` is who stands `gap` tiles east of
 /// it. Returns where the tank stood after every tick of the first `ticks`, the tick it first came
-/// within the arrival radius (-1: never), and whether it ever fired.
+/// within the arrival radius (-1: never), and whether it ever fired. `route_kept` is asked until it
+/// arrives: arrival ends the order (G145).
 struct Drive {
     std::vector<std::pair<std::int64_t, std::int64_t>> path;
     int arrived = -1;
@@ -230,8 +231,10 @@ struct Drive {
         sim.step();
         const Unit& unit = *sim.find(tank);
         out.path.emplace_back(unit.x.raw, unit.y.raw);
-        out.route_kept = out.route_kept && unit.stance == Stance::MoveTo && unit.guard_x == gx
-                         && unit.guard_y == gy;
+        out.route_kept
+            = out.route_kept
+              && (out.arrived >= 0
+                  || (unit.stance == Stance::MoveTo && unit.guard_x == gx && unit.guard_y == gy));
         const std::int64_t dx = unit.x.raw - gx.raw;
         const std::int64_t dy = unit.y.raw - gy.raw;
         if (out.arrived < 0

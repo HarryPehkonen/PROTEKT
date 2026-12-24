@@ -387,7 +387,7 @@ TEST(Sim, DrivesAcrossFlatGroundAndArrives) {
     const Unit& tank = sim.units()[0];
     EXPECT_LT(fixed_abs(fixed_sub(tank.x, goal)), Fixed::from_raw(kArriveRadiusRaw))
         << "never arrived";
-    EXPECT_EQ(tank.stance, Stance::MoveTo);
+    EXPECT_EQ(tank.stance, Stance::Idle) << "G145: arrival ends the order (it stayed a MoveTo)";
 }
 
 TEST(Sim, ATurretMovesToATileAtCrawlSpeed) {

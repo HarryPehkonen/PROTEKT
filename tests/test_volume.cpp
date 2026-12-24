@@ -404,8 +404,12 @@ TEST(Jump, AJumpBattleHashesToTheFirstRecordedValuesAndTheHeightIsPartOfThem) {
     // -- hashed while it is in the air -- is its own height less a higher ground. It lands on the
     // same tick at the same place, so the END value is unchanged (2778783620914854318, both
     // ways). Two runs agree.
+    // RE-RECORDED, G145 (arrival is final): the END value only; old value 2778783620914854318 is
+    // the code at 7b384bc. The one tank here arrives before the run ends and is now Idle with no
+    // route, where it stood under a MoveTo it had finished. With `move_ends_here` answering false
+    // (a temporary toggle, removed) the old value comes back exactly. Mid-air it has not arrived.
     EXPECT_EQ(mid_air, 4544634129219976427ULL);
-    EXPECT_EQ(jumped.state_hash(), 2778783620914854318ULL);
+    EXPECT_EQ(jumped.state_hash(), 15927953904319932598ULL);
 }
 
 TEST(Jump, ABuildingAndAFactoryCannotJump) {

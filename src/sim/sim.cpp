@@ -2863,6 +2863,75 @@ bool clear_goal_of_friends(std::vector<Unit>& units, const WorldGround& ground, 
     return spot;
 }
 
+/// G145: WHOSE MOVE ENDS AT ITS DESTINATION: a unit under a `MoveTo` ORDER. Not the helm's (the
+/// player's heading, re-stated every frame), not a unit in the air (it ends its move once it has
+/// landed), and not a posture's own walk (`PostureLeg::Approach`, `Return`, `Flee`), which the
+/// posture ends itself and reads the stance of to do it.
+[[nodiscard]] bool move_ends_here(const Unit& unit, bool helm) noexcept {
+    return unit.stance == Stance::MoveTo && !helm && !airborne(unit)
+           && unit.posture_leg != PostureLeg::Approach && unit.posture_leg != PostureLeg::Return
+           && unit.posture_leg != PostureLeg::Flee;
+}
+
+/// G145: ARRIVAL IS FINAL. The move is over: Idle, no route, no goal, nothing planned again. Only
+/// when it ended BESIDE its goal (`beside`: a crowd, a rim or a building kept it out of the arrival
+/// radius) does the empty route say so -- `ring_goal`, with the goal and the tile it stands on --
+/// so that the same order given again (`settled_beside`) is seen to be done already. A commander
+/// that repeats its orders would otherwise buy a plan with every one of them.
+void settle_move(Unit& unit, bool beside) noexcept {
+    unit.stance = Stance::Idle;
+    unit.target = UnitId{};
+    unit.vx = Fixed::zero();
+    unit.vy = Fixed::zero();
+    unit.shove_ticks = 0;
+    unit.detour = Detour{};
+    unit.route = Route{};
+    if (beside) {
+        unit.route.ring_goal = true;
+        unit.route.goal = tile_of(unit.guard_x, unit.guard_y);
+        unit.route.from = tile_of(unit.x, unit.y);
+    }
+}
+
+/// G145: this unit has already ended a move beside this very goal, and stands where it ended it.
+[[nodiscard]] bool settled_beside(const Unit& unit) noexcept {
+    return unit.route.ring_goal && !unit.route.has_goal
+           && unit.route.goal == tile_of(unit.guard_x, unit.guard_y)
+           && unit.route.from == tile_of(unit.x, unit.y);
+}
+
+/// G145: A CROWD'S DESTINATION IS A DISC. Three to six bodies fit inside the arrival radius; the
+/// twentieth unit sent to the tile never will be. `unit`, on its way, has run into the friend
+/// `ahead`: its move is over there when `ahead` has ended ITS move to the same tile and `unit`
+/// stands within the disc the crowd fills -- the arrival radius squared, and one clearance squared
+/// for every friend that settled there nearer the goal than `unit` is. So the first arrivals take
+/// the middle, the disc grows as they do, and a queue does not stop where its head did (a line of n
+/// is n clearances long, the disc's radius is only the root of n): it goes on round.
+///
+/// COST: asked on a tick it touches a standing friend, and only a friend settled on the same tile
+/// buys the one pass over the units.
+[[nodiscard]] bool crowd_is_there(std::span<const Unit> units, const Unit& unit,
+                                  const Unit& ahead) noexcept {
+    const TileXY goal = tile_of(unit.guard_x, unit.guard_y);
+    const auto settled = [&](const Unit& other) {
+        return other.alive && other.id != unit.id && other.side == unit.side
+               && other.stance == Stance::Idle && profile(other.kind).mobile && standing(other)
+               && tile_of(other.guard_x, other.guard_y) == goal;
+    };
+    if (!settled(ahead)) {
+        return false;
+    }
+    const std::int64_t here = dist2(unit.x, unit.y, unit.guard_x, unit.guard_y);
+    std::int64_t disc = std::int64_t{kArriveRadiusRaw} * kArriveRadiusRaw;
+    for (const Unit& other : units) {
+        if (settled(other) && dist2(other.x, other.y, unit.guard_x, unit.guard_y) < here) {
+            const std::int64_t gap = clearance(unit.kind, other.kind);
+            disc += gap * gap;
+        }
+    }
+    return here < disc;
+}
+
 void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const WorldGround& ground,
            PlanMeter& meter, bool helm) noexcept {
     unit.vx = Fixed::zero();
@@ -2996,6 +3065,13 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
             std::swap(unit.guard_x, unit.patrol_x);
             std::swap(unit.guard_y, unit.patrol_y);
         }
+        if (move_ends_here(unit, helm)) {
+            settle_move(unit, false); // G145: there, so the order is over
+        }
+        return;
+    }
+    if (move_ends_here(unit, helm) && settled_beside(unit)) {
+        settle_move(unit, true); // G145: the order it has already carried out, given again
         return;
     }
     // The route, if there is one: aim at the current waypoint (a tile center) and pop it on
@@ -3066,6 +3142,9 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
         if (unit.stance == Stance::Fetch && unit.route.ring_goal && !unit.route.hold_goal
             && clear_goal_of_friends(units, ground, unit, goal_x, goal_y, meter)) {
             unit.route = Route{};
+        }
+        if (move_ends_here(unit, helm)) {
+            settle_move(unit, true); // G145: ... and for a move that is the end of the order
         }
         return; // it has come as near as ground it can hold allows: the rim itself is not for it
     }
@@ -3391,7 +3470,7 @@ void build_pushed(const WorldGround& ground, Unit& unit, const StepRefusals& ref
 // two units each waiting for the other, because the one that cannot route round pushes, and a push
 // always makes headway. A FOE in the way is shoved, as it always was.
 void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile& prof, Unit& unit,
-          PlanMeter& meter) noexcept {
+          PlanMeter& meter, bool helm) noexcept {
     if (unit.vx.raw == 0 && unit.vy.raw == 0) {
         return;
     }
@@ -3429,6 +3508,10 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
     if (const Unit* ahead
         = vehicle_in_the_way(units, unit, plan.step.dx, plan.step.dy, Whose::Friend);
         ahead != nullptr) {
+        if (move_ends_here(unit, helm) && crowd_is_there(units, unit, *ahead)) {
+            settle_move(unit, true); // G145: at the edge of the crowd sent where it was sent
+            return;
+        }
         plan_around_friends(ground, unit, *ahead, meter);
         if (meter.refusals != nullptr) {
             meter.refusals->friend_id = ahead->id.value;
@@ -4722,7 +4805,7 @@ void Sim::step(StepTimings* timings) {
         const Fixed from_x = Fixed::from_raw(static_cast<std::int32_t>(unit.x.raw - strafe.dx));
         const Fixed from_y = Fixed::from_raw(static_cast<std::int32_t>(unit.y.raw - strafe.dy));
         if (!(unit.kind == UnitKind::Turret && !turret_may_move(unit))) {
-            move(units_, flight, prof, unit, meter_);
+            move(units_, flight, prof, unit, meter_, unit.id == driven_);
         }
         if (aloft) {
             settle(plain, unit, own_height); // a jump, steered in the air as M5 made it
