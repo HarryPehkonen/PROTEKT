@@ -1,5 +1,6 @@
 #include "protekt/sim/trace.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 
@@ -230,6 +231,26 @@ std::string deploy_note_line(const DeployNote& note) {
     const auto tile = [](std::uint16_t x, std::uint16_t y) {
         return "(" + std::to_string(x) + "," + std::to_string(y) + ")";
     };
+    // G144: the drive's own endings. `blocked_*` is the spot, `at_*` where the turret stands.
+    const std::string who
+        = "unit " + std::to_string(note.unit.value) + " at tile " + tile(note.at_x, note.at_y);
+    const std::string spot = tile(note.blocked_x, note.blocked_y);
+    if (note.kind == DeployNote::Kind::Retry) {
+        return "deploy retry " + std::to_string(std::max<int>(note.tries, 1)) + " of "
+               + std::to_string(kDeployRetries) + ": " + who + " plans again for " + spot
+               + ", the last drive ended " + to_string(note.why);
+    }
+    if (note.kind == DeployNote::Kind::GaveUp) {
+        return "deploy refused: " + who + " could not reach " + spot + " (" + to_string(note.why)
+               + ") after " + std::to_string(note.tries) + " retries in a row: the order ends";
+    }
+    if (note.kind == DeployNote::Kind::GroundGone) {
+        const std::string why = note.blocker.value != 0
+                                    ? "built over by unit " + std::to_string(note.blocker.value)
+                                    : std::string(note.steep ? "a slope that holds no unit"
+                                                             : "ground no unit may stand on");
+        return "deploy refused: the spot " + spot + " is " + why + ": " + who + ": the order ends";
+    }
     std::string line = "deploy refused: footprint blocked by ";
     line += note.blocker.value != 0 ? "unit " + std::to_string(note.blocker.value)
                                     : std::string("ground no unit may stand on");

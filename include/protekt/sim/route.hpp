@@ -860,6 +860,62 @@ template <class Ground>
     return route_detail::line_clear(ground, a, b, cliff, [](int, int) { return false; });
 }
 
+/// G144: IS `goal` SEALED OFF from `start` -- inside a pocket of ground that `start` is not in?
+/// Searched BACKWARDS from the goal, over the planner's own edges (`edge_blocked`, no corner cut),
+/// closing at most `budget` tiles. True only when the search ran out of GROUND, so true means there
+/// is no route; false means there may be one. (The planner's grazing rule for diagonals is left
+/// out: that only makes the pocket larger, never the answer wrong.)
+///
+/// WHY: a plan to such a goal searches every tile the unit can reach before it says `NoRoute` --
+/// measured at about a SECOND on the proving ground, in Release -- and a deploy that tries again
+/// asks every `kDeployRetryTicks`. The pocket round the goal is the small side: a post walled in by
+/// eight plants is sixteen tiles.
+template <class Ground>
+[[nodiscard]] bool sealed_off(const Ground& ground, TileXY goal, TileXY start, int budget) {
+    const auto index = [](int x, int y) { return (static_cast<std::size_t>(y) * kRouteTiles) + x; };
+    const auto height = [&](int x, int y) -> int {
+        if constexpr (HasHeights<Ground>) {
+            return ground.height(x, y);
+        } else {
+            return 0;
+        }
+    };
+    const auto way = [&](int x, int y) { return route_detail::slide_way_of(ground, x, y); };
+    std::vector<std::uint8_t> seen(index(0, kRouteTiles), 0);
+    std::vector<TileXY> open{goal};
+    seen.at(index(goal.x, goal.y)) = 1;
+    for (std::size_t at = 0; at < open.size(); ++at) {
+        const TileXY here = open.at(at);
+        if (here == start || at >= static_cast<std::size_t>(budget)) {
+            return false;
+        }
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int x = here.x + dx;
+                const int y = here.y + dy;
+                if ((dx == 0 && dy == 0) || !route_detail::in_map(x, y)
+                    || seen.at(index(x, y)) != 0) {
+                    continue;
+                }
+                const bool from_start = x == start.x && y == start.y;
+                if ((!from_start && ground.factor(x, y) == 0)
+                    || (dx != 0 && dy != 0
+                        && (ground.factor(x, here.y) == 0 || ground.factor(here.x, y) == 0))) {
+                    continue;
+                }
+                if constexpr (HasHeights<Ground>) {
+                    if (route_detail::edge_blocked(height, way, x, y, here.x, here.y, from_start)) {
+                        continue;
+                    }
+                }
+                seen.at(index(x, y)) = 1;
+                open.push_back(TileXY{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)});
+            }
+        }
+    }
+    return true;
+}
+
 /// The unit has been thrown off the leg `a` -> `b` once too often (`kReplanBudget`): shun the
 /// tiles that leg crosses -- the place that threw it -- at most `kShunTiles` of them, the ones
 /// nearest where it `stands` (Chebyshev, then the order along the leg), never `stands` itself nor
@@ -1010,6 +1066,29 @@ inline void build_tick(Route& route, bool nearer, bool waypoint) noexcept {
     }
     route.failure = RouteFailure::NoRoute;
     return true;
+}
+
+/// G144: A DEPLOY ORDER'S PATIENCE, a turret's. NOT hashed and in no dump, as G142's counters are
+/// not: every change of it follows from hashed state and the order log a dump carries, and what it
+/// decides (a plan, the order's end) is hashed.
+struct DeployPatience {
+    std::uint16_t wait{};       ///< ticks left standing before the next plan; zero: not waiting
+    std::uint8_t retries{};     ///< plans made again IN A ROW (`kDeployRetries`)
+    std::int32_t closest_raw{}; ///< the nearest this order has come to its spot (0: not yet looked)
+};
+
+/// G144, one tick of it. THE ONE THING THAT GIVES THE RETRIES BACK, besides a new order: the turret
+/// came a whole tile (`kStallProgressRaw`) nearer its spot than it has been under this order. Its
+/// own mark, not `Route::closest_raw`: that one starts over with every retry, so a turret pacing to
+/// and fro would look like one getting there.
+inline void deploy_progress(DeployPatience& patience, std::int64_t dist_raw) noexcept {
+    const std::int32_t here = static_cast<std::int32_t>(std::max<std::int64_t>(dist_raw, 1));
+    if (patience.closest_raw == 0) {
+        patience.closest_raw = here;
+    } else if (here + kStallProgressRaw <= patience.closest_raw) {
+        patience.closest_raw = here;
+        patience.retries = 0;
+    }
 }
 
 /// Squared distance from a point to the segment a-b, all in 1/256 tiles (so nothing overflows).

@@ -333,6 +333,7 @@ void apply_posted(Unit& unit, Stance stance, Fixed x, Fixed y, Fixed x2, Fixed y
     unit.target = UnitId{};
     unit.route.age = kRouteAgeFresh; // a new goal re-plans at once; the same goal keeps its route
     unit.fetch_beats = 0; // a new order is a new trip: nothing carries over from the old one
+    unit.patience = DeployPatience{}; // G144: nor any retries of a deploy
 }
 
 /// One tick of sideways drift. Applied where the order is, not stored: the lateral term is an input
@@ -2248,10 +2249,15 @@ bool wants_to_leave(const Unit& unit) noexcept {
 }
 
 /// G140: the nearest free tile to `spot` within `kDeployReachTiles`, on square rings out from it
-/// (ring 0 is the spot), row-major within a ring; never `avoid` (the tile it stands on, taken).
+/// (ring 0 is the spot), row-major within a ring; never `avoid` (the tile it stands on, taken), nor
+/// a tile whose slope throws a unit off (G144: sent there, its order would end for the ground).
 [[nodiscard]] bool free_deploy_tile(std::uint64_t seed, const std::vector<Unit>& units,
                                     const Unit& self, TileXY spot, const TileXY* avoid,
                                     TileXY& found) noexcept {
+    const WorldGround slopes{seed, {}, false};
+    const auto holds = [&slopes](int x, int y) {
+        return route_detail::slide_way_of(slopes, x, y) == std::array<int, 2>{0, 0};
+    };
     for (int ring = 0; ring <= kDeployReachTiles; ++ring) {
         for (int dy = -ring; dy <= ring; ++dy) {
             for (int dx = -ring; dx <= ring; ++dx) {
@@ -2262,7 +2268,7 @@ bool wants_to_leave(const Unit& unit) noexcept {
                 const int ty = spot.y + dy;
                 if (tx < 0 || ty < 0 || tx >= kRouteTiles || ty >= kRouteTiles
                     || (avoid != nullptr && tx == avoid->x && ty == avoid->y)
-                    || !tile_passable(seed, tx, ty)) {
+                    || !tile_passable(seed, tx, ty) || !holds(tx, ty)) {
                     continue;
                 }
                 const TileXY here{static_cast<std::uint8_t>(tx), static_cast<std::uint8_t>(ty)};
@@ -2274,6 +2280,77 @@ bool wants_to_leave(const Unit& unit) noexcept {
         }
     }
     return false;
+}
+
+/// G144: a turret on its way to the spot it is to deploy on.
+[[nodiscard]] bool deploying_turret(const Unit& unit) noexcept {
+    return unit.kind == UnitKind::Turret && unit.stance == Stance::Deploy;
+}
+
+/// G144: how near its spot a deploying unit stops (`steer`) and counts (`turret_deploy_step`).
+/// `fetch_beats` counts the times a turret's order was moved on to a free tile.
+[[nodiscard]] std::int64_t deploy_arrive_raw(const Unit& unit) noexcept {
+    return deploying_turret(unit) && unit.fetch_beats != 0 ? kDeployMovedArriveRaw
+                                                           : kArriveRadiusRaw;
+}
+
+/// G144: a `DeployNote` about the DRIVE of `unit`'s deploy order (`Retry`, `GaveUp`, `GroundGone`),
+/// filled in from the unit as it is.
+[[nodiscard]] DeployNote drive_note(DeployNote::Kind kind, const Unit& unit,
+                                    std::uint32_t tick) noexcept {
+    const TileXY at = tile_of(unit.x, unit.y);
+    const TileXY spot = tile_of(unit.guard_x, unit.guard_y);
+    DeployNote note{};
+    note.kind = kind;
+    note.tick = tick;
+    note.unit = unit.id;
+    note.blocked_x = spot.x;
+    note.blocked_y = spot.y;
+    note.at_x = at.x;
+    note.at_y = at.y;
+    note.why = unit.route.failure;
+    note.tries = unit.patience.retries;
+    return note;
+}
+
+void tell(const DeploySink* sink, const DeployNote& note) {
+    if (sink != nullptr && *sink) {
+        (*sink)(note);
+    }
+}
+
+/// G144: A DEPLOY ORDER IS NOT FINISHED BY A FAILED ROUTE. The drive to the spot has ended
+/// (`route.failure` says why): the turret keeps its order and stands `kDeployRetryTicks` before it
+/// plans again -- unless `kDeployRetries` in a row are spent, when the order ends and says so. The
+/// count is given back by `deploy_progress`, and by a new order, and by nothing else.
+void deploy_drive_failed(Unit& unit, std::uint32_t tick, const DeploySink* sink) {
+    if (unit.patience.retries >= kDeployRetries) {
+        tell(sink, drive_note(DeployNote::Kind::GaveUp, unit, tick));
+        refuse_order(unit);
+        unit.fetch_beats = 0;
+        unit.patience = DeployPatience{};
+        return;
+    }
+    ++unit.patience.retries;
+    unit.patience.wait = kDeployRetryTicks;
+    unit.vx = Fixed::zero();
+    unit.vy = Fixed::zero();
+}
+
+/// G144: the ground at the spot is gone for good, so waiting would not help: the order ends, whole,
+/// and `route.failure` and the note say why.
+void deploy_ground_gone(Unit& unit, UnitId builder, bool steep, std::uint32_t tick,
+                        const DeploySink* sink) {
+    DeployNote note = drive_note(DeployNote::Kind::GroundGone, unit, tick);
+    note.why = RouteFailure::NoRoute;
+    note.blocker = builder;
+    note.steep = steep;
+    tell(sink, note);
+    refuse_order(unit);
+    unit.fetch_beats = 0;
+    unit.patience = DeployPatience{};
+    unit.route = Route{};
+    unit.route.failure = RouteFailure::NoRoute;
 }
 
 /// THE TURRET'S DEPLOY AND UN-DEPLOY (TURRET-CMD). Called for every living turret, plain or
@@ -2290,6 +2367,10 @@ bool wants_to_leave(const Unit& unit) noexcept {
 /// `Turret` again with its stance as the order left it, so a move or a follow carries straight on.
 /// A count once begun runs to the end: Stop does not put the gun back. Both ways go through
 /// `deploy_ticks`, which on a deployed turret is the un-deploy's count.
+///
+/// A DEPLOY WHOSE DRIVE FAILS IS TRIED AGAIN (G144, `deploy_drive_failed`): the turret stands,
+/// still under its order, and plans again when `patience.wait` runs out here. Standing on its spot
+/// when the spot comes free, it deploys at once; it need not wait the rest out.
 bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scraps, Unit& unit,
                         std::uint64_t seed, std::uint32_t tick, const DeploySink* sink) noexcept {
     if (unit.kind == UnitKind::DeployedTurret) {
@@ -2324,11 +2405,14 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
     if (unit.kind != UnitKind::Turret) {
         return false;
     }
-    if (unit.stance != Stance::Deploy && unit.stance != Stance::Defend) {
-        unit.deploy_ticks = 0;
-        return false;
+    if (unit.stance != Stance::Deploy) {
+        unit.patience = DeployPatience{};
+        if (unit.stance != Stance::Defend) {
+            unit.deploy_ticks = 0;
+            return false;
+        }
     }
-    std::int64_t radius = kArriveRadiusRaw; // a spot: the radius a MoveTo stops in
+    std::int64_t radius = deploy_arrive_raw(unit); // a spot: the radius a MoveTo stops in
     if (unit.stance == Stance::Defend) {
         const Unit* enemy = find_const(units, unit.target);
         if (enemy == nullptr || !enemy->alive) {
@@ -2342,11 +2426,23 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
         radius = profile(UnitKind::Turret).weapon_range.raw;
     } else if (!tile_passable(seed, unit.guard_x.floor_int(), unit.guard_y.floor_int())
                || building_blocks(units, unit.guard_x.floor_int(), unit.guard_y.floor_int())) {
-        unit.stance = Stance::Idle; // the spot stopped being ground: the order ends whole
-        unit.deploy_ticks = 0;
-        unit.route = Route{};
-        unit.route.failure = RouteFailure::NoRoute; // and the order says why it ended
+        // The spot stopped being ground: the order ends whole, and says why.
+        deploy_ground_gone(unit, deploy_blocker(units, unit, tile_of(unit.guard_x, unit.guard_y)),
+                           false, tick, sink);
         return false;
+    } else {
+        deploy_progress(unit.patience, isqrt(dist2(unit.x, unit.y, unit.guard_x, unit.guard_y)));
+        // G144: the wait is over: `steer` plans again this very tick.
+        const bool waited = unit.patience.wait == 1;
+        if (unit.patience.wait != 0) {
+            --unit.patience.wait;
+        }
+        if (waited) {
+            tell(sink, drive_note(DeployNote::Kind::Retry, unit, tick));
+            unit.fetch_beats = 0; // its moves too: the ground round the spot may have cleared
+            unit.route.age = kRouteAgeFresh;
+            radius = deploy_arrive_raw(unit);
+        }
     }
     if (dist2(unit.x, unit.y, unit.guard_x, unit.guard_y) >= radius * radius) {
         unit.deploy_ticks = 0;
@@ -2367,6 +2463,9 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
         if (blocker.value == 0) {
             blocker = deploy_blocker(units, unit, under);
         }
+        if (blocker.value != 0 && unit.patience.wait != 0) {
+            return false; // waiting its turn beside a taken spot: asked, and told, when it is over
+        }
         if (blocker.value != 0) {
             DeployNote note{};
             note.tick = tick;
@@ -2381,31 +2480,38 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
                 = deploy_blocker(units, unit, under).value != 0 ? &under : nullptr;
             const TileXY spot = sent;
             // `fetch_beats` (a scavenger's, never a turret's) counts the moves of this order.
-            const bool moves_left = unit.fetch_beats < kDeployMoveLimit;
-            if (moves_left && free_deploy_tile(seed, units, unit, spot, taken_under, free_tile)) {
+            const bool room = free_deploy_tile(seed, units, unit, spot, taken_under, free_tile);
+            if (room && unit.fetch_beats >= kDeployMoveLimit) {
+                // G144: there IS room, it was only never got to first: not the end, a wait.
+                unit.route.failure = RouteFailure::NoRoute;
+                deploy_drive_failed(unit, tick, sink);
+                return false;
+            }
+            if (room) {
                 ++unit.fetch_beats;
+                if (!(free_tile == sent)) {
+                    unit.patience.closest_raw = 0; // another spot: its own mark, the same retries
+                }
                 unit.guard_x = tile_centre_of(free_tile.x);
                 unit.guard_y = tile_centre_of(free_tile.y);
                 unit.route.age = kRouteAgeFresh;
                 note.kind = DeployNote::Kind::Moved;
                 note.new_x = free_tile.x;
                 note.new_y = free_tile.y;
-                if (sink != nullptr && *sink) {
-                    (*sink)(note);
-                }
+                tell(sink, note);
                 return false; // on its way to the new spot
             }
             unit.stance = Stance::Idle;
             unit.fetch_beats = 0;
             unit.route = Route{};
             unit.route.failure = RouteFailure::NoRoute;
+            unit.patience = DeployPatience{};
             note.kind = DeployNote::Kind::NoRoom;
-            if (sink != nullptr && *sink) {
-                (*sink)(note);
-            }
+            tell(sink, note);
             return false;
         }
     }
+    unit.patience.wait = 0; // G144: it is there and it is deploying: nothing left to retry
     sweep_deploy_ground(scraps, seed, units, Footprint{under.x, under.y, 1, 1});
     if (++unit.deploy_ticks < deploy_count_ticks(unit)) {
         return true;
@@ -2415,6 +2521,7 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
     unit.target = UnitId{};
     unit.deploy_ticks = 0;
     unit.fetch_beats = 0;
+    unit.patience = DeployPatience{};
     unit.route = Route{};
     unit.detour = Detour{};
     return true;
@@ -2772,6 +2879,15 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
     case Stance::Fetch:
     // A deploy drives to its site's centre, which the order wrote into guard_x/guard_y.
     case Stance::Deploy:
+        // G144: a turret whose drive failed stands until its next plan (`turret_deploy_step`); one
+        // moved on to a free tile drives right on to it.
+        if (deploying_turret(unit)) {
+            if (unit.patience.wait != 0) {
+                return;
+            }
+            stop_radius = deploy_arrive_raw(unit);
+        }
+        break;
     // A recycle drives at its recycler, whose CURRENT position `recycle_step` writes into
     // guard_x/y.
     case Stance::Recycle:
@@ -2905,6 +3021,15 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
     const std::int32_t closest_before = unit.route.closest_raw;
     bool reached_waypoint = false;
     if (!hopping) {
+        // G144: a plan that found no way is not made again while the spot is sealed off: that is a
+        // search of the whole map for the same answer.
+        if (deploying_turret(unit) && unit.patience.retries != 0 && unit.route.age == kRouteAgeFresh
+            && unit.route.count == 0 && unit.route.failure == RouteFailure::NoRoute
+            && sealed_off(ground, tile_of(goal_x, goal_y), tile_of(unit.x, unit.y),
+                          kDetourBudgetBuilding)) {
+            deploy_drive_failed(unit, meter.tick, meter.deploy_notes);
+            return;
+        }
         update_route(unit, goal_x, goal_y, ground, meter);
         // A DEPLOY on ground the slope will not let it hold is refused by name: the turret would
         // stand on the rim and be thrown off before the gun came up.
@@ -2913,6 +3038,14 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
         }
         if (unit.route.failure != RouteFailure::None
             || route_stalled(unit.route, unit.x.raw, unit.y.raw)) {
+            if (deploying_turret(unit)) { // G144: not over: it waits, and tries again
+                if (unit.route.hold_goal) {
+                    deploy_ground_gone(unit, UnitId{}, true, meter.tick, meter.deploy_notes);
+                } else {
+                    deploy_drive_failed(unit, meter.tick, meter.deploy_notes);
+                }
+                return;
+            }
             refuse_order(unit); // no route, or no headway: say so, and stop pushing
             return;
         }
@@ -4501,6 +4634,7 @@ void Sim::step(StepTimings* timings) {
         meter_.refusals = watched ? &traced[slot].refusals : nullptr;
         meter_.tick = tick_;
         meter_.build_notes = &build_sink_;
+        meter_.deploy_notes = &deploy_sink_;
         const std::uint32_t plans_before = meter_.plans;
         // The deploy, before the mover: it may stand the recycler still, or turn it into a
         // building that does not move at all.

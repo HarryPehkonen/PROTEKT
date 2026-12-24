@@ -61,6 +61,11 @@ namespace protekt::sim {
 /// `[tick] `):
 ///   deploy refused: footprint blocked by unit 16: unit 21 at tile (129,235), goes to (128,235)
 ///   deploy refused: footprint blocked by unit 16: unit 21 at tile (129,235), no free footprint ...
+/// and G144's, for a turret whose drive to its spot failed:
+///   deploy retry 3 of 24: unit 23 at tile (128,236) plans again for (129,235), the last drive
+///   ended no_route deploy refused: unit 23 at tile (128,236) could not reach (129,235) (no_route)
+///   after 24 retries in a row: the order ends deploy refused: the spot (129,235) is built over by
+///   unit 40: unit 23 at tile (128,236): the order ends
 [[nodiscard]] std::string deploy_note_line(const DeployNote& note);
 
 /// G142: ONE LINE for a `BuildNote`, the form `--script-trace` carries (the caller prefixes

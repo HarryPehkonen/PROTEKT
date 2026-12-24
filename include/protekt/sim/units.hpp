@@ -445,6 +445,7 @@ struct Unit {
     /// THE PLACES THIS UNIT'S ROUTES NOW GO ROUND (G32, `Shuns` in route.hpp): the tiles of a leg
     /// that threw it `kReplanBudget` times, each for `kShunTicks`. Hashed only while any is held.
     Shuns shuns{};
+    DeployPatience patience{}; ///< G144: a turret's `Deploy` order only
     /// The batch this unit was BUILT in (BUILD-QUEUE): the id its queue entry carried. Zero for a
     /// unit the scenario placed, which belongs to no batch; a lone build gets an id of its own, so
     /// a built unit's is never zero. The row groups by it. Hashed only when non-zero,
@@ -789,6 +790,20 @@ inline constexpr int kDeployReachTiles = 3;
 /// a turret stops within a tile of the spot it is sent to, so it can stand on a tile that is taken
 /// beside a spot that is free, and it is sent on; this is the bound on that.
 inline constexpr std::uint8_t kDeployMoveLimit = 6;
+
+/// G144: A TURRET THAT COULD NOT DEPLOY TRIES AGAIN. A deploy whose drive ended (no route, no
+/// headway, or its moves spent) is not over: the turret stands where it is, still under its order,
+/// for `kDeployRetryTicks` (ten seconds), then plans again -- at most `kDeployRetries` times IN A
+/// ROW, four minutes of standing besides what each drive takes. Then, and only then, the order ends
+/// and says so.
+inline constexpr std::uint16_t kDeployRetryTicks = 300;
+inline constexpr std::uint8_t kDeployRetries = 24;
+
+/// G144: WHERE A TURRET MOVED ON TO A FREE TILE STOPS: half a tile from its centre, so it is ON
+/// that tile. An order's own spot is reached within `kArriveRadiusRaw` (a whole tile), as ever; but
+/// a turret moved on stands on a tile that is taken, and a free one beside it is already within a
+/// tile: stopped there it never drove, and spent its six moves in six ticks without a step.
+inline constexpr std::int32_t kDeployMovedArriveRaw = Fixed::kOne / 2;
 inline constexpr std::uint32_t kGoalShoveBeatTicks = 8;
 
 // THE MORTAR BIKE'S SHOOT-AND-SCOOT (Harri, 2026-11-03: "they go to a spot, fire their mortar, and

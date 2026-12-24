@@ -373,6 +373,7 @@ struct DetourTally {
 };
 
 struct BuildNote;
+struct DeployNote;
 
 /// The planner's cost meters, carried through a step: output, never state.
 struct PlanMeter {
@@ -385,6 +386,8 @@ struct PlanMeter {
     StepRefusals* refusals{nullptr};
     /// G142: where a builder that gives up says so (`Sim::build_notes`). Null: nobody listens.
     const std::function<void(const BuildNote&)>* build_notes{nullptr};
+    /// G144: where a turret whose drive to its deploy spot failed says so (`Sim::deploy_notes`).
+    const std::function<void(const DeployNote&)>* deploy_notes{nullptr};
 };
 
 /// ONE TRACED UNIT, ONE TICK (G30): what `Sim::trace` hands its sink after the tick has run. Plain
@@ -433,8 +436,15 @@ using ScavengeSink = std::function<void(const ScavengeNote&)>;
 /// its site is taken): the order ends, the unit stands idle. `blocker` is the unit whose footprint
 /// is in the way (invalid when the ground itself is the reason). Told ONCE per refusal, the tick
 /// it happens. An observer's: never hashed, never replayed, nothing reads it back.
+///
+/// G144 adds the drive's own endings. `Retry`: the drive had failed (`why`), the turret waited
+/// `kDeployRetryTicks` and is planning again, for the `tries`th time in a row. `GaveUp`: all
+/// `kDeployRetries` are spent and the drive failed again. `GroundGone`: the spot is no longer (or
+/// never was) ground a turret can stand on -- a building over it (`blocker`), a tile no unit
+/// enters, or a slope that throws a unit off (`steep`). The last two end the order. In all three
+/// `blocked_*` is the SPOT and `at_*` the tile the turret is on.
 struct DeployNote {
-    enum class Kind : std::uint8_t { Moved, NoRoom };
+    enum class Kind : std::uint8_t { Moved, NoRoom, Retry, GaveUp, GroundGone };
     Kind kind{Kind::Moved};
     std::uint32_t tick{};
     UnitId unit{};
@@ -443,6 +453,11 @@ struct DeployNote {
     std::uint16_t blocked_y{};
     std::uint16_t new_x{}; ///< `Moved`: the free tile it goes to instead
     std::uint16_t new_y{};
+    std::uint16_t at_x{};
+    std::uint16_t at_y{};
+    RouteFailure why{RouteFailure::None};
+    std::uint8_t tries{};
+    bool steep{false};
 };
 using DeploySink = std::function<void(const DeployNote&)>;
 
