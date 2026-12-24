@@ -409,9 +409,6 @@ void append_nav_rows(std::vector<MenuRow>& rows, const std::vector<NavRow>& list
 /// The keys the stance panels are pressed with, statics so a row's key view outlives the row.
 constexpr std::array<std::string_view, 8> kPanelKeys{"1", "2", "3", "4", "5", "6", "7", "8"};
 
-/// "25%": a `flee_on` as the menu writes it.
-[[nodiscard]] std::string per_cent_text(int per_cent) { return std::to_string(per_cent) + "%"; }
-
 /// A panel row's RIGHT column: NOW when every counted unit already holds it, how many do when only
 /// some do (a mixed selection), nothing when none does.
 [[nodiscard]] std::string holders_text(int holders, int units) {
@@ -487,20 +484,20 @@ void append_stance_panel(std::vector<MenuRow>& rows, const MenuInput& in) {
     MenuRow flee{kPanelKeys.at(kStanceLadder.size()), std::string{kVerbFleeOn}, true,
                  MenuDim::None};
     if (in.stance.units > 0) {
-        flee.right = in.stance.flee_on.has_value() ? per_cent_text(*in.stance.flee_on)
+        flee.right = in.stance.flee_on.has_value() ? flee_on_text(*in.stance.flee_on)
                                                    : std::string{kStanceMixed};
     }
     rows.push_back(std::move(flee));
 }
 
-/// THE FLEE ON PANEL: `TAB Close Menu`, the `FLEE ON` heading, the five choices.
+/// THE FLEE ON PANEL: `TAB Close Menu`, the `FLEE ON` heading, the six choices.
 void append_flee_panel(std::vector<MenuRow>& rows, const MenuInput& in) {
     rows.push_back(MenuRow{kRowKeyTab, std::string{kVerbCloseMenu}, true, MenuDim::None});
     MenuRow heading{std::string_view{}, std::string{kFleeOnHeading}, true, MenuDim::None};
     heading.heading = true;
     rows.push_back(std::move(heading));
     for (std::size_t i = 0; i < kFleeOnChoices.size(); ++i) {
-        MenuRow row{kPanelKeys.at(i), per_cent_text(kFleeOnChoices.at(i)), true, MenuDim::None};
+        MenuRow row{kPanelKeys.at(i), flee_on_text(kFleeOnChoices.at(i)), true, MenuDim::None};
         row.right = holders_text(in.stance.flee_choices.at(i), in.stance.units);
         rows.push_back(std::move(row));
     }
@@ -830,6 +827,10 @@ std::span<const BuildItem> construct_items(Faction faction) noexcept {
 }
 
 std::string metres_text(int metres) { return std::to_string(metres) + "m"; }
+
+std::string flee_on_text(int per_cent) {
+    return per_cent == sim::kFleeOnNever ? std::string{"NEVER"} : std::to_string(per_cent) + "%";
+}
 
 bool takes_stance(sim::UnitKind kind) noexcept {
     // A stance moves a hull or nothing (`posture_governs` asks the same two facts per row): a kind

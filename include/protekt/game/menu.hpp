@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -241,7 +242,7 @@ struct ConstructRequirement {
 
 /// G126: THE STANCE MENU (protekt-plan/SCRIPT-LANGUAGE.md, the stance table). A selected unit's
 /// menu carries `8 Stance`, which opens the STANCE panel: the seven postures as numbered rows, and
-/// `8 Flee On`, which opens the five `flee_on` choices. A number, never a text box.
+/// `8 Flee On`, which opens the six `flee_on` choices. A number, never a text box.
 ///
 /// THE NUMBERS, as the brief wrote them: 1 STAND, 2 SEEK, 3 HUNT, 4 LEASH, 5 RETALIATE, 6 DEFEND,
 /// 7 WITHDRAW. NOT the table's own order (`kPostures`, which is its rows' history), so the panel
@@ -251,10 +252,16 @@ inline constexpr std::array<sim::Posture, 7> kStanceLadder{
     sim::Posture::Retaliate, sim::Posture::Defend, sim::Posture::Withdraw,
 };
 static_assert(kStanceLadder.size() == sim::kPostures.size(), "every posture has a number");
-/// The `flee_on` choices, per cent of the hull, in key order: 1 is 10, 5 is 100 (the coward).
-inline constexpr std::array<int, 5> kFleeOnChoices{10, 25, 50, 75, 100};
-static_assert(kFleeOnChoices.front() >= sim::kMinFleeOn
-              && kFleeOnChoices.back() <= sim::kMaxFleeOn);
+/// The `flee_on` choices, per cent of the hull, in key order: 1 is 10, 5 is 100 (the coward), and
+/// 6 is NEVER (G148) -- last, so the five he knew kept their keys.
+inline constexpr std::array<int, 6> kFleeOnChoices{10, 25, 50, 75, 100, sim::kFleeOnNever};
+static_assert(std::all_of(kFleeOnChoices.begin(), kFleeOnChoices.end(), [](int choice) {
+    return choice >= sim::kMinFleeOn && choice <= sim::kMaxFleeOn;
+}));
+
+/// "25%", and "NEVER" for 0 (G148): a `flee_on` as HE reads it, in the panels and the notice. A
+/// "0%" would look like a bug rather than a decision.
+[[nodiscard]] std::string flee_on_text(int per_cent);
 
 /// What the selection's units stand on, for the `8 Stance` row and the two panels. Counted over
 /// the units a stance can be set for: the selection's living units of the player's side that take

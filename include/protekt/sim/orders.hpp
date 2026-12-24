@@ -268,9 +268,9 @@ struct SetPosture {
     Posture posture{};
 };
 
-/// G126: `flee_on`, the per cent of the hull at or below which a fleeing posture runs: the stance
-/// menu's `8 Flee On` row. Applied through `take_flee_on`, the setter the scenario's `flee_on` also
-/// goes through. Refused outside `kMinFleeOn..kMaxFleeOn`.
+/// G126: `flee_on`, the per cent of the hull at or below which a fleeing posture runs (0 is NEVER):
+/// the stance menu's `8 Flee On` row. Applied through `take_flee_on`, the setter the scenario's
+/// `flee_on` also goes through. Refused outside `kMinFleeOn..kMaxFleeOn`.
 struct SetFleeOn {
     std::uint8_t per_cent{kDefaultFleeOn};
 };

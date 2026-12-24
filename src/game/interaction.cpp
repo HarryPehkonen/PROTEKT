@@ -996,8 +996,8 @@ void Interaction::set_flee_on(const sim::Sim& sim, int per_cent) {
             ++set;
         }
     }
-    refuse_owned("FLEE ON " + std::to_string(per_cent)
-                 + "%: " + (set == 1 ? std::string{"1 unit."} : std::to_string(set) + " units."));
+    refuse_owned("FLEE ON " + flee_on_text(per_cent) + ": "
+                 + (set == 1 ? std::string{"1 unit."} : std::to_string(set) + " units."));
 }
 
 void Interaction::queue_build(const sim::Sim& sim, const BuildItem& item, bool shift) {

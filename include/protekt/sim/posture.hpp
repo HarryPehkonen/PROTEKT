@@ -87,9 +87,9 @@ inline constexpr std::array<PostureRow, 7> kPostures{{
      "when a friend on its OWN radar is hit, goes to the place the friend was hit FROM, and "
      "walks back to its post when its radar is clear"},
     {"withdraw", Posture::Withdraw, Trigger::Damaged, Movement::Flee, ReturnsOn::RadarClear,
-     "hit with its hull at or below flee_on per cent (25 unless the group says), it runs: to its "
-     "post, or from its post to the nearest friendly factory or recycler; back when its radar is "
-     "clear"},
+     "hit with its hull at or below flee_on per cent (25 unless the group says; 0 is NEVER), it "
+     "runs: to its post, or from its post to the nearest friendly factory or recycler; back when "
+     "its radar is clear"},
 }};
 
 [[nodiscard]] constexpr bool rows_in_order() noexcept {
@@ -157,14 +157,18 @@ inline constexpr std::int32_t kPostureTileRaw = 65536;
 }
 
 /// G125: `flee_on`, an INTEGER PER CENT of the hull (never a fraction: the sim holds no floats). A
-/// unit hit with `hp * 100 <= max_hp * flee_on` flees; 100 is the coward, who runs at a scratch.
+/// unit hit with `hp * 100 <= max_hp * flee_on` flees; 100 is the coward, who runs at a scratch,
+/// and 0 is NEVER (G148): no damage is enough.
 inline constexpr int kDefaultFleeOn = 25;
-inline constexpr int kMinFleeOn = 1;
+inline constexpr int kFleeOnNever = 0;
+inline constexpr int kMinFleeOn = kFleeOnNever;
 inline constexpr int kMaxFleeOn = 100;
 
 /// G125: whether a hull of `hp` out of `max_hp` is at or below `flee_on` per cent. Integers only.
+/// NEVER is never, even of a hull of nothing.
 [[nodiscard]] constexpr bool hull_at_or_below(int hp, int max_hp, int flee_on) noexcept {
-    return static_cast<long long>(hp) * 100 <= static_cast<long long>(max_hp) * flee_on;
+    return flee_on != kFleeOnNever
+           && static_cast<long long>(hp) * 100 <= static_cast<long long>(max_hp) * flee_on;
 }
 
 /// G125: whether a posture HAS a post to go back to -- every row but `stand` (it never leaves)

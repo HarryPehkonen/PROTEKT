@@ -260,7 +260,7 @@ public:
     /// set `flee_on`. `8` opens the FLEE ON panel. TAB and Escape close it (and are spent doing
     /// so); the movement keys pass over it; any other key closes it and does its own job.
     [[nodiscard]] bool stance_armed() const noexcept;
-    /// G126: the FLEE ON panel is open: a digit 1-5 sets `kFleeOnChoices` through
+    /// G126: the FLEE ON panel is open: a digit 1-6 sets `kFleeOnChoices` through
     /// `orders::SetFleeOn` for the same units, and closes it. Settled as the stance panel is.
     [[nodiscard]] bool flee_armed() const noexcept;
     /// The batch token of a shift run still being typed -- pressed, held back, not yet ordered --

@@ -129,8 +129,8 @@ constexpr std::array<KeySpec, 8> kGroupKeys{{
     {"flee_on",
      Shape::FleeOn,
      "G125: the hull a 'withdraw' unit of the group runs at, in whole PER CENT (left out: 25; 100 "
-     "runs at the first scratch). A scavenger sent to a pool with no stance of its own runs at "
-     "this too, and goes back to work",
+     "runs at the first scratch, 0 is NEVER: it stands however badly hurt). A scavenger sent to a "
+     "pool with no stance of its own runs at this too, and goes back to work",
      {"25", "", ""}},
 }};
 
@@ -168,7 +168,8 @@ constexpr std::array<KeySpec, 8> kSideGroupKeys{{
      {"30", "", ""}},
     {"flee_on",
      Shape::FleeOn,
-     "G125: the hull, in whole PER CENT, a 'withdraw' unit of this group runs at (left out: 25)",
+     "G125: the hull, in whole PER CENT, a 'withdraw' unit of this group runs at (left out: 25; "
+     "0 is NEVER)",
      {"25", "", ""}},
 }};
 
@@ -1843,8 +1844,9 @@ int percent_of_fraction(std::string_view text) {
 }
 
 /// G125: a group's `leash` (whole METRES, `kMinLeashMetres..kMaxLeashMetres`) or `flee_on` (whole
-/// PER CENT, 1..100). Integers only: a fraction such as `0.25` is refused, naming the integer it
-/// meant (`flee_on = 25`), because the sim holds no floats and a per cent is a per cent everywhere.
+/// PER CENT, 0..100; 0 is NEVER). Integers only: a fraction such as `0.25` is refused, naming the
+/// integer it meant (`flee_on = 25`), because the sim holds no floats and a per cent is a per cent
+/// everywhere.
 std::string Reader::read_leash_or_flee(int number, std::size_t key, const Value& value) {
     const bool leash = key == kLeash;
     const int low = leash ? sim::kMinLeashMetres : sim::kMinFleeOn;
@@ -1856,7 +1858,7 @@ std::string Reader::read_leash_or_flee(int number, std::size_t key, const Value&
     if (value.quoted || !parse_number(value.text, number_value)) {
         std::string hint;
         if (!leash && !value.quoted) {
-            if (const int percent = percent_of_fraction(value.text); percent > 0) {
+            if (const int percent = percent_of_fraction(value.text); percent >= 0) {
                 hint = ": " + std::string(value.text)
                        + " of the hull is written flee_on = " + std::to_string(percent)
                        + " (an INTEGER per cent; the sim holds no floats)";
@@ -2360,8 +2362,9 @@ std::string accepts(Shape shape) {
                  "stance reads it";
     case Shape::FleeOn:
         return "an integer " + range(sim::kMinFleeOn, sim::kMaxFleeOn)
-               + ", a whole PER CENT of the hull (25, never 0.25: the sim holds no floats); only "
-                 "a 'withdraw' stance (and a scavenger posted at a pool) reads it";
+               + ", a whole PER CENT of the hull (25, never 0.25: the sim holds no floats; 0 is "
+                 "NEVER, it does not run); only a 'withdraw' stance (and a scavenger posted at a "
+                 "pool) reads it";
     case Shape::Stance: {
         std::string out = "a double-quoted stance, a row of THE STANCE TABLE (trigger / movement / "
                           "returns on): ";

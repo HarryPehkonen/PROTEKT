@@ -153,7 +153,8 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
         return static_cast<std::size_t>(set->posture) < kPostures.size();
     }
     if (const auto* set = std::get_if<orders::SetFleeOn>(&order.payload)) {
-        return set->per_cent >= kMinFleeOn && set->per_cent <= kMaxFleeOn;
+        static_assert(kMinFleeOn == 0, "an unsigned per cent has no lower end to ask about");
+        return set->per_cent <= kMaxFleeOn;
     }
     // PLACE is a Constructor's, for a kind it may place and a site `place_ok` accepts. The bank is
     // not asked here (this function sees no bank): `Sim::enqueue` and the apply step ask it.
@@ -4203,10 +4204,18 @@ template <class Wanted>
 /// battle log says so (`EventKind::Cornered`). At the refuge -- or refused the way there -- it
 /// waits until its OWN radar is clear, then takes the return leg. A scavenger still counting its
 /// deploy has no body to run with: the hit waits for it (and is dropped once it is deployed for
-/// good).
+/// good). A unit whose `flee_on` is NEVER (G148) never runs: told so with a hit still to answer it
+/// drops the hit, and told so on the run it turns round and takes the return leg.
 void flee_step(std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcept {
     if (unit.kind == UnitKind::Scavenger && unit.deploy_ticks != 0) {
         return;
+    }
+    if (unit.flee_on == kFleeOnNever) {
+        unit.flee = false;
+        if (unit.posture_leg == PostureLeg::Flee) {
+            begin_return(unit);
+            return;
+        }
     }
     std::int64_t d2 = 0;
     const auto any = [](const Unit&) { return true; };

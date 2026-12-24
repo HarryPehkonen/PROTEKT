@@ -184,9 +184,13 @@ OrderPayload payload_from(OrderKind kind, const OrderFields& f) {
         // Out of range is carried as written: the sim refuses a row `kPostures` does not have.
         return orders::SetPosture{static_cast<Posture>(
             std::clamp(f.positions.at(0).floor_int(), 0, static_cast<int>(UINT8_MAX)))};
-    case OrderKind::SetFleeOn:
+    case OrderKind::SetFleeOn: {
+        // Out of range is carried as a value the sim refuses. Below nought too: 0 is NEVER (G148),
+        // so a negative must not be clamped up into it.
+        const int per_cent = f.positions.at(0).floor_int();
         return orders::SetFleeOn{static_cast<std::uint8_t>(
-            std::clamp(f.positions.at(0).floor_int(), 0, static_cast<int>(UINT8_MAX)))};
+            per_cent < 0 ? int{UINT8_MAX} : std::min(per_cent, int{UINT8_MAX}))};
+    }
     }
     return orders::Stop{};
 }

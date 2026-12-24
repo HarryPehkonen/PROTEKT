@@ -142,6 +142,14 @@ TEST(ReturnLeg, FleeOnTwentyFiveIsAtOrBelowAQuarterInIntegers) {
     EXPECT_TRUE(hull_at_or_below(99, 100, 100)) << "100 is the coward: a scratch is enough";
     EXPECT_TRUE(hull_at_or_below(100, 100, 100)) << "(not hit, it does not flee: no trigger)";
     EXPECT_FALSE(hull_at_or_below(2, 100, 1));
+    EXPECT_TRUE(hull_at_or_below(1, 100, 1)) << "1 is a number, not NEVER: one per cent runs";
+}
+
+TEST(ReturnLeg, FleeOnZeroIsNeverWhateverTheHull) {
+    // G148: 0 is NEVER, not "at nought per cent": no hull at all is low enough.
+    for (const int hp : {100, 25, 1, 0}) {
+        EXPECT_FALSE(hull_at_or_below(hp, 100, 0)) << hp;
+    }
 }
 
 TEST(ReturnLeg, AUnitWithAReturningPostureIsPostedWhereItStartsAndHuntIsNot) {
@@ -387,10 +395,12 @@ TEST(Defend, IgnoresAFriendHitOutsideItsOwnRadar) {
 
 /// A withdraw tank with `hp` hit points at x 60, an enemy tank 10 tiles east, a friendly factory 40
 /// tiles west. Returns whether the first hit left it flagged to flee, and its hp after that hit.
-[[nodiscard]] std::pair<bool, int> first_hit_flees(std::uint16_t hp) {
+[[nodiscard]] std::pair<bool, int> first_hit_flees(std::uint16_t hp, std::uint8_t flee_on = 25) {
     world::ScopedGround level(testing::level_ground());
-    Sim sim = build({hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), hp),
-                     at(UnitKind::Factory, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
+    Spawn hurt_tank = hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), hp);
+    hurt_tank.flee_on = flee_on;
+    Sim sim = build(
+        {hurt_tank, at(UnitKind::Factory, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
     const UnitId tank = nth(sim, Side::Player, 0);
     for (int t = 0; t < 300; ++t) {
         sim.step();
@@ -409,6 +419,89 @@ TEST(Withdraw, FleeOnTwentyFiveFleesAtTwentyFivePerCentAndNotAtTwentySix) {
     ASSERT_EQ(hp_26, 26) << "the rig";
     EXPECT_TRUE(at_25) << "25 per cent is at flee_on = 25: it must flee";
     EXPECT_FALSE(at_26) << "26 per cent is above flee_on = 25: it must not";
+}
+
+TEST(Withdraw, OneStillFleesAtOnePerCentAndAHundredAtTheFirstScratch) {
+    // G148: NEVER is 0 and only 0. A bolt takes 8 of a tank's 100: 9 is left 1, 10 is left 2.
+    EXPECT_EQ(first_hit_flees(9, 1), (std::pair<bool, int>{true, 1}));
+    EXPECT_EQ(first_hit_flees(10, 1), (std::pair<bool, int>{false, 2}));
+    EXPECT_EQ(first_hit_flees(100, 100), (std::pair<bool, int>{true, 92}));
+}
+
+/// G148: a withdraw tank of 33 hit points, `flee_on` as given, a factory to run to 40 tiles west
+/// and an enemy tank 10 tiles east. What it did until it died (or 600 ticks).
+struct Stand {
+    bool ran{false};        ///< it left its place, or was ever flagged or on its way
+    int least_hp{1000};     ///< the lowest hull it was seen alive with
+    int dealt_when_hurt{0}; ///< what the enemy lost while it was at or below a quarter
+};
+
+[[nodiscard]] Stand stand_or_run(std::uint8_t flee_on) {
+    world::ScopedGround level(testing::level_ground());
+    Spawn mine = hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33);
+    mine.flee_on = flee_on;
+    Sim sim = build(
+        {mine, at(UnitKind::Factory, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
+    const UnitId tank = nth(sim, Side::Player, 0);
+    const UnitId foe = nth(sim, Side::Enemy, 0);
+    const Fixed x0 = sim.find(tank)->x;
+    Stand out;
+    int foe_hp = sim.find(foe)->hp;
+    for (int t = 0; t < 600 && alive(sim, tank) && alive(sim, foe); ++t) {
+        const bool low = sim.find(tank)->hp <= 25;
+        sim.step();
+        if (low) {
+            out.dealt_when_hurt += foe_hp - sim.find(foe)->hp;
+        }
+        foe_hp = sim.find(foe)->hp;
+        if (!alive(sim, tank)) {
+            break;
+        }
+        const Unit& unit = *sim.find(tank);
+        out.least_hp = std::min(out.least_hp, static_cast<int>(unit.hp));
+        out.ran
+            = out.ran || unit.flee || unit.posture_leg != PostureLeg::Free || unit.x.raw != x0.raw;
+    }
+    return out;
+}
+
+TEST(Withdraw, FleeOnNeverStandsAndFightsDownToASliver) {
+    ASSERT_TRUE(stand_or_run(25).ran) << "the rig: with the default it runs";
+    const Stand never = stand_or_run(0);
+    EXPECT_EQ(never.least_hp, 1) << "the rig: it was never shot down to a sliver";
+    EXPECT_FALSE(never.ran) << "told NEVER to flee, it ran";
+    EXPECT_GT(never.dealt_when_hurt, 0) << "it stood, but it did not fight";
+}
+
+TEST(Withdraw, FleeOnNeverStillObeysAnOrderToLeave) {
+    world::ScopedGround level(testing::level_ground());
+    Spawn mine = hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33);
+    mine.flee_on = 0;
+    Sim sim = build({mine});
+    const UnitId tank = nth(sim, Side::Player, 0);
+    sim.enqueue(Order{tank, orders::MoveTo{Fixed::from_int(40), Fixed::from_int(kRow)}});
+    for (int t = 0; t < 400; ++t) {
+        sim.step();
+    }
+    EXPECT_LE(tiles_from(*sim.find(tank), 40, kRow), 1) << "NEVER is about fleeing, not orders";
+}
+
+TEST(Withdraw, NeverSaidToAUnitAlreadyRunningTurnsItRoundToItsPost) {
+    world::ScopedGround level(testing::level_ground());
+    Sim sim = build({hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33),
+                     at(UnitKind::Factory, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
+    const UnitId tank = nth(sim, Side::Player, 0);
+    const auto leg = [&] { return sim.find(tank)->posture_leg; };
+    for (int t = 0; t < 300 && leg() != PostureLeg::Flee; ++t) {
+        sim.step();
+    }
+    ASSERT_EQ(leg(), PostureLeg::Flee) << "the rig: it never ran";
+    sim.enqueue(Order{tank, orders::SetFleeOn{0}});
+    for (int t = 0; t < 2 * kThinkBeatTicks; ++t) {
+        sim.step();
+    }
+    ASSERT_TRUE(alive(sim, tank)) << "the rig";
+    EXPECT_NE(leg(), PostureLeg::Flee) << "told NEVER, it went on running";
 }
 
 TEST(Withdraw, ABadlyHurtUnitLeavesAndReturnsWhenTheGroundIsClear) {
@@ -597,16 +690,42 @@ TEST(ReturnLegFile, LeashAndFleeOnAreReadPerGroupAndDefaultTo40And25) {
     EXPECT_FALSE(alien(side).posture_written);
 }
 
+TEST(ReturnLegFile, FleeOnZeroIsReadAndMeansNever) {
+    // Both sides' groups take it, and it reaches the unit as the same integer.
+    std::string both = alien_group("stance = \"withdraw\"\nflee_on = 0\n");
+    both.replace(both.find("dy = 2\n"), 7, "dy = 2\nstance = \"withdraw\"\nflee_on = 0\n");
+    const ScenarioParse parse = load_scenario_data(both);
+    ASSERT_TRUE(parse.ok) << parse.error;
+    int seen = 0;
+    const Sim sim = Sim::create(skirmish(kSeed, parse.data));
+    for (const Unit& unit : sim.units()) {
+        if (unit.posture == Posture::Withdraw) {
+            EXPECT_EQ(unit.flee_on, 0);
+            ++seen;
+        }
+    }
+    EXPECT_EQ(seen, 2) << "one tank a side";
+}
+
+TEST(ReturnLegFile, TheTemplateSaysZeroIsNever) {
+    const std::string text = app::scenario_template();
+    EXPECT_NE(text.find("0 is NEVER"), std::string::npos);
+}
+
 TEST(ReturnLegFile, FleeOnRefusesAFractionNamingTheInteger) {
     const ScenarioParse parse = load_scenario_data(alien_group("flee_on = 0.25\n"));
     ASSERT_FALSE(parse.ok);
     EXPECT_NE(parse.error.find("flee_on = 25"), std::string::npos) << parse.error;
     EXPECT_NE(parse.error.find("per cent"), std::string::npos) << parse.error;
-    for (const std::string bad : {"0", "101", "-5", "\"25\"", "25.0"}) {
+    for (const std::string bad : {"101", "-1", "-5", "\"25\"", "25.0", "0.0"}) {
         const ScenarioParse refused = load_scenario_data(alien_group("flee_on = " + bad + "\n"));
         EXPECT_FALSE(refused.ok) << bad;
-        EXPECT_NE(refused.error.find("1..100"), std::string::npos) << bad << ": " << refused.error;
+        EXPECT_NE(refused.error.find("0..100"), std::string::npos) << bad << ": " << refused.error;
     }
+    EXPECT_NE(load_scenario_data(alien_group("flee_on = 0.0\n")).error.find("flee_on = 0 "),
+              std::string::npos)
+        << "nought as a fraction names the integer it meant, as 0.25 does";
+    EXPECT_TRUE(load_scenario_data(alien_group("flee_on = 0\n")).ok);
     EXPECT_TRUE(load_scenario_data(alien_group("flee_on = 1\n")).ok);
     EXPECT_TRUE(load_scenario_data(alien_group("flee_on = 100\n")).ok);
 }

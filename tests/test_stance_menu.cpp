@@ -6,7 +6,7 @@
 //
 //  * the row names the CURRENT posture, and the panel the seven numbers in the brief's order;
 //  * a choice applies to EVERY unit of a mixed selection, and the row said MIXED before it;
-//  * `flee_on` choices set 10 / 25 / 50 / 75 / 100;
+//  * `flee_on` choices set 10 / 25 / 50 / 75 / 100, and (G148) NEVER, which is 0;
 //  * the DRIVEN unit keeps its keyboard: no order for it, its posture untouched;
 //  * the menu's setter IS the file's (`sim::take_posture`): asserted on the values the sim reads
 //    (`Unit::posture`, its post, its leg, `flee_on`), never on the menu's label;
@@ -235,9 +235,10 @@ TEST(StanceMenu, AMixedSelectionSaysSoAndEveryUnitTakesTheChoice) {
 
 // ---- 3. FLEE ON ------------------------------------------------------------------------------
 
-TEST(StanceMenu, FleeOnChoicesSetTenTwentyFiveFiftySeventyFiveAndAHundred) {
-    const std::array<int, 5> want{10, 25, 50, 75, 100};
-    for (int digit = 1; digit <= 5; ++digit) {
+TEST(StanceMenu, FleeOnChoicesSetTenTwentyFiveFiftySeventyFiveAHundredAndNever) {
+    // NEVER (G148) came last, on 6, so the five numbers he knew kept their keys.
+    const std::array<int, 6> want{10, 25, 50, 75, 100, 0};
+    for (int digit = 1; digit <= 6; ++digit) {
         Rig r = make_rig();
         Interaction player = select(r, {r.hunter, r.stander});
         press(player, r, 8);
@@ -260,13 +261,46 @@ TEST(StanceMenu, TheFleePanelShowsTheCurrentValue) {
     in.flee_panel = true;
     const std::vector<MenuRow> rows = menu_rows(in);
     const std::vector<std::pair<std::string_view, std::string_view>> want{
-        {"1", "10%"}, {"2", "25%"}, {"3", "50%"}, {"4", "75%"}, {"5", "100%"}};
+        {"1", "10%"}, {"2", "25%"}, {"3", "50%"}, {"4", "75%"}, {"5", "100%"}, {"6", "NEVER"}};
     for (const auto& [key, verb] : want) {
         ASSERT_NE(row_for(rows, key), nullptr) << key;
         EXPECT_EQ(row_for(rows, key)->verb, verb);
     }
     EXPECT_EQ(row_for(rows, "2")->right, kStanceNow) << "25 is the default";
-    EXPECT_EQ(row_for(rows, "6"), nullptr);
+    EXPECT_EQ(row_for(rows, "7"), nullptr);
+}
+
+TEST(StanceMenu, NeverReadsNeverEverywhereAndNeverNoughtPerCent) {
+    // G148: the notice, the stance panel's `8 Flee On` and the FLEE ON panel's own row.
+    Rig r = make_rig();
+    const std::vector<UnitId> one{r.hunter};
+    Interaction player = select(r, one);
+    press(player, r, 8);
+    press(player, r, 8);
+    press(player, r, 6);
+    EXPECT_EQ(player.message(), "FLEE ON NEVER: 1 unit.");
+    apply(player, r);
+    ASSERT_EQ(unit_of(r, r.hunter).flee_on, 0) << "the sim refused it";
+    MenuInput in = vehicle_input(r, one);
+    in.stance_panel = true;
+    const std::vector<MenuRow> stance = menu_rows(in);
+    EXPECT_EQ(row_for(stance, "8")->right, "NEVER");
+    in.stance_panel = false;
+    in.flee_panel = true;
+    const std::vector<MenuRow> flee = menu_rows(in);
+    ASSERT_NE(row_for(flee, "6"), nullptr);
+    EXPECT_EQ(row_for(flee, "6")->right, kStanceNow);
+    for (const std::vector<MenuRow>* rows : {&stance, &flee}) {
+        for (const MenuRow& row : *rows) {
+            EXPECT_NE(row.verb, "0%");
+            EXPECT_NE(row.right, "0%");
+        }
+    }
+    // The numbers still read as numbers, in the notice too.
+    press(player, r, 8);
+    press(player, r, 8);
+    press(player, r, 2);
+    EXPECT_EQ(player.message(), "FLEE ON 25%: 1 unit.");
 }
 
 // ---- 4. THE DRIVEN UNIT KEEPS ITS KEYBOARD ---------------------------------------------------
@@ -524,7 +558,8 @@ TEST(StanceMenu, TheTwoOrdersRoundTripThroughTheReplayGrammar) {
     replay.seed = kSeed;
     replay.commands
         = {sim::Command{3, sim::Order{UnitId{2}, sim::orders::SetPosture{Posture::Withdraw}}},
-           sim::Command{4, sim::Order{UnitId{2}, sim::orders::SetFleeOn{100}}}};
+           sim::Command{4, sim::Order{UnitId{2}, sim::orders::SetFleeOn{100}}},
+           sim::Command{5, sim::Order{UnitId{2}, sim::orders::SetFleeOn{0}}}};
     std::string error;
     const std::optional<sim::Replay> back = sim::parse(sim::to_text(replay), &error);
     ASSERT_TRUE(back.has_value()) << error;
@@ -532,13 +567,95 @@ TEST(StanceMenu, TheTwoOrdersRoundTripThroughTheReplayGrammar) {
         return; // unreachable once the ASSERT above has passed: for the analyzer, not the test
     }
     const std::vector<sim::Command>& commands = back->commands;
-    ASSERT_EQ(commands.size(), 2U);
+    ASSERT_EQ(commands.size(), 3U);
     const auto* posture = std::get_if<sim::orders::SetPosture>(&commands[0].order.payload);
     ASSERT_NE(posture, nullptr);
     EXPECT_EQ(posture->posture, Posture::Withdraw);
     const auto* flee = std::get_if<sim::orders::SetFleeOn>(&commands[1].order.payload);
     ASSERT_NE(flee, nullptr);
     EXPECT_EQ(flee->per_cent, 100);
+    const auto* never = std::get_if<sim::orders::SetFleeOn>(&commands[2].order.payload);
+    ASSERT_NE(never, nullptr);
+    EXPECT_EQ(never->per_cent, 0) << "NEVER is replayed as NEVER (G148)";
+}
+
+TEST(StanceMenu, AReplaysFleeOnBelowNoughtIsRefusedNotReadAsNever) {
+    // G148: 0 is a value now, so a line saying less must not be rounded up into it.
+    sim::Replay replay;
+    replay.seed = kSeed;
+    replay.commands = {sim::Command{0, sim::Order{UnitId{2}, sim::orders::SetFleeOn{10}}}};
+    std::string text = sim::to_text(replay);
+    const std::string ten = std::to_string(10 * sim::Fixed::kOne);
+    ASSERT_NE(text.find(ten), std::string::npos) << text;
+    text.replace(text.find(ten), ten.size(), "-" + ten);
+    const std::optional<sim::Replay> back = sim::parse(text);
+    ASSERT_TRUE(back.has_value());
+    if (!back.has_value()) {
+        return; // unreachable once the ASSERT above has passed: for the analyzer, not the test
+    }
+    Rig r = make_rig();
+    sim::Order order = back->commands.at(0).order;
+    order.unit = r.hunter;
+    r.sim.enqueue(order);
+    r.sim.step();
+    EXPECT_EQ(unit_of(r, r.hunter).flee_on, sim::kDefaultFleeOn) << "a bad line set it";
+}
+
+TEST(StanceMenu, ATankSetToNeverFromTheMenuStandsAndFightsAtASliver) {
+    // HIS ACCEPTANCE (G148): on WITHDRAW with a factory to run to, shot down from 33 of 100. Left
+    // at the default it runs; with FLEE ON set to NEVER from the menu it never leaves its tile and
+    // its gun goes on.
+    const world::ScopedGround level(testing::level_ground());
+    constexpr int kRow = 128;
+    for (const bool never : {false, true}) {
+        sim::Scenario scenario;
+        scenario.seed = kSeed;
+        scenario.spawns = {spawn(UnitKind::Tank, Side::Player, 20, 40),
+                           spawn(UnitKind::Tank, Side::Player, 60, kRow, Posture::Withdraw, true),
+                           spawn(UnitKind::Factory, Side::Player, 20, kRow),
+                           spawn(UnitKind::Tank, Side::Enemy, 70, kRow)};
+        scenario.spawns.at(1).hp = 33;
+        Rig r{};
+        r.sim = sim::Sim::create(scenario);
+        r.driven = r.sim.units().at(0).id;
+        r.stander = r.sim.units().at(1).id;
+        r.enemy = r.sim.units().at(3).id;
+        r.sim.enqueue(sim::Order{r.driven, sim::orders::TakeControl{}});
+        r.options.row = &r.row;
+        if (never) {
+            Interaction player = select(r, {r.stander});
+            press(player, r, 8);
+            press(player, r, 8);
+            press(player, r, 6);
+            apply(player, r);
+        }
+        const std::int32_t x0 = unit_of(r, r.stander).x.raw;
+        int least = 100;
+        bool ran = false;
+        int foe_at_quarter = -1;
+        for (int tick = 0; tick < 600; ++tick) {
+            r.sim.step();
+            const sim::Unit* tank = r.sim.find(r.stander);
+            const sim::Unit* foe = r.sim.find(r.enemy);
+            if (tank == nullptr || !tank->alive || foe == nullptr || !foe->alive) {
+                break;
+            }
+            least = std::min(least, static_cast<int>(tank->hp));
+            ran = ran || tank->flee || tank->x.raw != x0;
+            if (foe_at_quarter < 0 && tank->hp <= 25) {
+                foe_at_quarter = foe->hp;
+            }
+        }
+        if (never) {
+            EXPECT_FALSE(ran) << "set to NEVER, it ran";
+            EXPECT_EQ(least, 1) << "the rig: it was never down to a sliver";
+            const sim::Unit* foe = r.sim.find(r.enemy);
+            EXPECT_TRUE(foe == nullptr || !foe->alive || foe->hp < foe_at_quarter)
+                << "it stood, and did not fight";
+        } else {
+            EXPECT_TRUE(ran) << "the rig: at the default it runs";
+        }
+    }
 }
 
 } // namespace

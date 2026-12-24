@@ -626,8 +626,8 @@ rows of one table (trigger / movement / returns on), and `protekt-game --help` a
 - **`defend`** (ally_damaged / approach / radar_clear) -- when a friend on its OWN radar is hit, it goes to
   the PLACE the friend was hit FROM (not to the friend), and comes back when its radar is clear.
 - **`withdraw`** (damaged / flee / radar_clear) -- hit with its hull at or below `flee_on` PER CENT (a whole
-  number, 25 unless the group says: `flee_on = 25`, never `0.25`; 100 runs at the first scratch), it runs:
-  to its post if it is away from it, otherwise to the nearest friendly factory or deployed recycler; there,
+  number, 25 unless the group says: `flee_on = 25`, never `0.25`; 100 runs at the first scratch, and
+  **0 is NEVER**: it stands and fights however badly hurt), it runs: to its post if it is away from it, otherwise to the nearest friendly factory or deployed recycler; there,
   when its radar is clear, it walks back. With neither, it stands and fights, and the battle log says so
   (`tick T cornered unit N ...`).
 
@@ -644,7 +644,8 @@ keeps it driving on under fire (bait). (A DEPLOYED scavenger never moves again, 
 Only units that can drive and fight move for an approaching stance; anything that can drive can `withdraw`.
 **An order outranks a stance for good** -- a unit you order anywhere (or Stop), or that a script's wave
 takes, is the order's from then on -- except a guard order, which moves its post, and a scavenger's deploy on
-a pool, which is its job. `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 1..100) are group keys.
+a pool, which is its job. `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 0..100, 0 is
+NEVER) are group keys.
 
 **SETTING A STANCE IN PLAY (G126).** Select any unit of yours that can drive (a tank, a turret, a
 scavenger, a truck, a Constructor, an undeployed recycler) and its menu has **`8 Stance`**, its right
@@ -653,8 +654,8 @@ all on one. `8` opens the STANCE panel, numbered **1 STAND, 2 SEEK, 3 HUNT, 4 LE
 7 WITHDRAW**; a row's right column reads `NOW` when every selected unit is on it, or how many are when only
 some are. A digit sets that stance for **every** selected unit (the line says `LEASH: 3 units.`), closes the
 panel and leaves the selection standing, so `8` shows the change. The panel's **`8 Flee On`** (its value at
-the right, `25%`, or `MIXED`) opens **1 10%, 2 25%, 3 50%, 4 75%, 5 100%**. `Tab` or `Escape` closes a
-panel. The unit takes the stance **where it stands**: it is posted there, an errand of its old stance's own
+the right, `25%`, `NEVER` or `MIXED`) opens **1 10%, 2 25%, 3 50%, 4 75%, 5 100%, 6 NEVER**
+(G148; a unit already running turns back to its post). `Tab` or `Escape` closes a panel. The unit takes the stance **where it stands**: it is posted there, an errand of its old stance's own
 stops, and a unit an order took for good answers to the stance again once that order is done. It is the very
 setter the file's `stance` and `flee_on` go through, and it counts as a stance written for that unit -- so
 `8 1 STAND` on a scavenger turns its pool `withdraw` off (bait), and `8 7 WITHDRAW` makes it run
