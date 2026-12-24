@@ -78,6 +78,9 @@ public:
     /// heading with ground ahead of it: the sim will not drive into a crater, and a player whose
     /// first keypress does nothing has been told the game is broken.
     void set_heading(float radians) noexcept;
+    /// G149: and look where he was looking: the view's world yaw and its pitch (clamped), over the
+    /// heading as it stands. A loaded battle's.
+    void set_view(float view_yaw, float view_pitch) noexcept;
 
     /// The player has moved to another tank: zero the eased turn and throttle so the new tank
     /// starts from a standstill instead of lurching with the old one's momentum. The heading and

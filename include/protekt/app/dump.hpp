@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,6 +10,7 @@
 
 #include "protekt/app/script_reload.hpp"
 #include "protekt/sim/replay.hpp"
+#include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
 
 namespace protekt::app {
@@ -175,6 +177,17 @@ struct DumpReplay {
     std::string state{};
 };
 
+/// G149: somebody at the replay's side. Each is called with the map's ground installed, and all but
+/// the last only read, so a watched replay is the replay. Empty members are not called.
+struct ReplayWatch {
+    /// The battle built, before its first command: with the composition it was built from.
+    std::function<void(const sim::ScenarioData&, const sim::Sim&)> opened{};
+    std::function<void(const sim::Sim&)> before_step{}; ///< its tick's commands enqueued
+    std::function<void(const sim::Sim&)> after_step{};
+    /// At the dump's tick, the hash and the state already read: the battle may be moved out.
+    std::function<void(sim::Sim&)> finished{};
+};
+
 /// Replays `dump`. Installs the map's ground for as long as it runs (`world::ScopedGround`), as the
 /// game does for a battle on a map, and takes it away again. Refuses a dump whose map or
 /// composition does not read, or whose log runs past its tick.
@@ -185,7 +198,7 @@ struct DumpReplay {
 /// The battle is the same with or without: the trace reads, and `hash`/`state` say so.
 [[nodiscard]] DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace = {},
                                      sim::UnitId only = {}, sim::Tick from = 0,
-                                     sim::Tick extra_ticks = 0);
+                                     sim::Tick extra_ticks = 0, const ReplayWatch& watch = {});
 
 /// G81: THE ENEMY RE-DERIVED. Rebuilds the battle as `replay_dump` does, but feeds in only the
 /// commands given to units that are NOT the enemy's; the enemy's orders come from a

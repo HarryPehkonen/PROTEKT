@@ -49,6 +49,10 @@ public:
     void frame(const input::InputFrame& frame, const sim::Sim& sim, const SceneOptions& options,
                std::vector<sim::Order>& out);
 
+    /// G149: a loaded battle's driver, put back facing and looking as he was. Before the first
+    /// `frame`, which would else choose the open ground's heading, as at a spawn.
+    void face(float heading, float view_yaw, float view_pitch) noexcept;
+
     /// Only the keyboard's STATE: which of the movement keys are down, and nothing else. A paused
     /// game feeds the session no frames, so without this a key let go during the pause would still
     /// read as held when play resumes.

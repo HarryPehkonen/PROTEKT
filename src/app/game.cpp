@@ -28,6 +28,7 @@
 #include "protekt/app/game_presenter.hpp"
 #include "protekt/app/help.hpp"
 #include "protekt/app/inspect.hpp"
+#include "protekt/app/load.hpp"
 #include "protekt/app/map_editor.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/player_view.hpp"
@@ -196,6 +197,10 @@ struct Options {
     /// runs), read from the map's header. A look, never a rule. Noon and 0 when no map is named.
     game::TimeOfDay time_of_day{game::TimeOfDay::Noon};
     int day_length_minutes{0};
+    /// `--load FILE` (G149): play on from a dump (`load.hpp`): its map, composition, seed, layout,
+    /// side and fog, its command log replayed to its own tick. Never with a flag that says any of
+    /// those (`load_conflict`).
+    std::string load{};
     /// `--time-of-day NAME`: look at the map as this time of day instead. It changes the PICTURE
     /// and nothing else, and is NEVER written back: the map file's own value is what a save writes.
     std::optional<game::TimeOfDay> time_of_day_override{};
@@ -321,7 +326,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 50> kGameOptions{{
+constexpr std::array<OptionSpec, 51> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -333,6 +338,10 @@ constexpr std::array<OptionSpec, 50> kGameOptions{{
      "play the composition in this TOML file instead of the built-in one (make a template with "
      "protekt-map scenario --out FILE). A [script] in it is the side you are NOT driving; a "
      "wave's to = \"enemy\" is the side its script is against"},
+    {"--load", "FILE",
+     "G149: play on from a dump (the P key's file): its commands are replayed to its tick first, "
+     "with a line of progress; one saved by another build warns and plays anyway. The file carries "
+     "its own map, scenario, seed, side and fog"},
     {"--layout", "NAME",
      "G85: play this layout of the --scenario script's [script.layouts.NAME] (default: the "
      "seed's pick)"},
@@ -619,6 +628,11 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
                 return 2;
             }
             options.scenario = std::string(value);
+        } else if (arg == "--load") {
+            if (!next(value)) {
+                return 2;
+            }
+            options.load = std::string(value);
         } else if (arg == "--layout") {
             if (!next(value)) {
                 return 2;
@@ -791,6 +805,18 @@ public:
     void script_enemy(const sim::Script& script) {
         enemy_.set_script(script, sim::observe(sim_, sim::Side::Enemy));
     }
+    /// G149: a loaded battle's enemy commander, counts and script versions, as the replay left
+    /// them, in place of `script_enemy`; and what to say of it, held on the notice line.
+    void resume(LoadedBattle& loaded, const Dump& dump) {
+        enemy_ = std::move(loaded.enemy);
+        if (loaded.stats.has_value()) {
+            stats_ = *loaded.stats;
+        }
+        loaded_versions_ = dump.script_versions;
+        if (!loaded.notice.empty()) {
+            hold_notice(loaded.notice, kLoadNoticeTicks);
+        }
+    }
     /// G81: watch the scenario file for a newer script, for a world of `width` x `height` tiles.
     void watch_script(std::string path, std::string live_text, int width, int height,
                       const sim::Bases& bases) {
@@ -905,6 +931,8 @@ public:
         context.input = &input_track_;
         if (script_watch_.has_value()) {
             context.script_versions = &script_watch_->versions();
+        } else if (!loaded_versions_.empty()) {
+            context.script_versions = &loaded_versions_; // G149: a load's dump loads as it did
         }
         context.day_time = day_time_now();
         const std::string text = write_dump(sim_, context);
@@ -1171,10 +1199,10 @@ public:
         return scene_options;
     }
 
-    /// Keeps `text` on the notice line for `kNoticeTicks`.
-    void hold_notice(std::string text) {
+    /// Keeps `text` on the notice line for `ticks`.
+    void hold_notice(std::string text, sim::Tick ticks = kNoticeTicks) {
         notice_ = std::move(text);
-        notice_until_ = sim_.tick() + kNoticeTicks;
+        notice_until_ = sim_.tick() + ticks;
     }
 
     /// Says the session's message once, when it changes. The sim's answer to a trigger arrives in
@@ -1445,8 +1473,9 @@ private:
     std::chrono::steady_clock::time_point last_fly_{std::chrono::steady_clock::now()};
     ai::ScriptedCommander enemy_;
     std::optional<ScriptWatch> script_watch_{};
-    std::ofstream trace_file_{}; ///< G90
-    std::string report_path_{};  ///< G83
+    std::vector<ScriptVersion> loaded_versions_{}; ///< G149: the loaded dump's
+    std::ofstream trace_file_{};                   ///< G90
+    std::string report_path_{};                    ///< G83
     sim::Tick next_report_tick_{0};
     bool report_warned_{false};
     int world_width_{sim::kMapTiles};
@@ -1457,6 +1486,7 @@ private:
     /// What a roster key just said, held for `kNoticeTicks` of sim time (tick-based, so a scripted
     /// capture shows it identically every run).
     static constexpr sim::Tick kNoticeTicks = 3 * sim::kTicksPerSecond;
+    static constexpr sim::Tick kLoadNoticeTicks = 10 * sim::kTicksPerSecond; ///< G149
     std::string notice_;
     sim::Tick notice_until_{0};
     game::UnitCapNotice cap_notice_; ///< G146: the player's queue stopped at the unit cap
@@ -1640,8 +1670,11 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
                 ++frame;
                 return PhaseEnd::Edit;
             }
-            out << "protekt-game: F12 edits a map file, and this battle is on none (start it with "
-                   "--mapfile FILE)\n";
+            out << (options.load.empty()
+                        ? "protekt-game: F12 edits a map file, and this battle is on none "
+                          "(start it with --mapfile FILE)\n"
+                        : "protekt-game: F12 edits a map file, and this battle was loaded from a "
+                          "dump, which carries its own\n");
         }
         clock.skip();
         if (take_dump_key(hands)) {
@@ -1843,6 +1876,51 @@ MapParse read_map(const Options& options, std::string& error, std::string& text)
     return parsed;
 }
 
+/// G149: the flag given beside `--load` that says what the dump says already, or empty.
+std::string_view load_conflict(const Options& options) {
+    const std::array<std::pair<bool, std::string_view>, 10> carried
+        = {{{options.seed_given, "--seed"},
+            {!options.mapfile.empty(), "--mapfile"},
+            {!options.scenario.empty(), "--scenario"},
+            {!options.layout.empty(), "--layout"},
+            {options.alien, "--alien"},
+            {options.fog, "--fog"},
+            {options.no_fog, "--no-fog"},
+            {options.edit, "--edit"},
+            {options.watch, "--watch"},
+            {options.watch_script, "--watch-script"}}};
+    const auto* const given
+        = std::find_if(carried.begin(), carried.end(), [](const auto& flag) { return flag.first; });
+    return given == carried.end() ? std::string_view{} : given->second;
+}
+
+/// G149: reads the `--load` dump into `options` (its seed, side and layout are the battle's) and
+/// returns it; nothing, the reason on `err`, when it cannot be.
+std::optional<Dump> read_save(Options& options, std::ostream& err) {
+    if (const std::string_view flag = load_conflict(options); !flag.empty()) {
+        err << "protekt-game: --load takes no " << flag
+            << ": the dump carries its own map, scenario, seed, side and fog\n";
+        return std::nullopt;
+    }
+    std::string text;
+    if (!read_file(options.load, text)) {
+        err << "protekt-game: --load " << options.load << ": cannot read '" << options.load
+            << "'\n";
+        return std::nullopt;
+    }
+    std::string reason;
+    std::optional<Dump> dump = parse_dump(text, &reason);
+    if (!dump.has_value()) {
+        err << "protekt-game: --load " << options.load << ": " << reason << '\n';
+        return std::nullopt;
+    }
+    options.seed = dump->seed;
+    options.seed_given = true;
+    options.alien = dump->alien;
+    options.layout = dump->layout;
+    return dump;
+}
+
 } // namespace
 
 int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
@@ -1863,10 +1941,19 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         return render::list_gpus("protekt-game", "", out, err);
     }
 
+    // G149: a loaded dump is every file the battle needs; from here `dump` stands for them.
+    std::optional<Dump> dump;
+    if (!options.load.empty()) {
+        dump = read_save(options, err);
+        if (!dump.has_value()) {
+            return 2;
+        }
+    }
+
     // A named scenario that cannot be read or parsed refuses to start, before any window opens: a
     // bad data file must never quietly play a different game.
     sim::ScenarioData base_data = sim::default_data();
-    DumpSource scenario_source;
+    DumpSource scenario_source = dump.has_value() ? dump->scenario : DumpSource{};
     if (options.watch_script && options.scenario.empty()) {
         err << "protekt-game: --watch-script watches the --scenario file, and none was given\n";
         return 2;
@@ -1928,9 +2015,20 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     // game.
     std::optional<MapParse> map;
     std::string map_text; // the bytes the current battle's map was read from (G23)
-    if (!options.mapfile.empty()) {
+    // Where the map is said to be from: `--mapfile`, or the file the loaded battle was played on
+    // (which is never opened: its bytes are the dump's).
+    const std::string map_name = dump.has_value() ? dump->map.path : options.mapfile;
+    if (!map_name.empty()) {
         std::string error;
-        MapParse parsed = read_map(options, error, map_text);
+        if (dump.has_value()) {
+            map_text = dump->map.text;
+        }
+        MapParse parsed
+            = dump.has_value() ? parse_map(map_text) : read_map(options, error, map_text);
+        if (!parsed.ok && error.empty()) {
+            error = "protekt-game: --load " + options.load
+                    + ": the dump's map does not read: " + parsed.error + "\n";
+        }
         if (!error.empty()) {
             err << error;
             return 2;
@@ -1949,6 +2047,54 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     // point is the time of day above. Look only: the sim never reads either.
     if (options.day_length_override.has_value()) {
         options.day_length_minutes = *options.day_length_override;
+    }
+
+    // Checked once, before the first frame, rather than at parse time so that a SPECIFIC request
+    // error -- a device name that does not exist -- is still the error a caller sees first.
+    // Order-independent: `--headless` and `--fullscreen` contradict each other whichever comes
+    // first, so the refusal cannot live in the parse branch where only one order reaches it.
+    bool shape_checked = false;
+    const auto shape_refusal = [&]() -> int {
+        if (shape_checked) {
+            return 0;
+        }
+        shape_checked = true;
+        if (options.headless && options.fullscreen) {
+            err << "protekt-game: --fullscreen needs a window; --headless has none\n";
+            return 2;
+        }
+        if (options.frames == 0) {
+#ifdef PROTEKT_HAVE_WINDOW
+            if (options.headless) {
+                err << "protekt-game: --headless needs --frames N (there is no window to close)\n";
+                return 2;
+            }
+#else
+            err << "protekt-game: --frames N is required: this build has no window\n";
+            return 2;
+#endif
+        }
+        return 0;
+    };
+
+    // G149: THE LOAD, before any window: a long battle takes most of a minute to replay, and a
+    // window nobody pumps is a hung one. The terminal says how far it has come.
+    std::optional<LoadedBattle> loaded;
+    if (dump.has_value()) {
+        if (const int code = shape_refusal(); code != 0) {
+            return code; // not after a minute's replay
+        }
+        out << "protekt-game: loading " << options.load << ": replaying "
+            << dump->commands.commands.size() << " commands over " << dump->tick << " ticks\n"
+            << std::flush;
+        loaded.emplace(load_battle(*dump, out));
+        if (!loaded->ok) {
+            err << "protekt-game: --load " << options.load << ": " << loaded->error << '\n';
+            return 2;
+        }
+        for (const std::string& warning : loaded->warnings) {
+            err << "protekt-game: WARNING: " << warning << '\n' << std::flush;
+        }
     }
 
     PresenterOptions presenter_options;
@@ -1982,48 +2128,20 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         audio_sink.emplace(*audio_out, &err);
     }
 
-    // Checked once, before the first frame, rather than at parse time so that a SPECIFIC request
-    // error -- a device name that does not exist -- is still the error a caller sees first.
-    // Order-independent: `--headless` and `--fullscreen` contradict each other whichever comes
-    // first, so the refusal cannot live in the parse branch where only one order reaches it.
-    bool shape_checked = false;
-    const auto shape_refusal = [&]() -> int {
-        if (shape_checked) {
-            return 0;
-        }
-        shape_checked = true;
-        if (options.headless && options.fullscreen) {
-            err << "protekt-game: --fullscreen needs a window; --headless has none\n";
-            return 2;
-        }
-        if (options.frames == 0) {
-#ifdef PROTEKT_HAVE_WINDOW
-            if (options.headless) {
-                err << "protekt-game: --headless needs --frames N (there is no window to close)\n";
-                return 2;
-            }
-#else
-            err << "protekt-game: --frames N is required: this build has no window\n";
-            return 2;
-#endif
-        }
-        return 0;
-    };
-
     // ONE BATTLE: the map's ground installed for exactly as long as it is played, and the battle
     // built on it from scratch -- so a battle after the edit mode is the file as it was saved.
     std::optional<game::Camera> eye_to_edit; // G73: the battle's eye as F12 left it
     std::string capture_note;                // what the capture line says about the frame it wrote
     sim::Bases battle_bases{};               // G93: the bases the battle was built from
     std::string script_live_note;            // G97: which script is live, for the trace
-    const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
-        std::optional<world::ScopedGround> map_ground_guard;
-        sim::ScenarioData scenario_data = base_data;
+    // Built from tick zero: the checks a new battle's files are put to, and its sim in `built`. The
+    // map's ground is installed already. (G149: a loaded battle passed them when it was new.)
+    const auto open_battle
+        = [&](sim::ScenarioData& scenario_data, std::optional<sim::Sim>& built) -> int {
         // G86/G116: the scenario's `[fog]` (on when it says nothing), then the flag over it.
         scenario_data.sight = options.fog || (scenario_data.sight && !options.no_fog);
         sim::Script scenario_layouts; // G85: the script as written, before a layout is folded in
         if (map.has_value()) {
-            map_ground_guard.emplace(map_ground(map->map));
             scenario_data = map_scenario_data(map->map, std::move(scenario_data));
         }
         // G93: WHERE A RELATIVE POINT BECOMES A TILE -- here, once, with the map's spawns merged in
@@ -2108,7 +2226,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                 return code;
             }
         }
-        sim::Sim sim = sim::Sim::create(sim::skirmish(options.seed, scenario_data));
+        const sim::Sim& sim
+            = built.emplace(sim::Sim::create(sim::skirmish(options.seed, scenario_data)));
         // G109: a neutral pile on a tile nothing can drive to (off a smaller map, a crater, a
         // building's footprint) is refused by name and line, before any window.
         if (const std::string refusal = sim::check_scrap_piles(scenario_data.piles, options.seed,
@@ -2161,11 +2280,28 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                 return 2;
             }
         }
+        return 0;
+    };
+    const auto battle = [&](std::uint32_t& frame, PhaseEnd& end) -> int {
+        std::optional<world::ScopedGround> map_ground_guard;
+        if (map.has_value()) {
+            map_ground_guard.emplace(map_ground(map->map));
+        }
+        sim::ScenarioData scenario_data = base_data;
+        std::optional<sim::Sim> built;
+        if (loaded.has_value()) {
+            built = std::move(loaded->sim);
+            script_live_note
+                = "script: as the loaded battle left it at tick " + std::to_string(built->tick());
+        } else if (const int code = open_battle(scenario_data, built); code != 0) {
+            return code;
+        }
+        sim::Sim sim = std::move(*built);
         // G43: say the size of the world, always: nobody should infer it from where a unit stops.
         const int world_width = map.has_value() ? map->map.width : sim::kMapTiles;
         const int world_height = map.has_value() ? map->map.height : sim::kMapTiles;
         out << "protekt-game: world " << world_width << 'x' << world_height << " tiles, "
-            << (map.has_value() ? "from map " + options.mapfile
+            << (map.has_value() ? "from map " + map_name
                                 : "the seed's own (seed " + std::to_string(options.seed) + ')')
             << (world_width < sim::kMapTiles || world_height < sim::kMapTiles
                     ? "; smaller than the " + std::to_string(sim::kMapTiles) + 'x'
@@ -2174,7 +2310,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                     : std::string{})
             << '\n'
             << std::flush; // flushed: a killed piped run must still have said this
-        const sim::UnitId player_id = player_tank(sim);
+        const sim::UnitId player_id
+            = loaded.has_value() ? load_seat(sim, dump->driven) : player_tank(sim);
         if (!options.watch && !player_id.valid()) { // a watch drives nothing
             err << "protekt-game: the scenario has no player tank to drive\n";
             return 1;
@@ -2187,7 +2324,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         // touches the simulation; it only prints what the scenario produced.
         if (options.log_spawns) {
             for (const sim::Unit& unit : sim.units()) {
-                std::string line = "tick 0 status unit ";
+                std::string line = "tick " + std::to_string(sim.tick()) + " status unit ";
                 line += std::to_string(unit.id.value);
                 line += ' ';
                 line += sim::to_string(unit.kind);
@@ -2210,9 +2347,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             const world::Tile tile = world::sample(sim.seed(), tile_x, tile_y);
             static constexpr std::array<std::string_view, world::kTerrainCount> kTerrainNames{
                 "flat", "rough", "ridge", "crater"};
-            out << "tick 0 tile " << tile_x << ' ' << tile_y << " height " << tile.height
-                << " terrain " << kTerrainNames.at(static_cast<std::size_t>(tile.terrain))
-                << " passable " << (sim::tile_passable(sim.seed(), tile_x, tile_y) ? 1 : 0) << '\n';
+            out << "tick " << sim.tick() << " tile " << tile_x << ' ' << tile_y << " height "
+                << tile.height << " terrain "
+                << kTerrainNames.at(static_cast<std::size_t>(tile.terrain)) << " passable "
+                << (sim::tile_passable(sim.seed(), tile_x, tile_y) ? 1 : 0) << '\n';
         }
         if (const int code = shape_refusal(); code != 0) {
             return code;
@@ -2240,18 +2378,40 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                            + std::to_string(watcher.state_hash());
             return end == PhaseEnd::Failed ? 1 : 0;
         }
-        Game game{options, std::move(sim), game::Session{player_id},
+        game::Session session{player_id};
+        if (loaded.has_value()) {
+            const std::optional<LoadedLook> look = load_look(*dump, player_id);
+            if (look.has_value()) {
+                session.face(look->heading, look->view_yaw, look->view_pitch);
+            }
+            const sim::Unit* seat = sim.find(player_id);
+            out << "protekt-game: loaded at tick " << sim.tick() << ", driving unit "
+                << player_id.value << " ("
+                << (seat != nullptr ? sim::to_string(seat->kind) : std::string_view{"gone"})
+                << (seat != nullptr && !seat->alive ? ", destroyed" : "") << ')';
+            if (player_id != dump->driven) {
+                out << ": the save was driving unit " << dump->driven.value
+                    << ", which cannot be driven here";
+            }
+            out << '\n' << std::flush;
+        }
+        Game game{options, std::move(sim), session,
                   AudioPipeline{audio_sink ? &*audio_sink : nullptr}};
         game.set_world_size(world_width, world_height);
         if (map.has_value()) {
             game.set_scenery(scenery_plants(map->map));
+        }
+        if (loaded.has_value()) {
+            game.resume(*loaded, *dump); // before the trace is set on the commander it brings
         }
         if (!options.script_trace.empty()
             && !game.trace_script(options.script_trace, err, script_live_note)) {
             err << "protekt-game: cannot write script trace '" << options.script_trace << "'\n";
             return 3;
         }
-        game.script_enemy(scenario_data.script);
+        if (!loaded.has_value()) {
+            game.script_enemy(scenario_data.script);
+        }
         if (!options.situation_report.empty()) {
             game.report_to(options.situation_report, world_width, world_height);
         }
@@ -2261,7 +2421,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         }
         game.set_sources(
             map.has_value()
-                ? DumpSource{std::filesystem::absolute(options.mapfile).lexically_normal().string(),
+                ? DumpSource{std::filesystem::absolute(map_name).lexically_normal().string(),
                              map_text}
                 : DumpSource{},
             scenario_source);

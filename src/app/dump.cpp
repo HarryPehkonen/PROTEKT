@@ -671,7 +671,7 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
 }
 
 DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitId only,
-                       sim::Tick from, sim::Tick extra_ticks) {
+                       sim::Tick from, sim::Tick extra_ticks, const ReplayWatch& watch) {
     DumpReplay result;
     sim::ScenarioData data = sim::default_data();
     if (!dump.scenario.path.empty()) {
@@ -716,6 +716,9 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
     if (trace) {
         battle.trace(trace, only, from);
     }
+    if (watch.opened) {
+        watch.opened(data, battle);
+    }
     // Each command was taken on the tick it is stamped with and applied by the step after it, so
     // it is enqueued before that step; the ones stamped with the dump's own tick were still
     // pending when the key was pressed, and are enqueued after the last step, unstepped.
@@ -727,7 +730,13 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
             ++next;
         }
         if (t < dump.tick) {
+            if (watch.before_step) {
+                watch.before_step(battle);
+            }
             battle.step();
+            if (watch.after_step) {
+                watch.after_step(battle);
+            }
         }
     }
     for (sim::Tick t = 0; t < extra_ticks; ++t) {
@@ -737,6 +746,9 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
     result.tick = battle.tick();
     result.hash = battle.state_hash();
     result.state = describe_state(battle);
+    if (watch.finished) {
+        watch.finished(battle);
+    }
     return result;
 }
 

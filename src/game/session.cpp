@@ -131,6 +131,12 @@ void Session::frame(const input::InputFrame& frame, const sim::Sim& sim,
     }
 }
 
+void Session::face(float heading, float view_yaw, float view_pitch) noexcept {
+    player_.set_heading(heading);
+    player_.set_view(view_yaw, view_pitch);
+    headed_ = true;
+}
+
 void Session::track_keys(const input::InputFrame& frame) noexcept {
     for (const input::KeyEvent& key : frame.keys) {
         input::apply(keys_, key);

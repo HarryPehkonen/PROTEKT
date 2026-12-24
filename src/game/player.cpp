@@ -49,6 +49,11 @@ void PlayerCommander::set_heading(float radians) noexcept {
     heading_ = Camera::wrap_angle(radians);
 }
 
+void PlayerCommander::set_view(float view_yaw, float view_pitch) noexcept {
+    turret_yaw_ = Camera::wrap_angle(view_yaw - heading_);
+    view_pitch_ = std::clamp(view_pitch, -kLookPitchLimit, kLookPitchLimit);
+}
+
 void PlayerCommander::think(sim::UnitId unit, const sim::Observation& observation,
                             std::vector<sim::Order>& out) {
     // The turret first, and for a dead tank too: looking around from a wreck is the point of a

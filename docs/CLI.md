@@ -68,7 +68,7 @@ They are not a uniform 0/1/2. Each was produced by the command shown.
 |---|---|---|
 | 0 | success | `protekt-sim --seed 42 --ticks 300` |
 | 1 | failed at the end, after starting | `protekt-game --headless --frames 1 --capture /nonexistent/x.ppm` ("could not write"); `protekt-game` on a scenario with no player tank; `protekt-sim --ticks 10 --replay-out /nonexistent/x.replay`; `protekt-sim --dump FILE` whose replay does not match the dump's hash; `protekt-render --out /nonexistent/x.ppm` |
-| 2 | usage: the command line was refused before any work | `protekt-game -x`, `protekt-sim --seed abc`, `protekt-map --seed abc`, `protekt-render --width 0`, `protekt-measure abc`, `protekt-atlas-gen -x`; and `protekt-game --scenario FILE` or `--mapfile FILE` when the file is unreadable or invalid |
+| 2 | usage: the command line was refused before any work | `protekt-game -x`, `protekt-sim --seed abc`, `protekt-map --seed abc`, `protekt-render --width 0`, `protekt-measure abc`, `protekt-atlas-gen -x`; and `protekt-game --scenario FILE`, `--mapfile FILE` or `--load FILE` when the file is unreadable or invalid |
 | 3 | an input or output file was refused | `protekt-sim --replay /nonexistent.replay` and `--replay` of a file that is not a replay; `protekt-sim --dump` of a file that cannot be read, is not a dump, or cannot be replayed; `protekt-atlas-gen --out /nonexistent/a.png` |
 | 4 | no usable Vulkan device or window | `protekt-game` with no display and no `--headless`; `protekt-game --headless --frames 1 --gpu nosuch`; `protekt-render --gpu nosuch`; `protekt-render --list-gpus` with no Vulkan driver |
 
@@ -125,6 +125,7 @@ the `wants` line (the refusal for a bad value). All refusals are exit 2 unless n
 | `--seed` | `N` (unsigned 64-bit) | the world seed (default 42) | `protekt-game: --seed wants a number, got 'abc'` |
 | `--scenario` | `FILE` | play the composition in a TOML file instead of the built-in one; there is no search path; `protekt-map scenario --out FILE` writes a template to start from | `protekt-game: --scenario FILE: <reason>` (exit 2, before any window opens) |
 | `--watch-script` | (none) | G81: while playing, look at the `--scenario` file once a second of game time and apply its script between two ticks when it changes; a file that does not parse is refused by name and the previous script stays live; each applied version is recorded in the dump | `protekt-game: --watch-script watches the --scenario file, and none was given` (exit 2) |
+| `--load` | `FILE` | G149: **PLAY ON FROM A DUMP** (the file `P` writes, G23). Its command log is replayed from tick zero to its own tick -- by the replay `protekt-sim --dump` runs, before any window opens -- and play goes on from there. **No other file is read**: the dump carries the map's text, the scenario's text, the seed, the forced layout, the side and the fog. A long battle takes a while (about 10 s per 45,000 ticks), so stdout says `protekt-game: replaying: tick T of N` every 9,000 ticks. You start in the unit the dump was driving, facing and looking as you were; if it is dead or gone, in the scenario's own seat, else your first living vehicle, and a line says so. The enemy commander thinks along with the replay, so its script goes on where it was. **A save by another build WARNS and plays**: `protekt-game: WARNING: written by A, read by B: this save was written by another build; the battle you get is not the battle that was saved`; so does a state hash this build does not reach (both hashes are named), and the HUD holds a short warning for 10 seconds. (`protekt-sim --dump` still exits 1 on that hash, and names the first state line that differs.) Not in a dump, so not restored: nav marks, the selection, the function keys' groups, the camera position (`V`), the weapon up, `--time-of-day` and `--day-length` (give them again). `F12` edits nothing in a loaded battle | `protekt-game: --load FILE: cannot read 'FILE'`, `protekt-game: --load FILE: <reason>` for a file that is not a dump or whose map, scenario or commands this build cannot read, `protekt-game: --load takes no --seed: the dump carries its own map, scenario, seed, side and fog` (also `--mapfile`, `--scenario`, `--layout`, `--alien`, `--fog`, `--no-fog`, `--edit`, `--watch`, `--watch-script`); all exit 2, before any window opens |
 | `--layout` | `NAME` | G85: play this layout of the `--scenario` script's `[script.layouts.NAME]` instead of the one the seed picks (the seed's pick is `((seed ^ kLayoutSalt) * kLayoutMul)` folded and taken modulo the layout count); a forced layout rides the dump as `layout NAME` and its replay | `protekt-game: --scenario F: --layout 'x' is no layout of the script: it has 'a', 'b'` or `... but the script has no layouts` (exit 2) |
 | `--fog` | (none) | G86: the knowledge model ON. **Since G116 it is on by default**, so alone this changes nothing; what it still does is force it on over a scenario's own `[fog] enabled = false`. You see an enemy only while a living unit of yours (or a friend's -- radars are shared, G115) has it in radar reach (a vehicle 40 tiles, a scout 80, a turret or gun tower 20, every other building none): it is neither drawn, picked, aimed at nor on the `3` attack list beyond that, and the list is no longer bounded by the driven craft's own radar. The scripted commanders read the same sightings, so it changes what the AI decides, not what the sim allows. A dump says which mode it played under in its `fog` header line | `protekt-game: --fog and --no-fog contradict each other: give one` (exit 2) |
 | `--no-fog` | (none) | G116: **the old everything-visible game.** The knowledge model OFF for this battle, whatever the scenario's `[fog]` says: every enemy is drawn, pickable and known to the scripted commander, as before G86. Without it a battle is fogged unless its scenario says `[fog] enabled = false`. Does not touch the map editor, which never has fog. A dump written under it says `fog 0` | `protekt-game: --fog and --no-fog contradict each other: give one` (exit 2) |
@@ -172,7 +173,8 @@ table above lists `--scenario` too.
 | `--log-tile` | `X Y` (integers; repeatable) | print what the running game reads at that tile, once, before frame 1: `tick 0 tile X Y height H terrain T passable P` (`P` is the sim's `tile_passable`: 0 for a crater, a solid-mask tile, or anywhere off the map) | `protekt-game: --log-tile wants two numbers: a tile's x and y` |
 | `--log-spawns` | none | print every spawned unit once, after the world is built and before frame 1, in the battle log's own `tick 0 status unit ...` grammar | none |
 
-`protekt-game` has **no replay flag**: it neither records nor replays. See
+`protekt-game` takes no replay FILE (`protekt-sim --replay`'s): what it writes is a dump (`P`), and
+what it plays on from is a dump (`--load`, in the world table above). See
 [Replay a battle](#4-replay-a-battle).
 
 ### Orders and gestures
@@ -675,7 +677,8 @@ it cannot give you a battle log. Use `protekt-sim` for that. `protekt-sim` has n
 
 ### 4. Replay a battle
 
-Only `protekt-sim` records and replays.
+Only `protekt-sim` records and replays a replay file. (A battle played in `protekt-game` is saved as
+a dump with `P`; `protekt-sim --dump` checks one and `protekt-game --load` plays on from one.)
 
 ```
 $ protekt-sim --seed 42 --ticks 300 --status-period 0 --replay-out a.replay > live.txt

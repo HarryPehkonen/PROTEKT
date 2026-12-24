@@ -146,6 +146,11 @@ public:
 
     explicit ScriptedCommander(std::uint32_t period_ticks = 30) noexcept;
     void think(const sim::Observation& observation, std::vector<sim::Order>& out) override;
+    /// Whether `think` does anything at `tick`: so a caller can skip building an observation nobody
+    /// would read. A period of zero means "never": there is no tick it is a multiple of.
+    [[nodiscard]] bool thinks_at(sim::Tick tick) const noexcept {
+        return period_ticks_ != 0 && tick % period_ticks_ == 0;
+    }
 
     /// Binds a script to the units of the side, as the tick-0 observation shows them: the wave
     /// units are the LAST ones the side spawned (`skirmish` puts them after everything else), in

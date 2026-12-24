@@ -965,8 +965,7 @@ sim::UnitId ScriptedCommander::think_scout(const sim::Observation& observation,
 }
 
 void ScriptedCommander::think(const sim::Observation& observation, std::vector<sim::Order>& out) {
-    // A period of zero means "never": there is no tick it is a multiple of.
-    if (period_ticks_ == 0 || observation.tick % period_ticks_ != 0) {
+    if (!thinks_at(observation.tick)) {
         return;
     }
     if (scripted_) {
