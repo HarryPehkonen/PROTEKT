@@ -31,6 +31,7 @@
 #include "protekt/app/load.hpp"
 #include "protekt/app/map_editor.hpp"
 #include "protekt/app/map_file.hpp"
+#include "protekt/app/order_gate.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/app/situation_report.hpp"
@@ -72,7 +73,8 @@ struct Options {
     /// `--help` / `-h`: print the options and exit 0, before anything is built.
     bool help{false};
     /// `--alien`: play on the ALIEN side, with the humans as the enemy -- the story-mission swap
-    /// `faction.hpp` anticipates.  Presentation and data only; the sim is untouched.
+    /// `faction.hpp` anticipates.  Presentation and data only; the sim is untouched. G152: on data
+    /// that names the sides he drives the alien's own units at its own base (`alien_chair`).
     bool alien{false};
     std::uint64_t seed{42};
     /// 0 means `until the window is closed`, which is what playing is. A positive count is a
@@ -358,7 +360,9 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
     {"--no-fog", "",
      "G116: fog of war OFF for this battle: every enemy is seen and known, as before G86 (the "
      "scenario's [fog] enabled = false, from the command line)"},
-    {"--alien", "", "play the alien side: names, build lists and kit follow"},
+    {"--alien", "",
+     "play the alien side: names, build lists and kit follow; its own units, base and "
+     "script if the scenario names the sides"},
     {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
     {"--watch", "",
      "G98: watch --scenario's [script.alien] and [script.human] fight each other: no orders, no "
@@ -834,6 +838,7 @@ public:
         if (path == "-") {
             err << live_line << '\n';
             trace_ = &err;
+            say_refusals();
             enemy_.set_trace(&err);
             trace_scavengers(&err);
             return true;
@@ -844,9 +849,15 @@ public:
         }
         trace_file_ << live_line << '\n';
         trace_ = &trace_file_;
+        say_refusals();
         enemy_.set_trace(&trace_file_);
         trace_scavengers(&trace_file_);
         return true;
+    }
+    /// G152: an order the enemy's commander gives another side's unit is said on the trace.
+    void say_refusals() {
+        enemy_orders_.say(trace_, options_.alien ? "human" : "alien",
+                          options_.alien ? "alien" : "human");
     }
     /// G133: both sides' scavenger notes (a wait at a pile, an emergency pickup) join the script
     /// trace, one line each, stamped as the commander's are. An observer's: it reads, never writes.
@@ -1188,7 +1199,9 @@ public:
             script_watch_->poll(enemy_view, enemy_, options_.seed, world_width_, world_height_, out,
                                 err, options_.layout);
         }
+        const std::size_t hands_orders = orders.size();
         enemy_.think(enemy_view, orders);
+        enemy_orders_.check(sim_, orders, hands_orders);
         if (!report_path_.empty() && enemy_view.tick >= next_report_tick_) {
             // G83: read-only, after the think and before anything is enqueued: it cannot touch the
             // battle. Said once if the file cannot be written, then tried again next time.
@@ -1499,6 +1512,7 @@ private:
     std::chrono::steady_clock::time_point last_fly_{std::chrono::steady_clock::now()};
     float fly_seconds_{0.0F}; ///< this frame's, as `read_fly_clock` left it
     ai::ScriptedCommander enemy_;
+    OrderGate enemy_orders_{sim::Side::Enemy}; ///< G152: and only its own side's units
     std::optional<ScriptWatch> script_watch_{};
     std::vector<ScriptVersion> loaded_versions_{}; ///< G149: the loaded dump's
     std::ofstream trace_file_{};                   ///< G90
@@ -1615,8 +1629,12 @@ void script_hands(const Options& options, std::uint32_t frame, input::InputFrame
 }
 
 /// The unit the human drives: the one the scenario file marked `player = true`, else the first
-/// tank of the side (G99: `sim::seat_unit` is the one place that answers it).
-sim::UnitId player_tank(const sim::Sim& sim) { return sim::seat_unit(sim, sim::Side::Player); }
+/// tank of the side (G99: `sim::seat_unit` is the one place that answers it). G152: a file's alien
+/// side is written to be commanded and may have neither, so from the alien's chair it is then the
+/// side's first unit that moves -- the seat a loaded battle falls back to (`load_seat`).
+sim::UnitId player_tank(const sim::Sim& sim, bool alien) {
+    return alien ? load_seat(sim, sim::UnitId{}) : sim::seat_unit(sim, sim::Side::Player);
+}
 
 /// How one phase of a run ended: a run is a battle, or the edit mode, or one and then the other --
 /// F12 is the door between them (G21).
@@ -1791,6 +1809,7 @@ PhaseEnd watch_play(Watcher& watcher, GamePresenter& presenter, const Options& o
            "from you; the camera starts at "
         << describe_eye(watcher.camera()) << '\n';
     out << "protekt-game: " << watcher.status_line() << '\n';
+    watcher.say_refusals(&out);
     sim::Tick next_report = kWatchReportTicks;
     bool said_over = false;
     for (; options.frames == 0 || frame < options.frames; ++frame) {
@@ -2349,7 +2368,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             << '\n'
             << std::flush; // flushed: a killed piped run must still have said this
         const sim::UnitId player_id
-            = loaded.has_value() ? load_seat(sim, dump->driven) : player_tank(sim);
+            = loaded.has_value() ? load_seat(sim, dump->driven) : player_tank(sim, options.alien);
         if (!options.watch && !player_id.valid()) { // a watch drives nothing
             err << "protekt-game: the scenario has no player tank to drive\n";
             return 1;

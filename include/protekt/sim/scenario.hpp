@@ -92,6 +92,8 @@ struct SideStart {
     /// G124: the side's `stance` (`posture.hpp`): every unit of the side whose group names none,
     /// the side's wave units and what its producers make. Absent is `Stand`, the game as it was.
     std::optional<Posture> posture{};
+
+    [[nodiscard]] bool operator==(const SideStart&) const = default;
 };
 
 /// G80: A NAMED POINT of the script, in whole tiles. Invisible in play; the enemy commander reads
@@ -376,7 +378,8 @@ struct ScenarioData {
     /// G99: EACH SIDE'S OWN GROUPS (`[[human.group]]`, `[[alien.group]]`), in written order. A file
     /// writes `groups` OR these (never both): when either is non-empty (`own_groups`), `groups` is
     /// empty and each side spawns from its own list, its offsets measured from ITS OWN base and not
-    /// mirrored. `human_groups` is the sim's Player side, `alien_groups` its Enemy.
+    /// mirrored. `human_groups` is the sim's Player side and `alien_groups` its Enemy, unless he
+    /// plays the alien (`alien_chair`).
     std::vector<Group> human_groups{};
     std::vector<Group> alien_groups{};
     /// How many pieces of LITTER lie on the ground round each side's base (C0). One piece is one
@@ -396,6 +399,14 @@ struct ScenarioData {
     /// How many biometal pools the map lays. Zero (the default) is "from the terrain seed",
     /// `kMinPools` to `kMaxPools`; a designed map sets its own count.
     int pool_count{0};
+    /// G152: WHO SITS IN THE PLAYER'S CHAIR. Everything a file says is said of the HUMANS or of the
+    /// ALIENS (`player`, `player_base` and `human_groups` are the humans', `enemy`, `enemy_base`
+    /// and `alien_groups` the aliens', whoever plays them). False: the humans are the sim's Player
+    /// side, as ever. True (`--alien` on data that `names_sides`): the ALIENS are the Player side,
+    /// so he drives the alien's own units at the alien's own base and the humans, at theirs, are
+    /// the Enemy side that `script` commands. Set by `choose_script` alone; read by `skirmish`,
+    /// `side_groups` and `base_tiles`.
+    bool alien_chair{false};
     /// How each side opens (N4); default-constructed is the composition as it stands.
     SideStart player{};
     SideStart enemy{};
@@ -452,8 +463,15 @@ struct ScenarioData {
 /// that wrote `[script]` (or none) is left exactly as it is, except (G121) that its waves' `to` is
 /// resolved for the side it scripts -- the one NOT driven -- so `to = "enemy"` becomes that side's
 /// enemy and a `to` naming the scripted side itself is REFUSED (the returned text; empty is fine).
-/// Safe to call twice.
+/// G152: and WHERE THE DRIVEN SIDE TAKES ITS CHAIR (`ScenarioData::alien_chair`): the script that
+/// runs and the units it runs are chosen by one answer, in one place. Safe to call twice.
 [[nodiscard]] std::string choose_script(ScenarioData& data, bool playing_alien);
+
+/// G152: whether the data says anything of the humans or the aliens by name: a sided script, a
+/// side's own groups, or a `[human]` / `[alien]` table. Only then does `--alien` seat him at the
+/// alien base. Data that names no side (the built-in battle, a bare `[[group]]` file) has one
+/// composition for both, and there `--alien` stays what it was: names, build lists and shapes.
+[[nodiscard]] bool names_sides(const ScenarioData& data) noexcept;
 
 /// G98: WHERE `--watch` DECIDES WHICH SECTION RUNS ON WHICH SIDE -- the one place, beside
 /// `choose_script`. BOTH are live, and the names mean what the sim's sides have always meant for a
@@ -479,7 +497,8 @@ inline constexpr int kMaxOffset = 32;     ///< |dx| and |dy| of a group, in tile
 
 /// G93: the two base centres a battle on (`seed`, `data`) is played from -- a map's spawn when it
 /// named one, the seed's own draw otherwise (`skirmish`'s `Scenario::bases`, the same numbers by
-/// construction). The ground the battle is played on must be installed, as for `skirmish`.
+/// construction). ALWAYS the humans' first and the aliens' second, whoever is driven (G152). The
+/// ground the battle is played on must be installed, as for `skirmish`.
 [[nodiscard]] Bases base_tiles(std::uint64_t seed, const ScenarioData& data);
 
 /// The built-in composition, and what a game started with no scenario file plays: 3 tanks, 1 hover

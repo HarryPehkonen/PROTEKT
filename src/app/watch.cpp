@@ -88,7 +88,10 @@ std::uint32_t Watcher::advance(std::uint32_t ticks) {
     for (; ran < want && !over(); ++ran) {
         orders.clear();
         player_.think(sim::observe(sim_, sim::Side::Player), orders);
+        player_orders_.check(sim_, orders, 0);
+        const std::size_t before_enemy = orders.size();
         enemy_.think(sim::observe(sim_, sim::Side::Enemy), orders);
+        enemy_orders_.check(sim_, orders, before_enemy);
         for (const sim::Order& order : orders) {
             sim_.enqueue(order);
         }
@@ -100,6 +103,11 @@ std::uint32_t Watcher::advance(std::uint32_t ticks) {
         strides_.after_frame(before, sim_);
     }
     return ran;
+}
+
+void Watcher::say_refusals(std::ostream* to) noexcept {
+    player_orders_.say(to, "human", "alien"); // a watch has no `--alien`
+    enemy_orders_.say(to, "alien", "human");
 }
 
 void Watcher::judge() {

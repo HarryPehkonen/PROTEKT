@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "protekt/rng.hpp"
@@ -154,11 +155,30 @@ ScenarioData default_data() {
     return data;
 }
 
+namespace {
+
+/// G152: whether `side` plays the humans: the Player does, unless he took the alien's chair.
+[[nodiscard]] bool plays_humans(const ScenarioData& data, Side side) noexcept {
+    return (side == Side::Player) != data.alien_chair;
+}
+
+/// How `side` opens: `[human]` or `[alien]`, whichever people it plays.
+[[nodiscard]] const SideStart& start_of(const ScenarioData& data, Side side) noexcept {
+    return plays_humans(data, side) ? data.player : data.enemy;
+}
+
+} // namespace
+
+bool names_sides(const ScenarioData& data) noexcept {
+    return data.script_sided || own_groups(data) || data.player != SideStart{}
+           || data.enemy != SideStart{};
+}
+
 std::vector<Group> side_groups(const ScenarioData& data, Side side) {
-    const SideStart& start = side == Side::Player ? data.player : data.enemy;
+    const SideStart& start = start_of(data, side);
     const std::vector<Group>& composition
         = !own_groups(data) ? data.groups
-                            : (side == Side::Player ? data.human_groups : data.alien_groups);
+                            : (plays_humans(data, side) ? data.human_groups : data.alien_groups);
     std::vector<Group> groups;
     bool tanks_placed = false;
     if (start.force.has_value()) {
@@ -247,6 +267,7 @@ std::string resolve_wave_sides(Script& script, bool owner_alien, std::string_vie
 }
 
 std::string choose_script(ScenarioData& data, bool playing_alien) {
+    data.alien_chair = playing_alien && names_sides(data);
     if (!data.script_sided) {
         // `[script]` scripts the side NOT driven; its words are decided here, not at load.
         const std::string whose = std::string("[script] (the side you are not driving: you are "
@@ -265,6 +286,7 @@ bool blank(const Script& script) { return script.empty() && script.layouts.empty
 } // namespace
 
 void choose_watch_scripts(ScenarioData& data) {
+    data.alien_chair = false; // nobody is driven: the humans are the Player side
     if (!data.script_sided) {
         return;
     }
@@ -418,8 +440,11 @@ std::string resolve_points(Script& script, const Bases& bases, int width, int he
 
 Bases base_tiles(std::uint64_t seed, const ScenarioData& data) {
     const Scenario scenario = skirmish(seed, data);
-    return {{{scenario.bases[0][0], scenario.bases[0][1]},
-             {scenario.bases[1][0], scenario.bases[1][1]}}};
+    // G152: the scenario's are by SIM side (Player first); these are by people (humans first).
+    const std::size_t human = data.alien_chair ? 1 : 0;
+    const std::size_t alien = 1 - human;
+    return {{{scenario.bases.at(human).at(0), scenario.bases.at(human).at(1)},
+             {scenario.bases.at(alien).at(0), scenario.bases.at(alien).at(1)}}};
 }
 
 std::string check_script(const Script& script, std::uint64_t seed, int width, int height) {
@@ -716,19 +741,37 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         player_x = data.player_base->x;
         player_y = data.player_base->y;
     }
+    // G152: in the alien's chair the bases stay where the humans' and the aliens' were -- the very
+    // tiles the same file and seed give when he plays the human -- and the Player side is seated
+    // at the aliens'.
+    std::optional<BaseTile> enemy_base = data.enemy_base;
+    if (data.alien_chair) {
+        ScenarioData human_chair = data;
+        human_chair.alien_chair = false;
+        const Bases bases = base_tiles(seed, human_chair);
+        enemy_base = bases.at(0);
+        player_x = bases.at(1).x;
+        player_y = bases.at(1).y;
+    }
+    // A SHARED group's offsets, and every script's wave spot, are mirrored for the aliens so that
+    // the two bases face each other; whose base it is decides that, not who drives it.
+    const int player_sign = data.alien_chair ? -1 : 1;
 
     Scenario scenario{};
     scenario.seed = seed;
     scenario.objectives = data.objectives; // the mission's conditions travel with its composition
     scenario.volumes = data.volumes;
+    // G99: a side's own group is measured from its own base and is not mirrored.
+    const int player_group_sign = own_groups(data) ? 1 : player_sign;
     for (const Group& group : side_groups(data, Side::Player)) {
         if (group.player) { // G99: the seat is this group's one unit, the next spawn
             scenario.seats.at(0) = static_cast<int>(scenario.spawns.size());
         }
         for (int i = 0; i < group.count; ++i) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Player,
-                                            player_x + group.dx, player_y + group.dy));
-            take_group(scenario.spawns.back(), group, data.player);
+                                            player_x + player_group_sign * group.dx,
+                                            player_y + player_group_sign * group.dy));
+            take_group(scenario.spawns.back(), group, start_of(data, Side::Player));
         }
     }
 
@@ -738,7 +781,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     int enemy_y = kEnemyEdge;
     int fewest = -1;
     for (int attempt = 0; attempt < kBaseAttempts && fewest != 0; ++attempt) {
-        if (data.enemy_base.has_value()) {
+        if (enemy_base.has_value()) {
             break; // a map named the enemy's base; there is nothing to search for
         }
         const int cx = kEnemyEdge + static_cast<int>(stream.bounded(jitter));
@@ -755,22 +798,20 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
             enemy_y = cy;
         }
     }
-    if (data.enemy_base.has_value()) {
-        enemy_x = data.enemy_base->x;
-        enemy_y = data.enemy_base->y;
+    if (enemy_base.has_value()) {
+        enemy_x = enemy_base->x;
+        enemy_y = enemy_base->y;
     }
-    // G99: a SHARED group is the same for both sides with the enemy's offsets mirrored; a side's
-    // own group is measured from its own base and is not.
-    const int alien_sign = own_groups(data) ? 1 : -1;
+    const int enemy_group_sign = own_groups(data) ? 1 : -player_sign;
     for (const Group& group : side_groups(data, Side::Enemy)) {
         if (group.player) {
             scenario.seats.at(1) = static_cast<int>(scenario.spawns.size());
         }
         for (int i = 0; i < group.count; ++i) {
             scenario.spawns.push_back(place(seed, scenario.spawns, group.kind, Side::Enemy,
-                                            enemy_x + alien_sign * group.dx,
-                                            enemy_y + alien_sign * group.dy));
-            take_group(scenario.spawns.back(), group, data.enemy);
+                                            enemy_x + enemy_group_sign * group.dx,
+                                            enemy_y + enemy_group_sign * group.dy));
+            take_group(scenario.spawns.back(), group, start_of(data, Side::Enemy));
         }
     }
 
@@ -781,8 +822,10 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         }
         for (const UnitKind kind : wave.units) {
             scenario.spawns.push_back(place(seed, scenario.spawns, kind, Side::Enemy,
-                                            enemy_x - kWaveDx, enemy_y - kWaveDy));
-            scenario.spawns.back().posture = data.enemy.posture.value_or(Posture::Stand);
+                                            enemy_x - player_sign * kWaveDx,
+                                            enemy_y - player_sign * kWaveDy));
+            scenario.spawns.back().posture
+                = start_of(data, Side::Enemy).posture.value_or(Posture::Stand);
         }
     }
 
@@ -793,17 +836,20 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
         }
         for (const UnitKind kind : wave.units) {
             scenario.spawns.push_back(place(seed, scenario.spawns, kind, Side::Player,
-                                            player_x + kWaveDx, player_y + kWaveDy));
-            scenario.spawns.back().posture = data.player.posture.value_or(Posture::Stand);
+                                            player_x + player_sign * kWaveDx,
+                                            player_y + player_sign * kWaveDy));
+            scenario.spawns.back().posture
+                = start_of(data, Side::Player).posture.value_or(Posture::Stand);
         }
     }
 
     // C0: the field each side opens with, around ITS OWN base, once both bases are known.
-    const int player_scrap = data.player.litter.value_or(data.scrap_per_side);
-    const int enemy_scrap = data.enemy.litter.value_or(data.scrap_per_side);
+    const int player_scrap = start_of(data, Side::Player).litter.value_or(data.scrap_per_side);
+    const int enemy_scrap = start_of(data, Side::Enemy).litter.value_or(data.scrap_per_side);
     // G108: what each side HOLDS at tick 0 -- zero unless the file said `bank`.
-    scenario.start_ore = static_cast<std::uint16_t>(data.player.bank.value_or(0));
-    scenario.start_ore_enemy = static_cast<std::uint16_t>(data.enemy.bank.value_or(0));
+    scenario.start_ore = static_cast<std::uint16_t>(start_of(data, Side::Player).bank.value_or(0));
+    scenario.start_ore_enemy
+        = static_cast<std::uint16_t>(start_of(data, Side::Enemy).bank.value_or(0));
     scenario.piles = data.piles; // G109: neutral, laid by the sim after the litter has settled
     if (player_scrap > 0) {
         seed_field(scenario.scrap, seed, player_scrap, player_x, player_y);
@@ -816,7 +862,11 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     // otherwise 3 to 10 from the terrain seed (a designed map names its own count), on open ground
     // and clear of both bases. The seed's lay draws only its own streams, so a map's pools move
     // nothing else. And the store both sides open with.
-    const std::array<Pool, 2> bases{Pool{player_x, player_y}, Pool{enemy_x, enemy_y}};
+    // G152: the humans' base first whoever drives, so the pools do not move with the chair.
+    std::array<Pool, 2> bases{Pool{player_x, player_y}, Pool{enemy_x, enemy_y}};
+    if (data.alien_chair) {
+        std::swap(bases.at(0), bases.at(1));
+    }
     // A map that says NONE (G29) has none: absence of pools (the seed's lay) is not emptiness.
     if (data.no_pools) {
         scenario.pools.clear();
@@ -830,8 +880,8 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     scenario.store_capacity = data.store_capacity;
     scenario.sight = data.sight;
     scenario.bases = {{{player_x, player_y}, {enemy_x, enemy_y}}};
-    scenario.postures = {data.player.posture.value_or(Posture::Stand),
-                         data.enemy.posture.value_or(Posture::Stand)};
+    scenario.postures = {start_of(data, Side::Player).posture.value_or(Posture::Stand),
+                         start_of(data, Side::Enemy).posture.value_or(Posture::Stand)};
     return scenario;
 }
 

@@ -2,11 +2,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <string>
 #include <vector>
 
 #include "protekt/ai/scripted.hpp"
 #include "protekt/app/fly_camera.hpp"
+#include "protekt/app/order_gate.hpp"
 #include "protekt/game/building_cache.hpp"
 #include "protekt/game/climate.hpp"
 #include "protekt/game/scene.hpp"
@@ -82,6 +84,9 @@ public:
     /// battle was fought (G98). Zero means no target: run what `advance` was asked for.
     void run_to(sim::Tick target) noexcept { target_ = target; }
 
+    /// G152: where a commander's order for the other side's unit is said to be refused.
+    void say_refusals(std::ostream* to) noexcept;
+
     /// The picture as it stands: the whole world, nothing hidden.
     [[nodiscard]] game::Scene scene();
 
@@ -93,7 +98,8 @@ public:
     [[nodiscard]] std::uint64_t state_hash() const { return sim_.state_hash(); }
     /// Living units of `side`.
     [[nodiscard]] std::size_t alive(sim::Side side) const noexcept;
-    /// The plain line saying how the watch stands (the status line the window and the log share).
+    /// The plain line saying how the watch stands: each people's LIVING UNITS, its script's `from =
+    /// "start"` wave units among them from tick 0 (the status line the window and the log share).
     [[nodiscard]] std::string status_line() const;
     /// The sentence a finished watch ends with, naming the factions; empty while it runs.
     [[nodiscard]] std::string conclusion() const;
@@ -109,6 +115,8 @@ private:
     WatchSetup setup_;
     ai::ScriptedCommander player_;
     ai::ScriptedCommander enemy_;
+    OrderGate player_orders_{sim::Side::Player};
+    OrderGate enemy_orders_{sim::Side::Enemy};
     FlyCamera flyer_{};
     game::TerrainCache terrain_;
     game::TerrainBake bake_;
