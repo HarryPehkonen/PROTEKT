@@ -765,17 +765,20 @@ TEST(Sim, FireTowardsObeysTheWeaponCooldown) {
     EXPECT_EQ(sim.projectiles().size(), before + 1);
 }
 
-// ---- repair near a living friendly factory -------------------------------------------------
+// ---- repair near a living friendly service bay ---------------------------------------------
+// MOVED, G155 (THE FACTORY STOPS MENDING): these are the fights that were fought beside a factory,
+// beside a SERVICE BAY (the same 8 x 8) with every number as it was; a factory now gives nothing
+// (`AFactoryRepairsNothing`).
 // A damaged unit cannot be built from a scenario, so each case shoots the victim with a distant
-// enemy tank and compares against the same fight with no factory: any hp the factory gave shows
+// enemy tank and compares against the same fight with no bay: any hp the bay gave shows
 // up as a difference, and nothing has to reach into the sim.
 
 constexpr int kRepairTicks = 120; // 20 repair beats; the enemy tank loses ~64 hp of shots at 8/15
 
 /// The player tank's hp after `ticks` of being shot by an enemy tank 10 tiles away, with the
-/// given extra spawns (factories) added to the fight.
+/// given extra spawns (service bays) added to the fight.
 ///
-/// A FACTORY IS 8 x 8 (round 19, L2) and its spawn tile is its north-west corner, so a factory
+/// A BAY IS 8 x 8 (round 19, L2) and its spawn tile is its north-west corner, so a bay
 /// meant to stand at tile (x, y) as it did when it was a point is spawned at (x - 4, y - 4): its
 /// centre, where the repair radius is measured from, is where it always was.
 std::uint16_t victim_hp_after(std::vector<Spawn> extra, int ticks, int* first_hit = nullptr) {
@@ -793,12 +796,18 @@ std::uint16_t victim_hp_after(std::vector<Spawn> extra, int ticks, int* first_hi
     return sim.units()[0].hp;
 }
 
-TEST(SimRepair, ADamagedTankNextToItsOwnFactoryGainsHp) {
+TEST(SimRepair, ADamagedTankNextToItsOwnServiceBayGainsHp) {
     const std::uint16_t alone = victim_hp_after({}, kRepairTicks);
     const std::uint16_t repaired
-        = victim_hp_after({{UnitKind::Factory, Side::Player, 96, 92}}, kRepairTicks);
+        = victim_hp_after({{UnitKind::ServiceBay, Side::Player, 96, 92}}, kRepairTicks);
     ASSERT_LT(alone, kTankHp) << "the fixture must actually hurt the tank";
     EXPECT_GT(repaired, alone);
+}
+
+TEST(SimRepair, AFactoryRepairsNothing) {
+    const std::uint16_t alone = victim_hp_after({}, kRepairTicks);
+    ASSERT_LT(alone, kTankHp) << "the fixture must actually hurt the tank";
+    EXPECT_EQ(victim_hp_after({{UnitKind::Factory, Side::Player, 96, 92}}, kRepairTicks), alone);
 }
 
 TEST(SimRepair, RepairIsOneHpEverySixthTick) {
@@ -811,14 +820,14 @@ TEST(SimRepair, RepairIsOneHpEverySixthTick) {
     const int beats_at_full_hp = (first_hit - 1) / static_cast<int>(kRepairTickInterval) + 1;
     const int beats = kRepairTicks / static_cast<int>(kRepairTickInterval) - beats_at_full_hp;
     const std::uint16_t repaired
-        = victim_hp_after({{UnitKind::Factory, Side::Player, 96, 92}}, kRepairTicks);
+        = victim_hp_after({{UnitKind::ServiceBay, Side::Player, 96, 92}}, kRepairTicks);
     EXPECT_EQ(repaired - alone, beats);
 }
 
 TEST(SimRepair, HpNeverExceedsTheKindMaximum) {
     Scenario s;
     s.seed = 7;
-    s.spawns = {{UnitKind::Factory, Side::Player, 100, 96},
+    s.spawns = {{UnitKind::ServiceBay, Side::Player, 100, 96},
                 {UnitKind::Tank, Side::Player, 100, 100},
                 {UnitKind::Turret, Side::Player, 103, 100}};
     Sim sim = Sim::create(s);
@@ -837,53 +846,53 @@ TEST(SimRepair, ATankJustOutsideTheRadiusGainsNothing) {
 
     const std::uint16_t alone = victim_hp_after({}, kRepairTicks);
     const std::uint16_t outside = victim_hp_after(
-        {{UnitKind::Factory, Side::Player, 96, 96 - kRepairRadiusTiles - 1}}, kRepairTicks);
+        {{UnitKind::ServiceBay, Side::Player, 96, 96 - kRepairRadiusTiles - 1}}, kRepairTicks);
     EXPECT_EQ(outside, alone);
     const std::uint16_t edge = victim_hp_after(
-        {{UnitKind::Factory, Side::Player, 96, 96 - kRepairRadiusTiles}}, kRepairTicks);
+        {{UnitKind::ServiceBay, Side::Player, 96, 96 - kRepairRadiusTiles}}, kRepairTicks);
     EXPECT_GT(edge, alone) << "exactly on the radius is inside it";
 }
 
-TEST(SimRepair, AnEnemyFactoryRepairsNothing) {
+TEST(SimRepair, AnEnemyServiceBayRepairsNothing) {
     const std::uint16_t alone = victim_hp_after({}, kRepairTicks);
-    const std::uint16_t near_enemy_factory
-        = victim_hp_after({{UnitKind::Factory, Side::Enemy, 96, 92}}, kRepairTicks);
-    EXPECT_EQ(near_enemy_factory, alone);
+    const std::uint16_t near_enemy_bay
+        = victim_hp_after({{UnitKind::ServiceBay, Side::Enemy, 96, 92}}, kRepairTicks);
+    EXPECT_EQ(near_enemy_bay, alone);
 }
 
-TEST(SimRepair, ADestroyedFactoryRepairsNothing) {
-    // Six enemy tanks beside the factory kill it, then turn on the tank 6 tiles away. After the
-    // factory is gone the tank's hp may only fall.
+TEST(SimRepair, ADestroyedServiceBayRepairsNothing) {
+    // Six enemy tanks beside the bay kill it, then turn on the tank 6 tiles away. After the
+    // bay is gone the tank's hp may only fall.
     Scenario s;
     s.seed = 7;
     s.spawns
-        = {{UnitKind::Tank, Side::Player, 100, 106}, {UnitKind::Factory, Side::Player, 96, 96}};
+        = {{UnitKind::Tank, Side::Player, 100, 106}, {UnitKind::ServiceBay, Side::Player, 96, 96}};
     for (int i = 0; i < 6; ++i) {
-        // Along the factory's north edge: its 8 x 8 (96..103) is not a place a tank can spawn.
+        // Along the bay's north edge: its 8 x 8 (96..103) is not a place a tank can spawn.
         s.spawns.push_back({UnitKind::Tank, Side::Enemy, 96 + i, 95});
     }
     Sim sim = Sim::create(s);
-    const UnitId factory = id_of(sim, Side::Player, 1);
-    bool factory_dead = false;
+    const UnitId bay = id_of(sim, Side::Player, 1);
+    bool bay_dead = false;
     std::uint16_t last = sim.units()[0].hp;
     for (int t = 0; t < 600 && sim.units()[0].alive; ++t) {
         sim.step();
-        factory_dead = factory_dead || !sim.find(factory)->alive;
-        if (factory_dead) {
+        bay_dead = bay_dead || !sim.find(bay)->alive;
+        if (bay_dead) {
             EXPECT_LE(sim.units()[0].hp, last) << "tick " << t;
         }
         last = sim.units()[0].hp;
     }
-    EXPECT_TRUE(factory_dead) << "the fixture must kill the factory";
+    EXPECT_TRUE(bay_dead) << "the fixture must kill the bay";
 }
 
-TEST(SimRepair, TheFactoryDoesNotRepairItself) {
-    // Wounded factory: an enemy tank shoots it from 10 tiles; a second friendly factory beside it
-    // would heal it, so there is none -- a factory's own radius must not count itself.
+TEST(SimRepair, TheServiceBayDoesNotRepairItself) {
+    // Wounded bay: an enemy tank shoots it from 10 tiles; a second friendly bay beside it
+    // would heal it, so there is none -- a bay's own radius must not count itself.
     Scenario s;
     s.seed = 7;
     s.spawns
-        = {{UnitKind::Factory, Side::Player, 100, 100}, {UnitKind::Tank, Side::Enemy, 110, 100}};
+        = {{UnitKind::ServiceBay, Side::Player, 100, 100}, {UnitKind::Tank, Side::Enemy, 110, 100}};
     Sim sim = Sim::create(s);
     std::uint16_t last = sim.units()[0].hp;
     for (int t = 0; t < kRepairTicks; ++t) {
@@ -891,7 +900,7 @@ TEST(SimRepair, TheFactoryDoesNotRepairItself) {
         EXPECT_LE(sim.units()[0].hp, last) << "tick " << t;
         last = sim.units()[0].hp;
     }
-    EXPECT_LT(last, kFactoryHp);
+    EXPECT_LT(last, profile(UnitKind::ServiceBay).hp);
 }
 
 TEST(SimRepair, AUnitKilledThisTickIsNotHealed) {
@@ -899,8 +908,8 @@ TEST(SimRepair, AUnitKilledThisTickIsNotHealed) {
     // hp rather than being healed to 1 on the same tick.
     Scenario s;
     s.seed = 7;
-    s.spawns
-        = {{UnitKind::Factory, Side::Player, 100, 100}, {UnitKind::Tank, Side::Player, 100, 104}};
+    s.spawns = {{UnitKind::ServiceBay, Side::Player, 100, 100},
+                {UnitKind::Tank, Side::Player, 100, 104}};
     for (int i = 0; i < 12; ++i) {
         s.spawns.push_back({UnitKind::Tank, Side::Enemy, 96 + i, 112});
     }

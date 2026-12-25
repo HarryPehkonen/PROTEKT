@@ -288,6 +288,8 @@ TEST(Ledger, RepairHappensAndTheLedgerPaysForNothing) {
     for (std::size_t i = 2; i <= 4; ++i) {
         battle.spawns.at(i).tile_y = 45;
     }
+    // MOVED, G155: the factory no longer mends, so a SERVICE BAY stands on its tiles.
+    battle.spawns.at(0).kind = UnitKind::ServiceBay;
     Sim sim = Sim::create(battle);
     std::vector<std::uint16_t> last_hp(sim.units().size(), 0);
     for (std::size_t i = 0; i < sim.units().size(); ++i) {

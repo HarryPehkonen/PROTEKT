@@ -10,9 +10,10 @@
 
 namespace protekt::sim {
 
-/// `Cornered` (G125): a `withdraw` unit that would flee and has nowhere to go -- no post to fall
-/// back to and no friendly factory or recycler -- stands and fights; the log says so rather than
-/// leave it standing silent. `actor` and `subject` are the unit, `subject_hp` its hit points.
+/// `Cornered` (G125): a `withdraw` unit that would flee and has nowhere to go -- no friendly
+/// service bay or service truck (G155) and no post to fall back to -- stands and fights; the log
+/// says so rather than leave it standing silent. `actor` and `subject` are the unit, `subject_hp`
+/// its hit points.
 enum class EventKind : std::uint8_t { Ordered = 0, Fired, Killed, HitTaken, Cornered };
 
 /// One thing that happened, derived by DIFFING consecutive states -- the sim itself knows nothing

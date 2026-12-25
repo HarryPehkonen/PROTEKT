@@ -32,7 +32,8 @@ enum class Intent : std::uint8_t {
     Engage = 1,     ///< attack the target it has chosen
     Reposition = 2, ///< nothing to shoot at: go back to the base area. Also a step aside to get a
                     ///< line to a target the terrain hides (`target` is kept).
-    Retreat = 3,    ///< hurt: withdraw toward the base, whatever is in front of it
+    Retreat = 3,    ///< hurt: withdraw to the nearest service bay or truck, whatever is in front of
+                    ///< it (its own spot when the side has neither)
     Advance = 4,    ///< nothing in range and a war to go to: close the distance. Also a target in
                     ///< range with no line to it and no step aside that gives one.
     Mend = 5, ///< a service truck with nothing to do: drive to the nearest hurt friend (`target`)
@@ -45,7 +46,7 @@ struct UtilityTuning {
     int engage_range_tiles{14}; ///< what a tank will consider engaging
     int retreat_hp{20};         ///< at or below this, a tank withdraws
     int return_hp{80};          ///< the upper end of the withdraw band: below this, a tank that is
-                                ///< already at its own factory stays and keeps healing
+                                ///< already at a service bay or truck stays and keeps healing
     int station_radius_tiles{
         8};                  ///< how far from the base a tank will stray with nothing to shoot at
     int cycle_ticks{15};     ///< half a second at 30 Hz. Slow is the design, not a limitation.
@@ -55,8 +56,8 @@ struct UtilityTuning {
     int sidestep_tiles{3};   ///< how far to step aside, per try, when the target is behind a rise
     int sidestep_reach{4};   ///< how many such steps, each farther than the last, to try
     // There is no `mend_hp`: a friend is worth a truck's trip below the line a unit is "still
-    // healing" at (`return_hp`, capped at its own full health) -- the number the factory already
-    // keeps a hurt unit at home for.
+    // healing" at (`return_hp`, capped at its own full health) -- the number that
+    // already keeps a hurt unit at a service bay.
     int deploy_claim_ticks{1800}; ///< how long a pool stays spoken for once a scavenger is sent to
                                   ///< it (60 s): long enough to drive across the map and deploy
 };
@@ -129,7 +130,18 @@ enum class Role : std::uint8_t { None = 0, Frontline = 1, Standoff = 2 };
 /// The base a side falls back to: its lowest-id living factory, or nullptr if it has none left.
 [[nodiscard]] const sim::UnitView* home_factory(const sim::Observation& observation) noexcept;
 
-/// The same question for the other side: its lowest-id living factory, or nullptr. A commander that
+/// G155: THE PLACE A HURT UNIT IS MENDED: the nearest service bay (a finished one) or service truck
+/// of its own side (`sim::is_mender`), never itself, ties to the lower id; nullptr when the side
+/// has neither. A factory is not one.
+[[nodiscard]] const sim::UnitView* nearest_mender(const sim::UnitView& self,
+                                                  const sim::Observation& observation) noexcept;
+
+/// G155: whether `unit` stands within `mender`'s mending reach (`kRepairRadiusTiles` of a bay,
+/// `kServiceRepairRadiusTiles` of a truck).
+[[nodiscard]] bool in_mending_reach(const sim::UnitView& mender,
+                                    const sim::UnitView& unit) noexcept;
+
+/// `home_factory` for the other side: its lowest-id living factory, or nullptr. A commander that
 /// cannot name the enemy's base cannot go there, and an opponent that never leaves its own half
 /// never fights -- measured, before this existed: 0 shots in 2400 ticks with a utility commander on
 /// each side, because neither of them ever closed the distance.
@@ -143,13 +155,13 @@ enum class Role : std::uint8_t { None = 0, Frontline = 1, Standoff = 2 };
 
 /// The most hit points a unit of `kind` is asked to have before it counts as mended: `return_hp`,
 /// capped at the kind's own full health (a mortar bike is built at 40, and an absolute 80 would
-/// read it as forever hurt). Below it, a unit at its factory stays and heals, and a unit anywhere
-/// is worth a service truck's trip. One definition for both.
+/// read it as forever hurt). Below it, a unit at a bay or truck stays and heals, and a unit
+/// anywhere is worth a service truck's trip. One definition for both.
 [[nodiscard]] int topped_up_hp(sim::UnitKind kind, const UtilityTuning& tuning) noexcept;
 
 /// The friend an idle `truck` should be sent to, or nullptr: the NEAREST (lower id on a tie) other
 /// unit of its side, inside the truck's own radar, hurt below `topped_up_hp`, and not already in
-/// reach of the home factory's own mending (it is being healed there). Nothing for a truck that
+/// reach of a service bay of the side's (it is being healed there). Nothing for a truck that
 /// holds an order: it finishes its patient, it does not trade up.
 [[nodiscard]] const sim::UnitView* choose_patient(const sim::UnitView& truck,
                                                   const sim::Observation& observation,

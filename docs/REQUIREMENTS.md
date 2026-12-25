@@ -187,7 +187,7 @@ second. Speeds are tiles per tick in the table and are shown per second here. Ra
 |---|---|---|---|---|---|---|---|---|
 | `Tank` | 0 | the main combat unit; fires on the move | 100 | 6.0 | 12 | 8 | 15 | [SHIPPED 1b64326] |
 | `Turret` | 1 | a deployable defence: crawls unmounted, fires only when mounted | 150 | 1.5 | 16 | 12 | 20 | [SHIPPED e15935e] |
-| `Factory` | 2 | the base: repairs units near it and builds tanks; unarmed and immobile | 400 | 0 | none | 0 | 0 | [SHIPPED 1b64326] |
+| `Factory` | 2 | the base: builds tanks; unarmed and immobile (it repaired units near it until G155) | 400 | 0 | none | 0 | 0 | [SHIPPED 1b64326] |
 | `HoverTank` | 3 | a tank's numbers, driven differently (A/D strafe, the mouse turns the hull) | 100 | 6.0 | 12 | 8 | 15 | [SHIPPED 6812c57] |
 | `MortarBike` | 4 | a motorcycle carrying mortars (and able to carry bouncers); lobs a splashing shell over hills; outranged by a turret | 75 | 3.0 | 14 | 16 | 45 | [SHIPPED 564c1b2] |
 | `RocketTank` | 5 | slow, heavy, single target | 100 | 6.0 | 15 | 24 | 75 | [SHIPPED 564c1b2] |
@@ -266,13 +266,14 @@ Derived and exact values behind the table:
 
 ### 4.5 Retreat and repair
 
-- [SHIPPED 18eef6f] A living friendly factory mends every living non-factory unit of its side within 6
-  tiles, 1 hp every 6 ticks, up to the kind's maximum. It applies to both sides and costs nothing.
-- [SHIPPED 7f681fb] The player's other tanks and hover tanks (never the one being driven) retreat to a
-  living own factory at 20 hp or less and return to their remembered last order at 80 hp or more. With no
-  factory they keep fighting. The thresholds are `UtilityTuning::retreat_hp` and `return_hp`; the
+- [G155, replacing 18eef6f] A standing friendly SERVICE BAY mends every living non-factory unit of its side
+  within 6 tiles, 1 hp every 6 ticks, up to the kind's maximum. It applies to both sides and costs nothing.
+  A FACTORY MENDS NOTHING. (Service Trucks mend by their own rule.)
+- [SHIPPED 7f681fb] The player's other tanks and hover tanks (never the one being driven) retreat to the
+  nearest own service bay or service truck (G155; a factory before) at 20 hp or less and return to their
+  remembered last order at 80 hp or more. With neither they keep fighting. The thresholds are `UtilityTuning::retreat_hp` and `return_hp`; the
   player-side rule reads the same numbers.
-- [SHIPPED bf4ec55] A wounded tank at its own factory stays until it reaches the return threshold.
+- [SHIPPED bf4ec55] A wounded tank at a service bay or truck (G155) stays until it reaches the return threshold.
 - [SHIPPED 2e0c9b8] An idle own tank with no standing order defends in place: every 15 ticks it fires on
   the nearest hostile in range, never over a player order, never when retreating or driven.
 - [SHIPPED fe6eb9a] `ai::UtilityCommander` withdraws a hurt tank on the same 20/80 numbers. The

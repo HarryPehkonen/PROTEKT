@@ -602,9 +602,9 @@ TEST(StanceMenu, AReplaysFleeOnBelowNoughtIsRefusedNotReadAsNever) {
 }
 
 TEST(StanceMenu, ATankSetToNeverFromTheMenuStandsAndFightsAtASliver) {
-    // HIS ACCEPTANCE (G148): on WITHDRAW with a factory to run to, shot down from 33 of 100. Left
-    // at the default it runs; with FLEE ON set to NEVER from the menu it never leaves its tile and
-    // its gun goes on.
+    // HIS ACCEPTANCE (G148): on WITHDRAW with a service bay to run to (G155), shot down from 33 of
+    // 100. Left at the default it runs; with FLEE ON set to NEVER from the menu it never leaves its
+    // tile and its gun goes on.
     const world::ScopedGround level(testing::level_ground());
     constexpr int kRow = 128;
     for (const bool never : {false, true}) {
@@ -612,7 +612,7 @@ TEST(StanceMenu, ATankSetToNeverFromTheMenuStandsAndFightsAtASliver) {
         scenario.seed = kSeed;
         scenario.spawns = {spawn(UnitKind::Tank, Side::Player, 20, 40),
                            spawn(UnitKind::Tank, Side::Player, 60, kRow, Posture::Withdraw, true),
-                           spawn(UnitKind::Factory, Side::Player, 20, kRow),
+                           spawn(UnitKind::ServiceBay, Side::Player, 20, kRow),
                            spawn(UnitKind::Tank, Side::Enemy, 70, kRow)};
         scenario.spawns.at(1).hp = 33;
         Rig r{};

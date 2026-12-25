@@ -341,13 +341,15 @@ enum class HoldGround : std::uint8_t {
 ///      in the order they were made -- kicks its shooter by its weapon's class (`kick_step`): a
 ///      HEAVY weapon's hull is carried `KickSpec::hull_back` straight back from the line it fired
 ///      along, where a shove could carry it, and a LIGHT weapon's is not touched at all;
-///   5. every living unit near a living friendly factory mends 1 hp on the global repair beat
-///      (`tick % kRepairTickInterval`), after the shooting, so repair never undoes a kill;
+///   5. every living unit within `kRepairRadiusTiles` of a standing friendly SERVICE BAY mends 1 hp
+///      on the global repair beat (`tick % kRepairTickInterval`), after the shooting, so repair
+///      never undoes a kill. A factory mends nothing (G155);
 ///   5b. every friendly SERVICE TRUCK mends the hurt units within `kServiceRepairRadiusTiles`, each
 ///      by `max_hp / kServiceRepairTicks` a tick at the truck's own spot, falling linearly in the
 ///      squared distance to half that at the radius, the trucks adding (`service_repair_step`);
 ///      A standing SERVICE BAY or DOWER mends, at the truck's own full rate, every hurt unit of its
-///      own side whose centre is inside its footprint -- a platform units drive onto (N1);
+///      own side whose centre is inside its footprint -- a platform units drive onto (N1). The
+///      bay's beat (5) is beside this, so a unit ON a bay has both;
 ///   6. every unit this tick's damage killed leaves its wreckage on the ground (C1): scrap pieces
 ///      around the tile it stood on, in ascending victim id, so the litter is a function of the
 ///      battle and not of the order the bolts happened to fly in;

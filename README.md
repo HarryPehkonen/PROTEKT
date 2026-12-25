@@ -42,8 +42,14 @@ You are one tank. Everything else you command.
 | `F11` or `Alt`+`Enter` | full screen, and back again |
 | `Ctrl`+`Q` | quit from anywhere |
 
-Your other tanks retreat to your factory for repairs on their own (at 20 hp or less) and return to
-their last order when healed (80 hp); the tank you are driving never does.
+Your other tanks retreat to the nearest **Service Bay or Service Truck** of yours for repairs on their own (at
+20 hp or less; with neither they keep fighting) and return to their last order when healed (80 hp); the tank you
+are driving never does.
+
+**What mends** (G155; Harri: "The factory no longer repairs. Only the Service Bay building and Service Trucks").
+A unit within 6 tiles of a Service Bay's middle -- two tiles off its edge -- gains 1 hp every 6 ticks, and one ON
+its platform has the truck's own rate as well. A Service Truck mends as below. A FACTORY MENDS NOTHING. The alien
+Dower mends only what parks on its platform.
 
 The tank you are sitting in is **never** moved by a click. It is driven by `W`/`S` and `A`/`D`
 every tick, so an order from the mouse would fight your own hands: the tank always drives the way its
@@ -348,11 +354,11 @@ truck in them mend differently; no recorded battle contains one, so none moved.
 
 **The enemy sends its service trucks to the wounded** (2026-11-07; slice AN; playtest round 1, D1: "The AI
 does not send trucks to the wounded"). An enemy service truck with nothing to do drives, by the very order your
-`3 Repair` sends, to the NEAREST friend of its own side that is hurt below 80 hp (the line the factory already
-keeps a hurt unit at home for; a unit whose full health is lower, like the mortar bike, counts as mended
+`3 Repair` sends, to the NEAREST friend of its own side that is hurt below 80 hp (the line that
+keeps a hurt unit at a service bay; a unit whose full health is lower, like the mortar bike, counts as mended
 at its own full health), as far as its own radar reaches, and it mends with the cone on arrival. A scratch
-(80 hp or more) is not worth the trip; a unit already inside its factory's mending reach is left to the
-factory; a truck on its way never drops its patient for a nearer or worse-hurt one, and goes on to the next
+(80 hp or more) is not worth the trip; a unit already inside a service bay's mending reach is left to the
+bay; a truck on its way never drops its patient for a nearer or worse-hurt one, and goes on to the next
 only when the first is whole (or dead -- the order simply ends). Two idle trucks may pick the same patient:
 their mending adds. Nothing else about the AI moved, and no recorded battle contains a truck, so no recorded
 battle changed.
@@ -627,9 +633,9 @@ rows of one table (trigger / movement / returns on), and `protekt-game --help` a
   the PLACE the friend was hit FROM (not to the friend), and comes back when its radar is clear.
 - **`withdraw`** (damaged / flee / radar_clear) -- hit with its hull at or below `flee_on` PER CENT (a whole
   number, 25 unless the group says: `flee_on = 25`, never `0.25`; 100 runs at the first scratch, and
-  **0 is NEVER**: it stands and fights however badly hurt), it runs: to its post if it is away from it, otherwise to the nearest friendly factory or deployed recycler; there,
-  when its radar is clear, it walks back. With neither, it stands and fights, and the battle log says so
-  (`tick T cornered unit N ...`).
+  **0 is NEVER**: it stands and fights however badly hurt), it runs to the nearest friendly SERVICE BAY OR SERVICE TRUCK (never a factory: it does not mend); a truck
+  that drives off is followed. There, when its radar is clear, it walks back. With neither, it goes to its post,
+  and at its post it stands and fights, and the battle log says so (`tick T cornered unit N ...`).
 
 **THE POST AND THE RETURN LEG (G125).** Every stance but `stand` and `hunt` has a POST: where the unit stood
 when the battle began (or where its factory made it), moved by a guard order -- a `[[script.holds]]` entry is
@@ -637,8 +643,8 @@ one. When the stance's "returns on" fires, the unit walks back to its post and r
 guards its hold again). The walk is the unit's own move, not an order: nothing new is recorded.
 
 **A SCAVENGER SENT TO A POOL is posted there with `withdraw` by default**, so being shot at does not cost it
-its job: hurt to a quarter on its way, it runs for the factory and, when its radar is clear, goes back and
-deploys. A side's `stance` does not change that; a `stance` written for its GROUP does -- `stance = "stand"`
+its job: hurt to a quarter on its way, it runs for the nearest service bay or truck and, when its radar is clear, goes
+back and deploys; with neither it carries on to its pool. A side's `stance` does not change that; a `stance` written for its GROUP does -- `stance = "stand"`
 keeps it driving on under fire (bait). (A DEPLOYED scavenger never moves again, as before.)
 
 Only units that can drive and fight move for an approaching stance; anything that can drive can `withdraw`.

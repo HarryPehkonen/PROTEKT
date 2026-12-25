@@ -180,11 +180,13 @@ public:
     void hop_only(const input::InputFrame& frame, const sim::Sim& sim, const SceneOptions& options);
 
     /// The retreat -> repair -> return loop, and nothing else. Every own, living, non-driven tank
-    /// at or below `UtilityTuning::retreat_hp` is ordered to its home factory (none alive: it keeps
-    /// fighting), every frame, over whatever it was doing; once it is back at or above `return_hp`
-    /// it is re-issued the last order the player gave it (none remembered: it stays idle). The
-    /// driven tank is never touched: the player is its judgement. Appends to the pending orders, so
-    /// call it after `handle` -- a retreat outranks an order given the same frame.
+    /// at or below `UtilityTuning::retreat_hp` is ordered to the nearest service bay or service
+    /// truck of his (`ai::nearest_mender`; neither: it keeps fighting; a factory does not mend,
+    /// G155), every frame, over whatever it was doing. One half mended that has come to rest out of
+    /// reach of the truck it was sent to is sent after it, on the beat. Once it is back at or above
+    /// `return_hp` it is re-issued the last order the player gave it (none remembered: it stays
+    /// idle). The driven tank is never touched: the player is its judgement. Appends to the pending
+    /// orders, so call it after `handle` -- a retreat outranks an order given the same frame.
     ///
     /// And the defence: on every `kDefendCadence`th tick an own, living, non-driven tank with NO
     /// remembered player order, not retreating and above the retreat line is told to FocusFire the

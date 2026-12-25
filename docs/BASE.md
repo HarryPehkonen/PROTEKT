@@ -456,7 +456,9 @@ building (3.6); (2) nothing repairs, correctly unbuilt, but a platform you can d
 worse than one you cannot enter, so the repair is built WITH the drivability, **reusing the Service Truck's own
 repair arithmetic (the cone's `max_hp/600` a tick)**, not a second repair. The AMMO half stays blocked and
 declared: PROTEKT's weapons have cooldowns, not rounds. A unit inside is repaired at the truck's rate; one outside
-is not; no other building may be placed inside it.
+is not; no other building may be placed inside it. **G155 (2026-12-24) changed "one outside is not" for the Service
+Bay:** the factory stopped mending and its beat (1 hp every 6 ticks within 6 tiles) is the bay's, on top of the
+platform. The Dower still has the platform alone `[UNRULED]`.
 
 **THE BOLT / LOB RULE -- a building's FOOTPRINT is its hit shape.** His bug: *"I was hiding behind the enemy
 recycler. The alien guardian was still able to shoot at me, right through the recycler. The bolts should have been

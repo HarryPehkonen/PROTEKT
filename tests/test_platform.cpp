@@ -15,8 +15,12 @@
 /// drive onto the platform." So the building's footprint does not block units (it is a platform),
 /// and a unit of its own side whose centre stands inside it is mended at the SERVICE TRUCK's own
 /// rate (`service_repair_weight` at its full, `kServiceRepairFull`) -- no second repair, no second
-/// rate. A unit merely NEAR is not mended. The ammunition half of the Service Bay is NOT BUILT:
-/// PROTEKT's weapons have cooldowns, not rounds, so there is no ammunition to refill.
+/// rate. A unit merely NEAR the Dower is not mended. MOVED, G155 (THE FACTORY STOPS MENDING): the
+/// repair beat the factory had -- 1 hit point every `kRepairTickInterval` ticks within
+/// `kRepairRadiusTiles` -- is the SERVICE BAY's now, so near a bay a unit is mended at exactly that
+/// and on its platform by both. The Dower has the platform alone. The ammunition half of the
+/// Service Bay is NOT BUILT: PROTEKT's weapons have cooldowns, not rounds, so there is no
+/// ammunition to refill.
 ///
 /// Every test is run for BOTH kinds (the `TEST_P` below), and one test pins that an ordinary
 /// building -- the Power plant -- still blocks the very same move.
@@ -59,6 +63,11 @@ constexpr int kSoak = 300;
     scenario.spawns = std::move(spawns);
     scenario.spawns.push_back(spawn(UnitKind::Factory, Side::Enemy, 200, 200));
     return Sim::create(scenario);
+}
+
+/// G155: the hit points the repair beat gives over `ticks` near `kind`: the bay's, and no other's.
+[[nodiscard]] constexpr int beat_hp(UnitKind kind, int ticks) {
+    return kind == UnitKind::ServiceBay ? ticks / kRepairTickInterval : 0;
 }
 
 void run(Sim& sim, int ticks) {
@@ -113,10 +122,10 @@ TEST_P(Platform, ADamagedUnitStandingOnItIsMended) {
     EXPECT_TRUE(inside(*sim.find(bay), *sim.find(tank)));
 }
 
-TEST_P(Platform, ADamagedUnitNearButNotOnItIsNot) {
+TEST_P(Platform, ADamagedUnitNearButNotOnItHasNoneOfThePlatformsMending) {
     // His exact complaint, the half that must stay true: "if I'm in its vicinity, nothing gets
     // repaired". The tank stands one tile off the edge -- within the truck's six tiles of the
-    // platform's centre, asserted -- and its bar stays where it is.
+    // platform's centre, asserted -- and its bar stays where it is but for the bay's beat (G155).
     Sim sim = parked_beside(GetParam());
     const Unit& bay = sim.units().at(0);
     const Unit& tank = sim.units().at(1);
@@ -126,7 +135,7 @@ TEST_P(Platform, ADamagedUnitNearButNotOnItIsNot) {
     const std::int64_t dy = tank.y.raw - bay.y.raw;
     ASSERT_LE(dx * dx + dy * dy, radius * radius) << "near enough that 'near' would repair";
     run(sim, kSoak);
-    EXPECT_EQ(sim.units().at(1).hp, 1);
+    EXPECT_EQ(sim.units().at(1).hp, 1 + beat_hp(GetParam(), kSoak));
     EXPECT_EQ(sim.units().at(1).repair_frac, 0U);
 }
 
@@ -180,6 +189,7 @@ TEST_P(Platform, ADestroyedPlatformMendsNothing) {
 }
 
 TEST_P(Platform, TheRateIsTheServiceTrucksOwn) {
+    constexpr int kSoak = 240; // short of a whole hull even with the bay's beat on top (G155)
     // One tank mended by a truck standing on it (distance zero: the truck's full rate, in front of
     // it by construction), one mended by the platform: the same number of ticks, the same gain,
     // exactly, in the sim's own currency -- and so the same hull.
@@ -200,7 +210,10 @@ TEST_P(Platform, TheRateIsTheServiceTrucksOwn) {
     const std::int64_t bay_before = accrued(*sim.find(tank));
     run(sim, kSoak);
     const std::int64_t by_bay = accrued(*sim.find(tank)) - bay_before;
-    EXPECT_EQ(by_bay, by_truck) << "the platform mends at the truck's rate, not a second one";
+    ASSERT_LT(sim.find(tank)->hp, kTankHp) << "the rig: a full hull would hide the rate";
+    const std::int64_t by_beat = std::int64_t{beat_hp(GetParam(), kSoak)} * kServiceRepairHitPoint;
+    EXPECT_EQ(by_bay, by_truck + by_beat)
+        << "the platform mends at the truck's rate, and the bay's beat is all that is beside it";
 }
 
 TEST_P(Platform, AUnitMayDriveOntoItAndItsPositionLiesInside) {

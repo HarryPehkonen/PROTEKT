@@ -226,6 +226,13 @@ inline constexpr std::array<DeployPair, 3> kDeployPairs{{
     return kind == UnitKind::Factory || kind == UnitKind::DeployedRecycler;
 }
 
+/// G155: THE KINDS THAT MEND, and so the only ones a hurt unit runs to: the SERVICE BAY and the
+/// SERVICE TRUCK. A factory does not (it did, until G155). The Dower mends what parks on its
+/// platform, and is not here: the ruling names the bay and the truck.
+[[nodiscard]] constexpr bool is_mender(UnitKind kind) noexcept {
+    return kind == UnitKind::ServiceBay || kind == UnitKind::ServiceTruck;
+}
+
 /// Every ARMED kind can be driven (swapped into): the tanks, the mortar bike, the rocket tank and
 /// the turret. The factory is unarmed and cannot move, so there is nothing to drive. The scavenger
 /// is unarmed too, but it DOES move, so it can be driven -- an order from the player outranks the
@@ -283,8 +290,9 @@ enum class Passage : std::uint8_t { Blocks = 0, Drivable = 1 };
 /// may drive onto it; the footprint is otherwise a building's in every respect -- no other building
 /// may be placed inside it, it is the hit shape that stops a bolt, and the build site and the
 /// connection rule are unchanged. A unit of the building's own side standing inside is mended at
-/// the Service Truck's own rate (`service_repair_step`). Every other kind's body blocks units, and
-/// that stays the default. Since N5 this is the kind's `passage_of`, read, not a second flag.
+/// the Service Truck's own rate (`service_repair_step`), and since G155 the Service Bay also mends
+/// what is NEAR it on the repair beat (`kRepairRadiusTiles`). Every other kind's body blocks units,
+/// and that stays the default. Since N5 this is the kind's `passage_of`, read, not a second flag.
 ///
 /// NOT BUILT, and said so: the Service Bay's AMMUNITION half. PROTEKT's weapons have cooldowns,
 /// not rounds, so there is nothing to refill; no resource is faked.
@@ -574,6 +582,10 @@ struct Unit {
     /// at me, I'm going to shoot at your whole family" over a calm-down timer -- so from that hit
     /// on it acts on what its own radar sees, as `seek` does. Never cleared.
     bool provoked{};
+    /// G155: WHO IT IS RUNNING TO: the service bay or truck a flight (`PostureLeg::Flee`) is to, so
+    /// a truck that drives off is followed and a dead one given up; none on a flight to its post.
+    /// Hashed only while set. A dump does not write it: replaying the commands rebuilds it.
+    UnitId refuge{};
     /// G125: the leash (`leash`, metres in the file) as a raw distance, and `flee_on` (per cent).
     /// Like `posture`, functions of the scenario text (and, for `flee_on` since G126, of the menu's
     /// `orders::SetFleeOn` in the command log), so neither is hashed nor dumped.
@@ -652,7 +664,8 @@ inline constexpr int kFollowRadiusTiles = 4;
 /// holds there. Collection needs the pile's own tile, so a follower parked on it is a hard block.
 inline constexpr int kFollowKeepOffTiles = 2;
 inline constexpr int kFollowBehindTiles = 3;
-inline constexpr int kRepairRadiusTiles = 6; ///< a living friendly factory mends units this close
+inline constexpr int kRepairRadiusTiles
+    = 6; ///< a standing friendly service bay mends units this near
 /// N9: THE THINK BEAT, 15 ticks (half a second). The cadence the AI's controllers think on and the
 /// idle tanks' defence uses (`game::kDefendCadence` is this), and now the cadence on which a gun
 /// chooses its target and proves a line of sight to it. Between beats a gun keeps its choice.

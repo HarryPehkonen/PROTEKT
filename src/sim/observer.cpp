@@ -276,8 +276,8 @@ std::string BattleLog::to_text(Tick status_period) const {
                 append_number(out, e.actor.value);
                 out += " hp ";
                 append_number(out, e.subject_hp);
-                out += " withdraw: no post to fall back to and no friendly factory or recycler, it "
-                       "stands and fights";
+                out += " withdraw: no friendly service bay or service truck, and no post to fall "
+                       "back to, it stands and fights";
                 break;
             }
             out += '\n';
@@ -469,7 +469,8 @@ UnitView view_of(const Unit& unit) {
                     unit.stance == Stance::Idle,
                     is_producer(unit.kind) ? unit.queue.count : std::uint8_t{0},
                     Posture{},
-                    unit.turned};
+                    unit.turned,
+                    under_construction(unit)};
 }
 
 } // namespace

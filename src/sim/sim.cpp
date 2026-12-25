@@ -448,6 +448,7 @@ void clear_return_state(Unit& unit) noexcept {
     unit.alarm_x = 0;
     unit.alarm_y = 0;
     unit.flee = false;
+    unit.refuge = UnitId{};
     if (unit.posture_leg != PostureLeg::Ordered) {
         unit.posture_leg = PostureLeg::Free;
     }
@@ -4155,6 +4156,13 @@ void service_repair_step(std::vector<Unit>& units) {
     }
 }
 
+/// G155: whether `mender` can mend `unit` at all: a bay or truck (`is_mender`) of its own side,
+/// standing, finished, and not itself. How near it must be is the caller's.
+[[nodiscard]] bool mends_for(const Unit& mender, const Unit& unit) noexcept {
+    return mender.alive && is_mender(mender.kind) && mender.side == unit.side
+           && mender.id != unit.id && !under_construction(mender);
+}
+
 /// G124: the posture's errand is over: the unit stands where it is, holding nothing.
 void posture_halt(Unit& unit) noexcept {
     unit.stance = Stance::Idle;
@@ -4224,6 +4232,7 @@ namespace {
 /// where it is, as G124's `seek` did.
 void begin_return(Unit& unit) noexcept {
     unit.alarm = false;
+    unit.refuge = UnitId{};
     if (unit.post == PostKind::None) {
         posture_halt(unit);
         unit.posture_leg = PostureLeg::Free;
@@ -4291,50 +4300,81 @@ template <class Wanted>
     return contact;
 }
 
-/// G125: WITHDRAW'S REFUGE. Its post, while it is away from it; at its post (where it was hurt,
-/// so no refuge) or with none, the NEAREST FRIENDLY BASE -- a living, finished factory or deployed
-/// recycler (`is_producer`), ties to the lowest id -- and the standable tile nearest that
-/// building's centre. A pool is never a refuge: it is where the scavenger was shot. False when
-/// there is neither.
-[[nodiscard]] bool refuge_of(const std::vector<Unit>& units, const Unit& unit, std::uint64_t seed,
-                             Fixed& rx, Fixed& ry) noexcept {
-    if ((unit.post == PostKind::Place || unit.post == PostKind::Guard)
-        && !within_tiles(unit, unit.post_x, unit.post_y, kPostureArriveTiles)) {
-        rx = unit.post_x;
-        ry = unit.post_y;
-        return true;
-    }
-    const Unit* base = nullptr;
+/// G155: WITHDRAW'S REFUGE: the NEAREST FRIENDLY SERVICE BAY OR SERVICE TRUCK (`mends_for`), ties
+/// to the lowest id. Never a factory: it does not mend. Null when the side has neither.
+[[nodiscard]] const Unit* nearest_mender(const std::vector<Unit>& units,
+                                         const Unit& unit) noexcept {
+    const Unit* best = nullptr;
     std::int64_t best_d2 = 0;
     for (const Unit& other : units) {
-        if (other.side != unit.side || !other.alive || !is_producer(other.kind)
-            || under_construction(other)) {
+        if (!mends_for(other, unit)) {
             continue;
         }
         const std::int64_t d2 = dist2(unit.x, unit.y, other.x, other.y);
-        if (base == nullptr || d2 < best_d2) {
-            base = &other;
+        if (best == nullptr || d2 < best_d2) { // strict: ties keep the lowest id
+            best = &other;
             best_d2 = d2;
         }
     }
-    if (base == nullptr) {
-        return false;
+    return best;
+}
+
+/// G155: the unit's own MoveTo to `mender`, as a flight: the standable tile nearest a truck; the
+/// middle of a bay's PLATFORM, which is driven onto (`nearest_passable` would stop it on the last
+/// ground outside the footprint).
+void run_to(const std::vector<Unit>& units, Unit& unit, const Unit& mender,
+            std::uint64_t seed) noexcept {
+    unit.refuge = mender.id;
+    Fixed gx = mender.x;
+    Fixed gy = mender.y;
+    if (!has_drivable_footprint(mender.kind)) {
+        const Coord tile = nearest_passable(seed, units, gx.floor_int(), gy.floor_int());
+        gx = tile_centre_of(tile.x);
+        gy = tile_centre_of(tile.y);
     }
-    const Coord tile = nearest_passable(seed, units, base->x.floor_int(), base->y.floor_int());
-    rx = tile_centre_of(tile.x);
-    ry = tile_centre_of(tile.y);
+    apply_posted(unit, Stance::MoveTo, gx, gy, Fixed{}, Fixed{});
+    unit.posture_leg = PostureLeg::Flee;
+}
+
+/// G155: THE FLIGHT IS LOOKED AT AGAIN, once a beat. A TRUCK MOVES: one that has driven more than
+/// `kPostureArriveTiles` from the place the unit is making for is made for where it is now -- on
+/// the way and after arriving alike, but not once the way to it was refused. A BAY does not move,
+/// and is planned to once. A bay or truck that is gone is replaced by the nearest there is; with
+/// none left the unit takes the return leg to its post. False when that ended the flight.
+[[nodiscard]] bool keep_to_refuge(const std::vector<Unit>& units, Unit& unit,
+                                  std::uint64_t seed) noexcept {
+    if (!unit.refuge.valid()) {
+        return true; // running to its post, which stays where it is
+    }
+    const Unit* mender = find_const(units, unit.refuge);
+    if (mender == nullptr || !mends_for(*mender, unit)) {
+        mender = nearest_mender(units, unit);
+        if (mender == nullptr) {
+            begin_return(unit);
+            return false;
+        }
+        run_to(units, unit, *mender, seed);
+        return true;
+    }
+    const bool refused = unit.stance != Stance::MoveTo && unit.route.failure != RouteFailure::None;
+    if (mender->kind == UnitKind::ServiceTruck && !refused
+        && !within_tiles(*mender, unit.guard_x, unit.guard_y, kPostureArriveTiles)) {
+        run_to(units, unit, *mender, seed);
+    }
     return true;
 }
 
 /// G125: `Movement::Flee` at the beat (`withdraw`, and the posted scavenger's default). A hit at or
-/// below `flee_on` (`Unit::flee`, set by `posture_hits`) sends it to its REFUGE (`refuge_of`) on
-/// its own MoveTo (`PostureLeg::Flee`); a scavenger leaving its pool remembers the pool as its
-/// post. With no refuge it is CORNERED: it stands (and its gun, if it has one, fights) and the
-/// battle log says so (`EventKind::Cornered`). At the refuge -- or refused the way there -- it
-/// waits until its OWN radar is clear, then takes the return leg. A scavenger still counting its
-/// deploy has no body to run with: the hit waits for it (and is dropped once it is deployed for
-/// good). A unit whose `flee_on` is NEVER (G148) never runs: told so with a hit still to answer it
-/// drops the hit, and told so on the run it turns round and takes the return leg.
+/// below `flee_on` (`Unit::flee`, set by `posture_hits`) sends it on its own MoveTo
+/// (`PostureLeg::Flee`) to the nearest friendly service bay or truck (`nearest_mender`, G155); with
+/// neither, to its POST if it is away from it. A scavenger leaving its pool remembers the pool as
+/// its post, which is where it was shot and so never a place to run to. With nowhere to go it is
+/// CORNERED: it stands (and its gun, if it has one, fights; a scavenger works on) and the battle
+/// log says so (`EventKind::Cornered`). At the refuge -- or refused the way there -- it waits until
+/// its OWN radar is clear, then takes the return leg. A scavenger still counting its deploy has no
+/// body to run with: the hit waits for it (and is dropped once it is deployed for good). A unit
+/// whose `flee_on` is NEVER (G148) never runs: told so with a hit still to answer it drops the hit,
+/// and told so on the run it turns round and takes the return leg.
 void flee_step(std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcept {
     if (unit.kind == UnitKind::Scavenger && unit.deploy_ticks != 0) {
         return;
@@ -4350,6 +4390,9 @@ void flee_step(std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcep
     const auto any = [](const Unit&) { return true; };
     if (unit.posture_leg == PostureLeg::Flee) {
         unit.flee = false; // already running
+        if (!keep_to_refuge(units, unit, seed)) {
+            return;
+        }
         const bool there = unit.stance != Stance::MoveTo
                            || within_tiles(unit, unit.guard_x, unit.guard_y, kPostureArriveTiles);
         if (there && nearest_contact(units, unit, seed, d2, any) == nullptr) {
@@ -4372,17 +4415,20 @@ void flee_step(std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcep
         unit.post_x = unit.guard_x;
         unit.post_y = unit.guard_y;
     }
-    Fixed rx{};
-    Fixed ry{};
-    if (!refuge_of(units, unit, seed, rx, ry)) {
-        if (unit.stance == Stance::MoveTo) {
-            posture_halt(unit); // it was walking home: it stands where the hit found it
-        }
-        unit.posture_leg = PostureLeg::Cornered;
+    if (const Unit* mender = nearest_mender(units, unit)) {
+        run_to(units, unit, *mender, seed);
         return;
     }
-    apply_posted(unit, Stance::MoveTo, rx, ry, Fixed{}, Fixed{});
-    unit.posture_leg = PostureLeg::Flee;
+    if (unit.posture_leg == PostureLeg::Return) {
+        return; // nothing mends, and it is on its way to its post already: on it goes
+    }
+    if ((unit.post == PostKind::Place || unit.post == PostKind::Guard)
+        && !within_tiles(unit, unit.post_x, unit.post_y, kPostureArriveTiles)) {
+        apply_posted(unit, Stance::MoveTo, unit.post_x, unit.post_y, Fixed{}, Fixed{});
+        unit.posture_leg = PostureLeg::Flee;
+        return;
+    }
+    unit.posture_leg = PostureLeg::Cornered;
 }
 
 /// G124/G125: `Movement::Approach` at the beat. THE TRIGGER (`PostureRow::trigger`) wakes a unit
@@ -5186,19 +5232,20 @@ void Sim::step(StepTimings* timings) {
     // 5. repair, ascending id. AFTER movement and fire on purpose: a unit shot dead this tick is
     //    already !alive and is skipped, so repair never undoes a kill, and the +1 lands on the hp
     //    the tick's damage left. `tick_ % interval` keeps the beat global: no per-unit state.
+    //    G155: the SERVICE BAY mends, and only it; the factory used to.
     if (tick_ % static_cast<std::uint64_t>(kRepairTickInterval) == 0) {
         const std::int64_t radius_raw = static_cast<std::int64_t>(kRepairRadiusTiles) << 16;
         for (Unit& unit : units_) {
             if (!unit.alive || unit.kind == UnitKind::Factory) {
-                continue;
+                continue; // a factory never mended on this beat, and a bay does not begin to
             }
             const std::uint16_t max_hp = profile(unit.kind).hp;
             if (unit.hp >= max_hp) {
                 continue;
             }
-            for (const Unit& factory : units_) {
-                if (factory.alive && factory.kind == UnitKind::Factory && factory.side == unit.side
-                    && dist2(unit.x, unit.y, factory.x, factory.y) <= radius_raw * radius_raw) {
+            for (const Unit& bay : units_) {
+                if (bay.kind == UnitKind::ServiceBay && mends_for(bay, unit)
+                    && dist2(unit.x, unit.y, bay.x, bay.y) <= radius_raw * radius_raw) {
                     ++unit.hp;
                     break;
                 }
@@ -5680,6 +5727,9 @@ std::uint64_t Sim::state_hash() const noexcept {
             h.u64((u.alarm ? 1U : 0U) | (u.flee ? 2U : 0U) | (u.provoked ? 4U : 0U));
             h.u64(static_cast<std::uint16_t>(u.alarm_x));
             h.u64(static_cast<std::uint16_t>(u.alarm_y));
+            if (u.refuge.valid()) {
+                h.u64(u.refuge.value); // G155: the bay or truck it is running to
+            }
         }
         if (u.host.valid()) {
             h.u64(u.host.value); // a Power Lung's structure: no other kind has one

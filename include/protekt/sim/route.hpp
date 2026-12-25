@@ -712,7 +712,8 @@ template <class Ground>
     // A RING GOAL IS ENDED AS NEAR AS THE GROUND ALLOWS (G39): the tight set first -- the rings of
     // the nearest ground the goal has -- and the one-ring-wider set only when the tight one has no
     // way (a pocket the nearest ground is walled into). The wide set alone ended a drive on its
-    // FAR edge, up to four tiles short of a factory whose repair reach is six, and a unit that
+    // FAR edge, up to four tiles short of a building whose repair reach is six (the
+    // factory's then, the service bay's since G155), and a unit that
     // stood there was "arrived" for ever (his tank, 12 000 ticks, hp 20).
     for (int pass = 0; pass < 2 && !found; ++pass) {
         if (pass == 1) {

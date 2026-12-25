@@ -54,6 +54,7 @@ using sim::UnitKind;
 constexpr std::uint32_t kTank = 1;
 constexpr std::uint32_t kFactory = 2;
 constexpr std::uint32_t kTurret = 3;
+constexpr std::uint32_t kBay = 4; ///< G155: the building that mends (the factory did)
 
 /// Every value an order carries, as plain numbers: target, then the two points. Zero where the kind
 /// has none, so two orders are the same order exactly when their contents and kinds match.
@@ -163,11 +164,11 @@ TEST(Utility, AHurtTankWithdrawsEvenWithAnEnemyRightInFrontOfIt) {
     EXPECT_NE(decision.target, UnitId{50}) << "withdrawing is not attacking";
 }
 
-TEST(Utility, AHurtTankHeadsForItsOwnBaseWhenItWithdraws) {
+TEST(Utility, AHurtTankHeadsForItsServiceBayWhenItWithdraws) {
     UtilityTuning tuning{};
     tuning.retreat_hp = 20;
     const sim::Observation observation
-        = field({unit(kFactory, UnitKind::Factory, Side::Enemy, 60, 70)},
+        = field({unit(kBay, UnitKind::ServiceBay, Side::Enemy, 60, 70)},
                 {unit(50, UnitKind::Tank, Side::Player, 12, 10)});
     const sim::UnitView hurt = unit(kTank, UnitKind::Tank, Side::Enemy, 10, 10, 5);
     const Decision decision = decide(hurt, observation, tuning);
@@ -187,16 +188,17 @@ TEST(Utility, AHealthyTankIsNotWithdrawn) {
 }
 
 // The return trip: withdraw at retreat_hp, but once at home keep healing until return_hp. The rule
-// reads "am I withdrawn" off the world (hp and distance to the home factory), not off a flag.
+// reads "am I withdrawn" off the world (hp and distance to a service bay, since G155), not off a
+// flag.
 
 namespace {
-[[nodiscard]] Decision decide_at(int x, int y, std::uint16_t hp, bool factory_alive = true) {
+[[nodiscard]] Decision decide_at(int x, int y, std::uint16_t hp, bool bay_alive = true) {
     UtilityTuning tuning{};
     tuning.retreat_hp = 20;
     tuning.return_hp = 80;
     std::vector<sim::UnitView> own;
-    if (factory_alive) {
-        own.push_back(unit(kFactory, UnitKind::Factory, Side::Enemy, 60, 70));
+    if (bay_alive) {
+        own.push_back(unit(kBay, UnitKind::ServiceBay, Side::Enemy, 60, 70));
     }
     // the enemy tank sits 3 tiles from (x, y), so it is in range wherever the tank stands
     const sim::Observation observation
@@ -213,14 +215,14 @@ TEST(Utility, AWoundedTankInTheFieldKeepsFighting) {
     EXPECT_EQ(decide_at(10, 10, 25).intent, Intent::Engage);
 }
 
-TEST(Utility, AWoundedTankAtHomeStaysToHeal) {
+TEST(Utility, AWoundedTankAtAServiceBayStaysToHeal) {
     const Decision decision = decide_at(60 - sim::kRepairRadiusTiles, 70, 25);
     ASSERT_EQ(decision.intent, Intent::Retreat);
     EXPECT_EQ(decision.x, 60);
     EXPECT_EQ(decision.y, 70);
 }
 
-TEST(Utility, AToppedUpTankAtHomeGoesBackToWork) {
+TEST(Utility, AToppedUpTankAtAServiceBayGoesBackToWork) {
     EXPECT_EQ(decide_at(60, 70, 85).intent, Intent::Engage);
 }
 
@@ -238,8 +240,8 @@ TEST(Utility, TheRepairRadiusIsInclusiveAndOneTilePastItIsTheField) {
     EXPECT_EQ(decide_at(60 - sim::kRepairRadiusTiles - 1, 70, 25).intent, Intent::Engage);
 }
 
-TEST(Utility, ADeadFactoryHealsNobodySoNothingKeepsATankHome) {
-    // A destroyed factory is absent from the observation, so there is no home to stay at.
+TEST(Utility, ADeadServiceBayHealsNobodySoNothingKeepsATankThere) {
+    // A destroyed bay is absent from the observation, so there is nowhere to stay at.
     EXPECT_EQ(decide_at(60, 70, 25, false).intent, Intent::Engage);
 }
 
@@ -378,7 +380,8 @@ TEST(Utility, ATankAlreadyAtTheStagingPointHoldsThere) {
 TEST(Utility, AHurtTankStillWithdrawsRatherThanAdvancing) {
     UtilityTuning tuning{};
     tuning.retreat_hp = 20;
-    const sim::Observation observation = two_bases(10, 10, 110, 10);
+    sim::Observation observation = two_bases(10, 10, 110, 10);
+    observation.own.push_back(unit(kBay, UnitKind::ServiceBay, Side::Enemy, 10, 10)); // G155
     const Decision decision
         = decide(unit(kTank, UnitKind::Tank, Side::Enemy, 60, 10, 5), observation, tuning);
     ASSERT_EQ(decision.intent, Intent::Retreat);
@@ -592,7 +595,7 @@ TEST(Utility, AWithdrawalIsAnOrderTheSimulationCanActuallyCarryOut) {
     tuning.retreat_hp = 20;
     UtilityCommander commander{tuning};
     const sim::Observation observation
-        = field({unit(kFactory, UnitKind::Factory, Side::Enemy, 30, 44),
+        = field({unit(kBay, UnitKind::ServiceBay, Side::Enemy, 30, 44),
                  unit(kTank, UnitKind::Tank, Side::Enemy, 10, 10, 4)},
                 {unit(50, UnitKind::Tank, Side::Player, 12, 10)});
     std::vector<sim::Order> orders;
@@ -933,11 +936,13 @@ TEST(UtilityRole, ARocketTankInRangeOfATankFiresInTheSim) {
     EXPECT_GT(shots, 0U);
 }
 
-TEST(UtilityRole, AHurtMortarBikeAndAHurtRocketTankBothWithdrawToTheirFactory) {
+TEST(UtilityRole, AHurtMortarBikeAndAHurtRocketTankBothWithdrawToTheirServiceBay) {
     for (const UnitKind kind : {UnitKind::MortarBike, UnitKind::RocketTank}) {
+        const sim::UnitView bay = unit(kBay, UnitKind::ServiceBay, Side::Player, 100, 20); // G155
         const sim::UnitView self = unit(kTank, kind, Side::Player, 100, 100, 20);
-        const Decision d = decide(
-            self, war(self, {unit(50, UnitKind::Tank, Side::Enemy, 100, 105)}), UtilityTuning{});
+        sim::Observation hurt = war(self, {unit(50, UnitKind::Tank, Side::Enemy, 100, 105)});
+        hurt.own.push_back(bay);
+        const Decision d = decide(self, hurt, UtilityTuning{});
         EXPECT_EQ(d.intent, Intent::Retreat) << static_cast<int>(kind);
         EXPECT_EQ(d.x, 100);
         EXPECT_EQ(d.y, 20);
@@ -945,7 +950,9 @@ TEST(UtilityRole, AHurtMortarBikeAndAHurtRocketTankBothWithdrawToTheirFactory) {
         // the mortar bike's is 40 and 60 would be more than it can hold.
         const int wounded = std::min(60, sim::spec_of(kind).hp - 10);
         const sim::UnitView healing = unit(kTank, kind, Side::Player, 100, 22, wounded);
-        EXPECT_EQ(decide(healing, war(healing, {}), UtilityTuning{}).intent, Intent::Retreat)
+        sim::Observation mending = war(healing, {});
+        mending.own.push_back(bay);
+        EXPECT_EQ(decide(healing, mending, UtilityTuning{}).intent, Intent::Retreat)
             << "and stays to heal";
     }
 }
@@ -1107,7 +1114,7 @@ TEST(UtilityTruck, AWorseHurtButFartherFriendDoesNotPullTheTruckOffItsPatient) {
     EXPECT_EQ(world.find(UnitId{3})->hp, sim::spec_of(UnitKind::Tank).hp) << "then B, in turn";
 }
 
-TEST(UtilityTruck, ThePatientIsTheNearestAndAFriendTheFactoryIsMendingIsSkipped) {
+TEST(UtilityTruck, ThePatientIsTheNearestAndAFriendTheServiceBayIsMendingIsSkipped) {
     const UtilityTuning tuning{};
     const sim::UnitView truck = unit(1, UnitKind::ServiceTruck, Side::Player, 124, 22);
     const sim::Observation near_first
@@ -1117,11 +1124,11 @@ TEST(UtilityTruck, ThePatientIsTheNearestAndAFriendTheFactoryIsMendingIsSkipped)
     EXPECT_EQ(decide(truck, near_first, tuning).target, UnitId{3});
 
     const sim::Observation at_home
-        = field({truck, unit(2, UnitKind::Factory, Side::Player, 100, 22, 400),
+        = field({truck, unit(2, UnitKind::ServiceBay, Side::Player, 100, 22, 400),
                  unit(3, UnitKind::Tank, Side::Player, 100 + sim::kRepairRadiusTiles, 22, 30)},
                 {});
     EXPECT_EQ(decide(truck, at_home, tuning).intent, Intent::Hold)
-        << "the factory is mending it already";
+        << "the bay is mending it already";
     const sim::Observation out_of_radar = field(
         {truck, unit(2, UnitKind::Tank, Side::Player, 124 - sim::kRadarRadiusTiles - 1, 22, 30)},
         {});

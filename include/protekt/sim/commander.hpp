@@ -45,6 +45,8 @@ struct UnitView {
     Posture posture{};
     /// G151: a building stood turned (`Unit::turned`): which way its footprint lies.
     bool turned{false};
+    /// G155: a site still being built (`under_construction`): a service bay that mends nothing yet.
+    bool building{false};
 };
 
 struct Observation {

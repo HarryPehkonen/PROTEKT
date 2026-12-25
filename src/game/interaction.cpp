@@ -507,21 +507,32 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
 void Interaction::tend(const sim::Observation& own_side) {
     // The same numbers the enemy's commander retreats and returns on.
     const ai::UtilityTuning tuning{};
-    const sim::UnitView* home = ai::home_factory(own_side);
+    const auto send_to = [this](sim::UnitId id, const sim::UnitView& mender) {
+        const std::vector<sim::UnitId> roster{id};
+        const std::vector<sim::Order> go
+            = cmd::move_to(roster, sim::Fixed::from_int(mender.x), sim::Fixed::from_int(mender.y));
+        pending_.insert(pending_.end(), go.begin(), go.end());
+    };
     for (const sim::UnitView& unit : own_side.own) {
         if (!sim::is_tank(unit.kind) || unit.id == driven_) {
             continue;
         }
         if (unit.hp <= tuning.retreat_hp) {
-            if (home == nullptr) {
-                continue; // no base to run to: keep fighting
+            const sim::UnitView* mender = ai::nearest_mender(unit, own_side);
+            if (mender == nullptr) {
+                continue; // nothing of his mends: keep fighting
             }
             retreating_.insert(unit.id);
             // Every frame, on purpose: it overwrites itself and outranks the old stance.
-            const std::vector<sim::UnitId> roster{unit.id};
-            const std::vector<sim::Order> go = cmd::move_to(roster, sim::Fixed::from_int(home->x),
-                                                            sim::Fixed::from_int(home->y));
-            pending_.insert(pending_.end(), go.begin(), go.end());
+            send_to(unit.id, *mender);
+        } else if (unit.hp < tuning.return_hp && unit.idle && retreating_.count(unit.id) > 0
+                   && own_side.tick % kDefendCadence == 0) {
+            // G155: a TRUCK drives off. Half mended, at rest and out of its reach: after it.
+            const sim::UnitView* mender = ai::nearest_mender(unit, own_side);
+            if (mender != nullptr && mender->kind == sim::UnitKind::ServiceTruck
+                && !ai::in_mending_reach(*mender, unit)) {
+                send_to(unit.id, *mender);
+            }
         } else if (unit.hp >= tuning.return_hp && retreating_.erase(unit.id) > 0) {
             const auto last = remembered_.find(unit.id);
             if (last != remembered_.end()) {

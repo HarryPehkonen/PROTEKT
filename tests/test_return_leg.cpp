@@ -392,15 +392,17 @@ TEST(Defend, IgnoresAFriendHitOutsideItsOwnRadar) {
 }
 
 // --- WITHDRAW -----------------------------------------------------------------------------------
+// MOVED, G155: the refuge in every rig below was a FACTORY, which no longer mends and is no longer
+// run to; it is a SERVICE BAY on the same tiles.
 
-/// A withdraw tank with `hp` hit points at x 60, an enemy tank 10 tiles east, a friendly factory 40
+/// A withdraw tank with `hp` hit points at x 60, an enemy tank 10 tiles east, a friendly bay 40
 /// tiles west. Returns whether the first hit left it flagged to flee, and its hp after that hit.
 [[nodiscard]] std::pair<bool, int> first_hit_flees(std::uint16_t hp, std::uint8_t flee_on = 25) {
     world::ScopedGround level(testing::level_ground());
     Spawn hurt_tank = hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), hp);
     hurt_tank.flee_on = flee_on;
-    Sim sim = build(
-        {hurt_tank, at(UnitKind::Factory, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
+    Sim sim = build({hurt_tank, at(UnitKind::ServiceBay, Side::Player, 20),
+                     at(UnitKind::Tank, Side::Enemy, 70)});
     const UnitId tank = nth(sim, Side::Player, 0);
     for (int t = 0; t < 300; ++t) {
         sim.step();
@@ -428,8 +430,8 @@ TEST(Withdraw, OneStillFleesAtOnePerCentAndAHundredAtTheFirstScratch) {
     EXPECT_EQ(first_hit_flees(100, 100), (std::pair<bool, int>{true, 92}));
 }
 
-/// G148: a withdraw tank of 33 hit points, `flee_on` as given, a factory to run to 40 tiles west
-/// and an enemy tank 10 tiles east. What it did until it died (or 600 ticks).
+/// G148: a withdraw tank of 33 hit points, `flee_on` as given, a service bay to run to 40 tiles
+/// west and an enemy tank 10 tiles east. What it did until it died (or 600 ticks).
 struct Stand {
     bool ran{false};        ///< it left its place, or was ever flagged or on its way
     int least_hp{1000};     ///< the lowest hull it was seen alive with
@@ -441,7 +443,7 @@ struct Stand {
     Spawn mine = hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33);
     mine.flee_on = flee_on;
     Sim sim = build(
-        {mine, at(UnitKind::Factory, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
+        {mine, at(UnitKind::ServiceBay, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
     const UnitId tank = nth(sim, Side::Player, 0);
     const UnitId foe = nth(sim, Side::Enemy, 0);
     const Fixed x0 = sim.find(tank)->x;
@@ -488,8 +490,9 @@ TEST(Withdraw, FleeOnNeverStillObeysAnOrderToLeave) {
 
 TEST(Withdraw, NeverSaidToAUnitAlreadyRunningTurnsItRoundToItsPost) {
     world::ScopedGround level(testing::level_ground());
-    Sim sim = build({hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33),
-                     at(UnitKind::Factory, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
+    Sim sim
+        = build({hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33),
+                 at(UnitKind::ServiceBay, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
     const UnitId tank = nth(sim, Side::Player, 0);
     const auto leg = [&] { return sim.find(tank)->posture_leg; };
     for (int t = 0; t < 300 && leg() != PostureLeg::Flee; ++t) {
@@ -506,11 +509,12 @@ TEST(Withdraw, NeverSaidToAUnitAlreadyRunningTurnsItRoundToItsPost) {
 
 TEST(Withdraw, ABadlyHurtUnitLeavesAndReturnsWhenTheGroundIsClear) {
     world::ScopedGround level(testing::level_ground());
-    // Hit at its post, it runs for the factory 40 tiles west -- 50 from the shooter, beyond its own
+    // Hit at its post, it runs for the bay 40 tiles west -- 50 from the shooter, beyond its own
     // radar -- and once there and clear, walks back to its post. The shooter is told to leave as
     // soon as it runs, so the post is quiet when it comes home.
-    Sim sim = build({hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33),
-                     at(UnitKind::Factory, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
+    Sim sim
+        = build({hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33),
+                 at(UnitKind::ServiceBay, Side::Player, 20), at(UnitKind::Tank, Side::Enemy, 70)});
     const UnitId tank = nth(sim, Side::Player, 0);
     const UnitId shooter = nth(sim, Side::Enemy, 0);
     const int post_tx = sim.find(tank)->post_x.floor_int();
@@ -532,15 +536,15 @@ TEST(Withdraw, ABadlyHurtUnitLeavesAndReturnsWhenTheGroundIsClear) {
         }
     }
     ASSERT_GE(fled_at, 0) << "hurt to 25 per cent, it never ran";
-    // The factory's footprint is 8 tiles wide about x 24: its nearest standable tile is x 28.
-    EXPECT_LE(westmost, 30) << "it did not reach the factory";
+    // The bay's platform is 8 tiles wide about x 24, and is driven onto.
+    EXPECT_LE(westmost, 30) << "it did not reach the bay";
     ASSERT_GE(returned_at, 0) << "it never came back";
     EXPECT_LE(tiles_from(*sim.find(tank), post_tx, kRow), 1) << "it came back, but not to its post";
 }
 
 TEST(Withdraw, WithNoRefugeItStandsAndFightsAndTheLogSaysSo) {
     world::ScopedGround level(testing::level_ground());
-    // Hit at its post, and its side has no factory and no recycler: nowhere to run.
+    // Hit at its post, and its side has no service bay and no truck: nowhere to run.
     Sim sim = build({hurt(at(UnitKind::Tank, Side::Player, 60, Posture::Withdraw), 33),
                      at(UnitKind::Tank, Side::Enemy, 70)});
     const UnitId tank = nth(sim, Side::Player, 0);
@@ -568,7 +572,7 @@ TEST(Withdraw, WithNoRefugeItStandsAndFightsAndTheLogSaysSo) {
 // --- THE SCAVENGER AT A POOL --------------------------------------------------------------------
 
 /// A scavenger with `hp` sent to a pool at x 84, past an enemy tank standing near it; a friendly
-/// factory 40 tiles west. The enemy tank is sent away once the scavenger runs (if it does).
+/// service bay 40 tiles west. The enemy tank is sent away once the scavenger runs (if it does).
 struct PoolRun {
     bool fled{false};
     bool deployed{false}; ///< it ended the run deployed on its pool
@@ -579,7 +583,7 @@ struct PoolRun {
     world::ScopedGround level(testing::level_ground());
     Spawn scav = hurt(at(UnitKind::Scavenger, Side::Player, 60), 66);
     scav.posture_written = written_stand; // `stance = "stand"` in its group: bait
-    Sim sim = build({scav, at(UnitKind::Factory, Side::Player, 20),
+    Sim sim = build({scav, at(UnitKind::ServiceBay, Side::Player, 20),
                      at(UnitKind::Tank, Side::Enemy, 78, Posture::Stand, kRow + 6)},
                     {Pool{84, kRow}});
     const UnitId id = nth(sim, Side::Player, 0);
@@ -613,7 +617,7 @@ struct PoolRun {
 TEST(PostedScavenger, ShotOnItsWayToAPoolItRunsAndThenGoesBackToWork) {
     const PoolRun run = pool_run(false);
     EXPECT_TRUE(run.fled) << "hurt to a quarter with no stance of its own, it did not run";
-    EXPECT_LE(run.westmost, 30) << "it ran, but not to its factory";
+    EXPECT_LE(run.westmost, 30) << "it ran, but not to its bay";
     EXPECT_TRUE(run.deployed) << "being shot at cost it its job";
 }
 
@@ -628,7 +632,7 @@ TEST(PostedScavenger, ASidesStanceDoesNotTakeItOffItsPool) {
     // `hunt` leaves the scavenger posted, and it still runs and comes back.
     world::ScopedGround level(testing::level_ground());
     Spawn scav = hurt(at(UnitKind::Scavenger, Side::Player, 60, Posture::Hunt), 66);
-    Sim sim = build({scav, at(UnitKind::Factory, Side::Player, 20),
+    Sim sim = build({scav, at(UnitKind::ServiceBay, Side::Player, 20),
                      at(UnitKind::Tank, Side::Enemy, 78, Posture::Stand, kRow + 6)},
                     {Pool{84, kRow}});
     const UnitId id = nth(sim, Side::Player, 0);

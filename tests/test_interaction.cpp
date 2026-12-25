@@ -1271,10 +1271,11 @@ TEST(Swap, AfterASwapTheNewTankIsNotOrderableAndTheOldOneIs) {
 constexpr std::int32_t kHomeX = 10;
 constexpr std::int32_t kHomeY = 12;
 
-/// What the player's side sees: `tank` at `hp`, and (unless `factory` is false) a living factory.
-/// Ids are the rig's; the factory borrows the turret's, because only the kind matters to the loop.
+/// What the player's side sees: `tank` at `hp`, and (unless `bay` is false) a living SERVICE
+/// BAY (a factory until G155). Ids are the rig's; the bay borrows the turret's, because only the
+/// kind matters to the loop.
 [[nodiscard]] sim::Observation seen(const Rig& rig, sim::UnitId tank, std::uint16_t hp,
-                                    bool factory = true) {
+                                    bool bay = true) {
     sim::Observation observation{};
     sim::UnitView view{};
     view.id = tank;
@@ -1284,14 +1285,14 @@ constexpr std::int32_t kHomeY = 12;
     view.y = 41;
     view.hp = hp;
     observation.own.push_back(view);
-    if (factory) {
+    if (bay) {
         sim::UnitView home{};
         home.id = rig.turret;
-        home.kind = UnitKind::Factory;
+        home.kind = UnitKind::ServiceBay;
         home.side = Side::Player;
         home.x = kHomeX;
         home.y = kHomeY;
-        home.hp = sim::kFactoryHp;
+        home.hp = sim::spec_of(UnitKind::ServiceBay).hp;
         observation.own.push_back(home);
     }
     return observation;
@@ -1307,7 +1308,7 @@ void order_attack(Rig& rig, Interaction& player, sim::UnitId unit, sim::UnitId t
     ASSERT_EQ(player.take_orders().size(), 1U);
 }
 
-TEST(Retreat, AWoundedTankIsSentToItsFactory) {
+TEST(Retreat, AWoundedTankIsSentToItsServiceBay) {
     Rig rig = make_rig();
     Interaction player(rig.tank_a);
     player.tend(seen(rig, rig.tank_b, 20));
@@ -1320,7 +1321,7 @@ TEST(Retreat, AWoundedTankIsSentToItsFactory) {
     EXPECT_EQ(move->y, sim::Fixed::from_int(kHomeY));
 }
 
-TEST(Retreat, AWoundedHoverTankIsSentToItsFactoryLikeATank) {
+TEST(Retreat, AWoundedHoverTankIsSentToItsServiceBayLikeATank) {
     Rig rig = make_rig();
     Interaction player(rig.tank_a);
     sim::Observation observation = seen(rig, rig.tank_b, 20);
@@ -1332,7 +1333,7 @@ TEST(Retreat, AWoundedHoverTankIsSentToItsFactoryLikeATank) {
     EXPECT_EQ(orders.at(0).kind(), OrderKind::MoveTo);
 }
 
-TEST(Retreat, WithNoLivingFactoryTheTankKeepsFighting) {
+TEST(Retreat, WithNothingThatMendsTheTankKeepsFighting) {
     Rig rig = make_rig();
     Interaction player(rig.tank_a);
     player.tend(seen(rig, rig.tank_b, 5, false));

@@ -42,8 +42,9 @@ struct Retreat {
 
 inline constexpr int kMendedHp = 80; // `UtilityTuning::return_hp`
 
-/// His wounded tank (hp 20) from (`from_x`, `from_y`) with his factory at (15,9), ordered to the
-/// factory's centre EVERY TICK as `Interaction::tend` does for a tank at or under `retreat_hp`.
+/// His wounded tank (hp 20) from (`from_x`, `from_y`) with a SERVICE BAY where his factory was,
+/// (15,9) (G155: the factory no longer mends), ordered to its centre EVERY TICK as
+/// `Interaction::tend` does for a tank at or under `retreat_hp`.
 [[nodiscard]] Retreat his_retreat(int from_x, int from_y, int ticks) {
     std::string text;
     const fs::path path = fs::path(PROTEKT_SOURCE_DIR) / "tests" / "data" / "g30"
@@ -66,7 +67,7 @@ inline constexpr int kMendedHp = 80; // `UtilityTuning::return_hp`
     const world::ScopedGround ground(app::map_ground(map.map));
     Scenario scenario{};
     scenario.seed = dump->seed;
-    scenario.spawns.push_back(Spawn{UnitKind::Factory, Side::Player, 15, 9});
+    scenario.spawns.push_back(Spawn{UnitKind::ServiceBay, Side::Player, 15, 9});
     scenario.spawns.push_back(Spawn{UnitKind::Tank, Side::Player, from_x, from_y, 20});
     Sim sim = Sim::create(scenario);
     UnitId tank{};
@@ -75,7 +76,7 @@ inline constexpr int kMendedHp = 80; // `UtilityTuning::return_hp`
     for (const Unit& u : sim.units()) {
         if (u.kind == UnitKind::Tank) {
             tank = u.id;
-        } else if (u.kind == UnitKind::Factory) {
+        } else if (u.kind == UnitKind::ServiceBay) {
             fx = u.x;
             fy = u.y;
         }
@@ -155,10 +156,13 @@ TEST(HeldMove, WhenTheNearestGroundIsWalledInTheWiderRingIsStillReached) {
     EXPECT_EQ(chebyshev(route.points.at(route.count - 1U), TileXY{20, 20}), 2);
 }
 
-TEST(HeldMove, HisWoundedTankIsMendedAtHisFactoryInsteadOfHeldOutsideItsReach) {
+TEST(HeldMove, HisWoundedTankComesInsideHisFactorysReachAndIsNotMendedThere) {
     PROTEKT_SLOW_TEST();
     // His dump replayed to tick 6000 (the whole 30 796 are run; 9 s). RED before G39: u2 stood at
     // (19.8956, 5.5251) from tick 829 -- 6.0035 tiles from unit 5, the factory -- at hp 20.
+    // MOVED, G155 (THE FACTORY STOPS MENDING): it was mended there, and now is not. Its hull is
+    // what the fight left it (28) a thousand ticks running; the drive's end, G39's matter, is as it
+    // was.
     std::string text;
     const fs::path path = fs::path(PROTEKT_SOURCE_DIR) / "tests" / "data" / "g30"
                           / "protekt-dump-seed42-tick30796.txt";
@@ -167,11 +171,15 @@ TEST(HeldMove, HisWoundedTankIsMendedAtHisFactoryInsteadOfHeldOutsideItsReach) {
     if (!dump) {
         FAIL() << "the dump does not parse";
     }
-    double hp_at_6000 = 0;
+    int hp_at_5000 = 0;
+    int hp_at_6000 = 0;
     double dist_at_6000 = 99;
     const app::DumpReplay replay = app::replay_dump(
         *dump,
         [&](const UnitTick& at) {
+            if (at.tick == 5000) {
+                hp_at_5000 = at.unit.hp;
+            }
             if (at.tick == 6000) {
                 hp_at_6000 = at.unit.hp;
                 const double dx = static_cast<double>(at.unit.x.raw - 983040) / Fixed::kOne;
@@ -183,13 +191,15 @@ TEST(HeldMove, HisWoundedTankIsMendedAtHisFactoryInsteadOfHeldOutsideItsReach) {
     ASSERT_TRUE(replay.ok);
     EXPECT_LE(dist_at_6000, static_cast<double>(kRepairRadiusTiles))
         << "inside the factory's reach";
-    EXPECT_GT(hp_at_6000, 20.0) << "and so mended, not held at 20";
+    ASSERT_GT(hp_at_5000, 0) << "the rig: it is alive";
+    ASSERT_LT(hp_at_5000, kMendedHp) << "the rig: it is hurt";
+    EXPECT_EQ(hp_at_6000, hp_at_5000) << "a factory mends nothing";
 }
 
-TEST(HeldMove, ARetreatingTankReachesTheFactoryReachAndIsMendedOnHisGround) {
+TEST(HeldMove, ARetreatingTankReachesTheServiceBaysReachAndIsMendedOnHisGround) {
     // NOT a red test: from these starts the old planner also ended inside the reach (5.97, 3.85,
     // 4.78 tiles); his dump's arrival point, 6.0035, is a knife edge a whole-tile start does not
-    // find. Kept as the loop the fix must not break: ordered to the factory every tick as `tend`
+    // find. Kept as the loop the fix must not break: ordered to the bay every tick as `tend`
     // does, a wounded tank is mended within a few hundred ticks.
     for (const auto& from : {std::pair{48, 3}, std::pair{19, 5}, std::pair{40, 20}}) {
         const Retreat r = his_retreat(from.first, from.second, 12000);

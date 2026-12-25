@@ -193,6 +193,31 @@ const sim::UnitView* home_factory(const sim::Observation& observation) noexcept 
     return home;
 }
 
+const sim::UnitView* nearest_mender(const sim::UnitView& self,
+                                    const sim::Observation& observation) noexcept {
+    const sim::UnitView* best = nullptr;
+    std::int64_t best_distance = 0;
+    for (const sim::UnitView& unit : observation.own) {
+        if (!sim::is_mender(unit.kind) || unit.building || unit.id == self.id) {
+            continue;
+        }
+        const std::int64_t distance = distance_squared(self, unit);
+        if (best == nullptr || distance < best_distance
+            || (distance == best_distance && unit.id < best->id)) {
+            best = &unit;
+            best_distance = distance;
+        }
+    }
+    return best;
+}
+
+bool in_mending_reach(const sim::UnitView& mender, const sim::UnitView& unit) noexcept {
+    const std::int64_t reach = mender.kind == sim::UnitKind::ServiceTruck
+                                   ? sim::kServiceRepairRadiusTiles
+                                   : sim::kRepairRadiusTiles;
+    return distance_squared(mender, unit) <= reach * reach;
+}
+
 const sim::UnitView* enemy_factory(const sim::Observation& observation) noexcept {
     const sim::UnitView* base = nullptr;
     for (const sim::UnitView& unit : observation.enemy) {
@@ -240,9 +265,14 @@ const sim::UnitView* choose_patient(const sim::UnitView& truck, const sim::Obser
     if (truck.kind != sim::UnitKind::ServiceTruck || !truck.idle) {
         return nullptr;
     }
-    const sim::UnitView* home = home_factory(observation);
     const std::int64_t reach = sim::radar_radius_tiles(truck.kind);
-    const std::int64_t home_reach = sim::kRepairRadiusTiles;
+    const auto at_a_bay = [&observation](const sim::UnitView& patient) {
+        return std::any_of(observation.own.begin(), observation.own.end(),
+                           [&patient](const sim::UnitView& bay) {
+                               return bay.kind == sim::UnitKind::ServiceBay && !bay.building
+                                      && bay.id != patient.id && in_mending_reach(bay, patient);
+                           });
+    };
     const sim::UnitView* best = nullptr;
     std::int64_t best_distance = 0;
     for (const sim::UnitView& friend_unit : observation.own) {
@@ -251,9 +281,7 @@ const sim::UnitView* choose_patient(const sim::UnitView& truck, const sim::Obser
             continue;
         }
         const std::int64_t distance = distance_squared(truck, friend_unit);
-        if (distance > reach * reach
-            || (home != nullptr
-                && distance_squared(*home, friend_unit) <= home_reach * home_reach)) {
+        if (distance > reach * reach || at_a_bay(friend_unit)) {
             continue;
         }
         if (best == nullptr || distance < best_distance) { // strict: ties keep the lower id
@@ -283,19 +311,20 @@ Decision decide(const sim::UnitView& self, const sim::Observation& observation,
         return decision;
     }
     const sim::UnitView* home = home_factory(observation);
-    // Hysteresis without memory: a tank is "withdrawn" when it is wounded and standing at its own
-    // living factory, so it stays until topped up. A wounded tank in the field keeps fighting.
-    const std::int64_t repair_radius = sim::kRepairRadiusTiles;
+    // Hysteresis without memory: a tank is "withdrawn" when it is wounded and standing at a service
+    // bay or truck (G155: a factory does not mend), so it stays until topped up. A wounded tank in
+    // the field keeps fighting. A truck is asked where it is NOW, every think.
+    const sim::UnitView* mender = nearest_mender(self, observation);
     // The band's top is capped at the kind's own full health: a mortar bike is built at 75 hp, so
     // an absolute 80 would read a mortar bike at full health as forever "still healing" and keep it
     // home.
     const int topped_up = topped_up_hp(self.kind, tuning);
-    const bool healing_at_home = home != nullptr && self.hp < topped_up
-                                 && distance_squared(self, *home) <= repair_radius * repair_radius;
-    if (self.hp <= tuning.retreat_hp || healing_at_home) {
+    const bool healing
+        = mender != nullptr && self.hp < topped_up && in_mending_reach(*mender, self);
+    if (self.hp <= tuning.retreat_hp || healing) {
         decision.intent = Intent::Retreat;
-        decision.x = home != nullptr ? home->x : self.x;
-        decision.y = home != nullptr ? home->y : self.y;
+        decision.x = mender != nullptr ? mender->x : self.x; // neither: it stands where it is
+        decision.y = mender != nullptr ? mender->y : self.y;
         return decision;
     }
     if (const sim::UnitView* target = choose_target(self, observation, tuning)) {

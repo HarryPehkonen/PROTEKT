@@ -88,8 +88,8 @@ inline constexpr std::array<PostureRow, 7> kPostures{{
      "walks back to its post when its radar is clear"},
     {"withdraw", Posture::Withdraw, Trigger::Damaged, Movement::Flee, ReturnsOn::RadarClear,
      "hit with its hull at or below flee_on per cent (25 unless the group says; 0 is NEVER), it "
-     "runs: to its post, or from its post to the nearest friendly factory or recycler; back when "
-     "its radar is clear"},
+     "runs to the nearest friendly service bay or service truck, or with neither to its post; back "
+     "when its radar is clear"},
 }};
 
 [[nodiscard]] constexpr bool rows_in_order() noexcept {
