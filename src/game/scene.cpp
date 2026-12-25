@@ -4805,6 +4805,8 @@ std::array<std::uint8_t, 5> mount_glyph(char glyph) {
         return {0b01110, 0b10001, 0b10001, 0b10001, 0b01110};
     case 'P':
         return {0b11110, 0b10001, 0b11110, 0b10000, 0b10000};
+    case 'Q': // G159: the edit mode's CTRL Q (a missing glyph draws as a gap: "CTRL   QUITS")
+        return {0b01110, 0b10001, 0b10101, 0b10010, 0b01101};
     case 'R':
         return {0b11110, 0b10001, 0b11110, 0b10010, 0b10001};
     case 'T':

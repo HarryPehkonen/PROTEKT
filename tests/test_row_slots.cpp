@@ -1945,7 +1945,7 @@ TEST(PlateContent, TheKeyLabelIsCentredOnThePlateOnEveryKeyIncludingF10) {
         const char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(text.at(i))));
         const std::vector<float> coverage = glyph_coverage(upper, 5, 5);
         if (coverage.empty()) {
-            continue; // the font has no such glyph and draws it blank (no `Q`, no `Z`)
+            continue; // the font has no such glyph and draws it blank (no `Z`)
         }
         for (int row = 0; row < 5; ++row) {
             for (int col = 0; col < 5; ++col) {

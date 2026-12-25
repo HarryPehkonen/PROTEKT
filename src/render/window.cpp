@@ -791,10 +791,10 @@ bool VulkanWindow::pump_events() {
             // Escape is reported like any other key and NOT handled here: the window does not know
             // what Escape means to the game (deselect), and a player who pressed it to clear a
             // selection must not lose the battle.
-            input_.keys.push_back(input::KeyEvent{static_cast<std::int32_t>(event.key.scancode),
-                                                  true, (event.key.mod & SDL_KMOD_SHIFT) != 0,
-                                                  (event.key.mod & SDL_KMOD_CTRL) != 0,
-                                                  (event.key.mod & SDL_KMOD_ALT) != 0});
+            input_.keys.push_back(input::KeyEvent{
+                static_cast<std::int32_t>(event.key.scancode), true,
+                (event.key.mod & SDL_KMOD_SHIFT) != 0, (event.key.mod & SDL_KMOD_CTRL) != 0,
+                (event.key.mod & SDL_KMOD_ALT) != 0, event.key.repeat});
             break;
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         case SDL_EVENT_WINDOW_RESIZED: {

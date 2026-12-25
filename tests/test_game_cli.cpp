@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <sstream>
 #include <string>
@@ -1435,4 +1436,76 @@ TEST_F(GameCliTest, F12IsTheDoorFromTheBattleIntoTheEditModeAndBackOntoTheSavedF
     ASSERT_TRUE(saved.ok) << saved.error;
     EXPECT_NE(slurp(path), text);
     EXPECT_EQ(slurp(path), protekt::app::write_map(saved.map));
+}
+
+/// Every line of `out` that holds `needle`, in order.
+std::vector<std::string> lines_with(const std::string& out, const std::string& needle) {
+    std::vector<std::string> found;
+    std::istringstream text(out);
+    for (std::string line; std::getline(text, line);) {
+        if (line.find(needle) != std::string::npos) {
+            found.push_back(line);
+        }
+    }
+    return found;
+}
+
+// G159, his acceptance: into the editor from a battle, change the ground, ESC twice, and he is back
+// in a battle on the map as it was saved, with the file on disk untouched. F12 beside it is the
+// control: the same edit, SAVED, is a different ground under the second battle.
+TEST_F(GameCliTest, EscapeTwiceInTheEditModeDiscardsAndPlaysTheFileAsItWas) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    const std::string text = proving_ground_text();
+    for (const bool discard : {true, false}) {
+        const std::string path = temp_path(discard ? "discard.map" : "keep.map");
+        {
+            std::ofstream file(path, std::ios::binary);
+            file << text;
+        }
+        std::string err;
+        std::string out;
+        // Frame 2: F12 out of the battle. Frame 4: a raise. Frames 6 and 7: the way out. The edit
+        // mode begins looking down on the ground north of the seat, and the whole map is logged.
+        std::vector<std::string> words{"--headless",
+                                       "--no-sound",
+                                       "--mapfile",
+                                       path,
+                                       "--frames",
+                                       "9",
+                                       "--width",
+                                       "64",
+                                       "--height",
+                                       "48",
+                                       "--key",
+                                       "2",
+                                       "f12",
+                                       "--click",
+                                       "4",
+                                       "left",
+                                       "--key",
+                                       "6",
+                                       discard ? "escape" : "f12"};
+        if (discard) {
+            words.insert(words.end(), {"--key", "7", "escape"});
+        }
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                words.insert(words.end(), {"--log-tile", std::to_string(x), std::to_string(y)});
+            }
+        }
+        const std::vector<std::string_view> args(words.begin(), words.end());
+        ASSERT_EQ(run(args, err, &out), 0) << err;
+        const std::vector<std::string> ground = lines_with(out, "tick 0 tile ");
+        ASSERT_EQ(ground.size(), 2U * 64U * 64U) << "two battles were built";
+        const auto half = ground.begin() + std::ssize(ground) / 2;
+        const bool same = std::equal(ground.begin(), half, half);
+        EXPECT_EQ(same, discard) << "the second battle's ground";
+        EXPECT_EQ(slurp(path) == text, discard);
+        EXPECT_EQ(lines_with(out, "ESC again discards them").size(), discard ? 1U : 0U);
+        EXPECT_EQ(lines_with(out, "Escape, so the edits are discarded, playing " + path).size(),
+                  discard ? 1U : 0U);
+        EXPECT_TRUE(lines_with(out, "quitting").empty());
+    }
 }

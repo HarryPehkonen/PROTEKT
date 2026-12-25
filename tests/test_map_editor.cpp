@@ -622,6 +622,171 @@ TEST(MapEditor, F12SavesAndAsksForABattleOnTheSavedFile) {
     EXPECT_EQ(back.map, editor.doc());
 }
 
+// ---- G159: DISCARD THE EDITS AND GO BACK TO THE GAME --------------------------------------------
+//
+// Harri: "A fourth option is to discard and return to game, or just 'DISCARD'." And: "CTRL-Q quits
+// everything. Q lowers the camera. Escape could be re-purposed to just discard and return."
+
+/// An editor over the middle of `map` with one raise in it that nobody saved.
+void raise_once(app::MapEditor& editor) {
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    ASSERT_TRUE(editor.unsaved());
+}
+
+TEST(MapEditorDiscard, EscapeAsksFirstAndDiscardsSecondAndTheFileIsUntouched) {
+    const std::string text = proving_ground_text();
+    const ScratchMap scratch{"protekt_g159_discard.map", text};
+    const auto written = std::filesystem::last_write_time(scratch.path());
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    raise_once(editor);
+    const app::MapDoc edited = editor.doc();
+    EXPECT_EQ(editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds),
+              app::EditRequest::Stay);
+    EXPECT_EQ(editor.doc(), edited) << "the first press changes nothing";
+    EXPECT_TRUE(editor.unsaved());
+    EXPECT_EQ(editor.message(), "unsaved edits: CTRL S saves them, ESC again discards them and "
+                                "returns to the game");
+    EXPECT_EQ(editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds),
+              app::EditRequest::DiscardAndPlay);
+    EXPECT_EQ(slurp(scratch.path()), text) << "discarding writes nothing";
+    EXPECT_EQ(std::filesystem::last_write_time(scratch.path()), written);
+}
+
+TEST(MapEditorDiscard, TheWarningIsFirstOnTheLineWhereItIsOnTheScreen) {
+    // The readout alone fills a 1280 px line, so a warning after it is off the right edge: he would
+    // see nothing happen, press again, and lose the edits.
+    const ScratchMap scratch{"protekt_g159_seen.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    raise_once(editor);
+    for (const bool quit : {false, true}) {
+        (void)editor.frame(quit ? keys(input::kKeyQ, true) : keys(input::kKeyEscape), kExtent,
+                           kFrameSeconds);
+        const std::string line = editor.status_line();
+        EXPECT_EQ(line.find(quit ? app::kQuitWarning : app::kDiscardWarning), 0U) << line;
+        EXPECT_NE(line.find("EDIT  GROUND"), std::string::npos) << line;
+    }
+    (void)editor.frame(keys(input::kKeyS, true), kExtent, kFrameSeconds);
+    EXPECT_EQ(editor.status_line().find("EDIT  GROUND"), 0U) << "the readout is back in its place";
+}
+
+TEST(MapEditorDiscard, WithNothingUnsavedOneEscapePlays) {
+    const ScratchMap scratch{"protekt_g159_clean.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    EXPECT_EQ(editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds),
+              app::EditRequest::DiscardAndPlay);
+    raise_once(editor);
+    (void)editor.frame(keys(input::kKeyS, true), kExtent, kFrameSeconds);
+    ASSERT_FALSE(editor.unsaved()) << editor.message();
+    EXPECT_EQ(editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds),
+              app::EditRequest::DiscardAndPlay);
+}
+
+TEST(MapEditorDiscard, CtrlQStillQuitsAndItsWarningSaysSo) {
+    const ScratchMap scratch{"protekt_g159_quit.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    raise_once(editor);
+    EXPECT_EQ(editor.frame(keys(input::kKeyQ, true), kExtent, kFrameSeconds),
+              app::EditRequest::Stay);
+    EXPECT_EQ(editor.message(), "unsaved edits: CTRL S saves them, CTRL Q again discards them and "
+                                "ends the program");
+    EXPECT_EQ(editor.frame(keys(input::kKeyQ, true), kExtent, kFrameSeconds),
+              app::EditRequest::Quit);
+}
+
+TEST(MapEditorDiscard, OneExitsWarningDoesNotArmTheOther) {
+    const ScratchMap scratch{"protekt_g159_two.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    raise_once(editor);
+    // Turn about: each press is the FIRST of its own exit, and says its own sentence.
+    for (int turn = 0; turn < 2; ++turn) {
+        EXPECT_EQ(editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds),
+                  app::EditRequest::Stay);
+        EXPECT_NE(editor.message().find("ESC again"), std::string::npos) << editor.message();
+        EXPECT_EQ(editor.frame(keys(input::kKeyQ, true), kExtent, kFrameSeconds),
+                  app::EditRequest::Stay);
+        EXPECT_NE(editor.message().find("CTRL Q again"), std::string::npos) << editor.message();
+    }
+}
+
+TEST(MapEditorDiscard, AWarningNoLongerOnTheScreenHasToBeSaidAgain) {
+    // A comment after `[map]`: this file's saves are refused.
+    const std::string text = proving_ground_text() + "\n# his note at the end\n";
+    const ScratchMap scratch{"protekt_g159_stale.map", text};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    raise_once(editor);
+    (void)editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds);
+    (void)editor.frame(keys(input::kKeyS, true), kExtent, kFrameSeconds); // he tries to keep it
+    ASSERT_NE(editor.message().find("not saved"), std::string::npos) << editor.message();
+    EXPECT_EQ(editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds), app::EditRequest::Stay)
+        << "the refusal took the warning's place";
+    // Another edit is more to lose than the warning was about, and takes the sentence down.
+    (void)editor.frame(press(input::MouseButton::Left), kExtent, kFrameSeconds);
+    (void)editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds);
+    (void)editor.frame(input::InputFrame{}, kExtent, app::kEditRepeatDelaySeconds + 0.01F);
+    EXPECT_EQ(editor.message(), "") << "the held brush went on";
+    EXPECT_EQ(editor.frame(keys(input::kKeyEscape), kExtent, kFrameSeconds),
+              app::EditRequest::Stay);
+}
+
+TEST(MapEditorDiscard, AKeyHeldDownIsOnePressHoweverLongItRepeats) {
+    const ScratchMap scratch{"protekt_g159_held.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    raise_once(editor);
+    for (const bool quit : {false, true}) {
+        input::KeyEvent held{quit ? input::kKeyQ : input::kKeyEscape, true, false, quit};
+        input::InputFrame down;
+        down.keys.push_back(held);
+        EXPECT_EQ(editor.frame(down, kExtent, kFrameSeconds), app::EditRequest::Stay);
+        held.repeat = true;
+        input::InputFrame again;
+        again.keys.push_back(held);
+        for (int i = 0; i < 30; ++i) {
+            ASSERT_EQ(editor.frame(again, kExtent, kFrameSeconds), app::EditRequest::Stay)
+                << "repeat " << i;
+        }
+    }
+}
+
+TEST(MapEditorDiscard, ABareQIsStillTheCamerasAndNeitherQuitsNorDiscards) {
+    const ScratchMap scratch{"protekt_g159_camera.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    raise_once(editor);
+    const auto hold = [&](std::int32_t scancode) {
+        const float from = editor.camera().y;
+        input::InputFrame down;
+        down.keys.push_back(input::KeyEvent{scancode, true});
+        for (int i = 0; i < 5; ++i) {
+            EXPECT_EQ(editor.frame(down, kExtent, kFrameSeconds), app::EditRequest::Stay);
+        }
+        input::InputFrame up;
+        up.keys.push_back(input::KeyEvent{scancode, false});
+        EXPECT_EQ(editor.frame(up, kExtent, kFrameSeconds), app::EditRequest::Stay);
+        return editor.camera().y - from;
+    };
+    EXPECT_LT(hold(input::kKeyQ), -1.0F) << "Q lowers it";
+    EXPECT_GT(hold(input::kKeyE), 1.0F) << "E raises it";
+    EXPECT_EQ(editor.message(), "") << "and neither is an exit, warned or not";
+}
+
+TEST(MapEditorDiscard, TheMenuNamesAllFourExitsInLettersTheHudCanDraw) {
+    const auto rows = app::edit_menu_rows(app::EditTool::Ground, 2, 0, world::Terrain::Flat,
+                                          game::SceneryKind::Tree);
+    ASSERT_GE(rows.size(), 4U);
+    const std::array<std::array<std::string, 2>, 4> exits{{{"CTRL S", "SAVE"},
+                                                           {"F12", "SAVE AND PLAY"},
+                                                           {"ESC", "DISCARD EDITS AND PLAY"},
+                                                           {"CTRL Q", "QUIT"}}};
+    for (std::size_t i = 0; i < exits.size(); ++i) {
+        const game::MenuRow& row = rows.at(rows.size() - exits.size() + i);
+        EXPECT_EQ(row.key, exits.at(i).at(0));
+        EXPECT_EQ(row.verb, exits.at(i).at(1));
+        for (const char c : exits.at(i).at(0) + exits.at(i).at(1)) {
+            EXPECT_EQ(game::glyph_coverage(c, 5, 5).empty(), c == ' ') << "no glyph for " << c;
+        }
+    }
+}
+
 // ---- G25: THE BRUSH KEEPS GOING, AND MOVES WHILE IT DOES ---------------------------------------
 //
 // Harri: "after a very short delay, keeping the mouse button down would keep raising or lowering

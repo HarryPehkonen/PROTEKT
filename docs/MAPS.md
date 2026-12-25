@@ -419,8 +419,13 @@ hand, Part 1.
   the map opens for editing. (In a battle with no map file, F12 only says it needs one.)
 - **`F12` in the edit mode SAVES, and if the save was kept, starts a fresh battle on the file as it now is on
   disk.** F12 in that battle brings you back. That is the edit-and-try loop.
-- **`Escape` or `Ctrl+Q` leaves the game.** With unsaved edits, the first press only warns
-  (`unsaved edits: CTRL S saves them, ESC again leaves without them`); a second press leaves without them.
+- **`Escape` DISCARDS the edits and starts a fresh battle on the file as it is on disk** (G159). It writes nothing.
+  With unsaved edits the first press only warns (`unsaved edits: CTRL S saves them, ESC again discards them and
+  returns to the game`); a second press does it. With nothing unsaved, one press plays. `Escape` starts a battle even
+  when you came in by `--edit` and there was none before.
+- **`Ctrl+Q` ends the program.** With unsaved edits its first press warns too (`unsaved edits: CTRL S saves them,
+  CTRL Q again discards them and ends the program`). Each key answers only its own warning, a key held down counts as
+  one press, and a new edit (or any other message in the warning's place) means the warning is given again.
 
 **Every save writes over the `--mapfile` file.** Edit a copy of a shipped map, never the map itself. And do not
 change the file in a text editor while the edit mode has it open: its next save writes the edit mode's copy over
@@ -447,9 +452,10 @@ The view reaches 64 tiles, the whole of a 64-tile map.
   `[solid]` and the placement would be refused.**
 - **The line along the top** reads `EDIT  <tool>  BRUSH <r>  STEP <s>  CORNER <x> <y>  HEIGHT <h>`, then `UNSAVED`
   once you have changed something, then `-- <message>` for what the last action said (a refusal, `saved ...`).
+  A warning about unsaved edits comes FIRST on the line, before `EDIT`, so that it is never off the right edge.
   `STEP` shows the step for the keys you are holding right now.
 - **The menu on the left** lists the six tools (the one in hand lit), `- + BRUSH <r>`, `CTRL S SAVE`,
-  `F12 SAVE AND PLAY` and `ESC LEAVE`. (The HUD's font has no `[` or `]`, so the brush row says `- +`; the keys are
+  `F12 SAVE AND PLAY`, `ESC DISCARD EDITS AND PLAY` and `CTRL Q QUIT`. (The HUD's font has no `[` or `]`, so the brush row says `- +`; the keys are
   below.) Green and red beacons mark the player's and the enemy's spawn.
 
 ### The tools
@@ -567,7 +573,8 @@ names none, and the battle lays the seed's own again; the top line says so.
   The one refusal you are likely to meet: **a comment line after `[map]`.** Move it into the comment block at the
   top of the file (in a text editor, with the game closed) and save again.
 - On success the line says `saved PATH` and `UNSAVED` goes away.
-- There is no undo. Save before an experiment, or keep a copy.
+- There is no undo of one edit. Save before an experiment: `Escape` twice then drops everything since that save
+  (and puts you in a battle; `F12` brings you back).
 
 ### Making a map, start to finish
 

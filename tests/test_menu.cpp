@@ -1230,7 +1230,7 @@ TEST(Menu, AGlyphsStemIsFullyCoveredAndItsCornerIsOnlyPartlyCovered) {
     }
     // A space and a letter the HUD has no mask for are no grid at all.
     EXPECT_TRUE(glyph_coverage(' ', kCap, kCap).empty());
-    EXPECT_TRUE(glyph_coverage('Q', kCap, kCap).empty());
+    EXPECT_TRUE(glyph_coverage('Z', kCap, kCap).empty()); // (Q has one since G159)
 }
 
 TEST(Menu, ALowercaseLetterIsItsCapitalAtSevenTenthsOnBothAxes) {

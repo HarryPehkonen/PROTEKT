@@ -115,8 +115,10 @@ designate spawn points for both sides, biometal pools, whatever."*
 **In and out.** Start in it with `./build/protekt-game --mapfile MY.map --edit`, or press **`F12`** in any battle
 played on a map file: the battle is left (it is not saved) and the map opens for editing. **`F12` in the edit mode
 saves and starts a fresh battle on the file as it now is on disk** -- that is the reload, and it is the same file a
-later `--mapfile MY.map` plays. **`Escape`** (or `Ctrl+Q`) leaves the game; with edits unsaved the first press only
-warns, a second leaves without them. A new map comes from `protekt-map gen --seed N --out MY.map`.
+later `--mapfile MY.map` plays. **`Escape` DISCARDS** (G159): it starts the same fresh battle and writes nothing, so
+the map is as you last saved it. **`Ctrl+Q`** ends the program. With edits unsaved the first press of either only
+says what the next press of that key will do; a second does it. (A bare `Q` lowers the camera.) A new map
+comes from `protekt-map gen --seed N --out MY.map`.
 
 **A still world.** No unit of either side, no litter, and nothing simulated: the map's ground, its volumes, its
 pools and its two spawn points (a green beacon for yours, red for the enemy's), and a free camera that starts high

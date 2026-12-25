@@ -84,6 +84,9 @@ struct KeyEvent {
     bool shift{}; ///< Shift was held: Shift-Tab cycles the other way
     bool ctrl{};  ///< Ctrl was held: Ctrl+Q quits, and nothing else uses it yet
     bool alt{};   ///< Alt was held, for Alt+Enter as a second way to ask for full screen
+    /// The keyboard's own auto-repeat of a key still held down, not a new press (G159). Everything
+    /// may ignore this but what must not take ONE long press for two: the edit mode's way out.
+    bool repeat{};
 };
 
 struct InputFrame {

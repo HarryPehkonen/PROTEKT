@@ -83,8 +83,9 @@ namespace protekt::app {
 /// SAVING is the round trip's own (`save_map_file`) -- one writer, its refusals inherited: a file
 /// with a comment after `[map]` is refused, and nothing is written. Ctrl+S saves. F12 saves and,
 /// only if the save was kept, LEAVES into a fresh battle on the file as it now is on disk. Escape
-/// or Ctrl+Q leaves the game; with edits unsaved the first press only warns, a second leaves
-/// without them.
+/// DISCARDS (G159): it leaves into the same fresh battle and writes nothing, so the map is as it
+/// was last saved. Ctrl+Q ends the program. With edits unsaved the first press of either only says
+/// what the next press of THAT key will do, and a second does it.
 ///
 /// THE POOLS THE SEED LAYS. A map with no `[[pool]]` plays the seed's pools (G20), and the mode
 /// shows those. The first pool he places or takes off on such a map writes the seed's pools down
@@ -105,10 +106,17 @@ enum class EditTool : std::uint8_t {
 
 /// What a frame of the edit mode asks of the loop that runs it.
 enum class EditRequest : std::uint8_t {
-    Stay, ///< keep editing
-    Quit, ///< Ctrl+Q: leave the game
-    Play, ///< F12, and the save was kept: leave into a battle on the saved file
+    Stay,           ///< keep editing
+    Quit,           ///< Ctrl+Q: leave the game
+    Play,           ///< F12, and the save was kept: leave into a battle on the saved file
+    DiscardAndPlay, ///< Escape (G159): leave into a battle on the file as it is, the edits dropped
 };
+
+/// What the first press of each exit says over unsaved edits (G159): two exits, two sentences.
+inline constexpr std::string_view kDiscardWarning
+    = "unsaved edits: CTRL S saves them, ESC again discards them and returns to the game";
+inline constexpr std::string_view kQuitWarning
+    = "unsaved edits: CTRL S saves them, CTRL Q again discards them and ends the program";
 
 /// How far the edit mode draws, in tiles about the camera: the whole of a 64-tile map from any edge
 /// of it. The fog is total at the meshed rim (`game::fog_far_metres`), so this is also what keeps
@@ -238,7 +246,8 @@ private:
     int flatten_height_{0};
     world::Terrain terrain_kind_{world::Terrain::Rough};
     bool unsaved_{false};
-    bool quit_warned_{false};
+    /// What the last action said. A warning about unsaved edits is armed exactly while it stands
+    /// here, where he can read it (`warned_first`).
     std::string message_{};
     std::vector<game::TileBeacon> beacons_{};
     /// A ground brush whose button is down (G25): which button, the step its press chose, how long
@@ -258,6 +267,13 @@ private:
     /// G50: the time of day to DRAW, in place of the map's own (`--time-of-day`). For looking only:
     /// the document keeps its own value, and so does a save.
     std::optional<game::TimeOfDay> look_as_{};
+    /// True when leaving would drop edits and `warning` was not already on the screen: it is now,
+    /// and the exit waits for a second press. Anything said in its place takes it back.
+    bool warned_first(std::string_view warning);
+    /// One of the two warnings is what the line says now.
+    [[nodiscard]] bool warning_stands() const noexcept;
+    /// The document changed: it is unsaved, and a warning about the edits before this one is over.
+    void now_unsaved();
     void key(const input::KeyEvent& key, EditRequest& request);
     void fly(const input::InputFrame& hands, float seconds);
     void click(const input::Click& click);

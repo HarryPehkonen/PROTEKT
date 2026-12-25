@@ -140,7 +140,7 @@ std::string plant_name(std::optional<game::SceneryKind> kind) {
 std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten_height,
                                           world::Terrain kind,
                                           std::optional<game::SceneryKind> plant) {
-    // Every label in the HUD font's own letters: it has no `Q`, `/`, `[`, `]` or `^`, and a missing
+    // Every label in the HUD font's own letters: it has no `/`, `[`, `]` or `^`, and a missing
     // glyph draws as a gap. The tool in hand is the lit row; the others are dim.
     const auto tool_row = [&](std::string_view key, EditTool which, std::string verb) {
         game::MenuRow out;
@@ -169,7 +169,8 @@ std::vector<game::MenuRow> edit_menu_rows(EditTool tool, int radius, int flatten
             row("- +", "BRUSH " + std::to_string(radius)),
             row("CTRL S", "SAVE"),
             row("F12", "SAVE AND PLAY"),
-            row("ESC", "LEAVE")};
+            row("ESC", "DISCARD EDITS AND PLAY"),
+            row("CTRL Q", "QUIT")};
 }
 
 MapEditor::MapEditor(MapParse parsed, std::filesystem::path path, std::uint64_t seed)
@@ -295,6 +296,25 @@ std::optional<EditAim> MapEditor::aim() const {
                           std::clamp(corner_y, 0, parsed_.map.height - 1)}};
 }
 
+bool MapEditor::warned_first(std::string_view warning) {
+    if (!unsaved_ || message_ == warning) {
+        return false;
+    }
+    message_ = warning;
+    return true;
+}
+
+bool MapEditor::warning_stands() const noexcept {
+    return message_ == kDiscardWarning || message_ == kQuitWarning;
+}
+
+void MapEditor::now_unsaved() {
+    unsaved_ = true;
+    if (warning_stands()) {
+        message_.clear(); // it was about fewer edits than there now are
+    }
+}
+
 void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
     if (flyer_.key(key)) {
         return;
@@ -306,13 +326,18 @@ void MapEditor::key(const input::KeyEvent& key, EditRequest& request) {
         (void)save();
         return;
     }
-    if ((key.ctrl && key.scancode == input::kKeyQ) || key.scancode == input::kKeyEscape) {
-        if (unsaved_ && !quit_warned_) {
-            quit_warned_ = true;
-            message_ = "unsaved edits: CTRL S saves them, ESC again leaves without them";
-            return;
+    // The two ways out that drop his edits (G159), each with its own sentence. A key held down is
+    // ONE press: its auto-repeat must not answer the warning it just raised.
+    if (key.scancode == input::kKeyEscape) {
+        if (!key.repeat && !warned_first(kDiscardWarning)) {
+            request = EditRequest::DiscardAndPlay;
         }
-        request = EditRequest::Quit;
+        return;
+    }
+    if (key.ctrl && key.scancode == input::kKeyQ) {
+        if (!key.repeat && !warned_first(kQuitWarning)) {
+            request = EditRequest::Quit;
+        }
         return;
     }
     if (key.scancode == input::kKeyF12) {
@@ -395,8 +420,7 @@ bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
 
 void MapEditor::scenery_edited() {
     plants_ = scenery_plants(parsed_.map);
-    unsaved_ = true;
-    quit_warned_ = false;
+    now_unsaved();
 }
 
 void MapEditor::edited(bool ground) {
@@ -410,8 +434,7 @@ void MapEditor::edited(bool ground) {
     // Built again from the document: a spawn's beacon, a pool, and the pools the seed lays on
     // ground that has just changed shape.
     world_changed();
-    unsaved_ = true;
-    quit_warned_ = false;
+    now_unsaved();
 }
 
 void MapEditor::click(const input::Click& click) {
@@ -608,7 +631,6 @@ MapSave MapEditor::save() {
     MapSave saved = save_map_file(parsed_, path_);
     if (saved.ok) {
         unsaved_ = false;
-        quit_warned_ = false;
         message_ = "saved " + path_.string();
     } else {
         message_ = "not saved: " + saved.error;
@@ -666,6 +688,10 @@ std::string MapEditor::status_line(const std::optional<EditAim>& at) const {
     }
     if (unsaved_) {
         status += "  UNSAVED";
+    }
+    if (warning_stands()) {
+        // The readout fills a 1280 px line by itself, and a warning past its end is not one.
+        return message_ + "  " + status;
     }
     if (!message_.empty()) {
         status += "  -- " + message_;

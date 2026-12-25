@@ -220,7 +220,8 @@ struct Options {
     std::vector<std::pair<int, int>> log_tiles{};
     /// `--edit` (G21): start in the EDIT MODE on the `--mapfile` map -- a still world with no
     /// battle in it, a free camera, and the mouse as a brush (`MapEditor`). F12 leaves it, saving,
-    /// into a battle on the saved file; F12 in a battle on a map file goes back into it.
+    /// into a battle on the saved file, and Escape leaves it into one without saving; F12 in a
+    /// battle on a map file goes back into it.
     bool edit{false};
     /// `--watch` (G98): BOTH sides run their script (`[script.alien]` and `[script.human]`), no
     /// orders are taken from anyone, and the hands only fly the camera (`Watcher`).
@@ -365,7 +366,8 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
     {"--alien", "",
      "play the alien side: names, build lists and kit follow; its own units, base and "
      "script if the scenario names the sides"},
-    {"--edit", "", "start in the map editor on --mapfile (F12 leaves it, saving)"},
+    {"--edit", "",
+     "start in the map editor on --mapfile (F12 saves and plays, Esc discards and plays)"},
     {"--watch", "",
      "G98: watch --scenario's [script.alien] and [script.human] fight each other: no orders, no "
      "fog for you, a free camera (WASD, Q/E, Shift, mouse; Esc leaves)"},
@@ -1648,7 +1650,8 @@ enum class PhaseEnd : std::uint8_t {
     Done,   ///< the frames ran out, the window closed or the player quit
     Failed, ///< a frame could not be rendered
     Edit,   ///< F12 in a battle on a map file: into the edit mode
-    Play,   ///< F12 in the edit mode, and the save was kept: into a battle on the saved file
+    Play,   ///< out of the edit mode into a battle on the file as it is on disk: F12, once the
+            ///< save was kept, or Escape, which saves nothing (G159)
 };
 
 /// P pressed this frame (G23), and TAKEN OUT of it: the dump is a look at the battle, so the key
@@ -1869,7 +1872,8 @@ PhaseEnd watch_play(Watcher& watcher, GamePresenter& presenter, const Options& o
 }
 
 /// THE EDIT MODE's loop (G21): frames from `frame` until the count runs out, the window closes, the
-/// editor asks to quit, or F12 saved and asks for a battle. Nothing here steps a sim.
+/// editor asks to quit, or asks for a battle: F12 saved, or Escape dropped the edits. Nothing here
+/// steps a sim.
 PhaseEnd edit(MapEditor& editor, GamePresenter& presenter, const Options& options,
               std::uint32_t& frame, std::ostream& out, std::ostream& err) {
     using Clock = std::chrono::steady_clock;
@@ -1907,6 +1911,13 @@ PhaseEnd edit(MapEditor& editor, GamePresenter& presenter, const Options& option
         if (request == EditRequest::Play) {
             out << "protekt-game: F12, so playing " << options.mapfile << " as saved, from frame "
                 << frame << '\n';
+            ++frame;
+            return PhaseEnd::Play;
+        }
+        if (request == EditRequest::DiscardAndPlay) {
+            out << "protekt-game: Escape, so "
+                << (editor.unsaved() ? "the edits are discarded, " : "") << "playing "
+                << options.mapfile << " as it is on disk, from frame " << frame << '\n';
             ++frame;
             return PhaseEnd::Play;
         }
@@ -2526,8 +2537,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         const bool to_edit = end == PhaseEnd::Edit;
         if (frame > 0 && map.has_value()) {
             // Through the door: the file is read again, so what is edited or played next is
-            // exactly what is on disk -- the save the editor just made, or the map the battle
-            // was on.
+            // exactly what is on disk -- the save the editor just made, the map as it was before
+            // the edits he discarded, or the map the battle was on.
             std::string error;
             MapParse parsed = read_map(options, error, map_text);
             if (!error.empty()) {
