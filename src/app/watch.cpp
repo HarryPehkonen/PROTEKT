@@ -187,7 +187,8 @@ game::Scene Watcher::scene() {
     // NO viewer_unit, NO driven_unit, NO aim: no radar, no reticle, no picking. And THE OBSERVER
     // (`see_all`): `hidden_by_reach` is where a scene drops what a side cannot see -- with the
     // knowledge model on it hides every unit of the other side the Player has not sighted -- so
-    // the watcher is told not to ask it. Each commander's own `sim::observe` is untouched.
+    // the watcher is told not to ask it; and the map (G157) shows him both sides, by the same flag.
+    // Each commander's own `sim::observe` is untouched.
     options.see_all = true;
     options.show_ship_gauge = false;
     options.show_ledger = false;

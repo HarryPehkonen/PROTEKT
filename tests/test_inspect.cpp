@@ -4,7 +4,9 @@
 // where it stood: the same state hash, the same picture, the battle going on at the next tick.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -393,6 +395,42 @@ TEST(Inspector, ItSeesAnEnemyTheKnowledgeModelHidesAndOnlyWhileInspecting) {
     (void)inspector.take_key(off, over);
     EXPECT_FALSE(inspector.active());
     EXPECT_EQ(game::build_scene(sim, as_played, {}).vertices.size(), hidden);
+}
+
+TEST(Inspector, ItsMapShowsTheEnemyAndThePlayersOwnDoesNot) {
+    // G157: a seat whose radars reach nobody. The hostiles stand still and the tick is between two
+    // sweeps, so a side's radar would show none of them even in reach.
+    sim::Scenario scenario{42,
+                           {{sim::UnitKind::Tank, sim::Side::Player, 50, 50},
+                            {sim::UnitKind::Tank, sim::Side::Player, 54, 50},
+                            {sim::UnitKind::Tank, sim::Side::Enemy, 200, 200},
+                            {sim::UnitKind::Turret, sim::Side::Enemy, 204, 200},
+                            {sim::UnitKind::Recycler, sim::Side::Enemy, 200, 210}}};
+    scenario.sight = true;
+    sim::Sim sim = sim::Sim::create(scenario);
+    while (sim.tick() < 200) {
+        sim.step();
+    }
+    const auto red_dots = [&](const game::SceneOptions& options) {
+        constexpr std::array<float, 3> kRed{1.0F, 0.30F, 0.25F}; // the radar's Hostile
+        std::size_t count = 0;
+        for (const game::SceneVertex& vertex : game::build_scene(sim, options, {}).vertices) {
+            count += vertex.colour == kRed ? 1U : 0U;
+        }
+        return count / 6U;
+    };
+    app::Inspector inspector{true};
+    input::InputFrame on = pressing(input::kKeyI);
+    (void)inspector.take_key(on, some_eye());
+
+    game::SceneOptions map;
+    map.seed = 42;
+    map.camera = some_eye();
+    map.viewer_side = sim::Side::Player;
+    map.show_world_map = true;
+    EXPECT_EQ(red_dots(map), 0U) << "a played side's map shows a hostile no radar of its reaches";
+    inspector.look(map);
+    EXPECT_EQ(red_dots(map), 3U) << "the inspector's map hides hostiles";
 }
 
 } // namespace

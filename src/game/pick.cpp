@@ -109,18 +109,20 @@ float hit_box(const Ray& ray, const std::array<float, 3>& lo, const std::array<f
 
 } // namespace
 
+Eyes eyes_of(const SceneOptions& options) noexcept {
+    return Eyes{options.viewer_side, options.see_all};
+}
+
 bool hidden_by_reach(const sim::Sim& sim, const SceneOptions& options, const sim::Unit& unit) {
-    if (options.see_all || unit.side == options.viewer_side) { // G98: the observer sees all
-        return false;
-    }
-    // G134: ONE predicate, `side_sees`, for the world, the pick, the attack list, the radar panel
-    // and the world map. With the knowledge model on that is exactly `Sight::Seen` (a Stale unit is
-    // NOT drawn here: the live unit would show where it is now); with it off, the union of every
-    // living friendly radar (G115). A dead seat lends no reach of its own.
+    // G134: ONE predicate, `side_sees` (the observer's and your own side's yes are in it), for the
+    // world, the pick, the attack list, the radar panel and the world map. With the knowledge model
+    // on that is exactly `Sight::Seen` (a Stale unit is NOT drawn here: the live unit would show
+    // where it is now); with it off, the union of every living friendly radar (G115). A dead seat
+    // lends no reach of its own.
     if (!sim.sight_enabled() && sim.find(options.viewer_unit) == nullptr) {
         return false; // an observer frame: no radar to be limited by
     }
-    return !side_sees(sim, options.viewer_side, unit);
+    return !side_sees(sim, eyes_of(options), unit);
 }
 
 bool outside_drawn_radius(const SceneOptions& options, const sim::Unit& unit) noexcept {

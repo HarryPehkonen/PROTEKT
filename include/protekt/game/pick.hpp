@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 
+#include "protekt/game/radar.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/sim/sim.hpp"
 
@@ -48,6 +49,11 @@ inline constexpr float kPickBoxFloorMetres = 1.8F;
 /// `kBuildingModelScale` times its authored size, so its box is that much taller; every other
 /// unit reads the kind's own box.
 [[nodiscard]] float unit_box_height_metres(const sim::Unit& unit) noexcept;
+
+/// The eyes a frame is drawn through (G157): `viewer_side`'s, or an observer's when `see_all`. The
+/// ONE reading of the two fields for "who may be shown": the world, the pick, the radar panel and
+/// the map all ask it, so no one of them can forget the observer.
+[[nodiscard]] Eyes eyes_of(const SceneOptions& options) noexcept;
 
 /// THE AVAILABILITY RULE (VIS), the one place it lives. A unit is available to the player -- to
 /// the pick, the reticle's mark, Space and the attack list -- only if the world view would DRAW it:

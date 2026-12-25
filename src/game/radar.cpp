@@ -77,25 +77,26 @@ bool side_radar_reaches(std::span<const sim::Unit> units, sim::Side side,
     });
 }
 
-bool side_sees(const sim::Sim& sim, sim::Side side, const sim::Unit& unit) {
-    if (unit.side == side) {
+bool side_sees(const sim::Sim& sim, Eyes eyes, const sim::Unit& unit) {
+    if (eyes.see_all || unit.side == eyes.side) { // G98: the observer sees all
         return true;
     }
     if (sim.sight_enabled()) {
-        return sim.sighting(side, unit.id).sight == sim::Sight::Seen;
+        return sim.sighting(eyes.side, unit.id).sight == sim::Sight::Seen;
     }
-    return side_radar_reaches(sim.units(), side, unit);
+    return side_radar_reaches(sim.units(), eyes.side, unit);
 }
 
-std::vector<RadarDetection> side_detections(const sim::Sim& sim, sim::Side side, sim::Tick tick,
+std::vector<RadarDetection> side_detections(const sim::Sim& sim, Eyes eyes, sim::Tick tick,
                                             const RadarActivity* activity) {
     std::vector<RadarDetection> detections;
     for (const sim::Unit& unit : sim.units()) {
-        if (!unit.alive || unit.side == side || unit.kind == sim::UnitKind::PowerLung
-            || !side_sees(sim, side, unit)) {
+        if (!unit.alive || unit.side == eyes.side
+            || (unit.kind == sim::UnitKind::PowerLung && !eyes.see_all)
+            || !side_sees(sim, eyes, unit)) {
             continue;
         }
-        const float alpha = radar_blip_alpha(unit, tick, activity);
+        const float alpha = eyes.see_all ? 1.0F : radar_blip_alpha(unit, tick, activity);
         if (alpha > 0.0F) {
             detections.push_back(RadarDetection{unit.id, alpha});
         }
@@ -103,9 +104,14 @@ std::vector<RadarDetection> side_detections(const sim::Sim& sim, sim::Side side,
     return detections;
 }
 
-std::vector<RadarMark> side_radar_marks(const sim::Sim& sim, sim::Side side, sim::UnitId viewer,
+std::vector<RadarMark> side_radar_marks(const sim::Sim& sim, Eyes eyes, sim::UnitId viewer,
                                         float yaw_radians, const RadarPanel& panel,
                                         int radius_tiles, const RadarActivity* activity) {
+    if (eyes.see_all) {
+        // Everything below takes marks AWAY (unseen, remembered, between sweeps): not from him.
+        return radar_marks(sim.units(), viewer, yaw_radians, panel, radius_tiles);
+    }
+    const sim::Side side = eyes.side;
     // A remembered unit is placed where it was remembered: the copy carries that place, nothing
     // else.
     std::vector<sim::Unit> placed(sim.units().begin(), sim.units().end());

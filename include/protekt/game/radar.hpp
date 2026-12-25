@@ -53,10 +53,22 @@ inline constexpr int kScoutRadarRadiusTiles = sim::kScoutRadarRadiusTiles;
 /// helper, no state anywhere.
 [[nodiscard]] bool side_radar_reaches(std::span<const sim::Unit> units, sim::Side side,
                                       const sim::Unit& other) noexcept;
-/// Whether `side` can see `unit` right now, in either mode: its own units always; with the
-/// knowledge model on, exactly `Sight::Seen` (never a Stale memory); with it off,
-/// `side_radar_reaches`.
-[[nodiscard]] bool side_sees(const sim::Sim& sim, sim::Side side, const sim::Unit& unit);
+/// WHOSE EYES A PICTURE IS SEEN THROUGH (G157), the one thing the world, the radar panel and the
+/// map are all handed: a SIDE, whose colours are "yours" and "hostile" -- and whether it is an
+/// OBSERVER's look (`SceneOptions::see_all`), from whom nothing is hidden. A bare `sim::Side` is
+/// that side's own look, knowing what it knows and no more. A picture of a `SceneOptions` takes its
+/// eyes from `eyes_of` (pick.hpp), never from `viewer_side` alone: that is how the map once drew a
+/// watcher one side's knowledge.
+struct Eyes {
+    sim::Side side{sim::Side::Player};
+    bool see_all{false};
+    constexpr Eyes(sim::Side whose, bool observer = false) noexcept
+        : side(whose), see_all(observer) {}
+};
+/// Whether `eyes` can see `unit` right now: an observer everything; a side its own units always,
+/// and a hostile, with the knowledge model on, exactly when `Sight::Seen` (never a Stale memory),
+/// with it off when `side_radar_reaches`.
+[[nodiscard]] bool side_sees(const sim::Sim& sim, Eyes eyes, const sim::Unit& unit);
 /// The corner inset is shared with the world map, which swaps into this panel: see
 /// `kPanelMarginPixels` in `scene_data.hpp`.
 /// The panel is BZ2's wide shallow oval: a circular ground disc seen from `kRadarElevationRadians`
@@ -263,7 +275,9 @@ private:
 /// one it only REMEMBERS (`Sight::Stale`) is a steady hollow dot at the place it is remembered,
 /// never its true one; anything else is not drawn. Friends, the base, the seat and the arrow are as
 /// `radar_marks` has them. The world view draws nothing for Stale, on purpose: panel-only.
-[[nodiscard]] std::vector<RadarMark> side_radar_marks(const sim::Sim& sim, sim::Side side,
+/// An OBSERVER's panel (G157) is `radar_marks` as it is: everybody on its face, where they are, at
+/// full strength -- he has no radar, so there is no sweep to wait for and no memory to draw.
+[[nodiscard]] std::vector<RadarMark> side_radar_marks(const sim::Sim& sim, Eyes eyes,
                                                       sim::UnitId viewer, float yaw_radians,
                                                       const RadarPanel& panel, int radius_tiles,
                                                       const RadarActivity* activity);
@@ -275,9 +289,11 @@ struct RadarDetection {
 };
 
 /// The enemies `side` sees, with the sweep's blip alpha (`radar_blip_alpha`), in unit order: the
-/// map panel's list. A power lung is never listed, as in `radar_detections`.
+/// map panel's list. A power lung is never listed, as in `radar_detections`. An OBSERVER's list
+/// (G157) is every living unit not of `eyes.side`, lungs too (the map draws the other side's), each
+/// at full strength: no sweep.
 [[nodiscard]] std::vector<RadarDetection>
-side_detections(const sim::Sim& sim, sim::Side side, sim::Tick tick, const RadarActivity* activity);
+side_detections(const sim::Sim& sim, Eyes eyes, sim::Tick tick, const RadarActivity* activity);
 /// Every living hostile of `viewer_unit` that is within `radius_tiles` (the same reach and the
 /// same boundary as `radar_marks`) and has a non-zero `radar_blip_alpha` at `tick`, in unit-table
 /// order. THE list the world map draws its enemy blips from; the radar's marks are filtered by the

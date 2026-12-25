@@ -1541,10 +1541,10 @@ struct SceneOptions {
     /// True (the default) is every frame there has ever been, byte for byte.
     bool fog{true};
     /// G98: THE OBSERVER. True draws EVERY unit whatever `viewer_side` can see -- no radar reach,
-    /// no knowledge model (`hidden_by_reach` is the one place it is asked, so the picture, the
-    /// picker and the attack list all agree). The watch mode's whole answer to "the watcher has no
-    /// fog": not a third point of view in the sim, but a render that is told not to filter. False
-    /// (the default) is every frame there has ever been, byte for byte.
+    /// no knowledge model (`eyes_of` is the one place it is read, so the picture, the picker, the
+    /// attack list, the radar panel and the world map all agree). The watch mode's whole answer to
+    /// "the watcher has no fog": not a third point of view in the sim, but a render that is told
+    /// not to filter. False (the default) is every frame there has ever been, byte for byte.
     bool see_all{false};
     Camera camera{};
     /// The frame this scene will be drawn into: the projection needs its aspect ratio.

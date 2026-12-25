@@ -2,6 +2,8 @@
 // nobody commands, the hands only fly a camera, and the watcher is hidden from nothing.
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +15,7 @@
 #include "protekt/app/game.hpp"
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/app/watch.hpp"
+#include "protekt/game/scene.hpp"
 #include "protekt/input/bindings.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/scenario.hpp"
@@ -222,6 +225,56 @@ TEST(Watch, TheWatcherHasNoFogWhileEachSideKeepsItsOwn) {
     // Seen from over the line between the bases, with both sides in view: both are drawn.
     EXPECT_GT(with.alive(sim::Side::Enemy), 0U);
     EXPECT_GT(with.alive(sim::Side::Player), 0U);
+}
+
+// G157: THE WATCHER'S MAP. The quads of one side's dots, counted by the ink the map draws them in:
+// green for the Player side's assets, the radar's red for the Enemy side's.
+struct Dots {
+    std::size_t own{};
+    std::size_t hostile{};
+};
+
+Dots dots_of(const game::Scene& scene) {
+    constexpr std::array<float, 3> kGreen{0.30F, 0.85F, 0.35F}; // `append_world_map`'s kOwn
+    constexpr std::array<float, 3> kRed{1.0F, 0.30F, 0.25F};    // the radar's Hostile
+    Dots dots;
+    for (const game::SceneVertex& vertex : scene.vertices) {
+        dots.own += vertex.colour == kGreen ? 1U : 0U;
+        dots.hostile += vertex.colour == kRed ? 1U : 0U;
+    }
+    constexpr std::size_t kVerticesPerDot = 6;
+    return Dots{dots.own / kVerticesPerDot, dots.hostile / kVerticesPerDot};
+}
+
+TEST(Watch, TheMapShowsEveryLivingUnitOfBothSidesInItsOwnColour) {
+    for (const bool sight : {true, false}) {
+        sim::ScenarioData data = both_data();
+        data.sight = sight;
+        app::Watcher watcher = make_watcher(data);
+        // Tick 20: nobody has marched yet (the waves go at 30), so nobody has a velocity. Tick 200:
+        // between two sweeps, when the radar shows no still hostile at all. An observer has no
+        // radar, so neither the knowledge nor the sweep may take a unit off his map.
+        for (const std::uint32_t tick : {20U, 200U}) {
+            (void)watcher.advance(tick - static_cast<std::uint32_t>(watcher.tick()));
+            ASSERT_GT(watcher.alive(sim::Side::Player), 0U);
+            ASSERT_GT(watcher.alive(sim::Side::Enemy), 0U);
+            const Dots dots = dots_of(watcher.scene());
+            EXPECT_EQ(dots.own, watcher.alive(sim::Side::Player)) << "fog " << sight << " " << tick;
+            EXPECT_EQ(dots.hostile, watcher.alive(sim::Side::Enemy))
+                << "fog " << sight << " " << tick;
+        }
+        // THE CONTROL: the same map drawn for the Player SIDE has its own dots and not one of the
+        // enemy's -- each side still sees only its own data.
+        game::SceneOptions played;
+        played.seed = kSeed;
+        played.camera = watcher.camera();
+        played.show_world_map = true;
+        played.show_ship_gauge = false; // it draws a full hull in the same green
+        played.viewer_side = sim::Side::Player;
+        const Dots side = dots_of(game::build_scene(watcher.world(), played, {}));
+        EXPECT_EQ(side.own, watcher.alive(sim::Side::Player)) << "fog " << sight;
+        EXPECT_EQ(side.hostile, 0U) << "a side's map gave away a unit its radars do not reach";
+    }
 }
 
 TEST(Watch, AFileThatCannotBeWatchedIsRefusedNamingTheMissingSection) {

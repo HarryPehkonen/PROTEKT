@@ -165,14 +165,14 @@ std::vector<RingSegment> ring_segments(float cx, float cy, float outer, float in
     return ring;
 }
 
-WorldMap world_map(const sim::Sim& sim, Extent extent, sim::Side own, sim::UnitId driven,
+WorldMap world_map(const sim::Sim& sim, Extent extent, Eyes eyes, sim::UnitId driven,
                    const NavMarks* marks, const RadarActivity* activity, sim::UnitId target) {
     WorldMap map;
     map.layout = world_map_layout(extent);
     const float scale = static_cast<float>(extent.height) / kReferenceHeight;
     // THE ONE LOOP from a unit to the map, and it keeps only the viewer's own living units.
     for (const sim::Unit& unit : sim.units()) {
-        if (!unit.alive || unit.side != own) {
+        if (!unit.alive || unit.side != eyes.side) {
             continue;
         }
         const MapPoint at = map_point(map.layout, tiles(unit.x), tiles(unit.y));
@@ -181,11 +181,12 @@ WorldMap world_map(const sim::Sim& sim, Extent extent, sim::Side own, sim::UnitI
                                       unit.id == driven});
     }
     // THE ENEMY, as the side's radars see it and no more (G115: RADARS ARE SHARED): what ANY of
-    // `own`'s living units reaches -- a scavenger's sighting over the hill is on the map though the
-    // driven craft is far outside it. The panel has no radius of its own to widen: it is the whole
-    // world, so the driven craft's reach no longer limits what it lists. The sweep still sets how
-    // strongly a still blip shows.
-    const std::vector<RadarDetection> seen = side_detections(sim, own, sim.tick(), activity);
+    // `eyes.side`'s living units reaches -- a scavenger's sighting over the hill is on the map
+    // though the driven craft is far outside it. The panel has no radius of its own to widen: it is
+    // the whole world, so the driven craft's reach no longer limits what it lists. The sweep still
+    // sets how strongly a still blip shows. An observer's list is everybody, steady
+    // (`side_detections`).
+    const std::vector<RadarDetection> seen = side_detections(sim, eyes, sim.tick(), activity);
     map.blips.reserve(seen.size());
     for (const RadarDetection& detection : seen) {
         const sim::Unit* enemy = sim.find(detection.unit);
@@ -200,8 +201,8 @@ WorldMap world_map(const sim::Sim& sim, Extent extent, sim::Side own, sim::UnitI
     // views can never disagree about whether there is a target. It is NOT one of `blips`: those
     // come and go with the sweep, this lasts as long as the player's mark.
     const sim::Unit* marked = target.valid() ? sim.find(target) : nullptr;
-    if (marked != nullptr && marked->alive && marked->side != own
-        && marked->kind != sim::UnitKind::PowerLung && side_sees(sim, own, *marked)) {
+    if (marked != nullptr && marked->alive && marked->side != eyes.side
+        && marked->kind != sim::UnitKind::PowerLung && side_sees(sim, eyes, *marked)) {
         const MapPoint at = map_point(map.layout, tiles(marked->x), tiles(marked->y));
         map.target = MapTarget{at.x, at.y, blip_half(*marked, scale) * kMapTargetFit};
     }

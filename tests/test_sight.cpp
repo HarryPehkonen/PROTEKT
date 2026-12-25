@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -472,6 +474,58 @@ TEST(RadarKnowledge, ThePanelAndTheWorldAgreeUnitByUnitOnWhatIsSeen) {
         EXPECT_FALSE(game::side_sees(sim, Side::Player, sim.units()[2])) << "the case that bites";
         EXPECT_TRUE(game::side_sees(sim, Side::Player, sim.units()[3]));
     }
+}
+
+// G157: THE OBSERVER (`SceneOptions::see_all`) has no fog and no radar, so his PANEL drops no
+// hostile that is on its face -- not for want of a sighting, and not between two sweeps.
+TEST(RadarKnowledge, AnObserversPanelShowsAHostileNobodySeesAndAPlayersDoesNot) {
+    for (const bool sight : {true, false}) {
+        // A blind seat and an UNARMED hostile: a tank would shoot the seat, and a shot reveals the
+        // shooter, which the side then rightly remembers.
+        Sim sim = make({{UnitKind::Factory, Side::Player, 50, 50},
+                        {UnitKind::Constructor, Side::Enemy, 53, 50}},
+                       sight);
+        while (sim.tick() < 200) {
+            sim.step(); // between two sweeps, and the hostile stands still
+        }
+        const Unit& hostile = sim.units()[1];
+        ASSERT_EQ(game::radar_blip_alpha(hostile, sim.tick()), 0.0F);
+        ASSERT_FALSE(game::side_sees(sim, Side::Player, hostile));
+        const auto red_dots = [&sim](const game::SceneOptions& options) {
+            constexpr std::array<float, 3> kRed{1.0F, 0.30F, 0.25F}; // the radar's Hostile
+            std::size_t count = 0;
+            for (const game::SceneVertex& vertex : game::build_scene(sim, options, {}).vertices) {
+                count += vertex.colour == kRed ? 1U : 0U;
+            }
+            return count / 6U;
+        };
+        game::SceneOptions options = viewer_of(sim, sim.units()[0].id);
+        options.radius_tiles = 8;
+        const std::vector<game::RadarMark> played = panel_of(sim, sim.units()[0].id);
+        ASSERT_EQ(hostile_marks(played) + hostile_marks(played, true), 0U);
+        EXPECT_EQ(red_dots(options), 0U) << "a played side's panel, fog " << sight;
+        options.see_all = true;
+        EXPECT_EQ(red_dots(options), 1U) << "the observer's panel, fog " << sight;
+    }
+}
+
+TEST(RadarKnowledge, AnObserverSeesARememberedContactWhereItIsNotWhereItWas) {
+    Sim sim = make({{UnitKind::Factory, Side::Player, 50, 50},
+                    {UnitKind::Tank, Side::Enemy, 85, 50},
+                    {UnitKind::Scout, Side::Player, 50, 60}},
+                   true);
+    sim.step();
+    const UnitId seat = sim.units()[0].id;
+    sim.enqueue(Order{sim.units()[2].id, orders::MoveTo{Fixed::from_int(2), Fixed::from_int(50)}});
+    for (int i = 0; i < 400; ++i) {
+        sim.step();
+    }
+    ASSERT_EQ(sim.sighting(Side::Player, sim.units()[1].id).sight, Sight::Stale);
+    const std::vector<game::RadarMark> marks
+        = game::side_radar_marks(sim, game::Eyes{Side::Player, true}, seat, 0.0F, kPanel134,
+                                 game::viewer_radar_radius(sim, seat), nullptr);
+    EXPECT_EQ(hostile_marks(marks), 1U) << "the unit itself, solid";
+    EXPECT_EQ(hostile_marks(marks, true), 0U) << "and no memory of it";
 }
 
 } // namespace protekt::sim

@@ -19,14 +19,17 @@
 /// ground (every tile in the colour of its own terrain, taken from the ground's atlas tiles so the
 /// two cannot disagree), YOUR assets, and your nav marks, drawn as the radar draws them.
 ///
-/// IT NEVER SHOWS AN ENEMY ASSET. `world_map` takes the side whose map it is and copies only that
-/// side's living units into `assets`; there is no other path from a unit to the map, so the one
-/// hard rule is a property of one loop, and a test scans the result by id.
+/// IT NEVER SHOWS A PLAYER AN ENEMY ASSET. `world_map` takes the side whose map it is and copies
+/// only that side's living units into `assets`; there is no other path from a unit to the map, so
+/// the one hard rule is a property of one loop, and a test scans the result by id.
 ///
 /// WHAT IT SHOWS OF THE ENEMY IS THE RADAR'S BLIPS and nothing else (Harri, 2026-11-03): `blips`,
 /// from `radar_detections` -- the radar's own model, so the two views cannot disagree. A moving
 /// enemy in the driven unit's reach is there always; a stationary one only as a sweep passes, and
 /// it fades within a second. A blip is a sighting, not an asset: it is in its own list.
+///
+/// AN OBSERVER'S MAP (G157: `Eyes::see_all`, the watch and `--inspect`) is the same map with nobody
+/// left out: the other side's living units are all in `blips`, steady, in the hostile red.
 ///
 /// NORTH IS UP and east is right, the way the camera sees the world at yaw 0 (z north, x east), so
 /// tile (0, 0) is the map's bottom-left cell and tile (255, 255) its top-right one. The map is a
@@ -279,16 +282,15 @@ struct WorldMap {
     std::optional<MapTarget> target; ///< the marked hostile's diamond, if there is one to draw
 };
 
-/// Everything the map draws apart from the ground, for the side `own` and the unit `driven`.
-/// `marks` may be null. Only living units of `own` are included as assets; the enemy appears only
+/// Everything the map draws apart from the ground, as `eyes` see it, and the unit `driven`.
+/// `marks` may be null. Only living units of `eyes.side` are assets; the enemy appears only
 /// as the radar's `blips` (empty when `driven` is not a unit of the sim); marks only if placed;
 /// every pool. `activity` (may be null) is what the radar knows of who moved or fired lately; the
 /// blips are the radar's detections made with it. `target` is the unit `t` marked (none by
 /// default): it gets a diamond if it is a living hostile inside the driven unit's radar reach --
 /// the radar's own test (`radar_target`) -- and NOT otherwise, sweep or no sweep.
-[[nodiscard]] WorldMap world_map(const sim::Sim& sim, Extent extent, sim::Side own,
-                                 sim::UnitId driven, const NavMarks* marks,
-                                 const RadarActivity* activity = nullptr,
+[[nodiscard]] WorldMap world_map(const sim::Sim& sim, Extent extent, Eyes eyes, sim::UnitId driven,
+                                 const NavMarks* marks, const RadarActivity* activity = nullptr,
                                  sim::UnitId target = sim::UnitId{});
 
 } // namespace protekt::game

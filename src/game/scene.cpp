@@ -4332,8 +4332,8 @@ void append_target_diamond(std::vector<SceneVertex>& out, const SceneOptions& op
 [[nodiscard]] std::vector<RadarMark> frame_radar_marks(const SceneOptions& options,
                                                        const sim::Sim& sim) {
     // Through the knowledge model (G134) and the detection model: a hostile is on the panel only
-    // where the side sees it, and a stationary one only as a sweep passes.
-    return side_radar_marks(sim, options.viewer_side, options.viewer_unit, options.camera.yaw,
+    // where the side sees it, and a stationary one only as a sweep passes. An observer: everybody.
+    return side_radar_marks(sim, eyes_of(options), options.viewer_unit, options.camera.yaw,
                             radar_panel(options.extent),
                             viewer_radar_radius(sim, options.viewer_unit), options.radar_activity);
 }
@@ -6295,7 +6295,7 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
         std::vector<RadarMark> marks;
         WorldMap map;
         if (options.show_world_map) {
-            map = world_map(sim, options.extent, options.viewer_side, options.viewer_unit,
+            map = world_map(sim, options.extent, eyes_of(options), options.viewer_unit,
                             options.nav_marks);
             radar_top = map.layout.y;
         } else {
@@ -6862,7 +6862,7 @@ void append_world_map(std::vector<SceneVertex>& out, const SceneOptions& options
     if (!options.show_world_map) {
         return;
     }
-    const WorldMap map = world_map(sim, options.extent, options.viewer_side, options.viewer_unit,
+    const WorldMap map = world_map(sim, options.extent, eyes_of(options), options.viewer_unit,
                                    options.nav_marks, options.radar_activity, options.readout_lock);
     const WorldMapLayout& layout = map.layout;
     const float scale = map_furniture_scale(layout);
