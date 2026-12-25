@@ -535,6 +535,81 @@ static_assert(every_bolt_outflies_its_range(),
 [[nodiscard]] constexpr const UnitSpec& spec_of(UnitKind kind) noexcept {
     return kUnitSpecs.at(static_cast<std::size_t>(kind));
 }
+/// G154, HOW LONG A DRIVEN VEHICLE TAKES FROM REST TO ITS `max_speed`, in ticks (30 a second), on
+/// open ground with the helm held. Harri, 2026-12-24: "It's only when driving a vehicle. All
+/// vehicles! I suppose the heavier, the slower the acceleration ... Mortar bikes should accelerate
+/// quickly!" The number comes from what the kind IS: light hulls first, heavy ones last. The top
+/// speed is not touched, and only the HELM reads this (`helm_steer`): the AI's mover drives at
+/// `max_speed` from its first tick, as it always did.
+///
+/// A switch with no default, so a new kind does not compile until somebody has said how heavy it
+/// is. Every number is PROVISIONAL, his to correct after a drive.
+[[nodiscard]] constexpr std::int32_t ticks_to_top_speed(UnitKind kind) noexcept {
+    switch (kind) {
+    case UnitKind::MortarBike: // a bike: next to no weight behind its engine, the quickest
+        return 8;
+    case UnitKind::Scout:      // half a tank's hull, built to scout: only the bike is quicker away
+    case UnitKind::ServicePod: // a small craft with half a tank's hull and nothing aboard
+        return 12;
+    case UnitKind::MslScout: // the scout's hull with a rocket rack on it
+        return 14;
+    case UnitKind::Bomber: // an aircraft: light for its engines, but the highest top speed to reach
+        return 18;
+    case UnitKind::Apc:       // a tank's hull on wheels, thinner armour and the bigger engine
+    case UnitKind::Scavenger: // an open hauler, lighter than a tank and no racer
+        return 24;
+    case UnitKind::Tank:      // THE REFERENCE: one second to top speed
+    case UnitKind::HoverTank: // the tank's own numbers, and as quick ahead as its strafe is
+        return 30;
+    case UnitKind::Tug:          // a tank's hull geared to pull, not to sprint
+    case UnitKind::Constructor:  // a tank's hull with the building plant on its back
+    case UnitKind::ServiceTruck: // a tank's hull loaded with spares
+        return 36;
+    case UnitKind::Turret:     // a fixed gun being crawled to its site: heavy, on a small engine
+    case UnitKind::RocketTank: // a tank with the launcher and its rockets on top
+        return 40;
+    case UnitKind::AssaultTank: // half again a tank's armour on a tank's engine
+        return 45;
+    case UnitKind::Walker: // two tanks' weight on legs: the sluggish one
+        return 60;
+    case UnitKind::Recycler: // a base on wheels, the heaviest thing that drives
+        return 75;
+    case UnitKind::Factory:
+    case UnitKind::DeployedRecycler:
+    case UnitKind::DeployedScavenger:
+    case UnitKind::DeployedTurret:
+    case UnitKind::Power:
+    case UnitKind::RelayBunker:
+    case UnitKind::Armory:
+    case UnitKind::ServiceBay:
+    case UnitKind::GunTower:
+    case UnitKind::TrainingCentre:
+    case UnitKind::TechCentre:
+    case UnitKind::BomberBay:
+    case UnitKind::Kiln:
+    case UnitKind::GunSpire:
+    case UnitKind::Antenna:
+    case UnitKind::Dower:
+    case UnitKind::Stronghold:
+    case UnitKind::Jammer:
+    case UnitKind::PowerLung:
+        return 0; // never moves
+    }
+    return 0; // not a kind
+}
+
+/// G154: THE ACCELERATION itself, raw tiles a tick, gained every tick the helm is held and lost
+/// every tick it is not: `max_speed` over `ticks_to_top_speed`, rounded UP so the top is reached on
+/// the tick the table names and not one after. Zero for a kind that never moves.
+[[nodiscard]] constexpr std::int32_t helm_gain_raw(UnitKind kind) noexcept {
+    const std::int32_t ticks = ticks_to_top_speed(kind);
+    return ticks == 0 ? 0 : (spec_of(kind).max_speed.raw + ticks - 1) / ticks;
+}
+
+/// G154: the helm pushed AGAINST the way the vehicle is going (S at speed) takes the speed off this
+/// many times as fast as letting go does: the engine and the coast both work against it.
+inline constexpr std::int32_t kHelmBrakeFactor = 2;
+
 /// What recycling a unit of `kind` returns to its side's store: `kRecycleRefundDivisor`-th of its
 /// build cost, never less than `kRecycleOre`.
 [[nodiscard]] constexpr std::uint16_t recycle_refund(UnitKind kind) noexcept {

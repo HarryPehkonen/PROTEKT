@@ -112,7 +112,8 @@ struct DumpContext {
 };
 
 /// THE STATE AS TEXT: one line for the sim's own counters, then a line per unit with every field
-/// `state_hash` reads (and the two it does not -- `Route::no_way_round` and the derived helm), a
+/// `state_hash` reads but the driven unit's way on (`Unit::way`, G154: the replay of the commands
+/// rebuilds it), and the two it does not read (`Route::no_way_round` and the derived helm), a
 /// line per projectile, per piece of scrap, per pool, per terrain volume, and the orders pending
 /// for the next tick. A pure function of the sim and its log: the same battle at the same tick
 /// writes the same bytes.

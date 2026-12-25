@@ -398,6 +398,8 @@ void place_building(std::vector<Unit>& units, std::vector<Scrap>& scraps, std::u
 void sweep_deploy_ground(std::vector<Scrap>& scraps, std::uint64_t seed,
                          const std::vector<Unit>& units, const Footprint& site) noexcept;
 
+void set_way(Unit& unit, std::int64_t speed, std::int64_t dx, std::int64_t dy) noexcept;
+
 /// G124: whether an order of `kind` tells its unit where to be or what to go and do -- the orders
 /// that outrank a posture. The trigger (`Fire*`, `FocusFire`), the helm (`Strafe`, `Jump`, `Boost`,
 /// `TakeControl`) and a producer's queue and sites do not: they say nothing about where the hull
@@ -781,9 +783,15 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         // THE PLAYER TAKES THE HELM: one slot, so this unit becomes the driven one and the last
         // one (if any) is released. Nothing else about the unit changes -- no stance, no
         // destination, no velocity -- because the player steers it every tick. The boost is the
-        // DRIVER's (G10): the hull he leaves gets the ground's grip back.
-        if (Unit* left = find_mut(units, driven); left != nullptr && driven != order.unit) {
-            left->grip_released = false;
+        // DRIVER's (G10): the hull he leaves gets the ground's grip back. G154: the way the unit
+        // has on as he takes it is the way his helm starts from, so it is not stopped dead.
+        if (driven != order.unit) {
+            if (Unit* left = find_mut(units, driven); left != nullptr) {
+                left->grip_released = false;
+            }
+            const std::int64_t vx = unit.vx.raw;
+            const std::int64_t vy = unit.vy.raw;
+            set_way(unit, isqrt((vx * vx) + (vy * vy)), vx, vy);
         }
         driven = order.unit;
         break;
@@ -2671,6 +2679,17 @@ void scale_heading(std::int64_t vx, std::int64_t vy, std::int32_t& out_x,
     out_y = static_cast<std::int32_t>(vy * kHeadingScale / major);
 }
 
+/// G154: gives `unit` way on: `speed` raw a tick along (dx, dy). No speed, or no direction, is
+/// rest.
+void set_way(Unit& unit, std::int64_t speed, std::int64_t dx, std::int64_t dy) noexcept {
+    unit.way = HelmWay{};
+    if (speed <= 0 || (dx == 0 && dy == 0)) {
+        return;
+    }
+    unit.way.speed = Fixed::from_raw(static_cast<std::int32_t>(speed));
+    scale_heading(dx, dy, unit.way.dir_x, unit.way.dir_y);
+}
+
 /// Turns `unit`'s heading toward (dx, dy) by at most `decidegrees` tenths of a degree. True when it
 /// now faces that way exactly (it was within one step and snapped), so it may move this tick.
 [[nodiscard]] bool turn_toward(Unit& unit, std::int64_t dx, std::int64_t dy,
@@ -2952,10 +2971,93 @@ void settle_move(Unit& unit, bool beside) noexcept {
     return here < disc;
 }
 
+/// G154, THE HELM: the driven unit's velocity this tick. It BUILDS UP and it COASTS -- until this
+/// slice a helm step was `max_speed` from its first tick and nothing on the tick it was let go.
+///
+/// THE HELM is steered by the player, not by the planner (G4). Its MoveTo is a point a few tiles
+/// along the hull's heading, re-stated every frame: the heading IS the order. Planned, it was a
+/// route that keeps clear of ground the slope throws a unit off, and beside a rim that route's
+/// first waypoint is the centre of a tile behind the tank -- so the player, driving straight ahead
+/// along a hill, was steered backwards. Steered straight, the hull goes where it points; the mover
+/// still refuses a cliff and the slide still carries it (the ruling: the slope wins until you're
+/// off it).
+///
+/// What the point says:
+///   * past the arrival radius the helm is HELD: the speed gains `helm_gain_raw` a tick up to the
+///     kind's `max_speed`, along the line to the point;
+///   * inside it (or with no MoveTo at all: a Stop) the helm is LET GO: the speed loses the same
+///     amount a tick, and the point only says which way the hull lies, so a coasting vehicle still
+///     goes where its hull points. The hull's own position says nothing: it coasts as it was going.
+///   * held against the way it is going (S at speed), it brakes, `kHelmBrakeFactor` times as fast
+///     as a coast, and only from rest sets off the other way. The speed never changes sign at once.
+/// A TURN-LIMITED machine (the walker) goes the way it faces: held, it comes round to the point by
+/// its turn rate and gathers speed once it faces it, and coasts along its heading meanwhile.
+void helm_steer(Unit& unit, const UnitProfile& prof) noexcept {
+    std::int64_t dx = 0;
+    std::int64_t dy = 0;
+    bool held = false;
+    if (unit.stance == Stance::MoveTo) {
+        dx = static_cast<std::int64_t>(unit.guard_x.raw) - unit.x.raw;
+        dy = static_cast<std::int64_t>(unit.guard_y.raw) - unit.y.raw;
+        held = (dx * dx) + (dy * dy) >= std::int64_t{kArriveRadiusRaw} * kArriveRadiusRaw;
+        unit.route.stall_ticks = 0;
+        if (held) {
+            unit.route = Route{}; // nothing planned is followed, so nothing planned is kept
+        }
+    }
+    const std::int64_t gain = helm_gain_raw(unit.kind);
+    std::int64_t speed = unit.way.speed.raw;
+    if (prof.turn_decidegrees != 0) {
+        if (held && !turn_toward(unit, dx, dy, prof.turn_decidegrees)) {
+            held = false; // still coming round: no engine yet
+        }
+        if (!held && (unit.heading_x != 0 || unit.heading_y != 0)) {
+            dx = unit.heading_x;
+            dy = unit.heading_y;
+        }
+    }
+    if (dx == 0 && dy == 0) {
+        dx = unit.way.dir_x;
+        dy = unit.way.dir_y;
+    }
+    const bool against = speed != 0 && (dx * unit.way.dir_x) + (dy * unit.way.dir_y) < 0;
+    if (!held) {
+        speed = std::max<std::int64_t>(speed - gain, 0);
+    } else if (against) {
+        speed = std::max<std::int64_t>(speed - (gain * kHelmBrakeFactor), 0);
+    } else {
+        speed = std::min<std::int64_t>(speed + gain, prof.max_speed.raw);
+    }
+    set_way(unit, speed, against ? -dx : dx, against ? -dy : dy);
+    const std::int64_t length = isqrt((dx * dx) + (dy * dy));
+    if (speed == 0 || length == 0) {
+        return;
+    }
+    const std::int64_t ahead = against ? -speed : speed;
+    unit.vx = Fixed::from_raw(static_cast<std::int32_t>(dx * ahead / length));
+    unit.vy = Fixed::from_raw(static_cast<std::int32_t>(dy * ahead / length));
+}
+
+/// G154: a detour the driven unit is on, at the speed it has NOW. `plan_step` remembers an escape
+/// as a step at the speed the unit had when it began, which for the helm may be a crawl.
+[[nodiscard]] Detour detour_at(const Detour& from, std::int64_t speed) noexcept {
+    const auto sign = [](std::int64_t v) { return v > 0 ? 1 : (v < 0 ? -1 : 0); };
+    const std::int64_t size
+        = from.dx != 0 && from.dy != 0 ? speed * kDiagonalNumerator / kDiagonalDenominator : speed;
+    return Detour{sign(from.dx) * size, sign(from.dy) * size, from.ticks_left};
+}
+
 void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const WorldGround& ground,
            PlanMeter& meter, bool helm) noexcept {
     unit.vx = Fixed::zero();
     unit.vy = Fixed::zero();
+    // The helm is a MoveTo, or no order at all (a Stop). A driven unit given any other errand is
+    // driven by the mover, and plans, as every unit is.
+    if (helm && (unit.stance == Stance::MoveTo || unit.stance == Stance::Idle)) {
+        helm_steer(unit, prof);
+        return;
+    }
+    unit.way = HelmWay{}; // nobody's helm: the mover drives it, at its speed from the first tick
     Fixed goal_x = unit.guard_x;
     Fixed goal_y = unit.guard_y;
     std::int64_t stop_radius = kArriveRadiusRaw;
@@ -3099,21 +3201,7 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
     // A unit in the air plans nothing and follows nothing: a JUMP is a hop along the line it
     // began on (`orders::Jump` dropped its route), so it steers straight at the goal and lands
     // where the arc takes it. (A FALL is never steered at all: `glide`.)
-    //
-    // THE HELM is steered by the player, not by the planner (G4). Its MoveTo is a point a few
-    // tiles along the hull's heading, re-stated every frame: the heading IS the order. Planned, it
-    // was a route that keeps clear of ground the slope throws a unit off, and beside a rim that
-    // route's first waypoint is the centre of a tile behind the tank -- so the player, driving
-    // straight ahead along a hill, was steered backwards, and on the rim itself the slide (a full
-    // tank step, sideways) cancelled the sideways half of that and left only the backwards half.
-    // Steered straight, the hull goes where it points; the mover still refuses a cliff and the
-    // slide still carries it (the ruling: the slope wins until you're off it). Only a MoveTo: a
-    // driven unit given any other errand plans as every unit does.
-    const bool direct = helm && unit.stance == Stance::MoveTo;
-    if (direct) {
-        unit.route = Route{}; // nothing planned is followed, so nothing planned is kept
-    }
-    const bool hopping = airborne(unit) || direct;
+    const bool hopping = airborne(unit);
     const std::int32_t closest_before = unit.route.closest_raw;
     bool reached_waypoint = false;
     if (!hopping) {
@@ -3501,6 +3589,10 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
     request.want_dy = unit.vy.raw;
     request.speed = prof.max_speed.raw;
     request.detour = unit.detour;
+    if (unit.way.speed.raw != 0) { // G154: the helm's: it goes round a thing at the speed it has
+        request.speed = unit.way.speed.raw;
+        request.detour = detour_at(unit.detour, request.speed);
+    }
 
     const auto wait = [&unit] {
         unit.vx = Fixed::zero();
@@ -3827,6 +3919,26 @@ void press(const WorldGround& ground, Unit& unit, std::int64_t thrust, Fixed fro
     slide_by(ground, unit, push);
     unit.roll_vx = Fixed::zero(); // a driven unit's press is not a roll it keeps
     unit.roll_vy = Fixed::zero();
+}
+
+/// G154: A CLIMB TAKES THE WAY OFF the driven unit. Uphill the engine holds the speed it is asked
+/// for only while it has the thrust to spare (`driven_press`), and what the slope takes from the
+/// step the hull has not got: let go, it coasts from the speed it was MAKING, and over the brow it
+/// gathers the rest again. `helm` is the helm's own step this tick, on ground whose whole step is
+/// `thrust` of the kind's `top`. Downhill, and on the level, nothing is taken.
+void climb_takes_way(const WorldGround& ground, Unit& unit, std::int64_t thrust, std::int64_t top,
+                     Fixed from_x, Fixed from_y, Step helm) noexcept {
+    const std::int64_t length = isqrt((helm.dx * helm.dx) + (helm.dy * helm.dy));
+    if (unit.way.speed.raw == 0 || length == 0 || thrust <= 0) {
+        return;
+    }
+    const Step push = plan_press(ground, from_x, from_y, thrust, helm.dx, helm.dy);
+    const std::int64_t along = ((push.dx * helm.dx) + (push.dy * helm.dy)) / length;
+    if (along < 0) {
+        const std::int64_t left = unit.way.speed.raw + (along * top / thrust);
+        unit.way.speed
+            = Fixed::from_raw(static_cast<std::int32_t>(std::max<std::int64_t>(left, 0)));
+    }
 }
 
 // FNV-1a over little-endian bytes: specified here, so the hash is the same on every machine.
@@ -4753,6 +4865,7 @@ void Sim::step(StepTimings* timings) {
         const auto held = [](Unit& u) {
             u.roll_vx = Fixed::zero();
             u.roll_vy = Fixed::zero();
+            u.way = HelmWay{}; // nor does a driven one keep its way on (G154)
         };
         if (unit.kind == UnitKind::Recycler && deploy_step(units_, scraps_, unit, seed)) {
             held(unit);
@@ -4835,6 +4948,9 @@ void Sim::step(StepTimings* timings) {
         if (!(unit.kind == UnitKind::Turret && !turret_may_move(unit))) {
             move(units_, flight, prof, unit, meter_, unit.id == driven_);
         }
+        if (unit.vx.raw == 0 && unit.vy.raw == 0) {
+            unit.way = HelmWay{}; // stopped by a wall, or a turret still unmounting: no way on
+        }
         if (aloft) {
             settle(plain, unit, own_height); // a jump, steered in the air as M5 made it
             unit.roll_vx = Fixed::zero();    // in the air nothing rolls it
@@ -4867,6 +4983,8 @@ void Sim::step(StepTimings* timings) {
                 ahead = ground.factor(from_x.floor_int(), from_y.floor_int());
             }
             const std::int64_t thrust = prof.max_speed.raw * ahead >> Fixed::kShift;
+            climb_takes_way(ground, unit, thrust, prof.max_speed.raw, from_x, from_y,
+                            Step{drove_dx - strafe.dx, drove_dy - strafe.dy});
             press(ground, unit, thrust, from_x, from_y, drove_dx, drove_dy);
             take_off(ground, unit, from_x, from_y);
         } else {
@@ -5538,6 +5656,11 @@ std::uint64_t Sim::state_hash() const noexcept {
         }
         if (u.grip_released) {
             h.u64(1); // a unit its driver boosts (G10): set for no unit an AI commands
+        }
+        if (u.way.speed.raw != 0) {
+            h.i32(u.way.speed.raw); // the driven vehicle, under way (G154): set for no other unit
+            h.i32(u.way.dir_x);
+            h.i32(u.way.dir_y);
         }
         const bool returning = holds_return_state(u);
         if (u.posture != Posture::Stand || returning) {

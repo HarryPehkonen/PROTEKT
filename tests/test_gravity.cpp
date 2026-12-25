@@ -315,10 +315,10 @@ TEST(Gravity, ThrustHoldsAClimbAndLettingGoRollsItBack) {
         back.push_back(helm.tick());
         rows << "released t" << t << " dx " << back.back() << "\n";
     }
-    // After release the helm's throttle EASES down (`kThrottleEasePerTick`: "a second, not a
-    // lurch"), and uphill a command above what the slope leaves (net = min(c, T + a), 1715 here)
-    // climbs at that net until it falls under it -- 26 ticks, measured. From then on the tank is
-    // not driven, rolls west, and gathers speed.
+    // After release the tank COASTS (G154) from the speed the slope left it, 1715 here (net =
+    // min(c, T + a)), losing 437 a tick: 3 ticks, measured (it was 26 while the waypoint eased and
+    // the hull drove at it with all it had). From then on the tank is not driven, rolls west, and
+    // gathers speed.
     for (std::size_t t = 40; t < back.size(); ++t) {
         EXPECT_LT(back[t], 0) << "released tick " << t << ": it did not roll back\n" << rows.str();
         EXPECT_LT(back[t], back[t - 1]) << "released tick " << t << ": it did not gather speed\n"

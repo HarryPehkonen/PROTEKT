@@ -22,8 +22,18 @@ inline constexpr float kLookaheadTiles = 8.0F;
 /// documented as 6 tiles/second), so 1/30 of full lock per tick is 30 ticks -- one second -- to
 /// full lock and the same back to centre.
 inline constexpr float kTurnEasePerTick = 1.0F / 30.0F;
-/// The throttle eases the same way, over the same second.
-inline constexpr float kThrottleEasePerTick = 1.0F / 30.0F;
+/// The hover tank's strafe eases the same way, over the same second.
+inline constexpr float kStrafeEasePerTick = 1.0F / 30.0F;
+/// THE THROTTLE DOES NOT EASE HERE (G154). It is the pedal, down or up, and the VEHICLE builds the
+/// speed up and coasts it off, each kind in its own time (`sim::ticks_to_top_speed`). The ease that
+/// was here only moved the waypoint, and the sim drove at full speed at any waypoint past its
+/// arrival radius: W did nothing for three ticks and then everything, and letting go drove on at
+/// full speed for most of a second and then stopped dead.
+///
+/// With the throttle up and the hull still under way, the waypoint is this far along the heading:
+/// inside the sim's arrival radius (a tile), so it is no throttle, but it says which way the hull
+/// points, so that a coasting tank turned on A/D goes where it points.
+inline constexpr float kCoastPointTiles = 0.5F;
 
 /// Mouse look: radians of view per pixel of relative mouse movement. Exposed so a test asserts the
 /// property (right turns the yaw up, down looks down) and not the number.
@@ -65,10 +75,10 @@ public:
     /// The turret's angle relative to the hull, in radians, wrapped: the mouse turns this, it is
     /// not clamped, and it does not decay back to centre.
     [[nodiscard]] float turret_yaw() const noexcept;
-    /// The eased helm state, -1..+1: what the turn and throttle have reached, as against what the
-    /// keys are asking for. Exposed so a test can see the ease rather than infer it from a
-    /// waypoint.
+    /// The eased turn, -1..+1: what it has reached, as against what the keys are asking for.
+    /// Exposed so a test can see the ease rather than infer it from a waypoint.
     [[nodiscard]] float turn_rate() const noexcept;
+    /// The throttle the last `think` sent, -1..+1: the key's own, with no ease (G154).
     [[nodiscard]] float throttle_rate() const noexcept;
     /// The eased strafe, -1..+1 (+ is right): what A/D have reached on a driven hover tank. Its
     /// magnitude is the length of the Strafe vector the sim is given.
@@ -82,10 +92,10 @@ public:
     /// heading as it stands. A loaded battle's.
     void set_view(float view_yaw, float view_pitch) noexcept;
 
-    /// The player has moved to another tank: zero the eased turn and throttle so the new tank
-    /// starts from a standstill instead of lurching with the old one's momentum. The heading and
-    /// the turret yaw stay -- the player keeps looking where they were looking. This is helm
-    /// state, not the driven id; `Interaction` owns that.
+    /// The player has moved to another tank: zero the throttle and the eased turn and strafe, so
+    /// the new tank does not lurch with the old one's helm (the way it has on is the sim's, G154).
+    /// The heading and the turret yaw stay -- the player keeps looking where they were looking.
+    /// This is helm state, not the driven id; `Interaction` owns that.
     void reset_helm() noexcept;
 
     /// One order per TICK, for `unit` and no other (the caller owns which tank is driven; this
@@ -113,7 +123,7 @@ private:
     float turret_yaw_{}; ///< relative to the hull
     float view_pitch_{kLookPitchStart};
     float turn_rate_{};     ///< eased -1..+1, what the helm has reached
-    float throttle_rate_{}; ///< eased -1..+1, what the throttle has reached
+    float throttle_rate_{}; ///< -1..+1, the throttle as last sent (G154: not eased)
     float strafe_rate_{};   ///< eased -1..+1, what the strafe has reached (hover only)
     /// The boost the sim was last told for the driven hull (G10): the order is a state, sent when
     /// the key's changes, and a new hull (`reset_helm`) has been told nothing yet.

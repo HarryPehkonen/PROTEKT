@@ -336,8 +336,10 @@ TEST(HoverDrive, SimScalesStrafeSpeedByVectorLengthAndFullLengthIsUnchanged) {
 }
 
 TEST(HoverDrive, StrafeAndThrottleRampToFullOverTheSameThirtyTicks) {
+    const protekt::world::ScopedGround level(level_ground()); // a climb takes speed off the hull
     auto s = sim::Sim::create(sim::skirmish(kSeed));
     const auto id = first_of(s, sim::UnitKind::HoverTank);
+    s.enqueue(sim::Order{id, sim::orders::TakeControl{}}); // the ramp is the driven hull's
     PlayerCommander player;
     InputState input;
     input.strafe = 1.0F;
@@ -353,7 +355,9 @@ TEST(HoverDrive, StrafeAndThrottleRampToFullOverTheSameThirtyTicks) {
         if (strafe_full_at == 0 && mag >= 0.999) {
             strafe_full_at = tick;
         }
-        if (throttle_full_at == 0 && player.throttle_rate() >= 0.999F) {
+        // G154: the throttle's ramp is the HULL's own now (`sim::ticks_to_top_speed`), not the
+        // waypoint's, so it is read off the hull: the tick its engine first has it at top speed.
+        if (throttle_full_at == 0 && s.find(id)->way.speed.raw >= sim::kTankSpeedRaw) {
             throttle_full_at = tick;
         }
     }

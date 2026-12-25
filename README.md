@@ -14,7 +14,7 @@ You are one tank. Everything else you command.
 
 | input | what it does |
 |---|---|
-| `W` / `S` | throttle forward / back |
+| `W` / `S` | throttle forward / back. The vehicle builds up speed while the key is held and coasts down when it is let go (G154), each kind in its own time: a mortar bike is at top speed in a quarter of a second, a tank in one, a walker in two. A tap creeps; the other key brakes, twice as fast as coasting, and then backs up. The top speeds are what they were |
 | **mouse** | turn the turret, relative to the body: the pointer is captured, and the crosshair is always the centre of the screen, where the turret points. The eye sits on the barrel's own line (2026-10-30), `kEyeAboveBarrelMetres` above it: 1 m, Harri's ask ("maybe 1m above"), which keeps the end of the barrel in the frame (27 degrees below the crosshair, inside the 30 degree half field of view) instead of 48 degrees below the bottom of the screen. `V` moves the eye (below). In a hover tank the mouse turns the hull itself and the turret stays on the centre line |
 | `A` / `D` | in a plain tank (which you start in): turn the body left / right, on the spot or while driving; the turret goes round with it. In a hover tank: strafe left / right, and the mouse turns the hull |
 | `E` (**held**) | boost: lift the hull off the ground's grip -- it rises, and friction is ZERO while you hold it, so you slide down any slope, even a ramp that holds you parked, and gather speed downhill past the normal downhill speed; let go and the hull settles and the ground grips again |

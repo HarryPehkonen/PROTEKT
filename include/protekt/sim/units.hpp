@@ -381,6 +381,17 @@ struct BuildQueue {
 inline constexpr std::uint8_t kFetchGiveUpBeats = 60;
 inline constexpr std::size_t kFetchShunned = 4;
 
+/// G154: THE WAY ON A DRIVEN VEHICLE HAS -- how fast its helm has it going and which way: the speed
+/// built up while the helm is held and coasted off when it is let go (`helm_steer` in sim.cpp;
+/// `ticks_to_top_speed` in spec.hpp says how quickly). The direction is a vector whose larger
+/// component is `kHeadingScale`, meaningless while the speed is zero. It is the ENGINE's speed, as
+/// `max_speed` is: rough ground and the slope act on it after, as they do on every unit's.
+struct HelmWay {
+    Fixed speed{}; ///< raw tiles a tick, 0 to the kind's `max_speed`
+    std::int32_t dir_x{};
+    std::int32_t dir_y{};
+};
+
 struct Unit {
     UnitId id{};
     UnitKind kind{};
@@ -528,6 +539,10 @@ struct Unit {
     /// pull, driven or not (`press`). Set and cleared only by the order, and cleared when the helm
     /// leaves the unit; hashed only when set, so a battle nobody boosts in hashes as before.
     bool grip_released{};
+    /// G154: the way on, for the one unit the player DRIVES; at rest for every other (the mover
+    /// clears it), so it is hashed only while moving and a battle nobody drives in hashes as it did
+    /// before there was one. A dump does not write it: replaying the commands rebuilds it.
+    HelmWay way{};
     /// G124: THE POSTURE (`posture.hpp`): what this unit does with what it knows when it holds no
     /// order. Set at spawn (or when a producer makes it) from the scenario's `stance`, and since
     /// G126 by the stance menu's `orders::SetPosture` -- both through `take_posture`. Not in the

@@ -107,9 +107,8 @@ void PlayerCommander::think(sim::UnitId unit, const sim::Observation& observatio
             turn_rate_ = eased(turn_rate_, input_.turn, kTurnEasePerTick);
             heading_ = Camera::wrap_angle(heading_ + (kTurnRatePerTick * turn_rate_));
         }
-        throttle_rate_ = eased(throttle_rate_, input_.throttle, kThrottleEasePerTick);
-        if (hover) { // the strafe ramps at the throttle's own rate: a second, not a lurch
-            strafe_rate_ = eased(strafe_rate_, input_.strafe, kThrottleEasePerTick);
+        if (hover) { // the strafe ramps over a second: not a lurch
+            strafe_rate_ = eased(strafe_rate_, input_.strafe, kStrafeEasePerTick);
         }
     }
     if (self == nullptr) {
@@ -124,7 +123,12 @@ void PlayerCommander::think(sim::UnitId unit, const sim::Observation& observatio
     // the heading, towards the tile's north-west corner, and jumped every time a tile line was
     // crossed -- and with no throttle the waypoint WAS that corner, so a strafe east or south was
     // dragged back to it at full speed once it was a tile away (G4, "it jitters").
-    const float distance = kLookaheadTiles * throttle_rate_;
+    // The pedal goes to the sim as the key has it: the vehicle's own acceleration is the ramp
+    // (G154). Up, with the hull still under way, the waypoint only says where the hull points; at
+    // rest it is the hull's own position, as it always was.
+    throttle_rate_ = input_.throttle;
+    const bool coasting = throttle_rate_ == 0.0F && (self->raw_vx != 0 || self->raw_vy != 0);
+    const float distance = coasting ? kCoastPointTiles : kLookaheadTiles * throttle_rate_;
     const float here_x = static_cast<float>(self->raw_x) / static_cast<float>(sim::Fixed::kOne);
     const float here_y = static_cast<float>(self->raw_y) / static_cast<float>(sim::Fixed::kOne);
     const float target_x = here_x + std::sin(heading_) * distance;

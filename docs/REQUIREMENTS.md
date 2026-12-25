@@ -301,7 +301,7 @@ meaning, and those are in section 14.
 
 | input | what it does | status |
 |---|---|---|
-| `W` / `S` | throttle forward / back; the driven tank always drives the way its body points | [SHIPPED 029a7b1] |
+| `W` / `S` | throttle forward / back; the driven vehicle always drives the way its body points, builds up speed while the key is held and coasts down when it is let go, each kind in its own time (`sim::ticks_to_top_speed`) | [SHIPPED 029a7b1; the ramp G154] |
 | `A` / `D` | turn the body, on the spot or while driving (a driven *hover tank* strafes instead) | [SHIPPED 029a7b1] |
 | mouse | turn the turret relative to the body; the crosshair is always screen centre; 0.0025 rad per pixel; pitch limited to 1.3 rad | [SHIPPED 491a3ec] |
 | `E` (held) | boost: lifts the hull and releases the ground's grip -- friction zero while held (G10), so a parked hull slides down any slope and a driven one gathers speed downhill; not counted as "driving" | [SHIPPED 3c7070c; frictionless G10] |

@@ -2,6 +2,8 @@
 //
 // The claim under test is architectural: a human enters the simulation through the same interface
 // and the same orders as the scripted opponent, and the sim does not know the difference.
+#include "level_ground.hpp"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -181,16 +183,25 @@ TEST(PlayerCommander, TheHelmEasesBackToCentre) {
     EXPECT_NEAR(previous, 0.0F, 1e-6F) << "still turning after letting go";
 }
 
-TEST(PlayerCommander, TheThrottleEasesAndTopsOutAtTheLookahead) {
+/// G154: THE THROTTLE'S RAMP IS THE HULL'S. Until then the WAYPOINT eased out to the lookahead over
+/// thirty ticks and the sim drove at it with full speed all the same, so this case measured the
+/// ease on the waypoint. The waypoint is now at the whole lookahead from the first tick, and what
+/// gathers over the same thirty ticks, never dropping and never past the top, is the tank's own
+/// speed.
+/// (On level ground: the spawn is a hillside, and a climb takes speed off the hull.)
+TEST(PlayerCommander, TheHullGathersSpeedAndTheWaypointIsAtTheLookahead) {
+    const protekt::world::ScopedGround level(protekt::testing::level_ground());
     auto sim = protekt::sim::Sim::create(protekt::sim::skirmish(kSeed));
     const auto id = player_unit(sim);
+    sim.enqueue(protekt::sim::Order{id, protekt::sim::orders::TakeControl{}});
     PlayerCommander player;
     InputState input;
     input.throttle = 1.0F;
     player.set_input(input);
 
     constexpr float kRaw = 1.0F / 65536.0F;
-    float previous = 0.0F;
+    constexpr std::int32_t kTop = protekt::sim::kTankSpeedRaw;
+    std::int32_t previous = 0;
     for (int tick = 0; tick < kTicksToFullLock; ++tick) {
         const auto* tank = sim.find(id);
         ASSERT_NE(tank, nullptr);
@@ -208,24 +219,24 @@ TEST(PlayerCommander, TheThrottleEasesAndTopsOutAtTheLookahead) {
         const auto& move = std::get<protekt::sim::orders::MoveTo>(orders.front().payload);
         const float dx = (static_cast<float>(move.x.raw) * kRaw) - tank_x;
         const float dy = (static_cast<float>(move.y.raw) * kRaw) - tank_y;
-        const float distance = std::sqrt((dx * dx) + (dy * dy));
-
-        EXPECT_GE(distance, previous - 1e-3F) << "tick " << tick << ": the throttle dropped";
-        EXPECT_LE(distance, kLookaheadTiles + 1e-3F)
-            << "tick " << tick << ": further ahead than the lookahead, which easing must not allow";
-        if (tick == 0) {
-            EXPECT_LT(distance, 0.5F * kLookaheadTiles)
-                << "the first tick was already near full lookahead: that is a snap, not an ease";
-        }
-        previous = distance;
+        EXPECT_NEAR(std::sqrt((dx * dx) + (dy * dy)), kLookaheadTiles, 1e-3F)
+            << "tick " << tick << ": full throttle is kLookaheadTiles, from the first tick";
 
         for (const auto& order : orders) {
             sim.enqueue(order);
         }
         sim.step();
+        const std::int32_t speed = sim.find(id)->way.speed.raw;
+        EXPECT_GE(speed, previous) << "tick " << tick << ": the hull lost speed";
+        EXPECT_LE(speed, kTop) << "tick " << tick << ": past its top speed";
+        if (tick == 0) {
+            EXPECT_LT(speed, kTop / 2)
+                << "the first tick was already near full speed: that is a snap, not a ramp";
+        }
+        previous = speed;
     }
     EXPECT_NEAR(player.throttle_rate(), 1.0F, 1e-5F);
-    EXPECT_NEAR(previous, kLookaheadTiles, 1e-3F) << "full throttle is still kLookaheadTiles";
+    EXPECT_EQ(previous, kTop) << "the tank never reached its top speed";
 }
 
 TEST(PlayerCommander, TheHelmIsClockedByTheSimTickAndNotByTheFrame) {
