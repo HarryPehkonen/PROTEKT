@@ -218,8 +218,9 @@ struct Repair {
 /// (`Unit::build_left`). The Constructor that placed it is sent to the site by the sim's own
 /// steering (`Stance::Build`). Refused for anything but a Constructor, for a kind that is not a
 /// placeable building, for a site `place_ok` refuses (off the map, forbidden ground, another
-/// building's footprint, a unit standing inside), and for a side whose bank is short of the cost: a
-/// refused order charges NOTHING and places nothing.
+/// building's footprint, a unit standing inside), for a Constructor that is still building another
+/// site (G156, `builder_busy`), and for a side whose bank is short of the cost: a refused order
+/// charges NOTHING and places nothing.
 struct Place {
     UnitKind kind{};
     std::int32_t tile_x{};

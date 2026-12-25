@@ -334,7 +334,8 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
         }
         if (construct_armed_) {
             // The CONSTRUCT panel is up (`3 Construct` opened it). Unlike the lists it STAYS up
-            // through a press: a digit is a ROW, refused in words, and the player may try another.
+            // through a press: a digit is a ROW, armed or refused in words, and the player may try
+            // another. A building PLACED closes it (G156, `place_at_crosshair`).
             // TAB and Escape close it (the panel's own `TAB Close Menu` row) and are spent doing
             // so; the selection stays, so the Constructor's menu is back. A selection that is no
             // longer a Constructor ends it, and then the key acts as it would have.
@@ -917,7 +918,7 @@ void Interaction::menu_digit(const sim::Sim& sim, const SceneOptions& options, i
     } else if (row->verb == kVerbRepair) {
         arm_repair_list(sim);
     } else if (row->verb == kVerbConstruct) {
-        arm_construct();
+        arm_construct(sim);
     } else if (row->verb == kVerbRecycle) {
         recycle_selection(sim);
     } else if (row->verb == kVerbCancelSite) {
@@ -1610,12 +1611,25 @@ void Interaction::refresh_repair_list(const sim::Sim& sim) {
     }
 }
 
-void Interaction::arm_construct() {
+void Interaction::arm_construct(const sim::Sim& sim) {
     if (orderable().empty()) {
         refuse("You are driving that one; select another unit to give orders.");
         return;
     }
     construct_armed_ = true;
+    if (!free_builder(sim).valid()) {
+        refuse(kRefusalStillBuilding);
+    }
+}
+
+sim::UnitId Interaction::free_builder(const sim::Sim& sim) const {
+    std::vector<sim::UnitId> roster = orderable();
+    std::sort(roster.begin(), roster.end());
+    const auto free = std::find_if(roster.begin(), roster.end(), [&sim](sim::UnitId id) {
+        const sim::Unit* unit = sim.find(id);
+        return unit != nullptr && unit->alive && !sim::builder_busy(sim.units(), *unit);
+    });
+    return free != roster.end() ? *free : sim::UnitId{};
 }
 
 void Interaction::disarm_construct() noexcept {
@@ -1665,17 +1679,22 @@ void Interaction::place_at_crosshair(const sim::Sim& sim, const SceneOptions& op
                      + std::to_string(armed->cost) + ")");
         return;
     }
-    std::vector<sim::UnitId> roster = orderable();
-    if (roster.empty()) {
+    if (orderable().empty()) {
         refuse("You are driving that one; select another unit to give orders.");
         return;
     }
-    std::sort(roster.begin(), roster.end());
-    pending_.push_back(
-        sim::Order{roster.front(),
-                   sim::orders::Place{armed->kind, preview.site.x, preview.site.y, armed->turned}});
-    placing_.reset(); // placed: the panel stays up, and the next row arms the next building
+    const sim::UnitId builder = free_builder(sim);
+    if (!builder.valid()) { // G156: it was free when the building was armed, and is not now
+        refuse(kRefusalStillBuilding);
+        return;
+    }
+    pending_.push_back(sim::Order{
+        builder, sim::orders::Place{armed->kind, preview.site.x, preview.site.y, armed->turned}});
     message_ = "Building.";
+    // G156 (Harri: "the menu should go away completely"): the arming, the panel, and the
+    // Constructor's own menu under it, which is drawn from the selection (see `menu_digit`).
+    disarm_construct();
+    selection_.clear();
 }
 
 void Interaction::construct_row(const sim::Sim& sim, const SceneOptions& options, int digit) {
@@ -1697,6 +1716,10 @@ void Interaction::construct_row(const sim::Sim& sim, const SceneOptions& options
     }
     if (side_full(sim, sim::Side::Player)) { // G146: G132 refuses a site too
         refuse_owned(unit_cap_message());
+        return;
+    }
+    if (!orderable().empty() && !free_builder(sim).valid()) {
+        refuse(kRefusalStillBuilding); // G156: whatever the row lacks, the site comes first
         return;
     }
     if (!row->enabled) {

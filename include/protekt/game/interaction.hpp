@@ -58,6 +58,11 @@ struct GoHereOffer;
 [[nodiscard]] bool any_deployed_turret(const sim::Sim& sim,
                                        std::span<const sim::UnitId> selected) noexcept;
 
+/// G156: what a busy Constructor says to a second building. The game holds it on the notice line
+/// whatever key it answered.
+inline constexpr std::string_view kRefusalStillBuilding
+    = "This Constructor is still building its site.";
+
 /// The player's hands, as a pure function of input and what he can see.
 ///
 /// Everything the mouse and the keyboard mean lives here and NOWHERE else: which unit a click
@@ -251,9 +256,9 @@ public:
     /// job. Player intent, held here and never in the sim, so no hash can see it.
     [[nodiscard]] bool repair_armed() const noexcept;
     /// `constructor menu -> 3 Construct` has opened the CONSTRUCT panel (round 17, J1): the menu IS
-    /// the panel while this is true. A digit is a ROW and is refused in words (nothing can be
-    /// placed yet); the panel stays up through a press, TAB and Escape close it. Player intent,
-    /// held here and never in the sim.
+    /// the panel while this is true. A digit is a ROW, which arms its building or is refused in
+    /// words; the panel stays up through a press and a refused SPACE. A building PLACED closes it
+    /// (G156), and so do TAB and Escape. Player intent, held here and never in the sim.
     [[nodiscard]] bool construct_armed() const noexcept;
     /// G126: `8 Stance` has opened the STANCE panel: the menu IS the panel while this is true. A
     /// digit 1-7 sets that posture (`kStanceLadder`) for every selected unit but the driven one,
@@ -422,7 +427,12 @@ private:
     /// The service trucks among the orderable selection (the ones a repair would send).
     [[nodiscard]] std::vector<sim::UnitId> selected_trucks(const sim::Sim& sim) const;
     /// `3 Construct`: open the panel, or refuse when the Constructor is the craft being driven.
-    void arm_construct();
+    /// With every Constructor selected still building (G156) it opens and says so: the list can be
+    /// read, and each of its rows refuses.
+    void arm_construct(const sim::Sim& sim);
+    /// G156: the Constructor the open panel would build with: the lowest-id orderable one that is
+    /// not busy building (`sim::builder_busy`). No unit when every one of them is.
+    [[nodiscard]] sim::UnitId free_builder(const sim::Sim& sim) const;
     void disarm_construct() noexcept;
     /// G126: `8 Stance`: open the panel, or refuse when nothing but the driven craft is selected.
     void arm_stance(const sim::Sim& sim);
@@ -434,7 +444,8 @@ private:
     /// `~` while a building is armed: turn it a quarter, which swaps its footprint's two sides.
     void rotate_placing() noexcept;
     /// SPACE while a building is armed: place it where the reticle meets the ground, or refuse out
-    /// loud (the sim's own `place_ok`) and stay armed.
+    /// loud (the sim's own `place_ok`) and stay armed. Placed, the command is done: the panel
+    /// closes and the selection goes (G156).
     void place_at_crosshair(const sim::Sim& sim, const SceneOptions& options);
     /// A digit pressed in the open panel: refuse the row in words, by its own dim.
     void construct_row(const sim::Sim& sim, const SceneOptions& options, int digit);

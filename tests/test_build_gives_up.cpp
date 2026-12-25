@@ -147,25 +147,32 @@ struct Rig {
     Sim sim;
     Block block{};
     UnitId builder{};
-    UnitId helper{};
+    std::vector<UnitId> masons; ///< G156: one site a builder, so one mason a plant
+    std::size_t raised{};
     std::vector<BuildNote> notes;
     std::int64_t first_push{-1}; ///< the tick of the first such refusal
     int pushed_ticks{}; ///< ticks the builder's WANTED step was refused onto impassable ground
 };
+
+constexpr int kMasons = 8; ///< the ring's eight plants, the most any rig raises
 
 [[nodiscard]] Rig make_rig(int builder_dx = 36, int builder_dy = 8) {
     Rig rig;
     rig.block = open_block();
     const Block b = rig.block;
     std::vector<Spawn> spawns{
-        {UnitKind::Constructor, Side::Player, b.x + builder_dx, b.y + builder_dy},
-        {UnitKind::Constructor, Side::Player, b.x + 3, b.y + 19}};
+        {UnitKind::Constructor, Side::Player, b.x + builder_dx, b.y + builder_dy}};
+    for (int i = 0; i < kMasons; ++i) {
+        spawns.push_back({UnitKind::Constructor, Side::Player, b.x + i, b.y + 19});
+    }
     Scenario scenario{kSeed, spawns};
     scenario.start_ore = 1000;
     scenario.store_capacity = 1000;
     rig.sim = Sim::create(scenario);
     rig.builder = rig.sim.units().at(0).id;
-    rig.helper = rig.sim.units().at(1).id;
+    for (std::size_t i = 1; i <= std::size_t{kMasons}; ++i) {
+        rig.masons.push_back(rig.sim.units().at(i).id);
+    }
     return rig;
 }
 
@@ -224,15 +231,22 @@ TEST(BuildGivesUp, ABuilderOnALongClearRouteStillArrivesAndCompletesTheSite) {
     EXPECT_EQ(rig.sim.find(rig.builder)->route.failure, RouteFailure::None);
 }
 
+/// One plant asked at (`tx`, `ty`) by the next mason, which then stays where it is: the site is a
+/// wall, and nobody comes to build it.
+void raise_plant(Rig& rig, int tx, int ty) {
+    const UnitId mason = rig.masons.at(rig.raised++);
+    rig.sim.enqueue(Order{mason, orders::Place{UnitKind::Power, tx, ty, false}});
+    rig.sim.enqueue(Order{mason, orders::Stop{}});
+    rig.sim.step();
+    ASSERT_NE(site_at(rig.sim, tx, ty), nullptr) << "the rig: a plant of the wall is missing";
+}
+
 /// A wall of plants down column `b.x + column`, rows `first_row`..`last_row`, raised by the
-/// other constructor, one a tick. The builder is already driving at its own site by then.
+/// masons, one a tick. The builder is already driving at its own site by then.
 void raise_wall(Rig& rig, int column, int first_row, int last_row) {
     const Block b = rig.block;
     for (int row = first_row; row <= last_row; row += kPlantSide) {
-        // One order a tick: a unit takes one, the last.
-        rig.sim.enqueue(
-            Order{rig.helper, orders::Place{UnitKind::Power, b.x + column, b.y + row, false}});
-        rig.sim.step();
+        raise_plant(rig, b.x + column, b.y + row);
     }
 }
 
@@ -263,14 +277,12 @@ TEST(BuildGivesUp, ASiteWalledInByItsNeighboursEndsTheOrderNamedAndTheSiteStays)
     const Block b = rig.block;
     const int sx = b.x + 12;
     const int sy = b.y + 8;
-    // Eight plants (a plant is four tiles square) round the site-to-be, raised by the other
-    // constructor, one a tick (a unit takes one order a tick): nothing can come within reach.
+    // Eight plants (a plant is four tiles square) round the site-to-be, raised by the masons,
+    // one a tick: nothing can come within reach.
     for (int dy = -kPlantSide; dy <= kPlantSide; dy += kPlantSide) {
         for (int dx = -kPlantSide; dx <= kPlantSide; dx += kPlantSide) {
             if (dx != 0 || dy != 0) {
-                rig.sim.enqueue(
-                    Order{rig.helper, orders::Place{UnitKind::Power, sx + dx, sy + dy, false}});
-                rig.sim.step();
+                raise_plant(rig, sx + dx, sy + dy);
             }
         }
     }

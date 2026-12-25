@@ -85,20 +85,26 @@ struct Yard {
     Block block;
     sim::UnitId constructor;
     sim::UnitId tank;
+    sim::UnitId second; ///< with `second`: another Constructor, free while the first builds (G156)
 };
 
 /// A Constructor and a Tank on open ground, `ore` scrap banked and room in the store for it.
-[[nodiscard]] Yard make_yard(std::uint16_t ore) {
+[[nodiscard]] Yard make_yard(std::uint16_t ore, bool second = false) {
     Yard y{};
     y.block = open_block(kSeed);
     sim::Scenario scenario{kSeed,
                            {{UnitKind::Constructor, Side::Player, y.block.x + 1, y.block.y + 1},
                             {UnitKind::Tank, Side::Player, y.block.x + 1, y.block.y + 5}}};
+    if (second) {
+        scenario.spawns.push_back(
+            {UnitKind::Constructor, Side::Player, y.block.x + 1, y.block.y + 8});
+    }
     scenario.store_capacity = 400;
     scenario.start_ore = ore;
     y.sim = sim::Sim::create(scenario);
     y.constructor = y.sim.units().at(0).id;
     y.tank = y.sim.units().at(1).id;
+    y.second = second ? y.sim.units().at(2).id : sim::UnitId{};
     return y;
 }
 
@@ -220,12 +226,12 @@ TEST(Power, ARefusedPlacementChargesNothingAndPlacesNothing) {
         {"a unit stands inside it", b.x + 1, b.y + 1},
     };
     for (const Case& c : cases) {
-        Yard y = make_yard(100);
+        Yard y = make_yard(100, /*second=*/true);
         y.sim.enqueue(place(y.constructor, b.x + 4, b.y + 5)); // the first one stands
         y.sim.step();
         ASSERT_EQ(count_of(y.sim, UnitKind::Power), 1U);
         ASSERT_EQ(y.sim.ore(Side::Player), 70U);
-        y.sim.enqueue(place(y.constructor, c.tile_x, c.tile_y));
+        y.sim.enqueue(place(y.second, c.tile_x, c.tile_y)); // from a builder that is free
         y.sim.step();
         EXPECT_EQ(count_of(y.sim, UnitKind::Power), 1U) << c.why << ": nothing placed";
         EXPECT_EQ(y.sim.ore(Side::Player), 70U) << c.why << ": nothing charged";
@@ -257,9 +263,9 @@ TEST(Power, ShortOfScrapAndTheWrongIssuerAreRefusedWithoutCharge) {
 }
 
 TEST(Power, ASecondPlacementInOneTickCannotOverspend) {
-    Yard y = make_yard(30);
+    Yard y = make_yard(30, /*second=*/true);
     y.sim.enqueue(place(y.constructor, y.block.x + 4, y.block.y + 5));
-    y.sim.enqueue(place(y.constructor, y.block.x + 4, y.block.y + 9));
+    y.sim.enqueue(place(y.second, y.block.x + 4, y.block.y + 9));
     y.sim.step();
     EXPECT_EQ(count_of(y.sim, UnitKind::Power), 1U);
     EXPECT_EQ(y.sim.ore(Side::Player), 0U);
@@ -288,7 +294,7 @@ TEST(Power, ARotatedPlacementOfASquareBuildingIsTheSameSquare) {
 
 TEST(Power, ATurnedAndAnUnturnedSquareSiteAreRefusedAndAcceptedAlike) {
     const Block b = open_block(kSeed);
-    Yard y = make_yard(100);
+    Yard y = make_yard(100, /*second=*/true);
     y.sim.enqueue(place(y.constructor, b.x + 4, b.y + 5));
     y.sim.step();
     ASSERT_EQ(y.sim.ore(Side::Player), 70U);
@@ -300,7 +306,7 @@ TEST(Power, ATurnedAndAnUnturnedSquareSiteAreRefusedAndAcceptedAlike) {
         EXPECT_TRUE(sim::place_ok(kSeed, units, UnitKind::Power, turned, b.x + 8, b.y + 5))
             << "the first tile past it is free";
     }
-    y.sim.enqueue(place(y.constructor, b.x + 8, b.y + 5, true));
+    y.sim.enqueue(place(y.second, b.x + 8, b.y + 5, true));
     y.sim.step();
     EXPECT_EQ(count_of(y.sim, UnitKind::Power), 2U) << "a second one fits right beside the first";
     EXPECT_EQ(y.sim.ore(Side::Player), 40U);
@@ -545,7 +551,13 @@ TEST(PowerPanel, ASpaceThatTheSimWouldRefuseIsRefusedHereOutLoudAndChargesNothin
     r.sim.enqueue(constructor_orders(r, orders).front());
     r.sim.step();
     ASSERT_EQ(count_of(r.sim, UnitKind::Power), 1U);
+    // Its builder finishes it (G156: until then it takes no second one, and the menu is gone).
+    for (int i = 0; i < 3000 && sim::under_construction(*first_of(r.sim, UnitKind::Power)); ++i) {
+        r.sim.step();
+    }
+    ASSERT_FALSE(sim::under_construction(*first_of(r.sim, UnitKind::Power)));
     // Arm again and place on the SAME ground: it overlaps the first.
+    open_panel(r, session, orders);
     press(r, session, orders, input::kKey1);
     ASSERT_TRUE(session.placing().has_value());
     orders.clear();
@@ -661,7 +673,7 @@ TEST(PowerPanel, TabDisarmsAndPlacingDoesNotDisturbTheOtherMenus) {
     // The producers' lists are the sizes they were.
     EXPECT_EQ(build_items(Faction::Human, MenuSubject::Deployment).size(), 7U);
     EXPECT_EQ(build_items(Faction::Human, MenuSubject::Factory).size(), 8U);
-    // A placement leaves the Constructor's own menu intact.
+    // A placement opens no other menu (G156: it closes the Constructor's own).
     open_panel(r, session, orders);
     press(r, session, orders, input::kKey1);
     press(r, session, orders, input::kKeySpace);

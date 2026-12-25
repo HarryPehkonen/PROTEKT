@@ -215,6 +215,14 @@ struct Asker {
 /// never keeps one of its own.
 [[nodiscard]] const Unit* site_builder(std::span<const Unit> units, const Unit& site) noexcept;
 
+/// G156: whether `builder` is a Constructor BUSY BUILDING: it was sent to a site of its side
+/// (`Stance::Build`, `Unit::target`) that is still under construction -- on its way there or at it
+/// -- or, sent nowhere, it is working one in reach. False from the tick that building is finished,
+/// or cancelled. THE one answer to "may this Constructor be told to start another": the `Place`
+/// gate refuses on it and the CONSTRUCT panel says so on it. One builder's question, never its
+/// side's: another Constructor is asked for itself.
+[[nodiscard]] bool builder_busy(std::span<const Unit> units, const Unit& builder) noexcept;
+
 /// The Power Lung built into `host` (N3), living or dead; null when `host` needs none, or the Lung
 /// has not been built yet (a site still rising).
 [[nodiscard]] const Unit* lung_of(std::span<const Unit> units, const Unit& host) noexcept;

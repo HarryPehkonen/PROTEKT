@@ -1231,6 +1231,10 @@ public:
         if (stopped || session_.message() == capped) {
             hold_notice(capped);
         }
+        // G156: and so is a busy Constructor's, which SPACE can meet too.
+        if (session_.message() == game::kRefusalStillBuilding) {
+            hold_notice(std::string(game::kRefusalStillBuilding));
+        }
         if (stopped && session_.message() != capped) {
             out << "protekt-game: " << capped << '\n';
         }

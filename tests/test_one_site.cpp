@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -77,6 +78,7 @@ struct Yard {
     sim::Sim sim;
     Block block;
     std::vector<sim::UnitId> builders;
+    sim::UnitId mason; ///< `make_shared_yard` only
 };
 
 [[nodiscard]] Yard make_yard(int builders, std::uint16_t ore = 100, std::uint16_t cap = 400,
@@ -111,6 +113,38 @@ struct Yard {
     return sim::Order{who, sim::orders::Place{UnitKind::Power, b.x + x, b.y + kRow, false}};
 }
 
+/// A yard for TWO sites. A Constructor starts one site of its own (G156), and none while it is in
+/// reach of somebody else's, so the other site is raised by a second Constructor, the mason, which
+/// stays far from both. The builder starts `dx`, `dy` tiles into the block.
+[[nodiscard]] Yard make_shared_yard(int dx, int dy) {
+    Yard y{};
+    y.block = open_block();
+    sim::Scenario scenario{kSeed,
+                           {{UnitKind::Constructor, Side::Player, y.block.x + dx, y.block.y + dy},
+                            {UnitKind::Constructor, Side::Player, y.block.x + 1, y.block.y + 13},
+                            {UnitKind::Factory, Side::Enemy, 220, 220}}};
+    scenario.store_capacity = 400;
+    scenario.start_ore = 100;
+    y.sim = sim::Sim::create(scenario);
+    y.builders.push_back(y.sim.units().at(0).id);
+    y.mason = y.sim.units().at(1).id;
+    return y;
+}
+
+void mason_places(Yard& y, int x) {
+    y.sim.enqueue(place_at(y.mason, y.block, x));
+    y.sim.enqueue(sim::Order{y.mason, sim::orders::Stop{}});
+}
+
+/// Whether `unit` is within the build reach of the 4x4 whose north-west tile is `x` of the row.
+[[nodiscard]] bool reaches(const sim::Unit& unit, const Block& b, int x) {
+    const auto off = [](Fixed at, int low) {
+        const double p = static_cast<double>(at.raw) / Fixed::kOne;
+        return p - std::clamp(p, static_cast<double>(low), static_cast<double>(low + 4));
+    };
+    return std::hypot(off(unit.x, b.x + x), off(unit.y, b.y + kRow)) <= sim::kBuildReachTiles;
+}
+
 [[nodiscard]] std::vector<const sim::Unit*> sites(const sim::Sim& s) {
     std::vector<const sim::Unit*> out;
     for (const sim::Unit& u : s.units()) {
@@ -134,39 +168,42 @@ void run(sim::Sim& s, int ticks) {
 // ------------------------------------------------------------------------- one builder, one site
 
 TEST(OneSite, ABuilderSentToTheSecondSiteRaisesOnlyThatOneWithBothInReach) {
-    Yard y = make_yard(1);
-    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
-    y.sim.enqueue(
-        place_at(y.builders.at(0), y.block, kBx)); // the last one placed: it is SENT there
-    run(y.sim, 100);
+    Yard y = make_shared_yard(6, 11); // south of A: it drives past A's corner to reach B
+    mason_places(y, kAx);
+    y.sim.enqueue(place_at(y.builders.at(0), y.block, kBx)); // its own: it is SENT there
+    run(y.sim, 150);
     const auto s = sites(y.sim);
     ASSERT_EQ(s.size(), 2U);
+    ASSERT_TRUE(reaches(*y.sim.find(y.builders.at(0)), y.block, kAx)) << "the rig: A in reach";
+    ASSERT_TRUE(reaches(*y.sim.find(y.builders.at(0)), y.block, kBx)) << "the rig: B in reach";
     EXPECT_EQ(progress(*s.at(0)), 0) << "site A was in reach but is not the one it was sent to";
     EXPECT_GT(progress(*s.at(1)), 80) << "site B is the one it works";
 }
 
 TEST(OneSite, ABuilderSentToTheFirstSiteRaisesOnlyThatOne) {
-    Yard y = make_yard(1);
-    y.sim.enqueue(place_at(y.builders.at(0), y.block, kBx)); // placed first: the lower id
+    Yard y = make_shared_yard(12, 3);                        // north of B: past its corner to A
+    mason_places(y, kBx);                                    // placed first: the lower id
     y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx)); // placed last: where it is sent
-    run(y.sim, 100);
+    run(y.sim, 150);
     const auto s = sites(y.sim);
     ASSERT_EQ(s.size(), 2U);
+    ASSERT_TRUE(reaches(*y.sim.find(y.builders.at(0)), y.block, kAx)) << "the rig: A in reach";
+    ASSERT_TRUE(reaches(*y.sim.find(y.builders.at(0)), y.block, kBx)) << "the rig: B in reach";
     EXPECT_EQ(progress(*s.at(0)), 0) << "the other site, in reach, waits";
     EXPECT_GT(progress(*s.at(1)), 80);
 }
 
 TEST(OneSite, AnIdleBuilderBetweenTwoSitesHelpsOnlyTheNearerOne) {
-    Yard y = make_yard(1);
-    y.sim.enqueue(place_at(y.builders.at(0), y.block, kAx));
+    Yard y = make_shared_yard(kGapX, 6);
     y.sim.enqueue(place_at(y.builders.at(0), y.block, kBx));
     y.sim.enqueue(sim::Order{y.builders.at(0), sim::orders::Stop{}}); // no errand: just standing
+    mason_places(y, kAx); // the nearer one has the higher id: nearness decides, not the table
     run(y.sim, 100);
     const auto s = sites(y.sim);
     ASSERT_EQ(s.size(), 2U);
     // The gap column touches A's east edge (distance 0) and is one tile off B's west edge.
-    EXPECT_GT(progress(*s.at(0)), 80) << "the nearer site";
-    EXPECT_EQ(progress(*s.at(1)), 0) << "the other waits for a builder of its own";
+    EXPECT_GT(progress(*s.at(1)), 80) << "the nearer site";
+    EXPECT_EQ(progress(*s.at(0)), 0) << "the other waits for a builder of its own";
 }
 
 // ------------------------------------------------------------------------------ no stacking

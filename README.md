@@ -680,6 +680,13 @@ nothing it passes. A Constructor with no errand (idle, or moving) that has sites
 waits. **Stacking is deliberately off:** a second builder at the same site is no faster than one
 (Harri: "there is no difference when compared to having just the one builder build").
 
+**A Constructor that is building takes no second site** (G156). From the moment a building is placed until
+it is finished (or cancelled), its Constructor -- on its way there or at it -- refuses another: `3
+Construct` and every row of the panel say "This Constructor is still building its site.", nothing is armed
+and nothing is charged. The sim refuses the order itself, whoever gives it. Placing a building closes the
+CONSTRUCT panel and clears the selection; a refused `SPACE` leaves both, and the building armed. Another
+Constructor is free to build its own the whole time, and with several selected the free one is sent.
+
 **Cancelling a site:** point at a site and press `SPACE` to select it (as for any of your units); its
 menu is one row, **`1 Cancel Site`**. The site is removed, its footprint is free at once and **all** of
 its price goes back into your store -- as far as the store holds it **at that moment** (40 plus 20 per

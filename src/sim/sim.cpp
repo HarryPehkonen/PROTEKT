@@ -164,6 +164,8 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
                // G132: a side at its cap places nothing either. (G147: a building takes no place
                // under the cap any more, but the refusal is G132's and was not asked to move.)
                && !at_unit_cap(side_unit_count(units, unit->side))
+               // G156: one site a builder, whoever commands it.
+               && !builder_busy(units, *unit)
                && place_ok(seed, units, placed->kind, placed->turned, placed->tile_x,
                            placed->tile_y);
     }
@@ -1974,6 +1976,18 @@ void store_step(const std::vector<Unit>& units, std::array<std::uint16_t, 2>& or
     return build_gap_squared(unit, site) <= reach * reach;
 }
 
+/// The site a Constructor on a BUILD errand was sent to (`Unit::target`), while it is a site: null
+/// for a builder with no errand, and once the building is finished or gone.
+[[nodiscard]] const Unit* errand_site(std::span<const Unit> units, const Unit& builder) noexcept {
+    if (builder.stance != Stance::Build) {
+        return nullptr;
+    }
+    const auto sent = std::find_if(units.begin(), units.end(), [&builder](const Unit& unit) {
+        return unit.id == builder.target;
+    });
+    return sent != units.end() && sent->alive && under_construction(*sent) ? &*sent : nullptr;
+}
+
 /// THE ONE SITE A BUILDER WORKS (G114, Harri: "a builder builds one site at a time"). A Constructor
 /// on a BUILD errand works the site it was sent to (`Unit::target`) and no other: in reach of it,
 /// it builds it; not yet there, it builds nothing on the way, whatever it passes. Any other
@@ -1986,13 +2000,8 @@ void store_step(const std::vector<Unit>& units, std::array<std::uint16_t, 2>& or
     if (!builder.alive || builder.kind != UnitKind::Constructor) {
         return nullptr;
     }
-    if (builder.stance == Stance::Build) {
-        const auto sent = std::find_if(units.begin(), units.end(), [&builder](const Unit& unit) {
-            return unit.id == builder.target;
-        });
-        if (sent != units.end() && sent->alive && under_construction(*sent)) {
-            return within_build_reach(builder, *sent) ? &*sent : nullptr;
-        }
+    if (const Unit* sent = errand_site(units, builder); sent != nullptr) {
+        return within_build_reach(builder, *sent) ? sent : nullptr;
     }
     const Unit* best = nullptr;
     std::int64_t best_gap = 0;
@@ -4790,6 +4799,14 @@ void Sim::enqueue(const Order& order) {
         if (ore_.at(static_cast<std::size_t>(side)) < spec_of(placed->kind).cost) {
             return;
         }
+        // G156: a placement this builder was given earlier in the tick makes it busy, though the
+        // table does not show the site yet; the second is refused here, out of the log.
+        if (std::any_of(pending_.begin(), pending_.end(), [&order](const Order& earlier) {
+                return earlier.unit == order.unit
+                       && std::holds_alternative<orders::Place>(earlier.payload);
+            })) {
+            return;
+        }
     }
     // A build is judged against the queue AS IT WILL BE when this order is applied: the builds
     // already pending for the same producer are laid onto a copy first. Without that, the second
@@ -5508,6 +5525,11 @@ const Unit* site_builder(std::span<const Unit> units, const Unit& site) noexcept
         }
     }
     return nullptr;
+}
+
+bool builder_busy(std::span<const Unit> units, const Unit& builder) noexcept {
+    return builder.alive && builder.kind == UnitKind::Constructor
+           && (errand_site(units, builder) != nullptr || site_worked_by(units, builder) != nullptr);
 }
 
 bool site_ok(std::uint64_t seed, std::span<const Unit> units, FootprintSize size, int tile_x,

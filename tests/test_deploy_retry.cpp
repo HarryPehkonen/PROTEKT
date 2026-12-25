@@ -34,6 +34,8 @@ constexpr int kBlockH = 20;
 constexpr int kPlantSide
     = 4; ///< a plant's footprint: four tiles square, from the tile it is asked at
 
+constexpr int kMasons = 9; ///< the ring's eight plants, and one over the post
+
 struct Tile {
     int x{};
     int y{};
@@ -61,7 +63,8 @@ struct Rig {
     std::vector<DeployNote> notes;
     Tile post;
     UnitId turret{};
-    UnitId helper{};
+    std::vector<UnitId> masons; ///< G156: one site a builder, so one mason a plant
+    std::size_t placed{};
 
     void run(int ticks) {
         for (int t = 0; t < ticks; ++t) {
@@ -75,8 +78,10 @@ struct Rig {
     }
     void deploy() { sim.enqueue(Order{turret, orders::Deploy{post.x, post.y}}); }
     void place(int x, int y) {
-        sim.enqueue(Order{helper, orders::Place{UnitKind::Power, x, y, false}});
-        sim.step(); // a unit takes one order a tick, the last
+        const UnitId mason = masons.at(placed++);
+        sim.enqueue(Order{mason, orders::Place{UnitKind::Power, x, y, false}});
+        sim.enqueue(Order{mason, orders::Stop{}}); // it stays in its corner: the site is a wall
+        sim.step();
     }
     void open_the_ring() {
         for (const Unit& u : sim.units()) {
@@ -98,16 +103,20 @@ enum class Walled : std::uint8_t { Nothing, Turret, Post };
     const Tile inside{hole.x + 2, hole.y + 2};
     const Tile outside{b.x + 28, b.y + 9};
     const Tile from = walled == Walled::Turret ? inside : outside;
-    Scenario scenario{kSeed,
-                      {{UnitKind::Turret, Side::Player, from.x, from.y},
-                       {UnitKind::Constructor, Side::Player, b.x + 38, b.y + 18}}};
+    Scenario scenario{kSeed, {{UnitKind::Turret, Side::Player, from.x, from.y}}};
+    for (int i = 0; i < kMasons; ++i) {
+        scenario.spawns.push_back(
+            {UnitKind::Constructor, Side::Player, b.x + 38 - i, b.y + kBlockH - 1});
+    }
     scenario.start_ore = 1000;
     scenario.store_capacity = 1000;
     auto rig = std::make_unique<Rig>();
     rig->sim = Sim::create(scenario);
     rig->post = walled == Walled::Turret ? outside : inside;
     rig->turret = rig->sim.units().at(0).id;
-    rig->helper = rig->sim.units().at(1).id;
+    for (std::size_t i = 1; i <= std::size_t{kMasons}; ++i) {
+        rig->masons.push_back(rig->sim.units().at(i).id);
+    }
     Rig* raw = rig.get();
     raw->sim.deploy_notes([raw](const DeployNote& n) { raw->notes.push_back(n); });
     for (int dy = -kPlantSide; walled != Walled::Nothing && dy <= kPlantSide; dy += kPlantSide) {

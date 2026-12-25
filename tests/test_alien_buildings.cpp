@@ -179,17 +179,23 @@ struct Yard {
     sim::Sim sim;
     Block block;
     sim::UnitId constructor;
+    sim::UnitId second; ///< with `second`: another Constructor, free while the first builds (G156)
 };
 
-[[nodiscard]] Yard make_yard(int dx, int dy, std::uint16_t ore = 400) {
+[[nodiscard]] Yard make_yard(int dx, int dy, std::uint16_t ore = 400, bool second = false) {
     Yard y{};
     y.block = open_block();
     sim::Scenario scenario{kSeed,
                            {{UnitKind::Constructor, Side::Player, y.block.x + dx, y.block.y + dy}}};
+    if (second) {
+        scenario.spawns.push_back(
+            {UnitKind::Constructor, Side::Player, y.block.x + 1, y.block.y + 3});
+    }
     scenario.store_capacity = 400;
     scenario.start_ore = ore;
     y.sim = sim::Sim::create(scenario);
     y.constructor = y.sim.units().at(0).id;
+    y.second = second ? y.sim.units().at(1).id : sim::UnitId{};
     return y;
 }
 
@@ -310,11 +316,11 @@ TEST(AlienBuildings, ARefusedPlacementChargesNothingAndRaisesNothing) {
             EXPECT_EQ(static_cast<int>(y.sim.ore(Side::Player)), w.cost - 1) << w.name;
         }
         {
-            Yard y = make_yard(1, 1);
+            Yard y = make_yard(1, 1, 400, /*second=*/true);
             y.sim.enqueue(place(y.constructor, w.kind, y.block.x + 5, y.block.y + 5));
             y.sim.step();
             const auto after_first = y.sim.ore(Side::Player);
-            y.sim.enqueue(place(y.constructor, w.kind, y.block.x + 5, y.block.y + 5));
+            y.sim.enqueue(place(y.second, w.kind, y.block.x + 5, y.block.y + 5));
             y.sim.step();
             EXPECT_EQ(count_of(y.sim, w.kind), 1U) << w.name << ": the overlap is refused";
             EXPECT_EQ(y.sim.ore(Side::Player), after_first) << w.name;
