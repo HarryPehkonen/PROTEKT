@@ -397,13 +397,9 @@ Corner MapEditor::centre(const EditAim& at) const noexcept {
 
 bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
     if (tool_ == EditTool::Scenery) {
-        // `corner` is the TILE here (`centre`), and the brush's own disc (`radius_`, the very
-        // number the ground tools read) is what is planted or cleared. A tile that already carries
-        // a plant is left as it is, so a repeat adds nothing; with NONE in hand a left click
-        // clears, as a right click always did.
-        return left && !plant_none_
-                   ? add_scenery_brush(parsed_.map, plant_kind_, corner.x, corner.y, radius_) > 0
-                   : remove_scenery_brush(parsed_.map, corner.x, corner.y, radius_) > 0;
+        // ERASING, the whole disc at once: the right button, or the left with NONE in hand.
+        // Planting never comes here -- it drips (`drip`). `corner` is the TILE (`centre`).
+        return remove_scenery_brush(parsed_.map, corner.x, corner.y, radius_) > 0;
     }
     if (tool_ == EditTool::Terrain) {
         return left && paint_terrain(parsed_.map, corner.x, corner.y, radius_, terrain_kind_) > 0;
@@ -416,6 +412,44 @@ bool MapEditor::brush_at(const Corner& corner, bool left, int step) {
     }
     return left && tool_ == EditTool::Flatten
            && flatten_ground(parsed_.map, corner.x, corner.y, radius_, flatten_height_) > 0;
+}
+
+bool MapEditor::plants(input::MouseButton button) const noexcept {
+    return tool_ == EditTool::Scenery && button == input::MouseButton::Left && !plant_none_;
+}
+
+PlantDrip& MapEditor::start_drip(Stroke& held) {
+    held.plant = plant_kind_;
+    held.next = held.held + plant_drip_seconds(radius_);
+    return held.drip.emplace(plant_drip(radius_, drips_++));
+}
+
+void MapEditor::drip(Stroke& held, PlantDrip& going) {
+    if (going.radius != radius_ || held.plant != plant_kind_) {
+        (void)start_drip(
+            held); // another brush: its own order, and a whole interval before its first
+        return;
+    }
+    if (held.held < held.next) {
+        return;
+    }
+    const std::optional<EditAim> at = aim();
+    const float interval = plant_drip_seconds(radius_);
+    bool changed = false;
+    for (int beats = 0; held.held >= held.next; ++beats) {
+        if (beats == kEditRepeatsPerFrameMax) {
+            held.next = held.held + interval;
+            break;
+        }
+        // A beat over a full disc (or off the map) passes with nothing planted: none are saved up.
+        held.next += interval;
+        changed = (at.has_value()
+                   && drip_scenery(parsed_.map, plant_kind_, going, at->tile_x, at->tile_y))
+                  || changed;
+    }
+    if (changed) {
+        scenery_edited();
+    }
 }
 
 void MapEditor::scenery_edited() {
@@ -481,16 +515,22 @@ void MapEditor::click(const input::Click& click) {
         stroke_ = Stroke{click.button, click.shift, click.ctrl};
         break;
     case EditTool::Scenery:
-        changed = brush_at(corner, left, 0);
-        if (!changed) {
-            said = left && !plant_none_
-                       ? "every tile under the brush already carries a plant"
-                       : "no plant under the brush at tile " + std::to_string(corner.x) + " "
-                             + std::to_string(corner.y);
-        }
-        // The press acts at once; holding it on is a stroke (`stroke`), at the ground brushes'
-        // pace.
+        // The press acts at once -- ONE plant, or the whole disc erased -- and holding it on is a
+        // stroke: the plants drip (`drip`), an eraser repeats at the ground brushes' pace.
         stroke_ = Stroke{click.button, click.shift, click.ctrl};
+        if (plants(click.button)) {
+            changed
+                = drip_scenery(parsed_.map, plant_kind_, start_drip(*stroke_), corner.x, corner.y);
+            if (!changed) {
+                said = "every tile under the brush already carries a plant";
+            }
+        } else {
+            changed = brush_at(corner, left, 0);
+            if (!changed) {
+                said = "no plant under the brush at tile " + std::to_string(corner.x) + " "
+                       + std::to_string(corner.y);
+            }
+        }
         break;
     case EditTool::PlayerSpawn:
     case EditTool::EnemySpawn:
@@ -532,6 +572,16 @@ void MapEditor::stroke() {
         && !((tool_ == EditTool::Flatten || tool_ == EditTool::Terrain || tool_ == EditTool::Smooth)
              && left)) {
         stroke_.reset(); // the tool changed under the button: the stroke is over
+        return;
+    }
+    // A press that planted only ever plants, and one that did not never starts to: the plant tool
+    // (or its NONE) taken up or put down under the button ends the stroke, until the next press.
+    if (held.drip.has_value() != plants(held.button)) {
+        stroke_.reset();
+        return;
+    }
+    if (held.drip.has_value()) {
+        drip(held, *held.drip);
         return;
     }
     if (held.held < held.next) {
@@ -710,25 +760,32 @@ game::Scene MapEditor::scene() {
         const bool brush
             = tool_ == EditTool::Ground || tool_ == EditTool::Flatten || tool_ == EditTool::Smooth;
         if (tool_ == EditTool::Scenery) {
-            // THE PREVIEW: what a click will leave standing, the plants themselves in the pose the
-            // click will give them (`scenery_pose` is a pure function of the tile), inside the
-            // brush's own square of tiles -- red where the click would change nothing (every tile
-            // already carries a plant, or there is none under the brush to clear).
+            // THE PREVIEW: what a click will leave standing -- the ONE plant a press will stand, on
+            // the tile and in the pose it will have (the next gesture's own order, and
+            // `scenery_pose` is a pure function of the tile), or the disc cleared -- inside the
+            // brush's own square of tiles, red where the click would change nothing (every tile
+            // already carries a plant, or there is none under the brush to clear). While the brush
+            // DRIPS only what stands is drawn, so each plant is seen to appear.
             // (only the size and the plants matter to the brush: no copy of the ground per frame)
             MapDoc after;
             after.width = parsed_.map.width;
             after.height = parsed_.map.height;
             after.scenery = parsed_.map.scenery;
-            const int changes
-                = plant_none_
-                      ? remove_scenery_brush(after, at->tile_x, at->tile_y, radius_)
-                      : add_scenery_brush(after, plant_kind_, at->tile_x, at->tile_y, radius_);
-            shown = scenery_plants(after);
-            scene_options.scenery = shown;
+            bool changes = false;
+            if (plant_none_) {
+                changes = remove_scenery_brush(after, at->tile_x, at->tile_y, radius_) > 0;
+            } else {
+                PlantDrip coming = plant_drip(radius_, drips_);
+                changes = drip_scenery(after, plant_kind_, coming, at->tile_x, at->tile_y);
+            }
+            if (!stroke_.has_value() || !stroke_->drip.has_value()) {
+                shown = scenery_plants(after);
+                scene_options.scenery = shown;
+            }
             scene_options.deploy_preview
                 = game::DeployPreview{sim::Footprint{at->tile_x - radius_, at->tile_y - radius_,
                                                      (2 * radius_) + 1, (2 * radius_) + 1},
-                                      changes > 0};
+                                      changes};
         } else if (tool_ == EditTool::Terrain) {
             // The tiles the paint reaches: the brush's own disc, outlined as its bounding square of
             // tiles, in the kind's colour -- what is about to be laid, seen before the click.

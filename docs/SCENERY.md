@@ -94,8 +94,9 @@ distance fog is applied per plant.
 ## The editor's brush (G49b)
 
 `P` takes the plant brush in the edit mode and `Tab` chooses the kind (G129: **NONE** first, then the six kinds);
-left click stands a plant on every free tile under the brush (the same `[` `]` radius as the ground tools; with NONE
-chosen it erases them instead), right click erases the plants under the brush; the plants are previewed, exactly,
-before the click. The whole of it is in README.md,
+left click stands one plant on a free tile under the brush (the same `[` `]` radius as the ground tools) and, held,
+drips one after another, scattered, until the brush is full (G160: one each 0.25 s in a 5-wide brush, more often in a
+wider one); with NONE chosen it erases the plants under the brush at once, as a right click does; the plant a click
+will stand is previewed, exactly, before the click. The whole of it is in README.md,
 "The edit mode", and the header of `include/protekt/app/map_editor.hpp`. The brush edits the document
-(`app::add_scenery_brush`, `remove_scenery_brush`) and nothing else: no ground, pool or spawn, no sim.
+(`app::drip_scenery`, `remove_scenery_brush`) and nothing else: no ground, pool or spawn, no sim.

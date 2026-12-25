@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
+#include "protekt/rng.hpp"
 #include "protekt/sim/pool.hpp"
 #include "protekt/sim/steering.hpp"
 #include "protekt/world/world.hpp"
@@ -291,9 +293,10 @@ int remove_scenery(MapDoc& map, int x, int y) {
     return count;
 }
 
-int add_scenery_brush(MapDoc& map, game::SceneryKind kind, int cx, int cy, int radius) {
-    // The tiles that carry a plant already, of any kind: one lookup for the whole disc, so a click
-    // is one pass and a held brush that comes back to the same place adds nothing.
+namespace {
+
+/// The tiles that carry a plant already, of any kind: one lookup for a whole disc.
+[[nodiscard]] std::vector<char> planted_tiles(const MapDoc& map) {
     std::vector<char> taken(
         static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height), 0);
     for (const MapScenery& plant : map.scenery) {
@@ -301,6 +304,13 @@ int add_scenery_brush(MapDoc& map, game::SceneryKind kind, int cx, int cy, int r
             taken[static_cast<std::size_t>(map.index(plant.x, plant.y))] = 1;
         }
     }
+    return taken;
+}
+
+} // namespace
+
+int add_scenery_brush(MapDoc& map, game::SceneryKind kind, int cx, int cy, int radius) {
+    std::vector<char> taken = planted_tiles(map);
     int added = 0;
     for (const Corner& tile : brush_corners(map, cx, cy, radius)) { // row-major, on the map
         char& there = taken[static_cast<std::size_t>(map.index(tile.x, tile.y))];
@@ -315,6 +325,50 @@ int add_scenery_brush(MapDoc& map, game::SceneryKind kind, int cx, int cy, int r
         }
     }
     return added;
+}
+
+float plant_drip_seconds(int radius) noexcept {
+    const int width = (2 * std::clamp(radius, kBrushRadiusMin, kBrushRadiusMax)) + 1;
+    return kPlantDripSeconds * static_cast<float>(kPlantDripWidth) / static_cast<float>(width);
+}
+
+PlantDrip plant_drip(int radius, std::uint64_t seed) {
+    PlantDrip drip;
+    drip.radius = std::clamp(radius, kBrushRadiusMin, kBrushRadiusMax);
+    // The brush's own disc, whole: taken in the middle of a sheet just big enough to hold it.
+    MapDoc sheet;
+    sheet.width = (2 * drip.radius) + 1;
+    sheet.height = sheet.width;
+    drip.order = brush_corners(sheet, drip.radius, drip.radius, drip.radius);
+    for (Corner& offset : drip.order) {
+        offset.x -= drip.radius;
+        offset.y -= drip.radius;
+    }
+    rng::SplitMix64 stream(seed);
+    for (std::size_t left = drip.order.size(); left > 1; --left) { // Fisher-Yates
+        std::swap(drip.order[left - 1],
+                  drip.order[stream.bounded(static_cast<std::uint32_t>(left))]);
+    }
+    return drip;
+}
+
+bool drip_scenery(MapDoc& map, game::SceneryKind kind, PlantDrip& drip, int cx, int cy) {
+    const std::vector<char> taken = planted_tiles(map);
+    for (std::size_t tried = 0; tried < drip.order.size(); ++tried) {
+        const Corner offset = drip.order[drip.next];
+        drip.next = (drip.next + 1) % drip.order.size();
+        const int x = cx + offset.x;
+        const int y = cy + offset.y;
+        if (on_map(map, x, y) && taken[static_cast<std::size_t>(map.index(x, y))] == 0) {
+            MapScenery plant;
+            plant.kind = kind;
+            plant.x = x;
+            plant.y = y;
+            map.scenery.push_back(plant);
+            return true;
+        }
+    }
+    return false;
 }
 
 int remove_scenery_brush(MapDoc& map, int cx, int cy, int radius) {

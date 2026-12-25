@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -131,6 +133,30 @@ int remove_scenery(MapDoc& map, int x, int y);
 /// same map gives the same file. A tile that ALREADY CARRIES A PLANT (of any kind) is left as it
 /// is, so a plant is never doubled; off-map tiles are not in the disc. Returns how many were added.
 int add_scenery_brush(MapDoc& map, game::SceneryKind kind, int cx, int cy, int radius);
+
+/// THE PLANT DRIP (G160). Harri: "the drip sounds good. Let's just go with 0.25 in a 5x5, and more
+/// frequently in a bigger brush". A held plant brush stands ONE plant at a time, one each
+/// `plant_drip_seconds(radius)`: `kPlantDripSeconds` in a brush `kPlantDripWidth` tiles wide, and
+/// the rate grows with the brush's WIDTH (2 * radius + 1), so a brush twice as wide plants twice as
+/// often. Turn `kPlantDripSeconds` to make every brush quicker or slower.
+inline constexpr float kPlantDripSeconds = 0.25F;
+inline constexpr int kPlantDripWidth = 5;
+[[nodiscard]] float plant_drip_seconds(int radius) noexcept;
+
+/// ONE GESTURE'S ORDER: the brush's disc (`brush_corners`), as offsets from its centre tile, each
+/// once, SHUFFLED by `seed`. The drip goes round it from `next`; being offsets, it holds good
+/// wherever the brush is dragged.
+struct PlantDrip {
+    int radius{};
+    std::vector<Corner> order{};
+    std::size_t next{};
+};
+[[nodiscard]] PlantDrip plant_drip(int radius, std::uint64_t seed);
+
+/// Stands ONE plant of `kind` on the drip's next tile, about centre tile (cx, cy), that is on the
+/// map and carries no plant of any kind, and moves the drip on past it. False, and nothing changed,
+/// when the disc has no such tile: it is full.
+bool drip_scenery(MapDoc& map, game::SceneryKind kind, PlantDrip& drip, int cx, int cy);
 
 /// G129: ERASES every plant on every tile within the same disc; returns how many plants went.
 int remove_scenery_brush(MapDoc& map, int cx, int cy, int radius);

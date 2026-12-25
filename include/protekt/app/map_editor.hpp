@@ -55,22 +55,21 @@ namespace protekt::app {
 ///              tile under the crosshair. 7 FLAT, 8 ROUGH, 9 RIDGE, 0 CRATER choose the kind (and
 ///              take the tool in hand). The preview is the brush's square drawn in the kind's own
 ///              colour (`terrain_preview_colour`), the HUD and the menu name the kind (G44).
-///   P PLANT   (G49b, G129) left click STANDS a plant of the chosen kind on EVERY free tile
-///              under the brush (`add_scenery_brush`: the very disc and the very radius the ground
-///              tools read, filled row-major, a tile that already carries a plant left as it is, so
-///              never doubled); right click ERASES every plant under the brush
+///   P PLANT   (G49b, G129) left click STANDS ONE plant of the chosen kind on a free tile
+///              under the brush (the very disc and the very radius the ground tools read; a tile
+///              that already carries a plant is passed over, so never doubled); HELD, it DRIPS
+///              (G160): one more each `plant_drip_seconds` -- 0.25 s in a 5-wide brush, sooner in a
+///              wider one -- in an order shuffled anew each press, wherever the crosshair is, until
+///              the disc is full. Right click ERASES every plant under the brush at once
 ///              (`remove_scenery_brush`). TAB chooses the next stop of the cycle (Shift+TAB the one
 ///              before; the WHEEL turns it too, G78): NONE, tree, rock, shrub, grass, bush,
 ///              thicket. With NONE chosen a LEFT click erases as the right does; the HUD and the
 ///              menu read `PLANT NONE` or `PLANT <kind>`. BEFORE THE CLICK what it will leave
-///              standing is drawn -- each plant's pose is a pure function of its tile
-///              (`game::scenery_pose`), so the preview is exact -- inside the brush's square of
-///              tiles, which is red where the click would change nothing. HELD, it keeps the ground
-///              brushes' cadence exactly (G25): nothing inside `kEditRepeatDelaySeconds`, then one
-///              a `kEditRepeatSeconds` (10 a second at the most) wherever the crosshair is, and a
-///              drag lays one clump each `max(1, radius)` tiles of the way. A brush held STILL lays
-///              its clump and then nothing, since a tile that carries a plant takes no second. A
-///              plant is drawn and nothing else: it may go on any tile, solid or not.
+///              standing is drawn -- the one plant, on the very tile and in the very pose it will
+///              have -- inside the brush's square of tiles, which is red where the click would
+///              change nothing; while it drips only what stands is drawn. A held ERASER keeps the
+///              ground brushes' cadence (G25). A plant is drawn and nothing else: it may go on any
+///              tile, solid or not.
 ///   M SMOOTH  (G74) left click takes the edge off the ground under the brush (`smooth_ground`);
 ///              HELD, it keeps going: one pass at the press, then one a `kEditRepeatSeconds` (10 a
 ///              second) after `kEditRepeatDelaySeconds` -- on the clock, never per frame -- so
@@ -250,8 +249,11 @@ private:
     /// here, where he can read it (`warned_first`).
     std::string message_{};
     std::vector<game::TileBeacon> beacons_{};
-    /// A ground brush whose button is down (G25): which button, the step its press chose, how long
-    /// it has been held, when it next repeats, and where it last applied once repeating.
+    /// A brush whose button is down (G25): which button, the step its press chose, how long it has
+    /// been held, when it next repeats, and where it last applied once repeating. A press that
+    /// PLANTS carries its drip too (G160): the order it goes in and the kind it plants, `next`
+    /// being when the next plant falls. It lives and dies with the stroke, so nothing of it is left
+    /// to fire later: the release, another press, and a change of tool all end it.
     struct Stroke {
         input::MouseButton button{input::MouseButton::Left};
         bool shift{};
@@ -260,8 +262,13 @@ private:
         float next{kEditRepeatDelaySeconds};
         bool repeating{};
         Corner last{};
+        std::optional<PlantDrip> drip{};
+        game::SceneryKind plant{};
     };
     std::optional<Stroke> stroke_{};
+    /// How many drips there have been: the seed of the next one's order, so each press has its own
+    /// and the preview knows the one that is coming.
+    std::uint64_t drips_{};
 
     [[nodiscard]] game::SceneOptions options() const;
     /// G50: the time of day to DRAW, in place of the map's own (`--time-of-day`). For looking only:
@@ -279,8 +286,16 @@ private:
     void click(const input::Click& click);
     /// The held brush's frame: its repeats and its drag, once past the delay.
     void stroke();
-    /// One application of the ground brush in hand at `corner`, the document only; true if it
-    /// changed. The caller installs the changed ground once for however many it made.
+    /// Whether `button` stands plants as the editor now is: the plant tool, a kind in hand, left.
+    [[nodiscard]] bool plants(input::MouseButton button) const noexcept;
+    /// Gives `held` a fresh drip of the brush in hand, its next plant a whole interval away.
+    PlantDrip& start_drip(Stroke& held);
+    /// The held plant brush's frame (G160): a plant for each interval gone by. `going` is the
+    /// stroke's own drip.
+    void drip(Stroke& held, PlantDrip& going);
+    /// One application of the brush in hand (ground, or the plant eraser) at `corner`, the document
+    /// only; true if it changed. The caller installs the changed ground once for however many it
+    /// made.
     bool brush_at(const Corner& corner, bool left, int step);
     /// The document's ground changed: install it, rebuild the world, and mark the edit unsaved.
     void edited(bool ground);

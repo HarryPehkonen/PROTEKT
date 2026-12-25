@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -1212,12 +1213,12 @@ TEST(MapEditorPlants, AHeldBrushStandingStillLaysOnePlantNotOnePerFrame) {
     (void)editor.frame(press(input::MouseButton::Left, false), kExtent, kFrameSeconds);
 }
 
-TEST(MapEditorPlants, DraggingPaintsAtTheBrushSpacingAndNotOnePerPixel) {
+TEST(MapEditorPlants, DraggingDripsAlongTheWayAtTheBrushsOwnPace) {
     const ScratchMap scratch{"protekt_g49b_drag.map", proving_ground_text()};
     app::MapEditor editor{scratch.load(), scratch.path(), 0};
     editor.place_camera(over_the_middle());
-    radius_zero(editor);
     (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
+    ASSERT_EQ(editor.radius(), app::kBrushRadiusDefault);
     (void)editor.frame(press(input::MouseButton::Left), kExtent, kFrameSeconds);
     const app::EditAim start = editor.aim().value_or(app::EditAim{-1, -1, {}});
     ASSERT_GE(start.tile_x, 0) << "the crosshair is on the map";
@@ -1229,20 +1230,15 @@ TEST(MapEditorPlants, DraggingPaintsAtTheBrushSpacingAndNotOnePerPixel) {
         end = editor.aim().value_or(end);
     }
     (void)editor.frame(press(input::MouseButton::Left, false), kExtent, kFrameSeconds);
-    const std::size_t laid = editor.doc().scenery.size();
     const int travelled
         = std::max(std::abs(end.tile_x - start.tile_x), std::abs(end.tile_y - start.tile_y));
     ASSERT_GE(travelled, 6) << "the drag must have gone somewhere for this to mean anything";
-    EXPECT_GT(laid, 1U) << "a held brush paints along the drag";
-    // THE GROUND BRUSHES' CADENCE, not one per frame or per pixel: after the 0.3 s delay a repeat
-    // every 0.1 s (and a drag dab, which restarts that clock, each max(1, radius) tiles). So over
-    // this drag at most one plant per repeat tick, and a long way fewer than the 40 frames it took.
-    const float held = 40.0F * kFrameSeconds;
-    const int ceiling
-        = static_cast<int>((held - app::kEditRepeatDelaySeconds) / app::kEditRepeatSeconds) + 2;
-    EXPECT_LE(static_cast<int>(laid), ceiling) << "travelled " << travelled;
-    EXPECT_LT(laid, 40U / 2U);
-    // And no two of them on one tile.
+    // 1.33 s of holding: the press's own plant, then one each 0.25 s -- however far it went.
+    EXPECT_EQ(editor.doc().scenery.size(), 6U) << "travelled " << travelled;
+    // Along the way, not all where the button went down; and no two of them on one tile.
+    const app::MapScenery last = editor.doc().scenery.back();
+    EXPECT_GT(std::max(std::abs(last.x - start.tile_x), std::abs(last.y - start.tile_y)),
+              app::kBrushRadiusDefault);
     std::set<std::pair<int, int>> tiles;
     for (const app::MapScenery& p : editor.doc().scenery) {
         EXPECT_TRUE(tiles.insert({p.x, p.y}).second);
@@ -1325,6 +1321,25 @@ TileSet disc_tiles(const app::MapDoc& map, int cx, int cy, int radius) {
         out.emplace(c.x, c.y);
     }
     return out;
+}
+
+/// G160: holds the plant brush down until its disc is full (or it plainly never will be), and lets
+/// go: the clump one click used to lay.
+void hold_until_full(app::MapEditor& editor) {
+    const app::EditAim aim = editor.aim().value_or(app::EditAim{});
+    const TileSet disc = disc_tiles(editor.doc(), aim.tile_x, aim.tile_y, editor.radius());
+    const auto full = [&] {
+        const std::vector<std::pair<int, int>> laid = plant_tiles(editor.doc());
+        const TileSet planted(laid.begin(), laid.end());
+        return std::all_of(disc.begin(), disc.end(),
+                           [&](const auto& tile) { return planted.count(tile) != 0; });
+    };
+    (void)editor.frame(press(input::MouseButton::Left), kExtent, kFrameSeconds);
+    for (int i = 0; i < 1000 && !full(); ++i) {
+        (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
+    }
+    (void)editor.frame(press(input::MouseButton::Left, false), kExtent, kFrameSeconds);
+    ASSERT_TRUE(full());
 }
 
 TEST(MapEditorPlantBrush, NoneIsTheFirstStopAndTheStatusLineAndMenuSayPlantNone) {
@@ -1417,7 +1432,7 @@ TEST(MapEditorPlantBrush, TheDocumentBrushClearsExactlyTheDiscAndNothingBeyond) 
     }
 }
 
-TEST(MapEditorPlantBrush, ALeftClickWithNoneClearsTheBrushAndOneClickWithAKindPlantsAClump) {
+TEST(MapEditorPlantBrush, ALeftClickWithNoneClearsTheWholeClumpAHeldBrushPlanted) {
     const ScratchMap scratch{"protekt_g129_click.map", proving_ground_text()};
     app::MapEditor editor{scratch.load(), scratch.path(), 0};
     editor.place_camera(over_the_middle());
@@ -1427,8 +1442,8 @@ TEST(MapEditorPlantBrush, ALeftClickWithNoneClearsTheBrushAndOneClickWithAKindPl
     const app::EditAim aim = editor.aim().value_or(app::EditAim{-1, -1, {}});
     ASSERT_GE(aim.tile_x, 0);
     const TileSet disc = disc_tiles(editor.doc(), aim.tile_x, aim.tile_y, editor.radius());
-    // ONE click with a kind in hand: a clump, the very disc, no more.
-    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+    // Held with a kind in hand: a clump, the very disc, no more.
+    hold_until_full(editor);
     const std::vector<std::pair<int, int>> laid = plant_tiles(editor.doc());
     EXPECT_EQ(TileSet(laid.begin(), laid.end()), disc);
     EXPECT_EQ(laid.size(), disc.size()) << "never two on a tile";
@@ -1488,13 +1503,13 @@ TEST(MapEditorPlantBrush, AClumpAndAClearSaveAndReopenAsPlanted) {
         editor.place_camera(over_the_middle());
         (void)editor.frame(keys(input::kKeyP), kExtent, kFrameSeconds);
         plant_to_slot(editor, 2);
-        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        hold_until_full(editor);
         ASSERT_GT(editor.doc().scenery.size(), 1U);
         // Move off, plant another clump with another kind, then clear the middle of the first.
         editor.place_camera(over_the_middle_east(10.0F));
         (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
         plant_to_slot(editor, 5);
-        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFrameSeconds);
+        hold_until_full(editor);
         editor.place_camera(over_the_middle());
         (void)editor.frame(input::InputFrame{}, kExtent, kFrameSeconds);
         radius_zero(editor);
@@ -1509,6 +1524,305 @@ TEST(MapEditorPlantBrush, AClumpAndAClearSaveAndReopenAsPlanted) {
     ASSERT_FALSE(expected.empty());
     app::MapEditor reopened{scratch.load(), scratch.path(), 0};
     EXPECT_EQ(reopened.doc().scenery, expected);
+}
+
+// ---- G160: THE PLANT BRUSH DRIPS ----------------------------------------------------------------
+// Harri: "the drip sounds good. Let's just go with 0.25 in a 5x5, and more frequently in a bigger
+// brush". Held, the plant brush stands one plant at a time, scattered over its disc; a tap stands
+// one; NONE and the right button still clear the whole disc at once.
+
+constexpr float kFine = 0.01F; // a frame short beside every interval but the widest brush's
+
+/// The plant brush over the middle, `radius` wide, a bush in hand and nothing planted.
+void take_plant_brush(app::MapEditor& editor, int radius) {
+    editor.place_camera(over_the_middle());
+    (void)editor.frame(keys(input::kKeyP), kExtent, kFine);
+    for (int i = 0; i < 9 && editor.radius() != radius; ++i) {
+        (void)editor.frame(
+            keys(editor.radius() < radius ? input::kKeyRightBracket : input::kKeyLeftBracket),
+            kExtent, kFine);
+    }
+    ASSERT_EQ(editor.radius(), radius);
+    ASSERT_FALSE(editor.plant_none());
+    ASSERT_TRUE(editor.doc().scenery.empty());
+}
+
+/// Frames with the hands still, `seconds` of them (whatever button is down stays down).
+void wait(app::MapEditor& editor, float seconds) {
+    const int frames = static_cast<int>(std::lround(seconds / kFine));
+    for (int i = 0; i < frames; ++i) {
+        (void)editor.frame(input::InputFrame{}, kExtent, kFine);
+    }
+}
+
+void hold_down(app::MapEditor& editor) {
+    (void)editor.frame(press(input::MouseButton::Left), kExtent, kFine);
+}
+
+void let_go(app::MapEditor& editor) {
+    (void)editor.frame(press(input::MouseButton::Left, false), kExtent, kFine);
+}
+
+TEST(MapEditorDrip, AFiveWideBrushDripsEveryQuarterSecondAndAWiderOneSooner) {
+    EXPECT_FLOAT_EQ(app::plant_drip_seconds(2), 0.25F);
+    EXPECT_NEAR(app::plant_drip_seconds(1), 0.417F, 0.001F);
+    EXPECT_NEAR(app::plant_drip_seconds(4), 0.139F, 0.001F);
+    EXPECT_NEAR(app::plant_drip_seconds(8), 0.0735F, 0.001F);
+    for (int radius = app::kBrushRadiusMin; radius < app::kBrushRadiusMax; ++radius) {
+        EXPECT_GT(app::plant_drip_seconds(radius), app::plant_drip_seconds(radius + 1))
+            << "radius " << radius;
+    }
+}
+
+TEST(MapEditorDrip, AHeldBrushStandsOnePlantAnIntervalAndNotMore) {
+    for (const int radius : {1, 2, 4}) {
+        const ScratchMap scratch{"protekt_g160_pace.map", proving_ground_text()};
+        app::MapEditor editor{scratch.load(), scratch.path(), 0};
+        take_plant_brush(editor, radius);
+        const float interval = 0.25F * 5.0F / static_cast<float>((2 * radius) + 1);
+        hold_down(editor);
+        EXPECT_EQ(editor.doc().scenery.size(), 1U) << "the press itself plants, at once";
+        std::size_t before = editor.doc().scenery.size();
+        float held = 0.0F;
+        for (int beat = 1; beat <= 6; ++beat) {
+            for (; held < (static_cast<float>(beat) + 0.5F) * interval; held += kFine) {
+                (void)editor.frame(input::InputFrame{}, kExtent, kFine);
+                ASSERT_LE(editor.doc().scenery.size(), before + 1U) << "one at a time";
+                before = editor.doc().scenery.size();
+            }
+            EXPECT_EQ(before, 1U + static_cast<std::size_t>(beat))
+                << "radius " << radius << ", half an interval past beat " << beat;
+        }
+    }
+}
+
+TEST(MapEditorDrip, ATapStandsExactlyOnePlantAtOnce) {
+    const ScratchMap scratch{"protekt_g160_tap.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    take_plant_brush(editor, 2);
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFine); // down and up in one frame
+    EXPECT_EQ(editor.doc().scenery.size(), 1U);
+    wait(editor, 1.0F);
+    EXPECT_EQ(editor.doc().scenery.size(), 1U) << "and nothing after it";
+    EXPECT_TRUE(editor.unsaved());
+    hold_down(editor); // a tenth of a second: a real finger's tap
+    wait(editor, 0.1F);
+    let_go(editor);
+    wait(editor, 1.0F);
+    EXPECT_EQ(editor.doc().scenery.size(), 2U);
+}
+
+TEST(MapEditorDrip, ItFillsTheDiscScatteredNeverTwiceOnATileAndStopsWhenItIsFull) {
+    const ScratchMap scratch{"protekt_g160_full.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    take_plant_brush(editor, 2);
+    const app::EditAim aim = editor.aim().value_or(app::EditAim{});
+    const TileSet disc = disc_tiles(editor.doc(), aim.tile_x, aim.tile_y, 2);
+    ASSERT_EQ(disc.size(), 21U);
+    hold_down(editor);
+    wait(editor, 4.9F);
+    EXPECT_EQ(editor.doc().scenery.size(), 20U) << "a 5x5 is full after 5 s, and not before";
+    wait(editor, 0.2F);
+    const std::vector<std::pair<int, int>> laid = plant_tiles(editor.doc());
+    EXPECT_EQ(laid.size(), 21U) << "never two on a tile";
+    EXPECT_EQ(TileSet(laid.begin(), laid.end()), disc) << "the very disc, all of it";
+    EXPECT_FALSE(std::is_sorted(laid.begin(), laid.end(), [](const auto& a, const auto& b) {
+        return a.second != b.second ? a.second < b.second : a.first < b.first;
+    })) << "scattered, not row by row";
+    const app::MapDoc full = editor.doc();
+    wait(editor, 2.0F);
+    EXPECT_EQ(editor.doc(), full) << "full: nothing more, however long it is held";
+    // Still held, and taken to fresh ground: it goes on there.
+    editor.place_camera(over_the_middle_east(10.0F));
+    wait(editor, 0.3F);
+    EXPECT_GT(editor.doc().scenery.size(), full.scenery.size());
+    EXPECT_LE(editor.doc().scenery.size(), full.scenery.size() + 2U) << "no backlog is dumped";
+}
+
+TEST(MapEditorDrip, TheOrderIsTheWholeDiscOnceShuffledAnewEachGesture) {
+    const app::MapDoc map = app::parse_map(proving_ground_text()).map;
+    for (int radius = app::kBrushRadiusMin; radius <= app::kBrushRadiusMax; ++radius) {
+        const app::PlantDrip drip = app::plant_drip(radius, 7);
+        TileSet tiles;
+        for (const app::Corner& off : drip.order) {
+            EXPECT_TRUE(tiles.emplace(30 + off.x, 30 + off.y).second) << "twice";
+        }
+        EXPECT_EQ(tiles, disc_tiles(map, 30, 30, radius)) << "radius " << radius;
+    }
+    EXPECT_EQ(app::plant_drip(2, 7).order, app::plant_drip(2, 7).order);
+    EXPECT_NE(app::plant_drip(2, 7).order, app::plant_drip(2, 8).order);
+
+    // In the hand: two gestures on the same bare ground do not plant in the same order.
+    const ScratchMap scratch{"protekt_g160_order.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    take_plant_brush(editor, 2);
+    std::array<std::vector<std::pair<int, int>>, 2> orders;
+    for (auto& order : orders) {
+        hold_until_full(editor);
+        order = plant_tiles(editor.doc());
+        (void)editor.frame(click(input::MouseButton::Right), kExtent, kFine);
+        ASSERT_TRUE(editor.doc().scenery.empty());
+    }
+    EXPECT_NE(orders[0], orders[1]);
+}
+
+TEST(MapEditorDrip, ATileThatAlreadyCarriesAnyPlantIsPassedOver) {
+    app::MapDoc map = app::parse_map(proving_ground_text()).map;
+    map.scenery.clear();
+    ASSERT_EQ(app::add_scenery(map, game::SceneryKind::Thicket, 0, 0), "");
+    app::PlantDrip drip = app::plant_drip(1, 3);
+    int stood = 0;
+    while (stood < 20 && app::drip_scenery(map, game::SceneryKind::Bush, drip, 0, 0)) {
+        ++stood;
+    }
+    EXPECT_EQ(stood, 3) << "the map's corner cuts the 3 x 3 to four tiles, and one is taken";
+    EXPECT_EQ(plants_of(map, game::SceneryKind::Thicket), 1U);
+    EXPECT_EQ(plants_of(map, game::SceneryKind::Bush), 3U);
+}
+
+TEST(MapEditorDrip, ReleaseStopsItAndTheNextPressStartsItsOwnClock) {
+    const ScratchMap scratch{"protekt_g160_release.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    take_plant_brush(editor, 2);
+    hold_down(editor);
+    wait(editor, 0.2F);
+    let_go(editor);
+    wait(editor, 1.0F);
+    EXPECT_EQ(editor.doc().scenery.size(), 1U) << "letting go stops it";
+    hold_down(editor);
+    EXPECT_EQ(editor.doc().scenery.size(), 2U);
+    wait(editor, 0.2F); // with the first press's 0.2 s that is past an interval
+    EXPECT_EQ(editor.doc().scenery.size(), 2U) << "none of the last press's time is kept";
+    wait(editor, 0.1F);
+    EXPECT_EQ(editor.doc().scenery.size(), 3U);
+}
+
+TEST(MapEditorDrip, ChangingTheToolUnderTheButtonEndsItUntilTheNextPress) {
+    const ScratchMap scratch{"protekt_g160_tool.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    const app::MapDoc bare = editor.doc();
+    for (const std::int32_t tool : {input::kKey1, input::kKey1 + 1, input::kKeyM, input::kKey0}) {
+        take_plant_brush(editor, 2);
+        hold_down(editor);
+        const app::MapDoc one = editor.doc();
+        ASSERT_EQ(one.scenery.size(), 1U);
+        (void)editor.frame(keys(tool), kExtent, kFine);
+        wait(editor, 1.0F);
+        EXPECT_EQ(editor.doc(), one)
+            << "the plant drip does not become a held brush of tool key " << tool;
+        (void)editor.frame(keys(input::kKeyP), kExtent, kFine);
+        wait(editor, 1.0F);
+        EXPECT_EQ(editor.doc(), one) << "nor does it take up again when the plant tool comes back";
+        let_go(editor);
+        (void)editor.frame(click(input::MouseButton::Right), kExtent, kFine);
+        ASSERT_EQ(editor.doc(), bare);
+    }
+    // And the other way: a raise still held when he takes the plant brush plants nothing.
+    (void)editor.frame(keys(input::kKey1), kExtent, kFine);
+    hold_down(editor);
+    wait(editor, 0.5F);
+    (void)editor.frame(keys(input::kKeyP), kExtent, kFine);
+    wait(editor, 1.0F);
+    EXPECT_TRUE(editor.doc().scenery.empty());
+}
+
+TEST(MapEditorDrip, ChangingTheBrushUnderTheButtonStartsTheClockAgain) {
+    const ScratchMap scratch{"protekt_g160_brush.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    take_plant_brush(editor, 2);
+    hold_down(editor);
+    wait(editor, 0.2F);
+    // Wider: one each 0.179 s now, and 0.2 s have gone -- but not with THIS brush.
+    (void)editor.frame(keys(input::kKeyRightBracket), kExtent, kFine);
+    wait(editor, 0.15F);
+    EXPECT_EQ(editor.doc().scenery.size(), 1U) << "a stale drip fired into the new brush";
+    wait(editor, 0.05F);
+    EXPECT_EQ(editor.doc().scenery.size(), 2U) << "and then it goes on at the new brush's pace";
+    // Another kind: the same, and what comes is the new kind.
+    wait(editor, 0.1F);
+    (void)editor.frame(keys(input::kKeyTab), kExtent, kFine);
+    wait(editor, 0.15F);
+    EXPECT_EQ(editor.doc().scenery.size(), 2U);
+    wait(editor, 0.05F);
+    ASSERT_EQ(editor.doc().scenery.size(), 3U);
+    EXPECT_EQ(editor.doc().scenery.back().kind, editor.plant_kind());
+    EXPECT_NE(editor.doc().scenery.front().kind, editor.plant_kind());
+}
+
+TEST(MapEditorDrip, TurningToNoneUnderTheButtonErasesNothingAndBackPlantsNothing) {
+    const ScratchMap scratch{"protekt_g160_none.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    take_plant_brush(editor, 2);
+    plant_to_slot(editor, 1); // TREE, one notch above NONE
+    hold_down(editor);
+    wait(editor, 0.6F);
+    const app::MapDoc three = editor.doc();
+    ASSERT_EQ(three.scenery.size(), 3U);
+    (void)editor.frame(shift_tab(), kExtent, kFine);
+    ASSERT_TRUE(editor.plant_none());
+    wait(editor, 1.0F);
+    EXPECT_EQ(editor.doc(), three) << "the press was a planting one: it never turns to erasing";
+    let_go(editor);
+    // An erasing press does not turn to planting either.
+    (void)editor.frame(press(input::MouseButton::Left), kExtent, kFine);
+    ASSERT_TRUE(editor.doc().scenery.empty());
+    (void)editor.frame(keys(input::kKeyTab), kExtent, kFine);
+    ASSERT_FALSE(editor.plant_none());
+    wait(editor, 1.0F);
+    EXPECT_TRUE(editor.doc().scenery.empty());
+}
+
+TEST(MapEditorDrip, ErasingIsStillTheWholeBrushOnTheFrameOfTheClick) {
+    const ScratchMap scratch{"protekt_g160_erase.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    take_plant_brush(editor, 2);
+    hold_until_full(editor);
+    ASSERT_EQ(editor.doc().scenery.size(), 21U);
+    (void)editor.frame(click(input::MouseButton::Right), kExtent, kFine);
+    EXPECT_TRUE(editor.doc().scenery.empty()) << "the right button";
+    hold_until_full(editor);
+    plant_to_slot(editor, 0);
+    (void)editor.frame(click(input::MouseButton::Left), kExtent, kFine);
+    EXPECT_TRUE(editor.doc().scenery.empty()) << "NONE and the left";
+}
+
+/// How many plants a frame draws.
+std::size_t plants_drawn(const game::Scene& scene) {
+    std::size_t drawn = 0;
+    for (const game::SceneryBatch& batch : scene.scenery) {
+        drawn += batch.instances.size();
+    }
+    return drawn;
+}
+
+// What a click leaves standing is ONE plant now, so that is what is drawn before it -- and while
+// the brush drips, only what stands is: a disc drawn full would hide the trees appearing.
+TEST(MapEditorDrip, ThePreviewIsTheOnePlantATapWillStandAndWhileHeldOnlyWhatStands) {
+    const ScratchMap scratch{"protekt_g160_preview.map", proving_ground_text()};
+    app::MapEditor editor{scratch.load(), scratch.path(), 0};
+    take_plant_brush(editor, 2);
+    for (std::size_t tap = 1; tap <= 5; ++tap) {
+        const game::Scene shown = editor.scene();
+        EXPECT_EQ(plants_drawn(shown), tap);
+        (void)editor.frame(click(input::MouseButton::Left), kExtent, kFine);
+        ASSERT_EQ(editor.doc().scenery.size(), tap);
+        const game::SceneryPose pose = game::scenery_pose(
+            {editor.plant_kind(), editor.doc().scenery.back().x, editor.doc().scenery.back().y, 0});
+        const bool there = std::any_of(
+            shown.scenery.begin(), shown.scenery.end(), [&](const game::SceneryBatch& batch) {
+                return std::any_of(
+                    batch.instances.begin(), batch.instances.end(),
+                    [&](const game::SceneryInstance& i) {
+                        return std::abs(i.x - (pose.tile_x * game::kMetresPerTile)) < 1e-3F
+                               && std::abs(i.z - (pose.tile_y * game::kMetresPerTile)) < 1e-3F;
+                    });
+            });
+        EXPECT_TRUE(there) << "tap " << tap << " stood its plant where none was shown";
+    }
+    hold_down(editor);
+    EXPECT_EQ(plants_drawn(editor.scene()), 6U);
+    wait(editor, 0.3F);
+    EXPECT_EQ(plants_drawn(editor.scene()), 7U);
 }
 
 // ---- G75. THE EDITOR IS A WORKING VIEW: NO FOG, AND NOON ----------------------------------------
