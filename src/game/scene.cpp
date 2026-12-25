@@ -39,6 +39,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace protekt::game {
 
@@ -5707,7 +5708,9 @@ void append_statistics(std::vector<SceneVertex>& out, const SceneOptions& option
 void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& options,
                        const sim::Sim& sim, std::span<const sim::UnitId> selected) {
     const bool wants_menu = options.show_menu && options.menu != nullptr && !options.menu->empty();
-    if (options.row == nullptr && !wants_menu) {
+    // G158: a notice is enough on its own. A watch has no row and no menu, and its status line and
+    // a refused script's reason were never drawn.
+    if (options.row == nullptr && !wants_menu && options.notice.empty()) {
         return;
     }
     const float px = static_cast<float>(options.extent.height) * kHudPerFrameHeight;
@@ -6100,10 +6103,22 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
     if (!options.notice.empty()) {
         const float cell = kStripNoticeCell * px;
         const float notice_left = kStripMarginPixels * px + pad;
+        std::vector<std::string_view> rows; // G158: one per line of the notice; nearly always one
+        for (std::string_view rest = options.notice; !rest.empty();) {
+            rows.push_back(rest.substr(0, rest.find('\n')));
+            rest.remove_prefix(std::min(rest.size(), rows.back().size() + 1));
+        }
+        const auto longest = std::max_element(rows.begin(), rows.end(),
+                                              [](auto a, auto b) { return a.size() < b.size(); });
+        const float row_step = 8.0F * cell; // a letter's five cells, and three between
+        const float rows_h = (static_cast<float>(rows.size() - 1) * row_step) + (5.0F * cell);
         plate(kStripMarginPixels * px, notice_top - pad,
-              notice_left + word_width(options.notice, cell) + pad,
-              notice_top + (5.0F * cell) + pad, kStripSelected, PlateStyle::Glass);
-        ink_text(options.notice, notice_left, notice_top, cell, kStripSelected);
+              notice_left + word_width(*longest, cell) + pad, notice_top + rows_h + pad,
+              kStripSelected, PlateStyle::Glass);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            ink_text(rows.at(i), notice_left, notice_top + (static_cast<float>(i) * row_step), cell,
+                     kStripSelected);
+        }
     }
     // THE COMMAND MENU, in the order it was handed: never sorted, never renumbered, and the key is
     // drawn as the label it is ("SPACE", "~", "9"), so the harvester's missing 6, 7 and 8 stay a

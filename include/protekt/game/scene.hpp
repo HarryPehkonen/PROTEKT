@@ -1680,7 +1680,9 @@ struct SceneOptions {
     /// for that one writer; the scene only reads it.
     RowState* row{nullptr};
     /// One line under the row, for what a function key just said ("Unit 4 is destroyed."). Empty
-    /// draws none. The app holds it for a few seconds; the scene only draws it.
+    /// draws none. The app holds it for a few seconds; the scene only draws it. G158: a '\n' starts
+    /// another row of the same plate, which reaches into the menu's place: a watch, which has no
+    /// menu, is the one that uses it.
     std::string notice{};
     /// The numbered command menu (RB0.5): `menu_rows`'s rows drawn down the left of the frame,
     /// under the strip and the notice line, in the order given -- the gap where 6, 7 and 8 would

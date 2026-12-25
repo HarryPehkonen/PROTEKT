@@ -3,12 +3,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "protekt/ai/scripted.hpp"
 #include "protekt/app/fly_camera.hpp"
 #include "protekt/app/order_gate.hpp"
+#include "protekt/app/script_reload.hpp"
 #include "protekt/game/building_cache.hpp"
 #include "protekt/game/climate.hpp"
 #include "protekt/game/scene.hpp"
@@ -87,6 +90,23 @@ public:
     /// G152: where a commander's order for the other side's unit is said to be refused.
     void say_refusals(std::ostream* to) noexcept;
 
+    /// G158, EDIT THE PLAN WHILE WATCHING: from here on the scenario file at `path` is looked at
+    /// once a second of game time and, when it changes, BOTH sides' scripts are re-applied between
+    /// two ticks, each to its own commander -- or neither is (`apply_watched_scripts`). `live_text`
+    /// is the file as the battle opened on it, `layout` the `--layout` it was opened with. Only the
+    /// scripts are read again: the units, the fog, the ground and the light stay the battle's. The
+    /// streams are told of each version and each refusal, and outlive the watcher.
+    void watch_script(std::string path, std::string live_text, std::string layout,
+                      std::ostream& out, std::ostream& err);
+    /// G158: the scripts that went live after the opening one (none without `watch_script`).
+    [[nodiscard]] std::size_t reloads() const noexcept {
+        return script_watch_.has_value() ? script_watch_->versions().size() : 0;
+    }
+    /// The notice line: the status line, or for a few seconds what came of the last reload. A
+    /// refusal is the parser's own sentence, in the capitals the HUD font has, on as many rows as
+    /// it needs.
+    [[nodiscard]] std::string notice() const;
+
     /// The picture as it stands: the whole world, nothing hidden.
     [[nodiscard]] game::Scene scene();
 
@@ -108,6 +128,7 @@ public:
 
 private:
     void judge();
+    void poll_script(const sim::Observation& player_view, const sim::Observation& enemy_view);
     [[nodiscard]] std::string faction_name(sim::Side side) const;
 
     sim::Tick target_{};
@@ -117,6 +138,12 @@ private:
     ai::ScriptedCommander enemy_;
     OrderGate player_orders_{sim::Side::Player};
     OrderGate enemy_orders_{sim::Side::Enemy};
+    std::optional<ScriptWatch> script_watch_{}; ///< G158
+    std::string layout_{};
+    std::ostream* out_{nullptr};
+    std::ostream* err_{nullptr};
+    std::string reload_notice_{};
+    sim::Tick reload_notice_until_{0};
     FlyCamera flyer_{};
     game::TerrainCache terrain_;
     game::TerrainBake bake_;

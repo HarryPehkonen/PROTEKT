@@ -173,6 +173,7 @@ struct Options {
     std::string layout{}; ///< G85: `--layout NAME`: force the script's layout (empty: the seed's)
     /// G81 `--watch-script`: while the battle runs, look at the `--scenario` file once a second of
     /// game time, and when it changes apply its script between two ticks (`script_reload.hpp`).
+    /// G158: beside `--watch` it applies both sides' scripts, or neither.
     /// Off, the battle is bit-identical to one with no such flag.
     bool watch_script{false};
     /// G86 `--fog`: the knowledge model on, whatever the scenario's `[fog]` says. Off, the
@@ -350,7 +351,8 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
     {"--situation-report", "FILE",
      "G83: every 300 ticks write what the enemy commander knows and plans to FILE (replaced)"},
     {"--watch-script", "",
-     "G81: while playing, apply the --scenario file's script when it changes"},
+     "G81: while playing, apply the --scenario file's script when it changes (G158: with --watch, "
+     "both sides' scripts, or neither if the file is refused)"},
     {"--script-trace", "FILE",
      "G90: one plain line per script wave/hold/economy thing per think, saying what it waits for "
      "(- is stderr; costs about one short line per thing per 30 ticks, nothing when off)"},
@@ -2045,13 +2047,12 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
-        const std::array<std::pair<bool, std::string_view>, 7> unwatched = {
+        const std::array<std::pair<bool, std::string_view>, 6> unwatched = {
             {{options.edit, "--edit"},
              {options.afterlife, "--afterlife (nobody is driven in a watch, so no seat can die)"},
              {options.inspect, "--inspect (a watch already sees every unit, with no fog for you)"},
              {options.alien, "--alien (nobody is driven in a watch: [script.human] is the player "
                              "side's, [script.alien] the enemy's)"},
-             {options.watch_script, "--watch-script"},
              {!options.script_trace.empty(), "--script-trace"},
              {!options.situation_report.empty(), "--situation-report"}}};
         for (const auto& [given, name] : unwatched) {
@@ -2434,6 +2435,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             // A run of N frames at P ticks a frame must total EXACTLY N*P ticks, whatever P is:
             // the end belongs to the battle, not to the pace (G98). `frames == 0` is unbounded.
             watcher.run_to(options.frames == 0 ? 0 : options.frames * options.ticks_per_frame);
+            if (options.watch_script) { // G158: one file, both commanders
+                watcher.watch_script(scenario_source.path, scenario_source.text, options.layout,
+                                     out, err);
+            }
             end = watch_play(watcher, *presenter, options, frame, out, err);
             capture_note = ", tick " + std::to_string(watcher.tick()) + ", hash "
                            + std::to_string(watcher.state_hash());

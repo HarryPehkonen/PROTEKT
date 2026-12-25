@@ -57,6 +57,18 @@ struct ScriptApply {
                                                const sim::Bases* bases = nullptr,
                                                bool playing_alien = false);
 
+/// G158: THE SAME FOR A `--watch`, WHERE BOTH SIDES ARE SCRIPTED: `[script.human]` goes to `player`
+/// and `[script.alien]` to `enemy` (`sim::choose_watch_scripts`), each on its own side's
+/// observation of one tick. ALL OR NOTHING: the file must still be one a watch could open on
+/// (`sim::watch_refusal`), both scripts pass every check, and both reloads are rehearsed on copies
+/// before either commander is touched; on any refusal BOTH are as they were. `unfilled` is the two
+/// sides' together.
+[[nodiscard]] ScriptApply
+apply_watched_scripts(std::string_view text, ai::ScriptedCommander& player,
+                      const sim::Observation& player_now, ai::ScriptedCommander& enemy,
+                      const sim::Observation& enemy_now, std::uint64_t seed, int width, int height,
+                      std::string_view layout, const sim::Bases& bases);
+
 /// Watches ONE file for a newer script. THE COST: one `last_write_time` and one `file_size`
 /// (two stat calls, no read) every `kScriptPollTicks` ticks -- about two syscalls a second, and
 /// nothing on the other 29 ticks of 30. A changed file is read and parsed once (well under a
@@ -77,6 +89,17 @@ public:
               int width, int height, std::ostream& out, std::ostream& err,
               std::string_view layout = {});
 
+    /// G158: `poll` for a `--watch`: the same file, period and record, offered to both sides'
+    /// commanders (`apply_watched_scripts`). Nothing when there was nothing new to offer, else what
+    /// came of the offer -- so the watcher can be told on the screen as well as on `out` / `err`.
+    /// Needs `set_bases`.
+    std::optional<ScriptApply> poll_watched(const sim::Observation& player_now,
+                                            ai::ScriptedCommander& player,
+                                            const sim::Observation& enemy_now,
+                                            ai::ScriptedCommander& enemy, std::uint64_t seed,
+                                            int width, int height, std::ostream& out,
+                                            std::ostream& err, std::string_view layout = {});
+
     /// G93: the battle's bases, for a newer script's relative points (`resolve_points`).
     void set_bases(const sim::Bases& bases) noexcept { bases_ = bases; }
     /// G97: the side the player drives, which picks the live section of a newer script.
@@ -91,6 +114,12 @@ private:
         bool operator==(const Stamp&) const = default;
     };
     [[nodiscard]] std::optional<Stamp> stamp() const;
+    /// The file's bytes when a look is due at `tick` and they are not the live version's.
+    [[nodiscard]] std::optional<std::string> newer_text(sim::Tick tick);
+    /// Records `text` as the version live from `tick`, and says so.
+    void accept(std::string text, sim::Tick tick, int unfilled, std::ostream& out);
+    /// Says once that the newer text was refused; returns the sentence a trace repeats.
+    std::string refuse(std::string_view error, sim::Tick tick, std::ostream& err) const;
 
     std::string path_;
     std::string live_text_;

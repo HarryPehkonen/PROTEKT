@@ -91,6 +91,17 @@ struct ScenarioParse {
 [[nodiscard]] ScenarioParse load_scenario_data(std::string_view text,
                                                const std::vector<std::string>& known_waves = {});
 
+/// G158: the waves each side has already sent, for a file whose TWO sections are both live.
+struct SentWaves {
+    std::vector<std::string> human{};
+    std::vector<std::string> alien{};
+};
+
+/// `load_scenario_data` for a file reloaded under a `--watch`: `[script.human]` may come `after`
+/// (or hold `from`) a wave the humans have sent, `[script.alien]` one the aliens have, and neither
+/// may name the other's.
+[[nodiscard]] ScenarioParse load_watched_scenario(std::string_view text, const SentWaves& sent);
+
 /// G89: THE PARSER'S VOCABULARY AS DATA. The tables a scenario may open and the keys each takes are
 /// written ONCE, in `scenario_toml.cpp`; the parser's "is this a key of this table" checks read
 /// them and so does `scenario_template()`. A key added to the parser's table is in the template,

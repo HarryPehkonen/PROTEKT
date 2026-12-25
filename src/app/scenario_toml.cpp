@@ -654,7 +654,9 @@ public:
     Reader() = default;
     /// G81: the names of waves an EARLIER version of the script already sent, which `after` may
     /// still name.
-    explicit Reader(std::vector<std::string> known_waves) : known_waves_(std::move(known_waves)) {}
+    explicit Reader(const std::vector<std::string>& known) : known_waves_{known, known, known} {}
+    /// G158: the same, each section knowing only its own side's.
+    explicit Reader(const SentWaves& sent) : known_waves_{{{}, sent.alien, sent.human}} {}
     std::string line(int number, std::string_view text);
     std::string finish();
     /// The groups read so far; call once, after finish().
@@ -707,7 +709,8 @@ private:
         Fog     ///< G86: `[fog]`
     };
 
-    std::vector<std::string> known_waves_{};
+    /// By section, as `parts_` is: `[script]`, `[script.alien]`, `[script.human]`.
+    std::array<std::vector<std::string>, 3> known_waves_{};
     sim::ScenarioData data_{};
     Pending pending_{};
     Open open_{Open::Nothing};
@@ -1615,6 +1618,7 @@ std::string Reader::check_script_names() {
 
 std::string Reader::check_one_script_names() {
     sim::Script& script = this->script();
+    const std::vector<std::string>& sent = known_waves_.at(section_);
     for (std::size_t i = 0; i < script.waves.size(); ++i) {
         script.waves.at(i).line = part().wave_lines.at(i); // G121: for a refusal made at go-live
     }
@@ -1654,15 +1658,14 @@ std::string Reader::check_one_script_names() {
                                        "\"human\", \"alien\" or \"enemy\"");
         }
         if (!wave.at.has_value() && wave.when == sim::WaveWhen::Tick) {
-            bool earlier = std::find(known_waves_.begin(), known_waves_.end(), wave.after)
-                           != known_waves_.end();
+            bool earlier = std::find(sent.begin(), sent.end(), wave.after) != sent.end();
             for (std::size_t j = 0; j < i; ++j) {
                 earlier = earlier || script.waves.at(j).name == wave.after;
             }
             if (!earlier) {
                 return at_line(line, "wave \"" + wave.name + "\" comes 'after' \"" + wave.after
                                          + "\", which is no wave written before it"
-                                         + (known_waves_.empty()
+                                         + (sent.empty()
                                                 ? std::string()
                                                 : " and none an earlier script version has sent"));
             }
@@ -1708,8 +1711,7 @@ std::string Reader::check_one_script_names() {
         if (!hold.from.empty()
             && !std::any_of(script.waves.begin(), script.waves.end(),
                             [&](const sim::ScriptWave& w) { return w.name == hold.from; })
-            && std::find(known_waves_.begin(), known_waves_.end(), hold.from)
-                   == known_waves_.end()) {
+            && std::find(sent.begin(), sent.end(), hold.from) == sent.end()) {
             return at_line(line, "the hold at \"" + hold.at + "\" is 'from' \"" + hold.from
                                      + "\", which is no wave of this script");
         }
@@ -2143,11 +2145,8 @@ std::string Reader::finish() {
     return {};
 }
 
-} // namespace
-
-ScenarioParse load_scenario_data(std::string_view text, const std::vector<std::string>& known) {
+ScenarioParse read_all(std::string_view text, Reader reader) {
     ScenarioParse parse;
-    Reader reader(known);
     int number = 0;
     while (!text.empty()) {
         const std::size_t newline = text.find('\n');
@@ -2164,6 +2163,16 @@ ScenarioParse load_scenario_data(std::string_view text, const std::vector<std::s
         parse.data = reader.take();
     }
     return parse;
+}
+
+} // namespace
+
+ScenarioParse load_scenario_data(std::string_view text, const std::vector<std::string>& known) {
+    return read_all(text, Reader(known));
+}
+
+ScenarioParse load_watched_scenario(std::string_view text, const SentWaves& sent) {
+    return read_all(text, Reader(sent));
 }
 
 ScenarioParse load_scenario_file(const std::string& path) {

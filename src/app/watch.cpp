@@ -1,6 +1,7 @@
 #include "protekt/app/watch.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <utility>
 
@@ -14,7 +15,32 @@ namespace protekt::app {
 namespace {
 constexpr int kWatchViewRadiusTiles
     = 64; ///< the edit mode's: the whole of a small map from a corner
+
+/// G158: how long what came of a reload stays on the notice line. A refusal is a sentence he has to
+/// read and act on in another window, so it stays longer than a word that all is well.
+constexpr sim::Tick kReloadedTicks = 3 * sim::kTicksPerSecond;
+constexpr sim::Tick kRefusedTicks = 15 * sim::kTicksPerSecond;
+
+/// `text` in the HUD's capitals, broken at spaces into rows of at most `columns` letters.
+std::string in_rows(std::string_view text, std::size_t columns) {
+    std::string rows;
+    std::size_t used = 0;
+    while (!text.empty()) {
+        const std::string_view word = text.substr(0, text.find(' '));
+        text.remove_prefix(std::min(text.size(), word.size() + 1));
+        if (!rows.empty()) {
+            const bool fits = used + 1 + word.size() <= columns;
+            rows += fits ? ' ' : '\n';
+            used = fits ? used + 1 : 0;
+        }
+        for (const char letter : word) {
+            rows += static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+        }
+        used += word.size();
+    }
+    return rows;
 }
+} // namespace
 
 game::Camera Watcher::start_eye(const WatchSetup& setup) {
     // The editor starts at the south edge looking north and down (`kEditStartPitch`) from
@@ -87,10 +113,13 @@ std::uint32_t Watcher::advance(std::uint32_t ticks) {
     std::vector<sim::Order> orders;
     for (; ran < want && !over(); ++ran) {
         orders.clear();
-        player_.think(sim::observe(sim_, sim::Side::Player), orders);
+        const sim::Observation player_view = sim::observe(sim_, sim::Side::Player);
+        const sim::Observation enemy_view = sim::observe(sim_, sim::Side::Enemy);
+        poll_script(player_view, enemy_view); // G158: between two ticks, before either thinks
+        player_.think(player_view, orders);
         player_orders_.check(sim_, orders, 0);
         const std::size_t before_enemy = orders.size();
-        enemy_.think(sim::observe(sim_, sim::Side::Enemy), orders);
+        enemy_.think(enemy_view, orders);
         enemy_orders_.check(sim_, orders, before_enemy);
         for (const sim::Order& order : orders) {
             sim_.enqueue(order);
@@ -108,6 +137,44 @@ std::uint32_t Watcher::advance(std::uint32_t ticks) {
 void Watcher::say_refusals(std::ostream* to) noexcept {
     player_orders_.say(to, "human", "alien"); // a watch has no `--alien`
     enemy_orders_.say(to, "alien", "human");
+}
+
+void Watcher::watch_script(std::string path, std::string live_text, std::string layout,
+                           std::ostream& out, std::ostream& err) {
+    script_watch_.emplace(std::move(path), std::move(live_text));
+    script_watch_->set_bases(setup_.bases);
+    layout_ = std::move(layout);
+    out_ = &out;
+    err_ = &err;
+}
+
+void Watcher::poll_script(const sim::Observation& player_view, const sim::Observation& enemy_view) {
+    if (!script_watch_.has_value()) {
+        return;
+    }
+    const std::optional<ScriptApply> applied = script_watch_->poll_watched(
+        player_view, player_, enemy_view, enemy_, setup_.seed, setup_.width_tiles,
+        setup_.height_tiles, *out_, *err_, layout_);
+    if (applied.has_value()) {
+        reload_notice_ = applied->ok
+                             ? "script version " + std::to_string(reloads() + 1) + " - both sides"
+                             : "script refused - both sides keep their plan - " + applied->error;
+        reload_notice_until_ = sim_.tick() + (applied->ok ? kReloadedTicks : kRefusedTicks);
+    }
+}
+
+std::string Watcher::notice() const {
+    // A battle that is over ticks no more, so nothing would ever take the reload's word down.
+    if (over() || sim_.tick() >= reload_notice_until_) {
+        return status_line();
+    }
+    // What fits across the frame at the notice's letter: 6 cells a letter, 720 to the height.
+    const int across = extent_.height > 0 ? static_cast<int>(extent_.width) * 720
+                                                / static_cast<int>(extent_.height)
+                                          : 0;
+    const int columns = (across / static_cast<int>(6.0F * game::kStripNoticeCell)) - 3;
+    return status_line() + '\n'
+           + in_rows(reload_notice_, static_cast<std::size_t>(std::max(columns, 1)));
 }
 
 void Watcher::judge() {
@@ -204,7 +271,7 @@ game::Scene Watcher::scene() {
     options.buildings = &buildings_;
     options.scenery = setup_.scenery;
     options.events = wakes_.events();
-    options.notice = status_line();
+    options.notice = notice();
     return game::build_scene(sim_, options, {});
 }
 
