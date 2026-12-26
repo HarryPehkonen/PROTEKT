@@ -9,6 +9,7 @@
 #include "protekt/sim/posture.hpp"
 #include "protekt/sim/route.hpp"
 #include "protekt/sim/steering.hpp"
+#include "protekt/sim/target_choice.hpp"
 #include "protekt/world/world.hpp"
 
 namespace protekt::sim {
@@ -596,6 +597,9 @@ struct Unit {
     /// there with `withdraw` BY DEFAULT; one given a stance keeps it (bait is a tactic). Scenario
     /// text and command log again: not hashed.
     bool posture_written{};
+    /// G163: who its gun picks among what it can see and reach (`target_choice.hpp`), from the
+    /// scenario's `target`. Scenario text, like `leash_raw`: neither hashed nor dumped.
+    TargetChoice target_choice{};
 };
 
 /// G125: whether the unit holds any return-leg state: a post, a pending hit, a fleeing or provoked

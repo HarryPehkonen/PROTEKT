@@ -48,6 +48,8 @@ struct UnitView {
     bool turned{false};
     /// G155: a site still being built (`under_construction`): a service bay that mends nothing yet.
     bool building{false};
+    /// G163: the unit's `target` (`target_choice.hpp`) -- for an OWN unit only, like `posture`.
+    TargetChoice target_choice{};
 };
 
 struct Observation {

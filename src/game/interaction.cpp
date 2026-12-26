@@ -39,11 +39,13 @@ namespace {
         static_cast<std::int32_t>(std::lround(static_cast<double>(value) * sim::Fixed::kOne)));
 }
 
-/// The nearest hostile this tank could shoot from where it stands: within its weapon range by the
-/// sim's own squared-distance rule (Q16.16), with a line to it where the ground is known. Ties go
-/// to the lower id, whatever order the observation lists them in. Null when there is none.
-[[nodiscard]] const sim::UnitView* nearest_in_range(const sim::Observation& observation,
-                                                    const sim::UnitView& tank) noexcept {
+/// The hostile this tank shoots first of those it could shoot from where it stands: within its
+/// weapon range by the sim's own squared-distance rule (Q16.16), with a line to it where the ground
+/// is known. The nearest, or by the tank's own `target` (G163, `sim::shot_before`): the FocusFire
+/// this becomes outranks the gun's own pick, so it has to be the same one. Ties go to the lower id,
+/// whatever order the observation lists them in. Null when there is none.
+[[nodiscard]] const sim::UnitView* first_in_range(const sim::Observation& observation,
+                                                  const sim::UnitView& tank) noexcept {
     const std::int64_t range = sim::spec_of(sim::UnitKind::Tank).range().raw;
     const sim::Fixed from_x = sim::Fixed::from_raw(tank.raw_x);
     const sim::Fixed from_y = sim::Fixed::from_raw(tank.raw_y);
@@ -56,9 +58,13 @@ namespace {
         if (d2 > range * range) {
             continue;
         }
-        const bool nearer
-            = best == nullptr || d2 < best_d2 || (d2 == best_d2 && enemy.id < best->id);
-        if (!nearer) {
+        const sim::TargetChoice choice = tank.target_choice;
+        const bool sooner = best == nullptr
+                            || sim::shot_before(choice, enemy.kind, d2, best->kind, best_d2)
+                            || (d2 == best_d2 && enemy.id < best->id
+                                && sim::chosen_first(choice, enemy.kind)
+                                       == sim::chosen_first(choice, best->kind));
+        if (!sooner) {
             continue;
         }
         if (observation.terrain.has_value()
@@ -546,7 +552,7 @@ void Interaction::tend(const sim::Observation& own_side) {
             || retreating_.count(unit.id) > 0 || remembered_.count(unit.id) > 0) {
             continue;
         }
-        if (const sim::UnitView* target = nearest_in_range(own_side, unit)) {
+        if (const sim::UnitView* target = first_in_range(own_side, unit)) {
             const std::vector<sim::Order> fire = cmd::focus_fire(unit.id, target->id);
             pending_.insert(pending_.end(), fire.begin(), fire.end());
         }

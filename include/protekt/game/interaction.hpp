@@ -196,9 +196,10 @@ public:
     /// And the defence: on every `kDefendCadence`th tick an own, living, non-driven tank with NO
     /// remembered player order, not retreating and above the retreat line is told to FocusFire the
     /// nearest hostile within weapon range it has a line to (squared distance in Q16.16, ties to
-    /// the lower id). FocusFire sets no stance and no destination: the tank fires from where it
-    /// stands, never pursues, and a target that leaves range is simply not shot at. It never
-    /// overrides an order the player gave.
+    /// the lower id) -- or by the tank's own `target` (G163), the armed or the unarmed ones first.
+    /// FocusFire sets no stance and no destination: the tank fires from where it stands, never
+    /// pursues, and a target that leaves range is simply not shot at. It never overrides an order
+    /// the player gave.
     void tend(const sim::Observation& own_side);
 
     /// Drain the orders this input implied. Empty when nothing was asked, or when the last thing

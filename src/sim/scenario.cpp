@@ -721,6 +721,11 @@ namespace {
     return group.posture.value_or(start.posture.value_or(Posture::Stand));
 }
 
+/// G163: what a unit of the side whose group names no `target` takes.
+[[nodiscard]] TargetChoice target_choice_of(const SideStart& start) noexcept {
+    return start.target_choice.value_or(TargetChoice::Nearest);
+}
+
 /// G124/G125: a group's spawn takes its posture, its leash (metres to raw), its `flee_on`, and
 /// whether the GROUP wrote its stance (a posted scavenger's default yields only to that).
 void take_group(Spawn& spawn, const Group& group, const SideStart& start) noexcept {
@@ -728,6 +733,7 @@ void take_group(Spawn& spawn, const Group& group, const SideStart& start) noexce
     spawn.leash_raw = leash_raw_of(group.leash_metres.value_or(kDefaultLeashMetres));
     spawn.flee_on = static_cast<std::uint8_t>(group.flee_on.value_or(kDefaultFleeOn));
     spawn.posture_written = group.posture.has_value();
+    spawn.target_choice = group.target_choice.value_or(target_choice_of(start));
 }
 
 } // namespace
@@ -826,6 +832,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
                                             enemy_y - player_sign * kWaveDy));
             scenario.spawns.back().posture
                 = start_of(data, Side::Enemy).posture.value_or(Posture::Stand);
+            scenario.spawns.back().target_choice = target_choice_of(start_of(data, Side::Enemy));
         }
     }
 
@@ -840,6 +847,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
                                             player_y + player_sign * kWaveDy));
             scenario.spawns.back().posture
                 = start_of(data, Side::Player).posture.value_or(Posture::Stand);
+            scenario.spawns.back().target_choice = target_choice_of(start_of(data, Side::Player));
         }
     }
 
@@ -882,6 +890,8 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     scenario.bases = {{{player_x, player_y}, {enemy_x, enemy_y}}};
     scenario.postures = {start_of(data, Side::Player).posture.value_or(Posture::Stand),
                          start_of(data, Side::Enemy).posture.value_or(Posture::Stand)};
+    scenario.target_choices = {target_choice_of(start_of(data, Side::Player)),
+                               target_choice_of(start_of(data, Side::Enemy))};
     return scenario;
 }
 

@@ -136,7 +136,8 @@ enum class Shape : std::uint8_t {
     PileCount,    ///< a `[[scrap]]`'s `count` (G109)
     Stance,       ///< a side's or a group's `stance` (G124): a row of `sim::kPostures`
     Leash,        ///< a group's `leash` (G125): whole metres
-    FleeOn        ///< a group's `flee_on` (G125): a whole per cent
+    FleeOn,       ///< a group's `flee_on` (G125): a whole per cent
+    Target        ///< a side's or a group's `target` (G163): a row of `sim::kTargetChoices`
 };
 
 /// Which of a repeated table's example instances (1, 2, 3 -- bit 0, 1, 2) say a key.

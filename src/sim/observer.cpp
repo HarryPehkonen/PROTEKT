@@ -498,6 +498,7 @@ Observation observe(const Sim& sim, Side side) {
         if (unit.side == side) {
             observation.own.push_back(view);
             observation.own.back().posture = unit.posture; // G124: its own side's, nobody else's
+            observation.own.back().target_choice = unit.target_choice; // G163: likewise
             continue;
         }
         observation.enemy.push_back(view);

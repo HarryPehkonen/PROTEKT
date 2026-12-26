@@ -36,6 +36,8 @@ struct Group {
     /// per cent (absent: `kDefaultFleeOn`). Integers: the file refuses `0.25`.
     std::optional<int> leash_metres{};
     std::optional<int> flee_on{};
+    /// G163: the group's `target`, which outranks its side's. Absent: the side's, else `Nearest`.
+    std::optional<TargetChoice> target_choice{};
 };
 
 /// G99/G101: the kinds the game lets the human drive -- the one answer the parser's refusal, the
@@ -92,6 +94,8 @@ struct SideStart {
     /// G124: the side's `stance` (`posture.hpp`): every unit of the side whose group names none,
     /// the side's wave units and what its producers make. Absent is `Stand`, the game as it was.
     std::optional<Posture> posture{};
+    /// G163: the side's `target`, for the same units. Absent is `Nearest`.
+    std::optional<TargetChoice> target_choice{};
 
     [[nodiscard]] bool operator==(const SideStart&) const = default;
 };

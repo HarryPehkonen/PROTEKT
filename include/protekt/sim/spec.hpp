@@ -656,4 +656,34 @@ inline constexpr std::int32_t kHelmBrakeFactor = 2;
     return count;
 }
 
+// --- G163: who is shot first (`target_choice.hpp`)
+
+/// ARMED is a property of the KIND: it carries a weapon. Not whether it could fire now (a turret on
+/// wheels, a tower whose Lung is dead and a gun still being built are all armed).
+[[nodiscard]] constexpr bool is_armed(UnitKind kind) noexcept {
+    return spec_of(kind).weapon != WeaponId::None;
+}
+
+/// Whether `choice` puts `kind` in its first rank. Under `Nearest` every kind is in one rank.
+[[nodiscard]] constexpr bool chosen_first(TargetChoice choice, UnitKind kind) noexcept {
+    switch (choice) {
+    case TargetChoice::Nearest:
+        return true;
+    case TargetChoice::ArmedFirst:
+        return is_armed(kind);
+    case TargetChoice::UnarmedFirst:
+        return !is_armed(kind);
+    }
+    return true;
+}
+
+/// THE ORDER: whether a target of `kind` at squared distance `d2` is shot before the `best` so far:
+/// the rank first, then the distance. STRICT, so over units walked in ascending id a tie keeps the
+/// lowest id, as it always did.
+[[nodiscard]] constexpr bool shot_before(TargetChoice choice, UnitKind kind, std::int64_t d2,
+                                         UnitKind best, std::int64_t best_d2) noexcept {
+    const bool first = chosen_first(choice, kind);
+    return first == chosen_first(choice, best) ? d2 < best_d2 : first;
+}
+
 } // namespace protekt::sim

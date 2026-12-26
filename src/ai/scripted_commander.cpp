@@ -1,6 +1,7 @@
 #include "protekt/ai/scripted.hpp"
 #include "protekt/ai/utility.hpp"
 #include "protekt/sim/commander.hpp"
+#include "protekt/sim/projectile.hpp"
 #include "protekt/sim/sight.hpp"
 #include "protekt/sim/sim.hpp"
 #include "protekt/sim/spec.hpp"
@@ -53,10 +54,62 @@ struct EngageOpts {
     int search_y{};
 };
 
+/// Whether an enemy at `at` is one the post answers (`near_r`; with none, every enemy is).
+bool near_post(const sim::UnitView& at, const EngageOpts& opts) {
+    const std::int64_t px = static_cast<std::int64_t>(at.x) - opts.near_x;
+    const std::int64_t py = static_cast<std::int64_t>(at.y) - opts.near_y;
+    return opts.near_r <= 0
+           || px * px + py * py <= static_cast<std::int64_t>(opts.near_r) * opts.near_r;
+}
+
+/// G163: A UNIT'S OWN `target`, for the order that names its target. An Attack outranks the gun's
+/// own pick, so an order that always named the nearest would make `target` a dead letter on every
+/// unit this commander moves. It decides only among what the gun can shoot FROM HERE -- known now,
+/// in the weapon's range, with a line over the ground, and (`opts`) near the post it guards -- so
+/// no unit drives past the nearest for its choice: with nothing of the first rank there (or the
+/// choice `Nearest`) it is `nearest`.
+const sim::UnitView* first_in_reach(const sim::Observation& observation, const sim::UnitView& unit,
+                                    const sim::UnitView* nearest, const EngageOpts& opts) {
+    if (nearest == nullptr || sim::chosen_first(unit.target_choice, nearest->kind)) {
+        return nearest;
+    }
+    const std::int64_t range = sim::spec_of(unit.kind).range().raw;
+    const sim::UnitView* best = nullptr;
+    std::int64_t best_d2 = 0;
+    for (std::size_t i = 0; i < observation.enemy.size(); ++i) {
+        const sim::UnitView& enemy = observation.enemy[i];
+        if (!sim::chosen_first(unit.target_choice, enemy.kind)
+            || (observation.fog
+                && (i >= observation.sightings.size()
+                    || observation.sightings[i].sight != sim::Sight::Seen))) {
+            continue;
+        }
+        if (!near_post(enemy, opts)) {
+            continue;
+        }
+        const std::int64_t dx = static_cast<std::int64_t>(enemy.raw_x) - unit.raw_x;
+        const std::int64_t dy = static_cast<std::int64_t>(enemy.raw_y) - unit.raw_y;
+        const std::int64_t d2 = dx * dx + dy * dy;
+        if (d2 > range * range || (best != nullptr && d2 >= best_d2)) { // ties keep the lowest id
+            continue;
+        }
+        if (observation.terrain.has_value()
+            && !sim::can_see(*observation.terrain, sim::Fixed::from_raw(unit.raw_x),
+                             sim::Fixed::from_raw(unit.raw_y), sim::Fixed::from_raw(enemy.raw_x),
+                             sim::Fixed::from_raw(enemy.raw_y), enemy.kind)) {
+            continue;
+        }
+        best = &enemy;
+        best_d2 = d2;
+    }
+    return best != nullptr ? best : nearest;
+}
+
 std::optional<sim::Order> engage_order(const sim::Observation& observation,
                                        const sim::UnitView& unit, const EngageOpts& opts = {}) {
     if (!observation.fog) {
-        if (const sim::UnitView* target = nearest_enemy(observation, unit)) {
+        if (const sim::UnitView* target
+            = first_in_reach(observation, unit, nearest_enemy(observation, unit), opts)) {
             return sim::Order{unit.id, sim::orders::Attack{target->id}};
         }
         return std::nullopt;
@@ -74,12 +127,8 @@ std::optional<sim::Order> engage_order(const sim::Observation& observation,
         }
         const sim::UnitView& at
             = sight == sim::Sight::Seen ? observation.enemy.at(i) : observation.remembered.at(i);
-        if (opts.near_r > 0) {
-            const std::int64_t px = static_cast<std::int64_t>(at.x) - opts.near_x;
-            const std::int64_t py = static_cast<std::int64_t>(at.y) - opts.near_y;
-            if (px * px + py * py > static_cast<std::int64_t>(opts.near_r) * opts.near_r) {
-                continue;
-            }
+        if (!near_post(at, opts)) {
+            continue;
         }
         const std::int64_t dx = static_cast<std::int64_t>(at.x) - unit.x;
         const std::int64_t dy = static_cast<std::int64_t>(at.y) - unit.y;
@@ -92,7 +141,8 @@ std::optional<sim::Order> engage_order(const sim::Observation& observation,
         }
     }
     if (seen != nullptr) {
-        return sim::Order{unit.id, sim::orders::Attack{seen->id}};
+        return sim::Order{unit.id,
+                          sim::orders::Attack{first_in_reach(observation, unit, seen, opts)->id}};
     }
     if (stale != nullptr) {
         return sim::Order{unit.id, sim::orders::MoveTo{sim::Fixed::from_int(stale->x),

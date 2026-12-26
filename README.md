@@ -657,6 +657,15 @@ takes, is the order's from then on -- except a guard order, which moves its post
 a pool, which is its job. `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 0..100, 0 is
 NEVER) are group keys.
 
+**WHO IT SHOOTS FIRST (G163).** `target`, a key of a side (`[human]`, `[alien]`) or of a group (which outranks
+its side's), orders the enemies a unit's gun can see and reach: **`"nearest"`** (the default, the game as it
+always was), **`"armed first"`** (the nearest that carries a weapon) or **`"unarmed first"`** (the nearest that
+carries none). With none of that sort in reach it shoots the nearest. "Armed" is the KIND: a turret on wheels
+and a gun tower with a dead Lung are armed, a scavenger and a factory are not. It is a choice and never a
+reach: no unit goes anywhere for it, and a target that is NAMED (an attack order, the trigger) outranks it. A
+side's `target` is also its wave units' and what its factory makes. The scripted commander, which names a
+target for every unit it sends, names it by the unit's own `target`. There is no menu row for it.
+
 **SETTING A STANCE IN PLAY (G126).** Select any unit of yours that can drive (a tank, a turret, a
 scavenger, a truck, a Constructor, an undeployed recycler) and its menu has **`8 Stance`**, its right
 column naming the stance it is on now (`STAND`, `HUNT`, ...) or **`MIXED`** when the selected units are not

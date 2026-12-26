@@ -48,6 +48,8 @@ struct Spawn {
     std::int32_t leash_raw{leash_raw_of(kDefaultLeashMetres)};
     std::uint8_t flee_on{kDefaultFleeOn};
     bool posture_written{};
+    /// G163: the unit's `target`, resolved like `posture` (its group's, else its side's).
+    TargetChoice target_choice{};
 };
 
 /// A battle is a seed plus its starting units. Everything else is derived.
@@ -94,6 +96,8 @@ struct Scenario {
     /// G124: the posture a unit a PRODUCER makes during the battle takes: its side's `stance`
     /// ([0] the player's, [1] the enemy's). `Stand` unless the file said otherwise. Never hashed.
     std::array<Posture, 2> postures{};
+    /// G163: the same for its `target`.
+    std::array<TargetChoice, 2> target_choices{};
     /// G86: THE KNOWLEDGE MODEL (`sight.hpp`), `[fog] enabled`. False (the default) is the sim as
     /// it was: no side's knowledge is kept and `observe` marks nothing. It changes no unit, order
     /// or hash either way -- only what `Sim::sighting` and `observe` report -- so it is not
@@ -339,7 +343,8 @@ enum class HoldGround : std::uint8_t {
 ///   4. units fire in ascending unit-id order: a unit under an Attack order fires at its named
 ///      target while that target is alive and in range -- an explicit order outranks
 ///      auto-engagement -- and otherwise at the nearest hostile in range (distance is
-///      squared fixed-point; ties go to the lowest id). A target the gun has no line to (see
+///      squared fixed-point; ties go to the lowest id), or the nearest ARMED or UNARMED one first
+///      when its `Unit::target_choice` says so (G163). A target the gun has no line to (see
 ///      `has_line`) is not a target: a gun does not shoot a hill, costs no bolt and is not
 ///      reported as having fired -- except the one the trigger named, which is the player's call.
 ///      Firing spawns a projectile aimed at the

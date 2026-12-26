@@ -98,7 +98,7 @@ constexpr std::string_view kOldEnemyName = "enemy";
 // the order the parser's refusals list the keys in, the order of the parser's `index` for the
 // tables that dispatch on it, and the order the template writes. A value of an empty string is
 // "this instance does not say the key".
-constexpr std::array<KeySpec, 8> kGroupKeys{{
+constexpr std::array<KeySpec, 9> kGroupKeys{{
     {"kind", Shape::Kind, "what the group is made of", {"\"tank\"", "\"factory\"", "\"recycler\""}},
     {"count", Shape::Count, "how many of it", {"2", "1", "1"}},
     {"dx",
@@ -132,13 +132,19 @@ constexpr std::array<KeySpec, 8> kGroupKeys{{
      "runs at the first scratch, 0 is NEVER: it stands however badly hurt). A scavenger sent to a "
      "pool with no stance of its own runs at this too, and goes back to work",
      {"25", "", ""}},
+    {"target",
+     Shape::Target,
+     "G163: who the group's guns shoot FIRST among the enemies they can see and reach; outranks "
+     "the side's [human]/[alien] target (left out: the side's, and a side with none is nearest). "
+     "It never sends a unit anywhere, and a target you name outranks it",
+     {"\"nearest\"", "", ""}},
 }};
 
-/// G99: the keys of `[[human.group]]` and `[[alien.group]]`: the same five as `[[group]]`, in the
+/// G99: the keys of `[[human.group]]` and `[[alien.group]]`: the same keys as `[[group]]`, in the
 /// same order (the parser reads both by `kGroupKeys`; `same_key_names` below holds them together),
 /// with their own words -- an offset here is from THE SIDE'S OWN base and is not mirrored -- and
 /// their own examples.
-constexpr std::array<KeySpec, 8> kSideGroupKeys{{
+constexpr std::array<KeySpec, 9> kSideGroupKeys{{
     {"kind", Shape::Kind, "what the group is made of", {"\"hover_tank\"", "\"factory\"", ""}},
     {"count", Shape::Count, "how many of it (a seat is one unit: leave it out)", {"", "1", ""}},
     {"dx",
@@ -171,13 +177,18 @@ constexpr std::array<KeySpec, 8> kSideGroupKeys{{
      "G125: the hull, in whole PER CENT, a 'withdraw' unit of this group runs at (left out: 25; "
      "0 is NEVER)",
      {"25", "", ""}},
+    {"target",
+     Shape::Target,
+     "G163: who this group's guns shoot FIRST among the enemies they can see and reach; outranks "
+     "this side's [human]/[alien] target",
+     {"\"armed first\"", "", ""}},
 }};
 
 /// G108: `litter` is what LIES ON THE GROUND (it was called `scrap`, which a file may no longer
 /// say); `bank` is what the side HOLDS. The ORDER is the parser's `index`: force 0, litter 1,
-/// standing 2, bank 3, stance 4 (G124).
+/// standing 2, bank 3, stance 4 (G124), target 5 (G163).
 constexpr std::string_view kOldLitterKey = "scrap";
-constexpr std::array<KeySpec, 5> kSideKeys{{
+constexpr std::array<KeySpec, 6> kSideKeys{{
     {"force",
      Shape::Force,
      "the TANKS this side opens with; replaces the [[group]] tanks",
@@ -202,6 +213,12 @@ constexpr std::array<KeySpec, 5> kSideKeys{{
      "makes (left out: stand, the game as it always was). Only units that can drive AND fight "
      "move for a stance; an order (a wave, a hold, a click) outranks it for good",
      {"\"stand\"", "", ""}},
+    {"target",
+     Shape::Target,
+     "G163: who this side's guns shoot FIRST among the enemies they can see and reach: every unit "
+     "of the side whose group names no target of its own, its wave units and what its factory "
+     "makes (left out: nearest)",
+     {"\"nearest\"", "", ""}},
 }};
 
 constexpr std::array<KeySpec, 1> kFogKeys{{
@@ -453,6 +470,16 @@ std::string key_list(std::span<const KeySpec> keys) {
     return out;
 }
 
+/// G163: `"nearest", "armed first" or "unarmed first"`, quoted as a file writes them.
+std::string target_names() {
+    std::string out;
+    for (std::size_t i = 0; i < sim::kTargetChoices.size(); ++i) {
+        out += i == 0 ? "" : (i + 1 == sim::kTargetChoices.size() ? " or " : ", ");
+        out += "\"" + std::string(sim::kTargetChoices.at(i).name) + "\"";
+    }
+    return out;
+}
+
 /// The keys of a group, in the order a missing one is reported.
 constexpr std::size_t kKind = 0;
 constexpr std::size_t kCount = 1;
@@ -461,6 +488,7 @@ constexpr std::size_t kPlayer = 4; ///< G99: the seat; the only key a group may 
 constexpr std::size_t kStance = 5; ///< G124: a group's stance; left out, the side's
 constexpr std::size_t kLeash = 6;  ///< G125: metres; left out, `kDefaultLeashMetres`
 constexpr std::size_t kFleeOn = 7; ///< G125: whole per cent; left out, `kDefaultFleeOn`
+constexpr std::size_t kTarget = 8; ///< G163: a group's `target`; left out, the side's
 /// kind, count, dx, dy and player. `dy` is never compared, so it needs no index.
 constexpr std::size_t kKeyCount = kGroupKeys.size();
 
@@ -677,6 +705,8 @@ private:
     std::string side_assignment(int number, std::string_view key, std::string_view raw);
     std::string standing(int number, const Value& value, sim::SideStart& start);
     std::string read_posture(int number, const Value& value, std::optional<sim::Posture>& posture);
+    std::string read_target(int number, const Value& value,
+                            std::optional<sim::TargetChoice>& choice);
     std::string read_leash_or_flee(int number, std::size_t key, const Value& value);
     std::string point_assignment(int number, std::string_view key, std::string_view raw);
     std::string wave_assignment(int number, std::string_view key, std::string_view raw);
@@ -1758,13 +1788,15 @@ std::string Reader::check_one_script_names() {
     return {};
 }
 
-/// `force`, `litter`, `standing` or `bank` in a side table (N4, G108).
+/// `force`, `litter`, `standing`, `bank`, `stance` or `target` in a side table (N4, G108, G124,
+/// G163).
 std::string Reader::side_assignment(int number, std::string_view key, std::string_view raw) {
     constexpr std::size_t kLitter = 1;
     constexpr std::size_t kStanding = 2;
     constexpr std::size_t kBank = 3;
     constexpr std::size_t kSideStance = 4;
-    // force 0, litter 1, standing 2, bank 3, stance 4
+    constexpr std::size_t kSideTarget = 5;
+    // force 0, litter 1, standing 2, bank 3, stance 4, target 5
     const std::size_t index = key_index(kSideKeys, key);
     if (key == kOldLitterKey) {
         // G108: refused by name, never read as a bank: an old file's `scrap = 40` meant forty
@@ -1801,6 +1833,10 @@ std::string Reader::side_assignment(int number, std::string_view key, std::strin
                                        + (index == kBank ? " (the store's capacity)" : ""));
         }
         (index == kBank ? start.bank : start.litter) = amount;
+    } else if (index == kSideTarget) {
+        if (std::string error = read_target(number, value, start.target_choice); !error.empty()) {
+            return error;
+        }
     } else {
         if (!value.quoted) {
             return at_line(number, "'" + std::string(key) + "' wants a double-quoted string, got "
@@ -1911,6 +1947,20 @@ std::string Reader::read_posture(int number, const Value& value,
     return {};
 }
 
+/// G163: a `target` value, a side's or a group's: a double-quoted name of THE CLOSED LIST
+/// (`sim::kTargetChoices`), or a refusal naming all of it.
+std::string Reader::read_target(int number, const Value& value,
+                                std::optional<sim::TargetChoice>& choice) {
+    if (value.quoted) {
+        choice = sim::target_choice_named(value.text);
+    }
+    if (!value.quoted || !choice.has_value()) {
+        return at_line(number, "'target' is " + describe(value) + ", not a target choice: it is "
+                                   + target_names());
+    }
+    return {};
+}
+
 /// `standing = "factory, power"`: a comma-separated list of building kinds, empty for none.
 std::string Reader::standing(int number, const Value& value, sim::SideStart& start) {
     std::vector<UnitKind> kinds;
@@ -1958,6 +2008,15 @@ std::string Reader::store(int number, std::size_t key, const Value& value) {
             return error;
         }
         pending_.group.posture = posture;
+        pending_.seen.at(key) = true;
+        return {};
+    }
+    if (key == kTarget) {
+        std::optional<sim::TargetChoice> choice;
+        if (std::string error = read_target(number, value, choice); !error.empty()) {
+            return error;
+        }
+        pending_.group.target_choice = choice;
         pending_.seen.at(key) = true;
         return {};
     }
@@ -2400,6 +2459,14 @@ std::string accepts(Shape shape) {
         for (const sim::PostureRow& row : sim::kPostures) {
             out += "\"" + std::string(row.name) + "\" (" + stance_columns(row) + ": "
                    + std::string(row.what) + "); ";
+        }
+        out.resize(out.size() - 2);
+        return out + ". Any other word is refused, naming these";
+    }
+    case Shape::Target: {
+        std::string out = "a double-quoted choice: ";
+        for (const sim::TargetChoiceRow& row : sim::kTargetChoices) {
+            out += "\"" + std::string(row.name) + "\" (" + std::string(row.what) + "), ";
         }
         out.resize(out.size() - 2);
         return out + ". Any other word is refused, naming these";

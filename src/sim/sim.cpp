@@ -4734,6 +4734,7 @@ Sim Sim::create(const Scenario& scenario) {
         sim.units_.push_back(fresh_unit(sim.next_id_++, spawn.kind, spawn.side, tile));
         sim.units_.back().leash_raw = spawn.leash_raw; // G125, the scenario's, like the posture
         take_flee_on(sim.units_.back(), spawn.flee_on);
+        sim.units_.back().target_choice = spawn.target_choice;
         if (has_footprint(spawn.kind)) {
             centre_on_footprint(sim.units_.back(), site);
         }
@@ -5187,7 +5188,7 @@ void Sim::step(StepTimings* timings) {
         // the target is a pure function of the world, as before.
         const bool free_to_choose = unit.id != driven_;
         if (best == nullptr && on_beat && free_to_choose) {
-            std::int64_t best_d2 = range * range + 1;
+            std::int64_t best_d2 = 0;
             for (Unit& other : units_) {
                 if (!other.alive || other.side == unit.side || other.kind == UnitKind::PowerLung
                     || !known(other)) {
@@ -5198,7 +5199,11 @@ void Sim::step(StepTimings* timings) {
                 // farther one it can see is.
                 // Nor does it shoot through a friend: a candidate whose shot would hurt one is
                 // passed over for the next (a gun TRIES not to; the damage itself is unchanged).
-                if (d2 <= range * range && d2 < best_d2 // strict: ties keep the lowest id
+                // G163: `target_choice` orders the candidates (`shot_before`), and only that:
+                // `Nearest` is the distance alone; a tie keeps the lowest id under every choice.
+                if (d2 <= range * range
+                    && (best == nullptr
+                        || shot_before(unit.target_choice, other.kind, d2, best->kind, best_d2))
                     && line_to(unit, other) && !hurts_friend(unit, other, prof.damage)) {
                     best = &other;
                     best_d2 = d2;
@@ -5335,6 +5340,7 @@ void Sim::step(StepTimings* timings) {
     for (std::size_t i = made_from; i < units_.size(); ++i) {
         const auto side = static_cast<std::size_t>(units_[i].side);
         take_posture(units_[i], scenario_.postures.at(side), false);
+        units_[i].target_choice = scenario_.target_choices.at(side); // G163
         count_one(tally_.at(side).built); // G162: for a plan's `when = "unit_built"`
     }
     // G125: the hits this step's damage made, for the postures that answer them (`posture_hits`).
