@@ -64,6 +64,19 @@ namespace protekt::ai {
 ///     tally (`Observation::hits_taken`) is past what it was when the wave was loaded (by
 ///     `set_script`, or by a `reload` that rebuilt it) -- ONCE, no cooldown. Which unit was hit,
 ///     and by whom, is not asked.
+///   - G162, `unit_built`, `unit_destroyed`, `base_hit`: the same rule on the side's other counts
+///     (`Observation::tally`), each its own.
+///   - G162, `wave_lost`: due once every unit sent by the wave (or waves: a reload may send a name
+///     again) called `after` is dead -- a built wave's units it HOLDS are not sent yet. If they
+///     were all dead when this wave was loaded, that loss is not its cause: it waits for a later
+///     one.
+///   - G162, `plan_done`: due at the second think running at which `plan_lack` finds nothing
+///     missing: every wave has gone, every hold is standing (each slot a living unit already given
+///     its post, a turret with its gun up) and nothing the plan SENT is moving -- the waves' units,
+///     the holds', the recycler bound for its site, a scavenger bound for its pool. A scavenger out
+///     for litter, a scout, or a guard with no wave was sent nowhere, and never stops the plan
+///     being done. Two thinks, so a unit held up for an instant has not arrived. What itself waits
+///     for the plan to be done (such a wave, one `after` it, a hold `from` it) is not waited for.
 ///   - BUILT WAVES (`ScriptWave::built`): units that appear and match a built wave are CLAIMED by
 ///     it, held, and sent when it is due and at least one is alive; a unit no built wave wants
 ///     defends where it stands, as an unwaved combatant always did.
@@ -267,16 +280,35 @@ private:
             SeenNothing,    // G95: no human unit is Seen
             SeenRemembered, // G95: none Seen, some only remembered (Stale)
             SeenCooldown,   // G95: Seen, but another sighting's wave went less than a cooldown ago
-            HitNothing      // G127: no unit of the side has been hit since the wave was loaded
+            NotCounted,     // G127, G162: what it counts has not happened since it was loaded
+            LostNobodySent, // G162: the wave it names went with no unit, so it cannot be lost
+            LostAlive,      // G162: the wave it names has units alive (`lost_alive`)
+            LostBefore,     // G162: the wave it names was lost before this one was loaded
+            PlanWave,       // G162: a wave of the plan has not gone
+            PlanHold,       // G162: a hold of the plan is not standing
+            PlanMoving      // G162: something the plan sent is moving, or was a think ago
         };
         Why why{Why::None};
         sim::Tick due_tick{}; ///< At / AfterDelay / SeenCooldown: the tick it waits for
-        /// G95/G127: what sends it -- a clock (`Tick`), a sighting, or a hit.
+        /// G95/G127/G162: what sends it -- a clock (`Tick`) or a cause.
         sim::WaveWhen when{sim::WaveWhen::Tick};
-        /// G127: the side's hit tally (`Observation::hits_taken`) when the wave was loaded; an
-        /// `attacked` wave is due once the tally has grown past it.
-        std::uint32_t hits_mark{};
+        /// G127: the count its cause reads (`cause_count`) when the wave was loaded; it is due once
+        /// the count has grown past this. G162: for `wave_lost`, how many units of the wave it
+        /// names had been sent, if all of them were dead by then; zero if not.
+        std::uint32_t mark{};
+        std::size_t lost_alive{}; ///< G162: LostAlive: how many
+        /// G162: `wave_lost` / `plan_done`: it has happened. Kept, because either may stop being so
+        /// (the lost wave sends again) while a built wave still has no unit to go with.
+        bool happened{false};
         [[nodiscard]] bool caused() const noexcept { return when != sim::WaveWhen::Tick; }
+        /// Whether `after` names a wave: one it follows by the clock, or (G162) one to be lost.
+        [[nodiscard]] bool names_wave() const noexcept {
+            return !caused() || when == sim::WaveWhen::WaveLost;
+        }
+        /// G162: the units it has let go. A built wave's `ids` may hold more, waiting.
+        [[nodiscard]] const std::vector<sim::UnitId>& sent_ids() const noexcept {
+            return built ? released : ids;
+        }
         bool told_sent{false};
         bool told_dead{false};
     };
@@ -304,6 +336,24 @@ private:
         std::int32_t y{};
     };
     void think_scripted(const sim::Observation& observation, std::vector<sim::Order>& out);
+    /// G162: whether a wave with a cause (`WaveState::caused`) is due now; stores its `why`.
+    [[nodiscard]] bool cause_due(WaveState& wave, const sim::Observation& observation) const;
+    [[nodiscard]] bool sighting_due(WaveState& wave, const sim::Observation& observation) const;
+    /// G162: what the waves called `name` have sent, and how many of those live.
+    struct Sent {
+        bool went{false};
+        std::uint32_t units{};
+        std::uint32_t alive{};
+    };
+    [[nodiscard]] static Sent sent_by(const std::vector<WaveState>& waves, const std::string& name,
+                                      const sim::Observation& observation);
+    /// G162: `mark` for a `wave_lost` wave loaded now, beside `waves`.
+    static void mark_loss(WaveState& wave, const std::vector<WaveState>& waves,
+                          const sim::Observation& now);
+    /// G162: what keeps the plan from being done at this instant; `None`: nothing.
+    [[nodiscard]] WaveState::Why plan_lack(const sim::Observation& observation) const;
+    [[nodiscard]] bool waits_for_plan(const WaveState& wave) const;
+    [[nodiscard]] bool sent_is_moving(const sim::Observation& observation) const;
     void think_economy(const sim::Observation& observation, std::vector<sim::Order>& out);
     /// G87: fog only. Notes what our radars reach, picks and steers the scout; returns it (id 0:
     /// none) so the caller leaves it out of the attack and guard rules this think.
@@ -364,6 +414,9 @@ private:
     // G95: the tick the last wave went out ON A SIGHTING (the cooldown's clock), when one has.
     bool seen_fired_{false};
     sim::Tick seen_fired_tick_{};
+    // G162: `plan_lack` at the last think, and whether it found nothing at the one before.
+    WaveState::Why plan_lack_{WaveState::Why::PlanMoving};
+    bool plan_rested_{false};
     std::vector<Home> homes_{};
     std::vector<std::uint32_t> ordered_{};    ///< ids given their one GuardAt
     std::vector<std::uint32_t> responding_{}; ///< G88: guards out answering a known enemy

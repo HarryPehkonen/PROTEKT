@@ -240,7 +240,8 @@ constexpr std::array<KeySpec, 9> kWaveKeys{{
      1},
     {"after",
      Shape::WaveBefore,
-     "when it is sent: once this earlier wave was (say this OR 'at' OR 'when')",
+     "when it is sent: once this earlier wave was (say this OR 'at' OR 'when'). Beside when = "
+     "\"wave_lost\" it names the wave whose loss sends this one",
      {"", "\"probe\"", ""},
      2},
     {"delay", Shape::Tick, "with 'after': that many ticks later (default 0)", {"", "600", ""}, 2},
@@ -1353,7 +1354,8 @@ std::string Reader::close_wave() {
         if (wave.at.has_value()) {
             said.emplace_back("'at'");
         }
-        if (wave_.has_after) {
+        const bool lost = wave.when == sim::WaveWhen::WaveLost;
+        if (wave_.has_after && !lost) { // G162: there it says WHICH wave, not when
             said.emplace_back("'after'");
         }
         if (wave_.has_when) {
@@ -1370,6 +1372,20 @@ std::string Reader::close_wave() {
             return at_line(line, label
                                      + " says neither 'at', 'after' nor 'when': exactly one "
                                        "says when");
+        }
+    }
+    if (wave.when == sim::WaveWhen::WaveLost) {
+        const std::string cause = " is sent 'when' \"" + std::string(sim::kWhenWaveLost) + "\"";
+        if (!wave_.has_after) {
+            return at_line(line, label + cause
+                                     + " and does not say which wave: name an earlier one with "
+                                       "'after'");
+        }
+        if (wave_.has_delay) {
+            return at_line(line,
+                           label + cause
+                               + ", the moment the wave it comes 'after' is lost: it takes no "
+                                 "'delay'");
         }
     }
     if (wave_.has_every && !wave.built) {
@@ -1657,7 +1673,8 @@ std::string Reader::check_one_script_names() {
                                      + "\", which is no point in [script.points] and not "
                                        "\"human\", \"alien\" or \"enemy\"");
         }
-        if (!wave.at.has_value() && wave.when == sim::WaveWhen::Tick) {
+        if (!wave.at.has_value()
+            && (wave.when == sim::WaveWhen::Tick || wave.when == sim::WaveWhen::WaveLost)) {
             bool earlier = std::find(sent.begin(), sent.end(), wave.after) != sent.end();
             for (std::size_t j = 0; j < i; ++j) {
                 earlier = earlier || script.waves.at(j).name == wave.after;
@@ -2357,7 +2374,10 @@ std::string accepts(Shape shape) {
                  "known and it is sent at once. \""
                + std::string(sim::kWhenAttacked)
                + "\": a unit of the wave's side was damaged by the other side since the script "
-                 "was loaded (which unit is not asked). Each is sent ONCE and needs no 'delay'";
+                 "was loaded (which unit is not asked). \""
+               + std::string(sim::kWhenWaveLost)
+               + "\" needs 'after' = the earlier wave to be lost. Each is sent ONCE and takes no "
+                 "'delay'";
     case Shape::WaveAny:
         return "a double-quoted name of a wave of this script";
     case Shape::Destination:

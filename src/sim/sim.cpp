@@ -4606,18 +4606,39 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
     return victim != nullptr && shooter != nullptr && shooter->side != victim->side;
 }
 
+/// One more, saturating.
+void count_one(std::uint32_t& tally) noexcept {
+    tally += tally == std::numeric_limits<std::uint32_t>::max() ? 0U : 1U;
+}
+
 /// G127: THE SIDE WAS HIT. Every hostile hit of this step (`hostile_hit`, every damage path's
 /// record in `impacts`) adds one to the victim's side's tally, saturating. A kill is a hit. Read by
 /// the side's commander (`Observation::hits_taken`), which compares it with the tally it last saw.
+///
+/// G162: the same records say what else a plan may wait on. A hostile hit on a BUILDING, or on the
+/// Lung that is part of one, is a `base_hits`. A hit that left its victim nothing is a death
+/// (`destroyed`) whoever fired it, a friend's stray bolt included: the unit is as dead. A Lung is a
+/// component, in no commander's view, so its loss is no unit's death.
 void tally_hits(const std::vector<Unit>& units, const std::vector<Impact>& impacts,
-                std::array<std::uint32_t, 2>& hits_taken) noexcept {
+                std::array<std::uint32_t, 2>& hits_taken,
+                std::array<SideTally, 2>& tallies) noexcept {
     for (const Impact& impact : impacts) {
         const Unit* victim = find_const(units, impact.victim);
+        if (victim == nullptr) {
+            continue;
+        }
+        const auto side = static_cast<std::size_t>(victim->side);
+        const bool lung = victim->kind == UnitKind::PowerLung;
+        if (impact.victim_hp == 0 && !lung) {
+            count_one(tallies.at(side).destroyed);
+        }
         if (!hostile_hit(victim, find_const(units, impact.shooter))) {
             continue;
         }
-        std::uint32_t& tally = hits_taken.at(static_cast<std::size_t>(victim->side));
-        tally += tally == std::numeric_limits<std::uint32_t>::max() ? 0U : 1U;
+        count_one(hits_taken.at(side));
+        if (lung || has_footprint(victim->kind)) {
+            count_one(tallies.at(side).base_hits);
+        }
     }
 }
 
@@ -5312,13 +5333,15 @@ void Sim::step(StepTimings* timings) {
     // G124: what a producer made takes its side's posture (`Scenario::postures`); G125: and, if
     // the posture has one, its post where it was made.
     for (std::size_t i = made_from; i < units_.size(); ++i) {
-        take_posture(units_[i], scenario_.postures.at(static_cast<std::size_t>(units_[i].side)),
-                     false);
+        const auto side = static_cast<std::size_t>(units_[i].side);
+        take_posture(units_[i], scenario_.postures.at(side), false);
+        count_one(tally_.at(side).built); // G162: for a plan's `when = "unit_built"`
     }
     // G125: the hits this step's damage made, for the postures that answer them (`posture_hits`).
     posture_hits(units_, impacts_, scenario_.seed);
     // G127: and for a side's plan that waits on being hit (`when = "attacked"`).
-    tally_hits(units_, impacts_, hits_taken_);
+    // G162: or on a death, or on a building being hit.
+    tally_hits(units_, impacts_, hits_taken_, tally_);
     if (tracing) {
         meter_.refusals = nullptr;
         for (std::size_t i = 0; i < traced.size() && i < units_.size(); ++i) {

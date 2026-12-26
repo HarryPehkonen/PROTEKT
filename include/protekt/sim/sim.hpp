@@ -14,6 +14,7 @@
 #include "protekt/sim/pool.hpp"
 #include "protekt/sim/projectile.hpp"
 #include "protekt/sim/scrap.hpp"
+#include "protekt/sim/side_tally.hpp"
 #include "protekt/sim/sight.hpp"
 #include "protekt/sim/spec.hpp"
 #include "protekt/sim/steering.hpp"
@@ -549,6 +550,11 @@ public:
     [[nodiscard]] std::uint32_t hits_taken(Side side) const noexcept {
         return hits_taken_.at(static_cast<std::size_t>(side));
     }
+    /// G162: the other things a side's plan may wait on, counted over the battle. Derived every
+    /// step and NOT hashed, exactly as `hits_taken`.
+    [[nodiscard]] const SideTally& tally(Side side) const noexcept {
+        return tally_.at(static_cast<std::size_t>(side));
+    }
 
     /// The shots this step made: the firing unit and the unit it was aimed at, or an invalid target
     /// for a shot fired at nothing. Cleared at the start of every step, like `impacts()`, and NOT
@@ -662,6 +668,9 @@ private:
     std::vector<Impact> impacts_{};
     /// G127: `hits_taken`, indexed by `Side`. Derived from `impacts_`; not hashed.
     std::array<std::uint32_t, 2> hits_taken_{};
+    /// G162: `tally`, indexed by `Side`. Derived from `impacts_` and the producers' step; not
+    /// hashed.
+    std::array<SideTally, 2> tally_{};
     std::vector<Shot> shots_{};
     std::vector<Landing> landings_{};
     std::vector<Order> pending_{};

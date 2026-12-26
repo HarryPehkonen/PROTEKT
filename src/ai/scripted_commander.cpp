@@ -133,6 +133,41 @@ bool remembers_human(const sim::Observation& observation) {
                           [](const sim::Sighting& s) { return s.sight == sim::Sight::Stale; });
 }
 
+/// G127, G162: the side's own count that a wave on `when` waits to see grow; none for a cause that
+/// is not a count.
+std::optional<std::uint32_t> cause_count(const sim::Observation& observation, sim::WaveWhen when) {
+    switch (when) {
+    case sim::WaveWhen::Attacked:
+        return observation.hits_taken;
+    case sim::WaveWhen::UnitBuilt:
+        return observation.tally.built;
+    case sim::WaveWhen::UnitDestroyed:
+        return observation.tally.destroyed;
+    case sim::WaveWhen::BaseHit:
+        return observation.tally.base_hits;
+    case sim::WaveWhen::Tick:
+    case sim::WaveWhen::AlienSeen:
+    case sim::WaveWhen::WaveLost:
+    case sim::WaveWhen::PlanDone:
+        break;
+    }
+    return std::nullopt;
+}
+
+/// The trace's words for a count that has not grown.
+std::string_view not_counted(sim::WaveWhen when) {
+    switch (when) {
+    case sim::WaveWhen::UnitBuilt:
+        return "no producer has finished a unit";
+    case sim::WaveWhen::UnitDestroyed:
+        return "no unit has been lost";
+    case sim::WaveWhen::BaseHit:
+        return "no building has been hit";
+    default:
+        return "nothing has been hit";
+    }
+}
+
 /// G151: the buildings this side knows of, its own and the other's, as `seat_holds` asks for them.
 std::vector<sim::Unit> known_buildings(const sim::Observation& now) {
     std::vector<sim::Unit> buildings;
@@ -169,7 +204,8 @@ ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& scr
     state.to = wave.to;
     state.after_name = wave.after;
     state.when = wave.when;
-    state.hits_mark = now.hits_taken; // G127: a hit before the wave was loaded is not its cause
+    // G127: what happened before the wave was loaded is not its cause.
+    state.mark = cause_count(now, wave.when).value_or(0);
     bool is_point = false;
     for (const sim::ScriptPoint& point : script.points) {
         if (point.name == wave.to) {
@@ -247,6 +283,7 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     waves_.clear();
     seen_fired_ = false;
     seen_fired_tick_ = 0;
+    plan_rested_ = false;
     homes_.clear();
     ordered_.clear();
     claims_.clear();
@@ -276,7 +313,7 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
         WaveState state = make_wave(script, wave, opening);
-        for (std::size_t i = 0; i < w && !wave.at.has_value() && !state.caused(); ++i) {
+        for (std::size_t i = 0; i < w && !wave.at.has_value() && state.names_wave(); ++i) {
             if (script.waves.at(i).name == wave.after) {
                 state.after = static_cast<int>(i);
             }
@@ -335,7 +372,7 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
         WaveState state = make_wave(script, wave, now);
-        if (!wave.at.has_value() && !state.caused()) {
+        if (!wave.at.has_value() && state.names_wave()) {
             // The new script's own earlier waves first, then a wave already sent.
             for (std::size_t i = 0; i < next.size() && state.after < 0; ++i) {
                 const std::size_t j = next.size() - 1 - i; // latest first
@@ -349,6 +386,7 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
                        + "\", which is no earlier wave of this script and has not been sent";
             }
         }
+        mark_loss(state, next, now);
         for (const sim::UnitKind kind : wave.units) {
             const auto found = std::find_if(held.begin(), held.end(), [&](sim::UnitId id) {
                 return kind_of_held(id) == kind && is_built_unit(id) == wave.built;
@@ -364,6 +402,7 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
         next.push_back(std::move(state));
     }
     waves_ = std::move(next);
+    plan_rested_ = false; // G162: a new plan is done when IT is
     const bool keep_economy = !script.economy_written;
     bind_economy(script, keep_economy);
     bind_holds(script, now);
@@ -646,11 +685,145 @@ bool ScriptedCommander::think_script_claim(const sim::UnitView& unit,
     return true;
 }
 
+bool ScriptedCommander::sighting_due(WaveState& wave, const sim::Observation& observation) const {
+    // G95: a sighting, once per wave, and a cooldown after any wave a sighting sent.
+    const bool sighted = sights_human(observation);
+    const bool cooling
+        = seen_fired_ && observation.tick < seen_fired_tick_ + sim::kSeenCooldownTicks;
+    wave.due_tick = seen_fired_tick_ + sim::kSeenCooldownTicks;
+    if (!sighted) {
+        wave.why = remembers_human(observation) ? WaveState::Why::SeenRemembered
+                                                : WaveState::Why::SeenNothing;
+    } else {
+        wave.why = cooling ? WaveState::Why::SeenCooldown : WaveState::Why::None;
+    }
+    return sighted && !cooling;
+}
+
+bool ScriptedCommander::cause_due(WaveState& wave, const sim::Observation& observation) const {
+    if (wave.when == sim::WaveWhen::AlienSeen) {
+        return sighting_due(wave, observation);
+    }
+    if (wave.happened) {
+        wave.why = WaveState::Why::None;
+    } else if (wave.when == sim::WaveWhen::PlanDone) {
+        wave.why = plan_lack_;
+    } else if (wave.when == sim::WaveWhen::WaveLost) {
+        const Sent sent = sent_by(waves_, wave.after_name, observation);
+        wave.lost_alive = sent.alive;
+        if (!sent.went) {
+            wave.why = WaveState::Why::AfterNotStarted;
+        } else if (sent.units == 0) {
+            wave.why = WaveState::Why::LostNobodySent;
+        } else if (sent.alive != 0) {
+            wave.why = WaveState::Why::LostAlive;
+        } else {
+            wave.why = sent.units > wave.mark ? WaveState::Why::None : WaveState::Why::LostBefore;
+        }
+    } else {
+        // G127, G162: its count has grown since the wave was loaded: once, no cooldown.
+        const bool grown = cause_count(observation, wave.when).value_or(0) > wave.mark;
+        wave.why = grown ? WaveState::Why::None : WaveState::Why::NotCounted;
+    }
+    wave.happened = wave.why == WaveState::Why::None;
+    return wave.happened;
+}
+
+ScriptedCommander::Sent ScriptedCommander::sent_by(const std::vector<WaveState>& waves,
+                                                   const std::string& name,
+                                                   const sim::Observation& observation) {
+    Sent sent;
+    for (const WaveState& wave : waves) {
+        if (!wave.sent || wave.name != name) {
+            continue;
+        }
+        sent.went = true;
+        for (const sim::UnitId id : wave.sent_ids()) {
+            ++sent.units;
+            sent.alive += is_alive_own(observation, id) ? 1U : 0U;
+        }
+    }
+    return sent;
+}
+
+void ScriptedCommander::mark_loss(WaveState& wave, const std::vector<WaveState>& waves,
+                                  const sim::Observation& now) {
+    if (wave.when == sim::WaveWhen::WaveLost) {
+        const Sent sent = sent_by(waves, wave.after_name, now);
+        wave.mark = sent.alive == 0 ? sent.units : 0;
+    }
+}
+
+bool ScriptedCommander::waits_for_plan(const WaveState& wave) const {
+    // `after` names an earlier wave, so the walk ends.
+    for (const WaveState* at = &wave; !at->sent;
+         at = &waves_.at(static_cast<std::size_t>(at->after))) {
+        if (at->when == sim::WaveWhen::PlanDone) {
+            return true;
+        }
+        if (at->after < 0) {
+            return false;
+        }
+    }
+    return false;
+}
+
+bool ScriptedCommander::sent_is_moving(const sim::Observation& observation) const {
+    return std::any_of(
+        observation.own.begin(), observation.own.end(), [&](const sim::UnitView& unit) {
+            if (unit.raw_vx == 0 && unit.raw_vy == 0) {
+                return false;
+            }
+            return (has_site_ && unit.kind == sim::UnitKind::Recycler)
+                   || std::any_of(claims_.begin(), claims_.end(),
+                                  [&](const Claim& c) { return c.scavenger == unit.id; })
+                   || std::any_of(holds_.begin(), holds_.end(),
+                                  [&](const HoldState& h) { return contains(h.ids, unit.id); })
+                   || std::any_of(waves_.begin(), waves_.end(), [&](const WaveState& w) {
+                          return w.sent && contains(w.sent_ids(), unit.id);
+                      });
+        });
+}
+
+ScriptedCommander::WaveState::Why
+ScriptedCommander::plan_lack(const sim::Observation& observation) const {
+    if (std::any_of(waves_.begin(), waves_.end(),
+                    [&](const WaveState& w) { return !w.sent && !waits_for_plan(w); })) {
+        return WaveState::Why::PlanWave;
+    }
+    const auto stands = [&](const HoldState& hold) {
+        if (!hold_active(hold)) { // every other wave has gone: its own waits for the plan
+            return true;
+        }
+        for (std::size_t slot = 0; slot < hold.ids.size(); ++slot) {
+            const sim::UnitId id = hold.ids.at(slot);
+            const auto unit = std::find_if(observation.own.begin(), observation.own.end(),
+                                           [&](const sim::UnitView& u) { return u.id == id; });
+            if (unit == observation.own.end() || !contains_raw(hold.ordered, id.value)
+                || (sim::is_turret(unit->kind) && unit->kind != sim::UnitKind::DeployedTurret)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!std::all_of(holds_.begin(), holds_.end(), stands)) {
+        return WaveState::Why::PlanHold;
+    }
+    return sent_is_moving(observation) ? WaveState::Why::PlanMoving : WaveState::Why::None;
+}
+
 void ScriptedCommander::think_scripted(const sim::Observation& observation,
                                        std::vector<sim::Order>& out) {
     think_economy(observation, out);
     fill_holds(observation); // before the waves: a repeating wave would take every unit of its kind
     claim_built(observation);
+    // G162: asked once, of the plan as the last think left it, so no wave's turn below changes it.
+    plan_lack_ = plan_lack(observation);
+    const bool rests = plan_lack_ == WaveState::Why::None;
+    if (rests && !plan_rested_) {
+        plan_lack_ = WaveState::Why::PlanMoving; // still now; done if it is still at the next think
+    }
+    plan_rested_ = rests;
     // Which waves are due: in written order, so an `after` wave sees its predecessor's real tick.
     for (WaveState& wave : waves_) {
         std::vector<sim::UnitId> ready;
@@ -663,23 +836,8 @@ void ScriptedCommander::think_scripted(const sim::Observation& observation,
         }
         if (!wave.sent) {
             bool due = false;
-            if (wave.when == sim::WaveWhen::Attacked) {
-                // G127: a hit on any unit of the side since the wave was loaded, once.
-                due = observation.hits_taken > wave.hits_mark;
-                wave.why = due ? WaveState::Why::None : WaveState::Why::HitNothing;
-            } else if (wave.when == sim::WaveWhen::AlienSeen) {
-                // G95: a sighting, once per wave, and a cooldown after any wave a sighting sent.
-                const bool sighted = sights_human(observation);
-                const bool cooling
-                    = seen_fired_ && observation.tick < seen_fired_tick_ + sim::kSeenCooldownTicks;
-                due = sighted && !cooling;
-                wave.due_tick = seen_fired_tick_ + sim::kSeenCooldownTicks;
-                if (!sighted) {
-                    wave.why = remembers_human(observation) ? WaveState::Why::SeenRemembered
-                                                            : WaveState::Why::SeenNothing;
-                } else {
-                    wave.why = cooling ? WaveState::Why::SeenCooldown : WaveState::Why::None;
-                }
+            if (wave.caused()) {
+                due = cause_due(wave, observation);
             } else if (wave.after < 0) {
                 due = observation.tick >= wave.at;
                 wave.why = WaveState::Why::At; // G90: stored where it is decided
@@ -1266,6 +1424,7 @@ std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation
     if (!wave.sent) {
         const std::string to_go
             = std::to_string(wave.due_tick > now ? wave.due_tick - now : sim::Tick{0}) + " to go";
+        const std::string at_now = " (tick " + std::to_string(now) + ")";
         switch (wave.why) {
         case WaveState::Why::At:
             return line + " at " + std::to_string(wave.at) + "  waiting (tick "
@@ -1286,8 +1445,21 @@ std::string ScriptedCommander::wave_line(WaveState& wave, const sim::Observation
         case WaveState::Why::SeenCooldown:
             return line + "  waiting (sighted, cooldown ends at tick "
                    + std::to_string(wave.due_tick) + ", tick " + std::to_string(now) + ")";
-        case WaveState::Why::HitNothing:
-            return line + "  waiting: nothing has been hit (tick " + std::to_string(now) + ")";
+        case WaveState::Why::NotCounted:
+            return line + "  waiting: " + std::string(not_counted(wave.when)) + at_now;
+        case WaveState::Why::LostNobodySent:
+            return line + "  blocked: that wave went with no unit, so it cannot be lost";
+        case WaveState::Why::LostAlive:
+            return line + "  waiting: " + std::to_string(wave.lost_alive) + " of its unit(s) live"
+                   + at_now;
+        case WaveState::Why::LostBefore:
+            return line + "  waiting: that wave was lost before this script was loaded" + at_now;
+        case WaveState::Why::PlanWave:
+            return line + "  waiting: a wave has not been sent" + at_now;
+        case WaveState::Why::PlanHold:
+            return line + "  waiting: a hold is not standing" + at_now;
+        case WaveState::Why::PlanMoving:
+            return line + "  waiting: a unit the plan sent is still moving" + at_now;
         case WaveState::Why::None:
             break;
         }
@@ -1440,7 +1612,7 @@ ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observat
         out.built = wave.built;
         if (wave.caused()) {
             if (wave.sent) {
-                out.due = wave.sent_tick; // a sighting or a hit has no tick until it came
+                out.due = wave.sent_tick; // a cause has no tick until it came
             }
         } else if (wave.after < 0) {
             out.due = wave.at;

@@ -126,10 +126,32 @@ struct ScriptPoint {
 /// since the wave was loaded, once. Which unit is not asked: a plan runs because a class of thing
 /// dinged. There is no `ally_attacked`: for a side's plan every unit of the side is "us", so it
 /// would be this word again. No cooldown: two `attacked` waves go on the same hit.
-enum class WaveWhen : std::uint8_t { Tick, AlienSeen, Attacked };
+///
+/// G162: FIVE MORE, each sent on the first think after the thing happened, once, no cooldown. Like
+/// a hit, a thing that happened before the wave was loaded is not its cause.
+///   - `UnitBuilt`: one of the side's PRODUCERS finished a unit (`SideTally::built`). A building a
+///     Constructor put up, or a unit that turned into its other form, is not that;
+///   - `UnitDestroyed`: one of the side's units, a building too, was shot dead by anyone
+///     (`SideTally::destroyed`). A recycled unit or a cancelled site did not die;
+///   - `BaseHit`: the other side damaged a BUILDING of this side (`SideTally::base_hits`);
+///   - `WaveLost`: every unit the wave named in `after` sent is dead. The one cause that reads
+///     another key: `after` says WHICH wave, so it must name an earlier one;
+///   - `PlanDone`: every wave sent, every hold standing, nothing the plan sent still moving
+///     (`ScriptedCommander::plan_lack`).
+enum class WaveWhen : std::uint8_t {
+    Tick,
+    AlienSeen,
+    Attacked,
+    UnitBuilt,
+    UnitDestroyed,
+    WaveLost,
+    BaseHit,
+    PlanDone
+};
 
 inline constexpr std::string_view kWhenAlienSeen = "alien_seen"; ///< the file's word for it
 inline constexpr std::string_view kWhenAttacked = "attacked";    ///< G127
+inline constexpr std::string_view kWhenWaveLost = "wave_lost";   ///< G162
 inline constexpr Tick kSeenCooldownTicks = 900; ///< 30 s between two sightings' waves
 
 /// G127: THE CLOSED LIST of causes, the one table the parser reads a `when` from, refuses an
@@ -140,9 +162,18 @@ struct WhenCause {
     WaveWhen when;
     std::string_view means; ///< for the refusal and the template
 };
-inline constexpr std::array<WhenCause, 2> kWhenCauses{{
+inline constexpr std::array<WhenCause, 7> kWhenCauses{{
     {kWhenAlienSeen, WaveWhen::AlienSeen, "the first time the alien side sees a human unit"},
     {kWhenAttacked, WaveWhen::Attacked, "the first time one of this side's units is hit"},
+    {"unit_built", WaveWhen::UnitBuilt,
+     "the first time one of this side's producers finishes a unit"},
+    {"unit_destroyed", WaveWhen::UnitDestroyed,
+     "the first time one of this side's units is destroyed"},
+    {kWhenWaveLost, WaveWhen::WaveLost,
+     "when every unit sent by the wave named in 'after' is dead"},
+    {"base_hit", WaveWhen::BaseHit, "the first time one of this side's buildings is hit"},
+    {"plan_done", WaveWhen::PlanDone,
+     "when every wave is sent, every hold stands and nothing sent is still moving"},
 }};
 
 /// G80: ONE WAVE -- units that exist at the enemy base from the start but are HELD until their
@@ -152,7 +183,7 @@ inline constexpr std::array<WhenCause, 2> kWhenCauses{{
 struct ScriptWave {
     std::string name{};
     std::optional<Tick> at{};
-    std::string after{};
+    std::string after{}; ///< G162: with `WaveWhen::WaveLost`, the wave whose loss sends this one
     Tick delay{};
     std::string to{};
     std::vector<UnitKind> units{};
@@ -163,8 +194,8 @@ struct ScriptWave {
     /// G82: a built wave that REPEATS: every `every` ticks after it was first sent, the units
     /// claimed since go too (zero: sent once, with up to the listed units). Built waves only.
     Tick every{};
-    /// G95: what sends it. `AlienSeen`: neither `at` nor `after` is said. Last, so the positional
-    /// aggregate is what it was.
+    /// G95: what sends it. A cause: neither `at` nor `after` is said (G162: but `WaveLost`, which
+    /// needs `after`). Last, so the positional aggregate is what it was.
     WaveWhen when{WaveWhen::Tick};
     /// G121: the line the wave opened on, for a refusal made after the file is read (`[script]`
     /// going live); 0 for a wave built in code.

@@ -7,6 +7,7 @@
 #include "protekt/sim/orders.hpp"
 #include "protekt/sim/pool.hpp"
 #include "protekt/sim/scrap.hpp"
+#include "protekt/sim/side_tally.hpp"
 #include "protekt/sim/sight.hpp"
 #include "protekt/sim/spec.hpp"
 #include "protekt/sim/units.hpp"
@@ -83,6 +84,10 @@ struct Observation {
     /// G151: the rest of THE GROUND (`terrain`): the map's volumes, which stop a unit too tall for
     /// them. Empty for a hand-built one.
     std::vector<PlacedVolume> volumes{};
+    /// G162: THE OBSERVER'S OWN EVENTS -- `Sim::tally` for this side: how often one of its
+    /// producers finished a unit, one of its units died, and one of its buildings was hit. What its
+    /// plan's `when` causes count, beside `hits_taken`. Zero for a hand-built one.
+    SideTally tally{};
 };
 
 /// G86: the enemy units this observation's side KNOWS, as it knows them: every one when the model

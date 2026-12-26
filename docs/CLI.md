@@ -551,9 +551,14 @@ wave that says two (or none) is refused by name and line:
 | `after = "probe"` | `delay` ticks after the earlier wave `probe` was sent (a clock again) | `delay` is for this only |
 | `when = "alien_seen"` | the first think at which the alien side **sights** a human unit (a cause) | nothing else; `delay` is refused |
 | `when = "attacked"` | the first think after one of the scripted side's units was **hit** by the other side (a cause, G127) | nothing else; `delay` is refused |
+| `when = "unit_built"` | the first think after one of the side's producers **finished a unit** (G162) | nothing else |
+| `when = "unit_destroyed"` | the first think after one of the side's units **died** (G162) | nothing else |
+| `when = "wave_lost"` | the first think at which every unit the wave named in `after` sent is **dead** (G162) | `after`; `delay` is refused |
+| `when = "base_hit"` | the first think after one of the side's **buildings** was hit by the other side (G162) | nothing else |
+| `when = "plan_done"` | every wave sent, every hold standing, nothing the plan sent still moving (G162) | nothing else |
 
-`when` takes exactly these two causes, `"alien_seen"` and `"attacked"`; any other word is refused
-with the list (`'when' is one of "alien_seen" (...) or "attacked" (...), got the string "..."`).
+`when` takes exactly these seven causes; any other word is refused with the list (`'when' is one of
+"alien_seen" (...), "attacked" (...), ... or "plan_done" (...), got the string "..."`).
 
 `when = "alien_seen"` is the first cause there is. Four things it decides, each of them in the trace:
 
@@ -601,6 +606,39 @@ when  = "attacked"
 to    = "gate"
 units = ["tank", "tank"]
 ```
+
+**The other five (G162).** Each sends its wave once, on the first think after the thing happened, with
+no cooldown; what happened before the wave was loaded is not its cause, so after a reload it waits for
+the next one. Nothing here is in the state hash: a dump replays them from the battle.
+
+- **`unit_built`**: a factory or a deployed recycler of this side finished a unit. A building a
+  Constructor put up is not that. With `from = "built"` the wave still needs a unit of its own kinds.
+- **`unit_destroyed`**: a unit of this side was shot dead, by anyone; a building is a unit. One that
+  was recycled did not die.
+- **`base_hit`**: the other side hit a building of this side (a deployed turret or scavenger is a
+  unit, not a building).
+- **`wave_lost`**: `after` names the wave, which must be written earlier (or, at a reload, have been
+  sent); without one it is refused: `wave "counter" is sent 'when' "wave_lost" and does not say which
+  wave: name an earlier one with 'after'`. A wave not yet sent is not lost, and units a built wave
+  still holds are not counted. A wave with `every` is lost the first time all it has sent so far are dead.
+- **`plan_done`**: every wave has been sent (one with `every`: once), every hold is standing (each of
+  its units alive and given its post, each turret with its gun up), and nothing the plan sent
+  has moved for two thinks running (one second). A wave that never goes keeps the plan from ever being
+  done. Waves that themselves wait for `plan_done`, and what comes `after` them, are not waited for.
+  A scavenger out for litter, a scout and a guard in no wave were not sent by the plan and do not
+  count. A tank that has stopped to shoot is not moving.
+
+```toml
+[[script.waves]]
+name  = "counter"
+when  = "wave_lost"
+after = "first probe"
+to    = "enemy"
+units = ["tank", "tank"]
+```
+
+While they wait the trace says, for example, `[4120] wave "counter" after "first probe"  when
+wave_lost  waiting: 1 of its unit(s) live (tick 4120)`.
 
 `duel.toml`:
 

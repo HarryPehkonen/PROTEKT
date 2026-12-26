@@ -439,6 +439,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_script_trace.cpp
         tests/test_script_when.cpp
         tests/test_script_attacked.cpp
+        tests/test_script_alphabet.cpp
         tests/test_script_holds.cpp
         tests/test_script_layouts.cpp
         tests/test_script_frames.cpp
