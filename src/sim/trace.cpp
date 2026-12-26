@@ -240,6 +240,10 @@ std::string deploy_note_line(const DeployNote& note) {
                + std::to_string(kDeployRetries) + ": " + who + " plans again for " + spot
                + ", the last drive ended " + to_string(note.why);
     }
+    if (note.kind == DeployNote::Kind::Waits) {
+        return "deploy waits: the spot " + spot + " is held by unit "
+               + std::to_string(note.blocker.value) + ": " + who;
+    }
     if (note.kind == DeployNote::Kind::GaveUp) {
         return "deploy refused: " + who + " could not reach " + spot + " (" + to_string(note.why)
                + ") after " + std::to_string(note.tries) + " retries in a row: the order ends";

@@ -203,12 +203,21 @@ void take_flee_on(Unit& unit, int per_cent) noexcept;
 ///     the disc's edge, but a tile corner reaches past it) is not held there: it may enter any tile
 ///     of that body whose centre is no nearer the recycler's centre than its own tile's is -- out,
 ///     never further in.
+/// G164: and a unit WALKING OUT (`leaving`) of a body it is inside of, whatever its kind, is not
+/// stopped by that body at all: its own tile is one of the body's, and a step is a fraction of a
+/// tile. Only the walk out itself asks so (`walk_out`, sim.cpp), and it heads for the nearest way.
 struct Asker {
     bool named{};
     UnitId id{};
     Fixed x{};
     Fixed y{};
+    bool leaving{};
 };
+/// The unit whose body refuses it: the first (by id) that `building_stops_units` is true for, or
+/// null.
+[[nodiscard]] const Unit* building_blocker(std::span<const Unit> units, int tile_x, int tile_y,
+                                           Fixed lift, Fixed body, Fixed floor,
+                                           Asker asker) noexcept;
 [[nodiscard]] bool building_stops_units(std::span<const Unit> units, int tile_x, int tile_y,
                                         Fixed lift = Fixed::zero(), Fixed body = tallest_body(),
                                         Fixed floor = kRideHeight, Asker asker = {}) noexcept;
@@ -466,8 +475,12 @@ using ScavengeSink = std::function<void(const ScavengeNote&)>;
 /// never was) ground a turret can stand on -- a building over it (`blocker`), a tile no unit
 /// enters, or a slope that throws a unit off (`steep`). The last two end the order. In all three
 /// `blocked_*` is the SPOT and `at_*` the tile the turret is on.
+///
+/// G164: `Waits`: a scavenger at its pool, or a recycler at its site, whose ground `blocker` stands
+/// on. The order is kept, and it deploys when the ground is clear. Told once a BEAT for as long as
+/// it lasts, not once. `blocked_*` is the pool's tile (a site's middle one).
 struct DeployNote {
-    enum class Kind : std::uint8_t { Moved, NoRoom, Retry, GaveUp, GroundGone };
+    enum class Kind : std::uint8_t { Moved, NoRoom, Retry, GaveUp, GroundGone, Waits };
     Kind kind{Kind::Moved};
     std::uint32_t tick{};
     UnitId unit{};

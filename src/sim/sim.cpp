@@ -1855,7 +1855,10 @@ void auto_deploy_step(const std::vector<Unit>& units, const std::vector<Pool>& p
                    && other.stance == Stance::Deploy && other.guard_x.floor_int() == pool.tile_x
                    && other.guard_y.floor_int() == pool.tile_y;
         });
-        if (!claimed) {
+        // G164: a claim does not bar the scavenger that is ON the pool: the one that claimed it is
+        // waiting for this very unit to be off it (`pool_spot_holder`), and would wait for ever.
+        const std::int64_t on_it = clearance(UnitKind::DeployedScavenger, unit.kind);
+        if (!claimed || d < on_it * on_it) {
             best = &pool;
             best_d = d;
         }
@@ -1868,15 +1871,109 @@ void auto_deploy_step(const std::vector<Unit>& units, const std::vector<Pool>& p
     unit.deploy_ticks = 0;
 }
 
+/// G164: whether a building of `kind` that came to stand round `other` would be solid to it at the
+/// height it has: a unit over the roof (a jump, an aircraft) is not in the way of what rises there.
+[[nodiscard]] bool would_stop(UnitKind kind, const Unit& other) noexcept {
+    return volume_stops(volume_of(kind), other.lift, body_height_of(other.kind),
+                        span_floor_of(other.kind));
+}
+
+/// G164: WHO HOLDS THE GROUND a scavenger is about to take. `self`, deployed, stands on the middle
+/// of its pool (`guard_x`, `guard_y`), up to a tile from where it counts, and it is a solid body
+/// there: a vehicle under it was trapped. The lowest-id other living unit whose body is on that
+/// spot -- a solid body (`building_solid_at`) on the pool's tile, or anything else nearer its
+/// middle than `clearance(DeployedScavenger, kind)`, the predicate `deploy_blocker` keeps two
+/// turrets apart by. (Every clearance is longer than the way from a tile's middle to its corner, so
+/// a spot nobody holds has nobody's centre on the tile.) Invalid when the spot is free.
+///
+/// TWO SENT TO ONE POOL would each wait for the other for ever, so a rival under the same order
+/// holds the spot only when it is the nearer to it (a tie to the lower id): the nearer deploys, and
+/// the other's order ends on the taken pool, as it always did.
+[[nodiscard]] UnitId pool_spot_holder(const std::vector<Unit>& units, const Unit& self) noexcept {
+    const std::int64_t mine = dist2(self.x, self.y, self.guard_x, self.guard_y);
+    for (const Unit& other : units) {
+        if (!other.alive || other.id == self.id) {
+            continue;
+        }
+        const std::int64_t gap = dist2(other.x, other.y, self.guard_x, self.guard_y);
+        if (other.kind == UnitKind::Scavenger && other.stance == Stance::Deploy
+            && other.guard_x == self.guard_x && other.guard_y == self.guard_y
+            && (gap > mine || (gap == mine && self.id < other.id))) {
+            continue; // a rival behind this one: it waits for this one
+        }
+        if (has_solid_body(other.kind)) {
+            if (building_solid_at(other, self.guard_x.floor_int(), self.guard_y.floor_int())) {
+                return other.id;
+            }
+            continue;
+        }
+        const std::int64_t keep = clearance(UnitKind::DeployedScavenger, other.kind);
+        if (gap < keep * keep && other.kind != UnitKind::PowerLung
+            && would_stop(UnitKind::DeployedScavenger, other)) {
+            return other.id; // units are in id order: the first is the lowest
+        }
+    }
+    return UnitId{};
+}
+
+/// G164: whether `unit` stands on the site the recycler `base` is counting at. A vehicle only -- it
+/// can leave -- and not another recycler deploying (the first of two to finish ends the other's
+/// order, as it always did).
+[[nodiscard]] bool on_recycler_site(const Unit& unit, const Unit& base) noexcept {
+    return unit.alive && unit.id != base.id && profile(unit.kind).mobile
+           && !(unit.kind == UnitKind::Recycler && unit.deploy_ticks != 0)
+           && footprint_around(UnitKind::DeployedRecycler, base.guard_x, base.guard_y)
+                  .covers(unit.x.floor_int(), unit.y.floor_int())
+           && would_stop(UnitKind::DeployedRecycler, unit);
+}
+
+/// G164: a recycler COUNTING at its site. From the first tick of the count the site is taken: what
+/// stands on it steps off (`walk_out`) and nothing drives on (`body_or_site_at`), so that the
+/// ground is clear when the count is done and the deploy is no tick later for it.
+[[nodiscard]] bool site_taken(const Unit& base) noexcept {
+    return base.alive && base.kind == UnitKind::Recycler && base.stance == Stance::Deploy
+           && base.deploy_ticks != 0;
+}
+
+/// G164: A DEPLOY WAITS FOR THE GROUND IT IS ABOUT TO TAKE. Called each tick the deployer `unit`
+/// stands counting, with whoever holds that ground: while somebody does, the count stops one short
+/// of done, so the unit deploys on the tick the ground is clear; and once a beat the note says who.
+/// Returns whether the count is over and the deploy may go ahead.
+[[nodiscard]] bool deploy_count_done(Unit& unit, UnitId holder, std::uint32_t tick,
+                                     const DeploySink* sink) {
+    if (holder.valid() && sink != nullptr && *sink
+        && (tick + unit.id.value) % static_cast<std::uint32_t>(kScavengeIntervalTicks) == 0) {
+        const TileXY at = tile_of(unit.x, unit.y);
+        const TileXY spot = tile_of(unit.guard_x, unit.guard_y);
+        DeployNote note{};
+        note.kind = DeployNote::Kind::Waits;
+        note.tick = tick;
+        note.unit = unit.id;
+        note.blocker = holder;
+        note.blocked_x = spot.x;
+        note.blocked_y = spot.y;
+        note.at_x = at.x;
+        note.at_y = at.y;
+        (*sink)(note);
+    }
+    if (holder.valid() && unit.deploy_ticks + 1 >= deploy_count_ticks(unit)) {
+        return false;
+    }
+    ++unit.deploy_ticks;
+    return unit.deploy_ticks >= deploy_count_ticks(unit);
+}
+
 /// DEPLOYING A SCAVENGER ON A POOL. Called for every living scavenger before it is steered; returns
 /// true when it is not to be steered this tick (counting at its pool, just deployed, or its order
 /// has failed). The shape is `deploy_step`'s: away from the pool it drives there like a MoveTo with
 /// the count at zero, at it the count runs to `scavenger_deploy_ticks`, and the site is re-checked
 /// every tick -- a pool another scavenger has finished on ends the order whole, the loser standing
-/// idle, still a scavenger. The finished unit is the same unit, settled on the pool's middle, as a
-/// `DeployedScavenger`: its store (+20) exists from this tick and the order can never be undone.
+/// idle, still a scavenger. G164: while another unit's body is on the pool the count waits, one
+/// tick short of done (`pool_spot_holder`, `deploy_count_done`). The finished unit is the same
+/// unit, settled on the pool's middle, as a `DeployedScavenger`: its store (+20) exists from this
+/// tick and the order can never be undone.
 bool scavenger_deploy_step(const std::vector<Unit>& units, const std::vector<Pool>& pools,
-                           Unit& unit) noexcept {
+                           Unit& unit, std::uint32_t tick, const DeploySink* sink) noexcept {
     if (unit.stance != Stance::Deploy) {
         unit.deploy_ticks = 0;
         return false;
@@ -1897,8 +1994,7 @@ bool scavenger_deploy_step(const std::vector<Unit>& units, const std::vector<Poo
     }
     unit.vx = Fixed::zero();
     unit.vy = Fixed::zero();
-    ++unit.deploy_ticks;
-    if (unit.deploy_ticks < deploy_count_ticks(unit)) {
+    if (!deploy_count_done(unit, pool_spot_holder(units, unit), tick, sink)) {
         return true;
     }
     unit.kind = deployed_form(unit.kind);
@@ -2063,8 +2159,12 @@ void sweep_deploy_ground(std::vector<Scrap>& scraps, std::uint64_t seed,
 /// is zero. The site is re-checked every tick, so one that stops being usable (another building has
 /// been deployed over it) ends the order whole: the recycler stands, idle, still a `Recycler` --
 /// there is no half-deployed state to be left in.
+///
+/// G164: nor does it come down on a VEHICLE: the site is eight tiles square and `deploy_site_ok`
+/// asks it only for buildings and craters. What stands on it steps off while it counts
+/// (`walk_out`), and with the count done it waits for the last vehicle to be off.
 bool deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scraps, Unit& unit,
-                 std::uint64_t seed) noexcept {
+                 std::uint64_t seed, std::uint32_t tick, const DeploySink* sink) noexcept {
     if (unit.stance != Stance::Deploy) {
         unit.deploy_ticks = 0; // a countdown never outlives the order that started it
         return false;
@@ -2086,8 +2186,10 @@ bool deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scraps, Uni
     unit.vx = Fixed::zero();
     unit.vy = Fixed::zero();
     sweep_deploy_ground(scraps, seed, units, site); // the ground it is about to take, clear
-    ++unit.deploy_ticks;
-    if (unit.deploy_ticks < deploy_count_ticks(unit)) {
+    const auto on_site = std::find_if(units.begin(), units.end(), [&unit](const Unit& other) {
+        return on_recycler_site(other, unit);
+    });
+    if (!deploy_count_done(unit, on_site != units.end() ? on_site->id : UnitId{}, tick, sink)) {
         return true;
     }
     // The transformation, IN PLACE: the same entry in the table, so the same id, and the hit points
@@ -3686,6 +3788,156 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
     unit.still_ticks = 0; // moved: a turret is unmounted
 }
 
+/// How far (Chebyshev, tiles) `way_out` looks for open ground: past the half of the widest building
+/// from its middle, with room to go round what stands beside it.
+constexpr int kWalkOutTiles = 16;
+
+/// G164: the first leg of the shortest way from where `unit` stands to a tile `open(x, y)` says yes
+/// to: from its position to the middle of the first tile of that way, raw; zero when there is none.
+/// A Dijkstra over the tiles within `kWalkOutTiles`, side to side, through ground `leaving` lets
+/// the unit enter and up no face that is a wall that way (`drivable`: the mover's own two
+/// questions). The first leg costs what is left of it, so the unit goes to the side it is nearest
+/// and, going there, never changes its mind. Ties go north, west, east, south.
+template <class Open>
+[[nodiscard]] Step way_out(const WorldGround& leaving, const Unit& unit, const Open& open) {
+    constexpr int kSide = (2 * kWalkOutTiles) + 1;
+    constexpr std::int64_t kFar = std::numeric_limits<std::int64_t>::max();
+    constexpr std::array<std::array<int, 2>, 4> kSides{{{0, -1}, {-1, 0}, {1, 0}, {0, 1}}};
+    const int west = unit.x.floor_int() - kWalkOutTiles;
+    const int north = unit.y.floor_int() - kWalkOutTiles;
+    const auto height = [&leaving](int x, int y) { return leaving.height(x, y); };
+    struct Node {
+        std::int64_t cost{kFar};
+        bool done{false};
+        Step first{}; ///< the leg that leaves the unit's own tile on the way here
+    };
+    std::vector<Node> nodes(static_cast<std::size_t>(kSide) * kSide);
+    std::size_t at = (static_cast<std::size_t>(kWalkOutTiles) * kSide) + kWalkOutTiles;
+    const std::size_t start = at;
+    nodes.at(at).cost = 0;
+    while (nodes.at(at).cost != kFar) {
+        Node& here = nodes.at(at);
+        here.done = true;
+        const int tx = west + static_cast<int>(at % kSide);
+        const int ty = north + static_cast<int>(at / kSide);
+        if (at != start && open(tx, ty)) {
+            return here.first;
+        }
+        for (const std::array<int, 2>& side : kSides) {
+            const int nx = tx + side[0];
+            const int ny = ty + side[1];
+            if (nx < std::max(west, 0) || ny < std::max(north, 0)
+                || nx >= std::min(west + kSide, kMapTiles)
+                || ny >= std::min(north + kSide, kMapTiles)) {
+                continue;
+            }
+            Step leg{std::int64_t{side[0]} * Fixed::kOne, std::int64_t{side[1]} * Fixed::kOne};
+            if (at == start) {
+                leg = Step{tile_centre_of(nx).raw - std::int64_t{unit.x.raw},
+                           tile_centre_of(ny).raw - std::int64_t{unit.y.raw}};
+            }
+            Node& next = nodes.at((static_cast<std::size_t>(ny - north) * kSide)
+                                  + static_cast<std::size_t>(nx - west));
+            const std::int64_t cost = here.cost + isqrt((leg.dx * leg.dx) + (leg.dy * leg.dy));
+            if (next.done || cost >= next.cost || leaving.factor(nx, ny) == 0
+                || !drivable(height, nx, ny, leg.dx, leg.dy)) {
+                continue;
+            }
+            next.cost = cost;
+            next.first = at == start ? leg : here.first;
+        }
+        std::int64_t least = kFar;
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (!nodes.at(i).done && nodes.at(i).cost < least) {
+                least = nodes.at(i).cost;
+                at = i;
+            }
+        }
+        if (least == kFar) {
+            break;
+        }
+    }
+    return Step{};
+}
+
+/// G164: A UNIT INSIDE A SOLID BODY WALKS OUT, before anything else it was told. Its centre is
+/// INSIDE when the tile under it is one another unit's body is solid on, at the height it has
+/// (`building_blocker`): stood there by a scenario, a shove or a battle saved before a deploy
+/// asked for clear ground. Every step it was asked for landed on that same tile, and the body
+/// refused it, for ever.
+///
+/// WHERE TO: the open tile with the shortest WAY to it (`way_out`), so a cliff beside the body is
+/// gone round and not pushed at. No random and no state: a battle walks out the same way twice.
+/// WHILE IT DOES, the bodies it is inside of do not stop it (`Asker::leaving`); every other wall
+/// does, and the step is `plan_step`'s, which goes round those. A vehicle in the
+/// way is shoved, friend or foe (`shove_step`: never a wall). Its order is kept, and its route is
+/// planned afresh once it is out.
+///
+/// And (`deploy_step`) a vehicle ON THE SITE of a recycler that is counting there steps off it the
+/// same way; not the one the player drives, whose hands are on it: the recycler waits for him.
+///
+/// A WHEELED RECYCLER's body is not asked: it holds nobody (G26, `wheeled_lets_through`: any tile
+/// of it no nearer its middle may be entered, the unit's own included), and it is a disc round a
+/// long, narrow hull, so what is parked in it mostly stands beside the recycler, not inside it.
+///
+/// Returns whether the unit's tick is spent. No way out at all leaves it to its order, as before.
+bool walk_out(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile& prof,
+              Unit& unit, bool helm) noexcept {
+    if (!ground.buildings) {
+        return false;
+    }
+    WorldGround leaving = ground;
+    leaving.asker.leaving = true;
+    // The same ground as a unit standing far off sees it: every body on it is a wall.
+    WorldGround stranger = ground;
+    stranger.asker.x = Fixed::from_int(-kMapTiles);
+    stranger.asker.y = Fixed::from_int(-kMapTiles);
+    const Coord here{unit.x.floor_int(), unit.y.floor_int()};
+    const Unit* inside = building_blocker(units, here.x, here.y, ground.lift, ground.body,
+                                          ground.floor, stranger.asker);
+    if (inside == nullptr) {
+        return false;
+    }
+    if (inside->kind == UnitKind::Recycler
+        && (helm || std::none_of(units.begin(), units.end(), [&unit](const Unit& base) {
+                return site_taken(base) && on_recycler_site(unit, base);
+            }))) {
+        return false;
+    }
+    const Step way = way_out(leaving, unit,
+                             [&stranger](int tx, int ty) { return stranger.factor(tx, ty) != 0; });
+    const std::int64_t length = isqrt((way.dx * way.dx) + (way.dy * way.dy));
+    if (length == 0) {
+        return false; // no way out
+    }
+    StepRequest request;
+    request.x = unit.x;
+    request.y = unit.y;
+    request.speed = prof.max_speed.raw;
+    request.want_dx = way.dx * request.speed / length;
+    request.want_dy = way.dy * request.speed / length;
+    request.detour = unit.detour;
+    const StepPlan plan = plan_step(request, leaving);
+    if (!plan.moved) {
+        return false;
+    }
+    unit.vx = Fixed::from_raw(static_cast<std::int32_t>(request.want_dx));
+    unit.vy = Fixed::from_raw(static_cast<std::int32_t>(request.want_dy));
+    if (unit.kind == UnitKind::Turret && !turret_may_move(unit)) {
+        return true; // its gun comes off the mount first
+    }
+    unit.detour = plan.detour;
+    unit.route.age = kRouteAgeFresh; // planned from in here, or from before: again, once out
+    Step step = plan.step;
+    shove_step(units, leaving, unit, step, Whose::Any);
+    unit.x = Fixed::from_raw(
+        static_cast<std::int32_t>(std::clamp<std::int64_t>(unit.x.raw + step.dx, 0, kMaxPosRaw)));
+    unit.y = Fixed::from_raw(
+        static_cast<std::int32_t>(std::clamp<std::int64_t>(unit.y.raw + step.dy, 0, kMaxPosRaw)));
+    unit.still_ticks = 0;
+    return true;
+}
+
 /// Whether a unit is planted: a Turret that has finished mounting holds its ground, it is not
 /// standing on tracks. Every other mobile unit slides; this is the one exception, and it is about
 /// the mount rather than about weight (the factor is still one for every unit).
@@ -4952,12 +5204,13 @@ void Sim::step(StepTimings* timings) {
             u.roll_vy = Fixed::zero();
             u.way = HelmWay{}; // nor does a driven one keep its way on (G154)
         };
-        if (unit.kind == UnitKind::Recycler && deploy_step(units_, scraps_, unit, seed)) {
+        if (unit.kind == UnitKind::Recycler
+            && deploy_step(units_, scraps_, unit, seed, tick_, &deploy_sink_)) {
             held(unit);
             continue;
         }
         if (unit.kind == UnitKind::Scavenger
-            && scavenger_deploy_step(units_, scenario_.pools, unit)) {
+            && scavenger_deploy_step(units_, scenario_.pools, unit, tick_, &deploy_sink_)) {
             held(unit);
             continue;
         }
@@ -5004,6 +5257,11 @@ void Sim::step(StepTimings* timings) {
         if (aloft && unit.falling) {
             glide(flight, unit); // a fall: its own speed, nothing steers it
             settle(plain, unit, own_height);
+            continue;
+        }
+        // G164: inside another unit's solid body, it walks out before it does what it was told.
+        if (!aloft && walk_out(units_, ground, prof, unit, unit.id == driven_)) {
+            held(unit);
             continue;
         }
         const Clock::time_point steer_from = timed ? Clock::now() : Clock::time_point{};
@@ -5486,6 +5744,16 @@ namespace {
     return (dx * dx) + (dy * dy);
 }
 
+/// Whether the solid body `unit` is solid to the MOVER on tile (`tx`, `ty`): where it is solid to
+/// everything (`building_solid_at`), and, G164, on the whole site of a recycler counting at it
+/// (`site_taken`): the building it is about to be.
+[[nodiscard]] bool body_or_site_at(const Unit& unit, int tx, int ty) noexcept {
+    return building_solid_at(unit, tx, ty)
+           || (site_taken(unit)
+               && footprint_around(UnitKind::DeployedRecycler, unit.guard_x, unit.guard_y)
+                      .covers(tx, ty));
+}
+
 /// G26: whether the MOVING solid body `rec` (the wheeled recycler; G36: and an extractor's body, a
 /// scavenger counting down) lets `asker` onto tile (`tx`, `ty`), which it is solid on: never its
 /// own body, and OUT of it for a unit already inside (see `Asker`).
@@ -5499,7 +5767,7 @@ namespace {
     }
     const int ax = asker.x.floor_int();
     const int ay = asker.y.floor_int();
-    if (!building_solid_at(rec, ax, ay)) {
+    if (!body_or_site_at(rec, ax, ay)) {
         return false; // outside it: the body is a wall
     }
     // Out, never further in. An extractor's body at a tile's corner is four tiles all as near its
@@ -5511,17 +5779,25 @@ namespace {
 
 } // namespace
 
-bool building_stops_units(std::span<const Unit> units, int tile_x, int tile_y, Fixed lift,
-                          Fixed body, Fixed floor, Asker asker) noexcept {
-    return std::any_of(
+const Unit* building_blocker(std::span<const Unit> units, int tile_x, int tile_y, Fixed lift,
+                             Fixed body, Fixed floor, Asker asker) noexcept {
+    const auto found = std::find_if(
         units.begin(), units.end(), [tile_x, tile_y, lift, body, floor, &asker](const Unit& unit) {
             return unit.alive && has_solid_body(unit)
                    && !(has_drivable_footprint(unit.kind) && !under_construction(unit))
-                   && building_solid_at(unit, tile_x, tile_y)
+                   && body_or_site_at(unit, tile_x, tile_y)
                    && volume_stops(volume_of(unit.kind), lift, body, floor)
                    && !((unit.kind == UnitKind::Recycler || extractor_body(unit))
-                        && wheeled_lets_through(unit, asker, tile_x, tile_y));
+                        && wheeled_lets_through(unit, asker, tile_x, tile_y))
+                   && !(asker.leaving
+                        && body_or_site_at(unit, asker.x.floor_int(), asker.y.floor_int()));
         });
+    return found == units.end() ? nullptr : &*found;
+}
+
+bool building_stops_units(std::span<const Unit> units, int tile_x, int tile_y, Fixed lift,
+                          Fixed body, Fixed floor, Asker asker) noexcept {
+    return building_blocker(units, tile_x, tile_y, lift, body, floor, asker) != nullptr;
 }
 
 const Unit* lung_of(std::span<const Unit> units, const Unit& host) noexcept {

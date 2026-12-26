@@ -417,6 +417,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_pool_balance.cpp
         tests/test_turret_deploy.cpp
         tests/test_turret_spacing.cpp
+        tests/test_deploy_on_vehicle.cpp
         tests/test_turret_commands.cpp
         tests/test_stance_menu.cpp
         tests/test_command_row.cpp
