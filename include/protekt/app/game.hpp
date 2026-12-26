@@ -28,7 +28,7 @@ inline constexpr int kWorldViewRadiusTiles = game::kRadarRadiusTiles;
 
 ///   protekt-game [--seed N] [--frames N] [--capture FILE.ppm] [--headless]
 ///                [--width N] [--height N] [--gpu NAME] [--ticks-per-frame N]
-///                [--scenario FILE.toml [--watch-script]] [--log-spawns] [--mapfile FILE.map
+///                [--scenario FILE.toml|DIR [--watch-script]] [--log-spawns] [--mapfile FILE.map
 ///                [--edit]]
 ///
 /// `--edit` starts in the EDIT MODE on the map (G21, `MapEditor`) instead of a battle; F12 is the
@@ -45,6 +45,9 @@ inline constexpr int kWorldViewRadiusTiles = game::kRadarRadiusTiles;
 /// `--scenario FILE` plays the composition in a TOML file (see scenario_toml.hpp) instead of the
 /// built-in one. There is no search path: with no flag the built-in is played, and a file that
 /// cannot be read or parsed refuses to start (exit 2) with the parser's message on `err`.
+///
+/// `--scenario DIR` (G161) plays a mission directory: its `map.map` and its plan, exactly as
+/// `--mapfile` and `--scenario FILE` play those two files (mission.hpp).
 ///
 /// `--load FILE` (G149) plays on from a dump instead (load.hpp): it carries its own map, scenario
 /// and seed, and one saved by another build warns on `err` and plays anyway.

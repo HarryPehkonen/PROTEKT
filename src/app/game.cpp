@@ -31,6 +31,7 @@
 #include "protekt/app/load.hpp"
 #include "protekt/app/map_editor.hpp"
 #include "protekt/app/map_file.hpp"
+#include "protekt/app/mission.hpp"
 #include "protekt/app/order_gate.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/app/scenario_toml.hpp"
@@ -170,6 +171,10 @@ struct Options {
     /// `--scenario FILE`: the composition to play, in place of the built-in one. Empty means the
     /// built-in; there is no search path, so a named file is the only way another one is read.
     std::string scenario{};
+    /// G161: the mission DIRECTORY `--scenario` named, or empty for a file. `open_mission` puts the
+    /// directory's plan in `scenario` and its map in `mapfile`, so nothing after it plays a
+    /// directory: only a refusal of the map says where the map came from.
+    std::string mission{};
     std::string layout{}; ///< G85: `--layout NAME`: force the script's layout (empty: the seed's)
     /// G81 `--watch-script`: while the battle runs, look at the `--scenario` file once a second of
     /// game time, and when it changes apply its script between two ticks (`script_reload.hpp`).
@@ -341,7 +346,9 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
     {"--scenario", "FILE",
      "play the composition in this TOML file instead of the built-in one (make a template with "
      "protekt-map scenario --out FILE). A [script] in it is the side you are NOT driving; a "
-     "wave's to = \"enemy\" is the side its script is against"},
+     "wave's to = \"enemy\" is the side its script is against. G161: a DIRECTORY is a mission: its "
+     "map.map is the ground (so no --mapfile), its plan is active.toml, else the one .toml in "
+     "scenarios/"},
     {"--load", "FILE",
      "G149: play on from a dump (the P key's file): its commands are replayed to its tick first, "
      "with a line of progress; one saved by another build warns and plays anyway. The file carries "
@@ -1940,9 +1947,42 @@ MapParse read_map(const Options& options, std::string& error, std::string& text)
     MapParse parsed
         = read_file(options.mapfile, text) ? parse_map(text) : load_map_file(options.mapfile);
     if (!parsed.ok) {
-        error = "protekt-game: --mapfile " + options.mapfile + ": " + parsed.error + "\n";
+        error = "protekt-game: "
+                + (options.mission.empty() ? "--mapfile " : "--scenario " + options.mission + ": ")
+                + options.mapfile + ": " + parsed.error + "\n";
     }
     return parsed;
+}
+
+/// G161: when `--scenario` names a DIRECTORY, finds its map and its plan and makes them what
+/// `--mapfile` and `--scenario` name, so from here on it IS the battle of those two files. A file
+/// is left alone. False, the reason on `err`, when the directory cannot be played. `found` is what
+/// to say of it once both files have read: a refused start says nothing on `out`.
+bool open_mission(Options& options, std::string& found, std::ostream& err) {
+    std::error_code ignored;
+    if (options.scenario.empty() || !std::filesystem::is_directory(options.scenario, ignored)) {
+        return true;
+    }
+    options.mission = std::exchange(options.scenario, std::string{});
+    if (!options.mapfile.empty()) {
+        err << "protekt-game: --scenario " << options.mission
+            << " takes no --mapfile: a mission directory carries its own ground, map.map\n";
+        return false;
+    }
+    const Mission mission = find_mission(options.mission);
+    if (!mission.error.empty()) {
+        err << "protekt-game: --scenario " << options.mission << ": " << mission.error << '\n';
+        return false;
+    }
+    options.mapfile = mission.map;
+    options.scenario = mission.plan;
+    found = "protekt-game: mission " + options.mission + ": the ground is " + mission.map
+            + ", the plan is " + mission.plan + "\n";
+    if (mission.has_settings) {
+        found += "protekt-game: mission.toml reads, and nothing in it is applied yet: the light is "
+                 "the map's\n";
+    }
+    return true;
 }
 
 /// G149: the flag given beside `--load` that says what the dump says already, or empty.
@@ -2022,6 +2062,11 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         if (!dump.has_value()) {
             return 2;
         }
+    }
+
+    std::string mission_found;
+    if (!open_mission(options, mission_found, err)) {
+        return 2;
     }
 
     // A named scenario that cannot be read or parsed refuses to start, before any window opens: a
@@ -2115,6 +2160,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         }
         map = std::move(parsed);
     }
+    out << mission_found;
 
     // G66: `--day-length` is the rate, over the map's own (or none, with no map); the starting
     // point is the time of day above. Look only: the sim never reads either.

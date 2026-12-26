@@ -1,8 +1,8 @@
 # PROTEKT MISSION "easy" -- the brief, and the light.
 #
-# NOTHING READS THIS FILE YET.  The directory form (`protekt-game --scenario <dir>/`) is
-# designed and not built; this file is written to the agreed shape so the slice that builds
-# the reader has something real to read, and so the shape can be argued with before it is code.
+# THIS FILE IS READ AND CHANGES NOTHING YET.  `protekt-game --scenario missions/easy` plays the
+# directory (G161) and refuses it, by line, when this file does not parse; but no key in it is
+# applied: the light below is not used, and the map's own is what you see.
 #
 # An MISSION is a DIRECTORY.  The directory is the ONLY authority for its map: no
 # `--mapfile` beside it, because two answers to "which ground" is how a plan's points end up
@@ -45,4 +45,7 @@ If any of that stalls, that is the finding -- not a reason to send tanks.
 # it can be run on its own with `--scenario <file>`, and the directory form makes it the live
 # one with a rename.  `scenarios/1_start.toml` is the opening plan.
 #
-# NOT YET: the doctrine (event -> plan rules) and `active.toml`.  They are designed, not built.
+# `active.toml` beside this file is the plan when it exists; without it `scenarios/` must hold
+# exactly one plan.
+#
+# NOT YET: the doctrine (event -> plan rules), and anything that writes `active.toml`.
