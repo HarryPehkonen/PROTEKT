@@ -107,7 +107,28 @@ docs/               this plan
 
 ## 5. Milestones — each one is a review gate for Harri
 
-**Where it is now.** A deterministic world from a seed; a fixed-tick simulation with units, orders and
+**Where it is now (2026-12-25, `main` `0bd49ab`), in short.** Everything below the dated note is the milestone-2
+paragraph kept as history; this list is the present, and `protekt-plan/DOCTRINE-TARGET.md` section 8 is the fuller
+account.
+
+- a deterministic world from a seed and from a **map file** (`--mapfile`, the map editor, `protekt-map draw/check/save`);
+- a fixed-tick simulation with orders, replay, and **dumps** (`P`) that replay exactly, **a dump you can play on from**
+  (`--load`, G149), and old-build dumps that warn rather than refuse;
+- **both sides of one scenario file** (`[script.alien]`, `[script.human]`), played, taken from the alien chair
+  (`--alien`), or **watched** (`--watch`), with the watching map showing both sides (G152, G157) and a **save re-arming
+  both sides live** (`--watch-script`, G158);
+- **the stance table** — stand, seek, hunt, leash, defend, retaliate, withdraw — with `leash` and `flee_on`, as file keys,
+  per-group keys and menu rows (G124–G126);
+- **fog on by default** with shared per-side radar knowledge and per-kind radar radii (G115, G116, G134);
+- **repair by service trucks and the service bay only** (G155); a **cap of 100 commandable units a side** (G132, G146,
+  G147); **one site a builder**, cancelled with a refund (G114, G156);
+- **driving that accelerates** per kind, heavier slower (G154); **free cameras** in the editor, `--inspect` and the
+  death camera (`--afterlife`, G135) with eased flight keys (G150);
+- **the edit mode's exits**: save (`CTRL S`), save and play (`F12`), discard and play (`ESC`, G159), quit (`CTRL Q`);
+  **the plant brush drips** one tree at a time, faster in a wider brush (G160);
+- sounds synthesised from arithmetic; the day clock; `--time-of-day`.
+
+**Where it was at milestone 2.** A deterministic world from a seed; a fixed-tick simulation with units, orders and
 replay; a Vulkan client that draws it, headless or in a window — full screen included, on `F11` or
 `Alt`+`Enter`, with `Ctrl`+`Q` to quit from anywhere; a command layer where the human and the AI issue
 the same orders through the same interface; a utility AI that advances, engages and withdraws, and

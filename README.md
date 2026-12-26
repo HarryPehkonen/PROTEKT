@@ -161,7 +161,8 @@ reach. The line along the top says the tool, the brush, the step, and the corner
   notch (Shift 32, Ctrl 1), in any tool. FLATTEN has no falloff: the pad's edge is crisp.
 - **Pools.** A map that names no pool plays the pools its seed lays, and the edit mode shows those. The first pool
   you place or take off on such a map writes the seed's pools down first, so the ones you can see do not vanish.
-  Taking the LAST pool off leaves a map that names none, and the battle then lays the seed's again (it says so).
+  Taking the LAST pool off is different: it leaves a map that names NONE, and the battle then lays none either
+  (`no_pools`, G29) -- the map says "no pools" rather than saying nothing.
 - **Spawns.** Each side's FIRST `[[spawn]]` is its base; placing one moves it. Neither a spawn nor a pool goes on a
   `[solid]` tile (the grid turns red there).
 
