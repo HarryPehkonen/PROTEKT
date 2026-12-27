@@ -35,6 +35,9 @@ enum class Movement : std::uint8_t {
     Stay,     ///< never moves for a posture reason
     Approach, ///< walks to the LAST SIGHTED tile of the contact, updated while it stays seen
     Flee,     ///< runs (G125)
+    /// G166: straight on in its last heading, turning at what it cannot cross. In no row: it is
+    /// what `hunt` is for a worker (`movement_for`, units.hpp).
+    Roam,
 };
 
 /// WHEN IT GOES BACK -- to its POST (`Unit::post`), by THE RETURN LEG (G125, below).
@@ -76,13 +79,16 @@ inline constexpr std::array<PostureRow, 8> kPostures{{
      "of whatever is armed)"},
     {"hunt", Posture::Hunt, Trigger::Always, Movement::Approach, ReturnsOn::Never,
      "never waits: heads for the enemy base, engages what its own radar finds on the way, and "
-     "never returns"},
+     "never returns; a scavenger or service truck roams straight on instead, turning at what it "
+     "cannot cross, and works what its own radar finds"},
     {"seek", Posture::Seek, Trigger::Radar, Movement::Approach, ReturnsOn::RadarClear,
      "goes after a contact on its OWN radar (not a friend's), to where it was last sighted, and "
-     "walks back to its post when its radar is clear"},
+     "walks back to its post when its radar is clear; to a scavenger the contact is the nearest "
+     "scrap or free pool, to a service truck the nearest hurt friend"},
     {"leash", Posture::Leash, Trigger::Radar, Movement::Approach, ReturnsOn::Leash,
      "goes after a contact on its own radar, but never further than its leash (metres, 40 unless "
-     "the group says) from its post: the leash, not the enemy, ends the chase"},
+     "the group says) from its post: the leash, not the enemy, ends the chase; a "
+     "scavenger or service truck works inside it"},
     {"retaliate", Posture::Retaliate, Trigger::Damaged, Movement::Approach, ReturnsOn::RadarClear,
      "ignores what it sees until it is HIT; then it goes to where the shot came from, fights "
      "what its radar finds, walks back when its radar is clear, and stays provoked all battle"},

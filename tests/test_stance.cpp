@@ -104,8 +104,13 @@ TEST(Stance, TheDefaultIsStandForAUnitASpawnAndAView) {
     EXPECT_EQ(UnitView{}.posture, Posture::Stand);
     EXPECT_FALSE(posture_governs(UnitKind::Tank, Posture::Stand));
     EXPECT_TRUE(posture_governs(UnitKind::Tank, Posture::Seek));
-    // Only a gun on wheels moves for a stance: the economy stays at its work.
-    EXPECT_FALSE(posture_governs(UnitKind::Scavenger, Posture::Hunt));
+    // A gun on wheels moves for a stance, and (G166) a worker that has work to go after, on the
+    // rows that send it there. Nothing else does.
+    EXPECT_TRUE(posture_governs(UnitKind::Scavenger, Posture::Hunt));
+    EXPECT_TRUE(posture_governs(UnitKind::ServiceTruck, Posture::Seek));
+    EXPECT_FALSE(posture_governs(UnitKind::Scavenger, Posture::Defend));
+    EXPECT_FALSE(posture_governs(UnitKind::DeployedScavenger, Posture::Hunt));
+    EXPECT_FALSE(posture_governs(UnitKind::Tug, Posture::Hunt));
     EXPECT_FALSE(posture_governs(UnitKind::Recycler, Posture::Hunt));
     EXPECT_FALSE(posture_governs(UnitKind::Factory, Posture::Hunt));
 }
@@ -395,7 +400,7 @@ TEST(StanceFile, TheTemplatePrintsTheKeyAndTheTableAndStillParses) {
     for (const PostureRow& row : kPostures) {
         EXPECT_NE(flat.find("\"" + std::string(row.name) + "\" ("), std::string::npos) << row.name;
     }
-    EXPECT_NE(text.find("radar / approach / radar_clear"), std::string::npos);
+    EXPECT_NE(flat.find("radar / approach / radar_clear"), std::string::npos);
     const ScenarioParse parse = load_scenario_data(text);
     EXPECT_TRUE(parse.ok) << parse.error;
 }

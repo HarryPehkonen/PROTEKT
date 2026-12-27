@@ -644,13 +644,28 @@ rows of one table (trigger / movement / returns on), and `protekt-game --help` a
   places as soon as a hostile (any: a building or an unarmed one too) is on its OWN radar, and comes back when
   its radar is clear. A hit runs it too, by `flee_on`; `flee_on = 0` stops only that half.
 
-**WHAT A UNIT DOES WHEN NOBODY SAID (G165).** With no `stance` for its group or its side, a unit takes its KIND's (and
-a side's `seek`, `hunt`, `leash`, `retaliate` or `defend`, which moves nothing without a gun, leaves its workers on theirs): a
+**WORK IS A TARGET (G166).** To a **scavenger** and a **service truck** the contact of `seek`, `hunt` and `leash` is
+their WORK, on their OWN radar: for a scavenger the nearer of a free pile of scrap (none while the store is full) and a
+free pool, for a truck the nearest hurt friend it can see. A pile is fetched, a patient mended, and a pool deployed on,
+which cannot be undone.
+
+- **`seek`** does the work it sees and goes back to its post when none is left.
+- **`leash`** does the same and never passes `leash` metres from its post; work whose only way round leads
+  outside is left. For both, **a move order moves the post**: send one somewhere and it works round that spot.
+- **`hunt`** ROAMS: straight on in the heading it last moved in (one that never moved sets off away from its own
+  base). At ground it cannot enter, a cliff or the map's edge it turns 90 degrees left, else right, else back, the same
+  way every time; ten seconds on one tile counts as shut too. It works what its radar finds and roams on; a
+  pool ends it, because the scavenger is a building then.
+
+`retaliate` and `defend` still move no worker. A service pod and a tug have no work.
+
+**WHAT A UNIT DOES WHEN NOBODY SAID (G165).** With no `stance` for its group, a unit that carries a gun takes its
+side's, and with none there it stands, at `flee_on` 25. **A side's `stance` is for its guns (G166)**: no unarmed vehicle
+takes it, so `[alien] stance = "stand"` does not idle that side's economy. Those take their KIND's: a
 **service pod is on `bolt`**; a **scavenger, service truck, recycler, Constructor and tug are on `withdraw`**, and
-all six run at the first scratch (`flee_on` 100); everything armed stands, at 25. An order suspends such a
+all six run at the first scratch (`flee_on` 100). An order suspends such a
 default and does not end it: the worker obeys while the order lasts, and from then on it is posted where the
-order left it. Write `stance = "stand"` (or `8 1 STAND`) for one that must stay put under fire. `seek`, `hunt`,
-`leash`, `retaliate` and `defend` do nothing yet for a unit with no gun: it stands.
+order left it. Write `stance = "stand"` for its group (or `8 1 STAND`) for one that must stay put under fire.
 
 **THE POST AND THE RETURN LEG (G125).** Every stance but `stand` and `hunt` has a POST: where the unit stood
 when the battle began (or where its factory made it), moved by a guard order -- a `[[script.holds]]` entry is
@@ -662,10 +677,10 @@ its job: hit on its way, it runs for the nearest service bay or truck and, when 
 back and deploys; with neither it carries on to its pool. A side's `stance` does not change that; a `stance` written for its GROUP does -- `stance = "stand"`
 keeps it driving on under fire (bait). (A DEPLOYED scavenger never moves again, as before.)
 
-Only units that can drive and fight move for an approaching stance; anything that can drive can `withdraw`.
+Only units that can drive and fight, and the two workers above, move for an approaching stance; anything that can drive can `withdraw`.
 **An order outranks a written stance for good** -- a unit you order anywhere (or Stop), or that a script's wave
 takes, is the order's from then on -- except a guard order, which moves its post, and a scavenger's deploy on
-a pool, which is its job. `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 0..100, 0 is
+a pool, which is its job, and a move for a scavenger or truck on `seek` or `leash` (G166). `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 0..100, 0 is
 NEVER) are group keys.
 
 **WHO IT SHOOTS FIRST (G163).** `target`, a key of a side (`[human]`, `[alien]`) or of a group (which outranks
@@ -682,7 +697,7 @@ scavenger, a truck, a Constructor, an undeployed recycler) and its menu has **`8
 column naming the stance it is on now (`STAND`, `HUNT`, ...) or **`MIXED`** when the selected units are not
 all on one. `8` opens the STANCE panel, numbered **1 STAND, 2 SEEK, 3 HUNT, 4 LEASH, 5 RETALIATE, 6 DEFEND,
 7 WITHDRAW, 9 BOLT**, less the rows that mean nothing to the kind (G165): an armed unit has no BOLT, a Constructor
-and an undeployed recycler have only STAND and WITHDRAW, and a selection has the rows every unit in it has. The numbers
+and an undeployed recycler have only STAND and WITHDRAW, a service pod and a tug those and BOLT (G166), and a selection has the rows every unit in it has. The numbers
 never move: a hidden row leaves its key dead. A row's right column reads `NOW` when every selected unit is on it, or how many are when only
 some are. A digit sets that stance for **every** selected unit (the line says `LEASH: 3 units.`), closes the
 panel and leaves the selection standing, so `8` shows the change. The panel's **`8 Flee On`** (its value at

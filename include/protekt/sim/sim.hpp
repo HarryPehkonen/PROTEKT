@@ -40,9 +40,9 @@ struct Spawn {
     int face_x{};
     int face_y{};
     /// G124: the unit's posture (`posture.hpp`), as the scenario's `stance` resolves for it (its
-    /// group's, else its side's, else its kind's). None: its KIND's (`default_posture`, G165). Like
-    /// `hp`, the replay format does not carry it: a dump re-reads it from the scenario text it
-    /// carries.
+    /// group's, else its side's if it is armed, else its kind's). None: its KIND's
+    /// (`default_posture`, G165). Like `hp`, the replay format does not carry it: a dump re-reads
+    /// it from the scenario text it carries.
     std::optional<Posture> posture{};
     /// G125: the group's `leash` (raw), `flee_on` (per cent; none: its kind's, `default_flee_on`),
     /// and whether the GROUP wrote the stance (`Unit::posture_written`). Scenario text, like

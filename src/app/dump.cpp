@@ -162,6 +162,13 @@ void describe_unit(std::string& out, const sim::Unit& u) {
         field(out, "flee", u.flee);
         field(out, "provoked", u.provoked);
     }
+    if (u.roam_x != 0 || u.roam_y != 0) { // G166: the hash's own condition
+        field(out, "roam_x", u.roam_x);
+        field(out, "roam_y", u.roam_y);
+        field(out, "roam_tile_x", static_cast<unsigned>(u.roam_tile.x));
+        field(out, "roam_tile_y", static_cast<unsigned>(u.roam_tile.y));
+        field(out, "roam_beats", static_cast<unsigned>(u.roam_beats));
+    }
     const sim::Route& r = u.route;
     field(out, "route_has_goal", r.has_goal);
     field(out, "partial", r.partial);

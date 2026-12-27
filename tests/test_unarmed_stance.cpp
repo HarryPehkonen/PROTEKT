@@ -278,10 +278,10 @@ TEST(UnarmedDefaults, AFileThatSaysNothingGetsThemAndAFileThatSaysSomethingIsObe
     EXPECT_EQ(word_of(group.second), "bolt");
     EXPECT_EQ(group.second.flee_on, 50);
     EXPECT_TRUE(group.second.posture_written);
+    // G166: a side's stance is for its guns, whatever it says: `stand` would idle its economy.
     const auto side = tank_and_truck(file("[human]\nstance = \"stand\"\n", ""));
-    EXPECT_EQ(word_of(side.second), "stand") << "a side's word outranks the kind's default";
-    // His own mission says `[human] stance = "seek"`: a row that approaches moves nothing without a
-    // gun, so it is the side's guns' and the workers keep what they would do.
+    EXPECT_EQ(word_of(side.first), "stand");
+    EXPECT_EQ(word_of(side.second), "withdraw");
     const auto seek = tank_and_truck(file("[human]\nstance = \"seek\"\n", ""));
     EXPECT_EQ(word_of(seek.first), "seek");
     EXPECT_EQ(word_of(seek.second), "withdraw");
@@ -468,6 +468,8 @@ struct Rig {
 constexpr std::string_view kSeven{
     "1 STAND, 2 SEEK, 3 HUNT, 4 LEASH, 5 RETALIATE, 6 DEFEND, 7 WITHDRAW, 8 Flee On"};
 
+constexpr std::string_view kIdlers{"1 STAND, 7 WITHDRAW, 8 Flee On, 9 BOLT"};
+
 [[nodiscard]] std::string eight() { return std::string{kSeven} + ", 9 BOLT"; }
 
 TEST(UnarmedMenu, EachKindIsOfferedExactlyItsRows) {
@@ -475,9 +477,11 @@ TEST(UnarmedMenu, EachKindIsOfferedExactlyItsRows) {
                                 UnitKind::MortarBike, UnitKind::Bomber}) {
         EXPECT_EQ(panel_of(rig_of({kind})), kSeven) << sim::spec_of(kind).name;
     }
-    for (const UnitKind kind :
-         {UnitKind::Scavenger, UnitKind::ServiceTruck, UnitKind::ServicePod, UnitKind::Tug}) {
+    for (const UnitKind kind : {UnitKind::Scavenger, UnitKind::ServiceTruck}) {
         EXPECT_EQ(panel_of(rig_of({kind})), eight()) << sim::spec_of(kind).name;
+    }
+    for (const UnitKind kind : {UnitKind::ServicePod, UnitKind::Tug}) { // G166: they have no work
+        EXPECT_EQ(panel_of(rig_of({kind})), kIdlers) << sim::spec_of(kind).name;
     }
     for (const UnitKind kind : {UnitKind::Constructor, UnitKind::Recycler}) {
         EXPECT_EQ(panel_of(rig_of({kind})), "1 STAND, 7 WITHDRAW, 8 Flee On")
@@ -486,8 +490,11 @@ TEST(UnarmedMenu, EachKindIsOfferedExactlyItsRows) {
 }
 
 TEST(UnarmedMenu, ASelectionIsOfferedWhatEveryUnitInItMayTake) {
-    EXPECT_EQ(panel_of(rig_of({UnitKind::ServicePod, UnitKind::Tug})), eight());
-    EXPECT_EQ(panel_of(rig_of({UnitKind::ServicePod, UnitKind::Tank})), kSeven);
+    EXPECT_EQ(panel_of(rig_of({UnitKind::Scavenger, UnitKind::Scavenger})), eight());
+    EXPECT_EQ(panel_of(rig_of({UnitKind::Scout, UnitKind::Tank})), kSeven);
+    EXPECT_EQ(panel_of(rig_of({UnitKind::ServicePod, UnitKind::Tug})), kIdlers);
+    EXPECT_EQ(panel_of(rig_of({UnitKind::ServicePod, UnitKind::Tank})),
+              "1 STAND, 7 WITHDRAW, 8 Flee On");
 }
 
 [[nodiscard]] input::InputFrame key_frame(std::int32_t scancode) {

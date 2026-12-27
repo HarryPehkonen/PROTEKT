@@ -588,6 +588,19 @@ struct Unit {
     /// a truck that drives off is followed and a dead one given up; none on a flight to its post.
     /// Hashed only while set. A dump does not write it: replaying the commands rebuilds it.
     UnitId refuge{};
+    /// G166: THE HUNT OF A WORKER (`Movement::Roam`). The heading it keeps, scaled as `heading_x`
+    /// is and both zero while it does not roam; the tile it was last seen to change to; and the
+    /// posture beats it has been on that tile, zero while it is at work and not driving on. Hashed
+    /// and dumped only while it has a heading, so a battle in which no worker hunts is as before.
+    std::int32_t roam_x{};
+    std::int32_t roam_y{};
+    TileXY roam_tile{};
+    std::uint8_t roam_beats{};
+    /// G166: the way a scavenger or a truck last MOVED (its last velocity that was not zero), the
+    /// heading a hunt begins with. A function of the battle so far that nothing but the start of a
+    /// hunt reads, so it is neither hashed nor dumped: a replay rebuilds it.
+    std::int32_t went_x{};
+    std::int32_t went_y{};
     /// G125: the leash (`leash`, metres in the file) as a raw distance, and `flee_on` (per cent).
     /// Like `posture`, functions of the scenario text (and, for `flee_on` since G126, of the menu's
     /// `orders::SetFleeOn` in the command log), so neither is hashed nor dumped.
@@ -620,6 +633,29 @@ struct Unit {
     }
 }
 
+/// G166: A WORKER WHOSE WORK IS A TARGET, as an enemy is a gun's (`work_target`, sim.cpp): the
+/// scavenger's is scrap and pools, the service truck's a hurt friend. The pod and the tug have none
+/// (nothing in the sim gives them any), and the Constructor and the recycler are told where to
+/// build.
+[[nodiscard]] constexpr bool has_work(UnitKind kind) noexcept {
+    return kind == UnitKind::Scavenger || kind == UnitKind::ServiceTruck;
+}
+
+/// G166: whether `posture` sends a unit of `kind` after its WORK: `seek`, `hunt` and `leash`, for a
+/// kind that has some. `retaliate` and `defend` wait for a hit and name no work: they still move no
+/// worker.
+[[nodiscard]] constexpr bool works_on(UnitKind kind, Posture posture) noexcept {
+    return has_work(kind)
+           && (posture == Posture::Seek || posture == Posture::Hunt || posture == Posture::Leash);
+}
+
+/// G166: the movement column as `kind` acts on it: the row's, but a worker has no enemy base to
+/// march on, so its `hunt` roams.
+[[nodiscard]] constexpr Movement movement_for(UnitKind kind, Posture posture) noexcept {
+    return posture == Posture::Hunt && works_on(kind, posture) ? Movement::Roam
+                                                               : posture_row(posture).movement;
+}
+
 /// G165: THE POSTURE A UNIT TAKES WHEN NOBODY WROTE ONE FOR IT -- no `stance` for its group, none
 /// for its side -- a property of the KIND, as `body_radius` is (ruled 2026-12-26).
 [[nodiscard]] constexpr Posture default_posture(UnitKind kind) noexcept {
@@ -637,16 +673,13 @@ struct Unit {
     }
 }
 
-/// G165: what a SIDE's `stance` (none: the side wrote none) makes of a unit whose group wrote none.
-/// It reaches the side's guns and leaves its workers at their work, as it always has: a row that
-/// approaches moves no unit without a gun, so a side on `seek` leaves its workers on their kinds'
-/// defaults rather than on a word that would only stop them running. A row a worker does act on
-/// (`stand`, `withdraw`, `bolt`) is the side's to say.
+/// G165/G166: what a SIDE's `stance` (none: the side wrote none) makes of a unit whose group wrote
+/// none. THE SIDE'S STANCE IS FOR ITS GUNS: no word of it reaches a worker, which takes its group's
+/// stance, the menu's, or its kind's default. "The tanks stand" (`[alien] stance = "stand"`) must
+/// not idle that side's economy by accident.
 [[nodiscard]] constexpr Posture posture_under_side(UnitKind kind,
                                                    std::optional<Posture> side) noexcept {
-    const bool passes_it_by
-        = side.has_value() && is_worker(kind) && posture_row(*side).movement == Movement::Approach;
-    return side.has_value() && !passes_it_by ? *side : default_posture(kind);
+    return side.has_value() && !is_worker(kind) ? *side : default_posture(kind);
 }
 
 /// G165: the `flee_on` a unit takes when its group wrote none: a worker runs at the first scratch.

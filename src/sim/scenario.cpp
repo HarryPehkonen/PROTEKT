@@ -716,8 +716,8 @@ Scenario skirmish(std::uint64_t seed) { return skirmish(seed, default_data()); }
 
 namespace {
 
-/// G124: a group's `stance` outranks its side's; G165: a side's reaches a worker only if it acts on
-/// it, and with neither the unit takes its kind's (`posture_under_side`).
+/// G124: a group's `stance` outranks its side's; G166: a side's reaches no
+/// worker, and with neither the unit takes its kind's (`posture_under_side`).
 [[nodiscard]] Posture posture_of(const Group& group, const SideStart& start) noexcept {
     return group.posture.value_or(posture_under_side(group.kind, start.posture));
 }

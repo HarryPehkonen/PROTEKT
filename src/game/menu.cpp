@@ -862,6 +862,10 @@ bool offers_stance(sim::UnitKind kind, sim::Posture posture) noexcept {
     case sim::UnitKind::Constructor:
     case sim::UnitKind::Recycler:
         return posture == sim::Posture::Stand || posture == sim::Posture::Withdraw;
+    case sim::UnitKind::ServicePod: // G166: no work, so no row that goes looking for some
+    case sim::UnitKind::Tug:
+        return posture == sim::Posture::Stand || posture == sim::Posture::Withdraw
+               || posture == sim::Posture::Bolt;
     default:
         return posture != sim::Posture::Bolt || sim::is_worker(kind);
     }

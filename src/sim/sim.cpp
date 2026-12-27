@@ -451,6 +451,10 @@ void clear_return_state(Unit& unit) noexcept {
     unit.alarm_y = 0;
     unit.flee = false;
     unit.refuge = UnitId{};
+    unit.roam_x = 0;
+    unit.roam_y = 0;
+    unit.roam_tile = TileXY{};
+    unit.roam_beats = 0;
     if (unit.posture_leg != PostureLeg::Ordered) {
         unit.posture_leg = PostureLeg::Free;
     }
@@ -480,7 +484,9 @@ void settle_for_good(Unit& unit) noexcept {
 /// of them A POST (`stationed_at`): a `GuardAt` on a unit whose posture has one
 /// (`posture_has_post`) moves its post to the guarded place -- a `[[script.holds]]` entry is a
 /// GuardAt -- and the posture goes on from there; and a scavenger's `Deploy` on a pool is its
-/// job, which is its post (`acting_posture`). G165: and a unit on its KIND's posture
+/// job, which is its post (`acting_posture`). G166: for a worker on `seek` or `leash` a MoveTo is a
+/// post too: it works round the spot it was sent to, and goes back to it. G165: and a unit on its
+/// KIND's posture
 /// (`on_kind_default`) is only suspended: the order is obeyed while it lasts, and once it is done
 /// the unit is on its default again WHERE IT WAS PUT, or a worker driven anywhere once would never
 /// flee again. Either way the return-leg state before it is
@@ -503,6 +509,14 @@ void posture_takes_order(Unit& unit, const Order& order) noexcept {
         unit.post = PostKind::Guard;
         unit.post_x = clamp_pos(guard->x); // as `apply_posted` clamps the guard point
         unit.post_y = clamp_pos(guard->y);
+        return;
+    }
+    if (const auto* move = std::get_if<orders::MoveTo>(&order.payload);
+        move != nullptr && works_on(unit.kind, unit.posture) && posture_has_post(unit.posture)) {
+        unit.posture_leg = PostureLeg::Free;
+        unit.post = PostKind::Place;
+        unit.post_x = clamp_pos(move->x);
+        unit.post_y = clamp_pos(move->y);
         return;
     }
     if (order.kind() == OrderKind::Deploy && unit.kind == UnitKind::Scavenger) {
@@ -1487,24 +1501,26 @@ void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore
     units.push_back(made);
 }
 
-/// Whether `unit` has given up on this pile (`give_up_pile`): it is not offered it again.
-bool gave_up_on(const Unit& unit, const Scrap& piece) noexcept {
+/// Whether `unit` has given up on the work at `tile` (`give_up_place`): it is not offered it again.
+bool gave_up_on(const Unit& unit, TileXY tile) noexcept {
     const std::size_t known
         = std::min(static_cast<std::size_t>(unit.shunned_count), unit.shunned.size());
-    const TileXY tile = tile_of(piece.x, piece.y);
     return std::any_of(unit.shunned.begin(),
                        unit.shunned.begin() + static_cast<std::ptrdiff_t>(known),
                        [&](const TileXY& shunned) { return shunned == tile; });
 }
 
-/// The unit gives up the pile at `piece`: it remembers its tile (the ring overwrites the oldest)
-/// and the trip is over.
-void give_up_pile(Unit& unit, const Scrap& piece) noexcept {
-    unit.shunned.at(static_cast<std::size_t>(unit.shunned_count) % unit.shunned.size())
-        = tile_of(piece.x, piece.y);
+/// The unit gives up the work at `tile`: it remembers it (the ring overwrites the oldest).
+void give_up_place(Unit& unit, TileXY tile) noexcept {
+    unit.shunned.at(static_cast<std::size_t>(unit.shunned_count) % unit.shunned.size()) = tile;
     if (unit.shunned_count < 0xFF) {
         ++unit.shunned_count;
     }
+}
+
+/// The unit gives up the pile at `piece` (`give_up_place`), and the trip is over.
+void give_up_pile(Unit& unit, const Scrap& piece) noexcept {
+    give_up_place(unit, tile_of(piece.x, piece.y));
     unit.stance = Stance::Idle;
     unit.fetch_beats = 0;
 }
@@ -1515,7 +1531,7 @@ std::size_t nearest_scrap(const std::vector<Scrap>& scraps, const Unit& unit) no
     std::size_t best = kNoScrap;
     std::int64_t best_d = 0;
     for (std::size_t i = 0; i < scraps.size(); ++i) {
-        if (gave_up_on(unit, scraps.at(i))) {
+        if (gave_up_on(unit, tile_of(scraps.at(i).x, scraps.at(i).y))) {
             continue;
         }
         const std::int64_t d = dist2(unit.x, unit.y, scraps.at(i).x, scraps.at(i).y);
@@ -1540,18 +1556,20 @@ bool claimed_by_peer(const std::vector<Unit>& units, const Unit& unit,
     });
 }
 
-/// THE SCAVENGERS SPREAD OUT: the nearest pile inside `reach_sq` that `unit` has not given up on
-/// and that no peer is already fetching; ties by litter order. With every pile in reach claimed it
-/// is `nearest_scrap`, so nobody stands idle. Order, not chance: whoever commits first this tick
-/// (the beat is phased by unit id) holds the nearer pile and the next one sees the claim.
+/// THE SCAVENGERS SPREAD OUT: the nearest pile inside `reach_sq` that `wanted` accepts, that `unit`
+/// has not given up on and that no peer is already fetching, or `kNoScrap`; ties by litter order.
+/// Order, not chance: whoever commits first this tick (the beat is phased by unit id) holds the
+/// nearer pile and the next one sees the claim.
+template <class Wanted>
 std::size_t nearest_free_scrap(const std::vector<Scrap>& scraps, const std::vector<Unit>& units,
-                               const Unit& unit, std::int64_t reach_sq) noexcept {
+                               const Unit& unit, std::int64_t reach_sq, Wanted wanted) noexcept {
     std::size_t best = kNoScrap;
     std::int64_t best_d = 0;
     for (std::size_t i = 0; i < scraps.size(); ++i) {
         const Scrap& piece = scraps.at(i);
         const std::int64_t d = dist2(unit.x, unit.y, piece.x, piece.y);
-        if (d > reach_sq || gave_up_on(unit, piece) || claimed_by_peer(units, unit, piece)) {
+        if (d > reach_sq || gave_up_on(unit, tile_of(piece.x, piece.y)) || !wanted(piece.x, piece.y)
+            || claimed_by_peer(units, unit, piece)) {
             continue;
         }
         if (best == kNoScrap || d < best_d) {
@@ -1559,6 +1577,15 @@ std::size_t nearest_free_scrap(const std::vector<Scrap>& scraps, const std::vect
             best_d = d;
         }
     }
+    return best;
+}
+
+/// What an idle scavenger goes to: the nearest free pile, or with every pile in reach claimed
+/// `nearest_scrap`, so nobody stands idle.
+std::size_t nearest_free_scrap(const std::vector<Scrap>& scraps, const std::vector<Unit>& units,
+                               const Unit& unit, std::int64_t reach_sq) noexcept {
+    const std::size_t best
+        = nearest_free_scrap(scraps, units, unit, reach_sq, [](Fixed, Fixed) { return true; });
     return best != kNoScrap ? best : nearest_scrap(scraps, unit);
 }
 
@@ -1716,12 +1743,15 @@ UnitId holder_of_tile(const std::vector<Unit>& units, const Unit& self, TileXY t
 /// hold) replaces `Fetch` and is a stance of its own that the sim never argues with; `Stop` -- the
 /// `3 Scavenge` row -- sets it scavenging again. A DEPLOYED scavenger is another kind altogether
 /// and never comes here: its pool is drawn in by `store_step`, with no pile and no trip.
+///
+/// G166: `by_stance` is a scavenger its stance sends to work (`works_by_stance`): `work_step`
+/// chooses for it, a pool as well as a pile, so here it only finishes the trip it is on.
 void scavenge_step(std::vector<Scrap>& scraps, const std::vector<Unit>& units,
                    std::array<std::uint16_t, 2>& ore, std::array<std::uint32_t, 2>& collected,
                    Unit& unit, std::uint32_t tick, std::uint16_t capacity, std::uint64_t seed,
-                   const ScavengeSink* sink) noexcept {
+                   bool by_stance, const ScavengeSink* sink) noexcept {
     const bool fetching = unit.stance == Stance::Fetch;
-    if (unit.stance != Stance::Idle && !fetching) {
+    if (!fetching && (unit.stance != Stance::Idle || by_stance)) {
         return;
     }
     if ((tick + unit.id.value) % static_cast<std::uint32_t>(kScavengeIntervalTicks) != 0) {
@@ -1740,7 +1770,8 @@ void scavenge_step(std::vector<Scrap>& scraps, const std::vector<Unit>& units,
                                << Fixed::kShift;
     const std::int64_t arrive = kScavengeCollectRadiusRaw;
     // A trip in hand keeps its pile while the pile is there; otherwise the nearest in the radar.
-    std::size_t pick = nearest_free_scrap(scraps, units, unit, reach * reach);
+    std::size_t pick
+        = by_stance ? kNoScrap : nearest_free_scrap(scraps, units, unit, reach * reach);
     if (fetching) {
         const auto held = std::find_if(scraps.begin(), scraps.end(), [&](const Scrap& piece) {
             return piece.x == unit.guard_x && piece.y == unit.guard_y;
@@ -1829,6 +1860,44 @@ void scavenge_step(std::vector<Scrap>& scraps, const std::vector<Unit>& units,
     ++collected.at(static_cast<std::size_t>(unit.side));
 }
 
+/// The nearest pool inside `reach_sq` that `wanted` accepts, that nobody holds (`pool_taken`) and
+/// that no other scavenger is driving to; ties by the map's order. Null when there is none.
+template <class Wanted>
+const Pool* nearest_free_pool(const std::vector<Unit>& units, const std::vector<Pool>& pools,
+                              const Unit& unit, std::int64_t reach_sq, Wanted wanted) noexcept {
+    const Pool* best = nullptr;
+    std::int64_t best_d = 0;
+    for (const Pool& pool : pools) {
+        const Fixed px = tile_centre_of(pool.tile_x);
+        const Fixed py = tile_centre_of(pool.tile_y);
+        const std::int64_t d = dist2(unit.x, unit.y, px, py);
+        if (d > reach_sq || !wanted(px, py) || pool_taken(units, pool)
+            || (best != nullptr && d >= best_d)) {
+            continue;
+        }
+        const bool claimed = std::any_of(units.begin(), units.end(), [&](const Unit& other) {
+            return other.alive && other.id != unit.id && other.kind == UnitKind::Scavenger
+                   && other.stance == Stance::Deploy && other.guard_x.floor_int() == pool.tile_x
+                   && other.guard_y.floor_int() == pool.tile_y;
+        });
+        // G164: a claim does not bar the scavenger that is ON the pool: the one that claimed it is
+        // waiting for this very unit to be off it (`pool_spot_holder`), and would wait for ever.
+        const std::int64_t on_it = clearance(UnitKind::DeployedScavenger, unit.kind);
+        if (!claimed || d < on_it * on_it) {
+            best = &pool;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+/// The unit sets off for `pool`, to deploy on it: the very stance a `Deploy` order sets.
+void go_deploy(Unit& unit, const Pool& pool) noexcept {
+    apply_posted(unit, Stance::Deploy, tile_centre_of(pool.tile_x), tile_centre_of(pool.tile_y),
+                 Fixed{}, Fixed{});
+    unit.deploy_ticks = 0;
+}
+
 /// A SCAVENGER WITH NO ORDER DEPLOYS ITSELF (Harri, 2026-11-01, watched in BattleZone 2: pointed at
 /// the ground near a pool, "Go To", and "it waited there for a few seconds. Then, ON ITS OWN, it
 /// went to the pool and deployed itself"). Called for every living scavenger after its deploy step
@@ -1856,34 +1925,10 @@ void auto_deploy_step(const std::vector<Unit>& units, const std::vector<Pool>& p
         && dist2(unit.x, unit.y, scraps.at(litter).x, scraps.at(litter).y) <= reach * reach) {
         return; // it sees litter: collecting comes first
     }
-    const Pool* best = nullptr;
-    std::int64_t best_d = 0;
-    for (const Pool& pool : pools) {
-        const Fixed px = tile_centre_of(pool.tile_x);
-        const Fixed py = tile_centre_of(pool.tile_y);
-        const std::int64_t d = dist2(unit.x, unit.y, px, py);
-        if (d > reach * reach || pool_taken(units, pool) || (best != nullptr && d >= best_d)) {
-            continue;
-        }
-        const bool claimed = std::any_of(units.begin(), units.end(), [&](const Unit& other) {
-            return other.alive && other.id != unit.id && other.kind == UnitKind::Scavenger
-                   && other.stance == Stance::Deploy && other.guard_x.floor_int() == pool.tile_x
-                   && other.guard_y.floor_int() == pool.tile_y;
-        });
-        // G164: a claim does not bar the scavenger that is ON the pool: the one that claimed it is
-        // waiting for this very unit to be off it (`pool_spot_holder`), and would wait for ever.
-        const std::int64_t on_it = clearance(UnitKind::DeployedScavenger, unit.kind);
-        if (!claimed || d < on_it * on_it) {
-            best = &pool;
-            best_d = d;
-        }
+    if (const Pool* pool
+        = nearest_free_pool(units, pools, unit, reach * reach, [](Fixed, Fixed) { return true; })) {
+        go_deploy(unit, *pool);
     }
-    if (best == nullptr) {
-        return;
-    }
-    apply_posted(unit, Stance::Deploy, tile_centre_of(best->tile_x), tile_centre_of(best->tile_y),
-                 Fixed{}, Fixed{});
-    unit.deploy_ticks = 0;
 }
 
 /// G164: whether a building of `kind` that came to stand round `other` would be solid to it at the
@@ -2854,9 +2899,12 @@ void set_way(Unit& unit, std::int64_t speed, std::int64_t dx, std::int64_t dy) n
 /// lower id -- or null when nothing near is hurt. "Hurt" is the repair list's own test (below the
 /// kind's full hit points), and a unit is measured from where it stands now. Units are in id order
 /// and only a strictly nearer one replaces the best, so the lower id keeps a tie. Two trucks that
-/// finish together choose alike and go on together: their mending adds.
-const Unit* next_patient(const std::vector<Unit>& units, const Unit& truck) noexcept {
-    const std::int64_t reach = static_cast<std::int64_t>(kServiceRepairSearchTiles) * Fixed::kOne;
+/// finish together choose alike and go on together: their mending adds. G166: a truck working by
+/// its stance chooses by the same rule, within its radar and among those `wanted` accepts.
+template <class Wanted>
+const Unit* next_patient(const std::vector<Unit>& units, const Unit& truck, int reach_tiles,
+                         Wanted wanted) noexcept {
+    const std::int64_t reach = static_cast<std::int64_t>(reach_tiles) * Fixed::kOne;
     const Unit* best = nullptr;
     std::int64_t best_d = reach * reach;
     for (const Unit& other : units) {
@@ -2865,7 +2913,7 @@ const Unit* next_patient(const std::vector<Unit>& units, const Unit& truck) noex
             continue;
         }
         const std::int64_t d = dist2(truck.x, truck.y, other.x, other.y);
-        if (d < best_d || (d == best_d && best == nullptr)) {
+        if ((d < best_d || (d == best_d && best == nullptr)) && wanted(other)) {
             best = &other;
             best_d = d;
         }
@@ -3289,8 +3337,12 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
         const Unit* target = find_const(units, unit.target);
         if (target == nullptr || !target->alive || target->hp >= profile(target->kind).hp) {
             // THE TRUCK KEEPS WORKING (G112): the errand he gave is over, so the truck chooses the
-            // next hurt friend near it; only when there is none does it idle.
-            target = next_patient(units, unit);
+            // next hurt friend near it; only when there is none does it idle. G166: an errand of
+            // its stance's (`work_step`) ends here instead, and the stance chooses the next.
+            target = unit.posture_leg == PostureLeg::Approach
+                         ? nullptr
+                         : next_patient(units, unit, kServiceRepairSearchTiles,
+                                        [](const Unit&) { return true; });
             if (target == nullptr) {
                 unit.stance = Stance::Idle;
                 unit.target = UnitId{};
@@ -4444,6 +4496,7 @@ void service_repair_step(std::vector<Unit>& units) {
 /// G124: the posture's errand is over: the unit stands where it is, holding nothing.
 void posture_halt(Unit& unit) noexcept {
     unit.stance = Stance::Idle;
+    unit.fetch_beats = 0;
     unit.target = UnitId{};
     unit.route = Route{};
     unit.vx = Fixed::zero();
@@ -4460,6 +4513,7 @@ void posture_halt(Unit& unit) noexcept {
 /// tactic).
 Posture acting_posture(const Unit& unit) noexcept {
     if (unit.kind == UnitKind::Scavenger && !unit.posture_written
+        && unit.posture_leg != PostureLeg::Approach // G166: a pool its own stance sent it to
         && (unit.stance == Stance::Deploy || unit.post == PostKind::Pool)) {
         return Posture::Withdraw;
     }
@@ -4473,7 +4527,9 @@ void take_posture(Unit& unit, Posture posture, bool written) noexcept {
     // assignments and the post the spawn path always gave.
     const bool own_errand = unit.posture_leg == PostureLeg::Approach
                             || unit.posture_leg == PostureLeg::Return
-                            || unit.posture_leg == PostureLeg::Flee;
+                            || unit.posture_leg == PostureLeg::Flee
+                            // G166: a trip to a pile is nobody's order: the stance chooses anew
+                            || (unit.stance == Stance::Fetch && works_on(unit.kind, posture));
     clear_return_state(unit);
     unit.posture_leg = PostureLeg::Free;
     if (own_errand) {
@@ -4482,6 +4538,11 @@ void take_posture(Unit& unit, Posture posture, bool written) noexcept {
     unit.posture = posture;
     unit.posture_written = written;
     post_where_it_stands(unit);
+    if (unit.post == PostKind::Place && unit.stance == Stance::MoveTo
+        && works_on(unit.kind, posture)) {
+        unit.post_x = unit.guard_x; // G166: on its way somewhere: that is its post, not half way
+        unit.post_y = unit.guard_y;
+    }
 }
 
 void take_flee_on(Unit& unit, int per_cent) noexcept {
@@ -4814,6 +4875,292 @@ void approach_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row, 
     }
 }
 
+/// G166: what `work_step` works on, besides the units: the litter, the pools and the walls of the
+/// map, where the two bases are, and what each side holds of its store.
+struct WorkField {
+    const std::vector<Scrap>* scraps{nullptr}; ///< never null
+    const std::vector<Pool>* pools{nullptr};   ///< never null
+    std::span<const PlacedVolume> terrain;
+    std::array<std::array<int, 2>, 2> bases{};
+    std::array<std::uint16_t, 2> ore{};
+    std::uint16_t base_capacity{};
+};
+
+/// G166: A TARGET THAT IS WORK. `stance` is the errand it takes (`Fetch` a pile, `Deploy` on a
+/// pool, `Repair` a patient), or Idle for no work at all.
+struct WorkTarget {
+    Stance stance{Stance::Idle};
+    const Scrap* pile{nullptr};
+    const Pool* pool{nullptr};
+    const Unit* patient{nullptr};
+};
+
+/// G166: WORK IS A TARGET (Harri: '"scrap that needs to be picked up" and "friend that needs
+/// mending" would all be work, or targets, just like an enemy vehicle is to a tank'). THE ONE
+/// PREDICATE: what `unit`, on its OWN radar, would go to work on now.
+///   - A SCAVENGER: the nearer of the nearest free pile and the nearest free pool, by the searches
+///     an idle one uses; a tie is the pile, which can be left again. With its side's store full a
+///     pile is no work, and a pool still is.
+///   - A SERVICE TRUCK: the nearest hurt friend it can see (`next_patient`, `on_own_radar`).
+///   - Every other kind has none.
+/// On `leash` only what lies within the leash of its post counts; what it has given up
+/// (`give_up_place`) never does.
+[[nodiscard]] WorkTarget work_target(const std::vector<Unit>& units, const Unit& unit,
+                                     const WorkField& field, std::uint64_t seed) noexcept {
+    const auto wanted = [&](Fixed x, Fixed y) {
+        return (unit.posture != Posture::Leash || within_leash(unit, x, y))
+               && !gave_up_on(unit, tile_of(x, y));
+    };
+    WorkTarget out;
+    if (unit.kind == UnitKind::ServiceTruck) {
+        out.patient = next_patient(units, unit, radar_radius_tiles(unit.kind), [&](const Unit& u) {
+            return wanted(u.x, u.y) && on_own_radar(unit, u, seed);
+        });
+        out.stance = out.patient != nullptr ? Stance::Repair : Stance::Idle;
+        return out;
+    }
+    if (unit.kind != UnitKind::Scavenger) {
+        return out;
+    }
+    const std::int64_t reach = static_cast<std::int64_t>(radar_radius_tiles(unit.kind))
+                               << Fixed::kShift;
+    const std::uint16_t bank = field.ore.at(static_cast<std::size_t>(unit.side));
+    if (bank < store_capacity(units, unit.side, field.base_capacity)) {
+        const std::size_t pick
+            = nearest_free_scrap(*field.scraps, units, unit, reach * reach, wanted);
+        if (pick != kNoScrap) {
+            out.pile = &field.scraps->at(pick);
+            out.stance = Stance::Fetch;
+        }
+    }
+    const Pool* pool = nearest_free_pool(units, *field.pools, unit, reach * reach, wanted);
+    if (pool != nullptr
+        && (out.pile == nullptr
+            || dist2(unit.x, unit.y, tile_centre_of(pool->tile_x), tile_centre_of(pool->tile_y))
+                   < dist2(unit.x, unit.y, out.pile->x, out.pile->y))) {
+        out.pool = pool;
+        out.stance = Stance::Deploy;
+    }
+    return out;
+}
+
+/// G166: whether `unit` is one its STANCE sends to work: on a row that does (`works_on`), with no
+/// order holding it. Nobody drives it: the caller says so.
+[[nodiscard]] bool works_by_stance(const Unit& unit) noexcept {
+    return works_on(unit.kind, unit.posture) && unit.posture_leg != PostureLeg::Ordered;
+}
+
+/// G166: at work: on an errand `work_step` gave it, and not roaming.
+[[nodiscard]] bool at_work(const Unit& unit) noexcept {
+    return unit.posture_leg == PostureLeg::Approach
+           && (unit.stance == Stance::Fetch || unit.stance == Stance::Deploy
+               || unit.stance == Stance::Repair);
+}
+
+/// G166: THE LEASH IS NEVER PASSED ON THE WAY EITHER. Called every tick for a worker at work on
+/// `leash`: a route with a waypoint outside the leash (the way round a wall) is one it does not
+/// take, and the work at the end of it is given up. A circle is convex, so a way whose waypoints
+/// are all inside is inside. The goal's own tile is not asked: the goal is inside, by
+/// `work_target`.
+void keep_leash(const std::vector<Unit>& units, Unit& unit) noexcept {
+    bool passes = !within_leash(unit, unit.x, unit.y);
+    for (std::size_t i = unit.route.next;
+         i + (unit.route.partial ? 0U : 1U) < unit.route.count && !passes; ++i) {
+        const TileXY& at = unit.route.points.at(i);
+        passes = !within_leash(unit, tile_centre_of(at.x), tile_centre_of(at.y));
+    }
+    if (!passes) {
+        return;
+    }
+    const Unit* patient = unit.stance == Stance::Repair ? find_const(units, unit.target) : nullptr;
+    give_up_place(unit, patient != nullptr ? tile_of(patient->x, patient->y)
+                                           : tile_of(unit.guard_x, unit.guard_y));
+    posture_halt(unit);
+}
+
+/// G166: how far ahead of itself a roaming worker is sent at a time, in tiles; how near the end of
+/// that it is sent on; the least open way worth taking (a move of one tile is already arrived); and
+/// how long one tile may hold it before it takes the next turn.
+constexpr int kRoamLegTiles = 16;
+constexpr int kRoamOnTiles = 5;
+constexpr int kRoamLeastTiles = 2;
+constexpr std::uint8_t kRoamHeldBeats = 10 * kTicksPerSecond / kThinkBeatTicks;
+
+/// G166: the point `tiles` out from `unit` along (dx, dy), a heading scaled to `kHeadingScale`;
+/// none when it is off the map.
+[[nodiscard]] std::optional<ScootSpot> roam_point(const Unit& unit, std::int32_t dx,
+                                                  std::int32_t dy, int tiles) noexcept {
+    const std::int64_t length = static_cast<std::int64_t>(tiles) * Fixed::kOne;
+    const std::int64_t x = unit.x.raw + (dx * length / kHeadingScale);
+    const std::int64_t y = unit.y.raw + (dy * length / kHeadingScale);
+    constexpr std::int64_t kEnd = static_cast<std::int64_t>(kMapTiles) * Fixed::kOne;
+    if (x < 0 || y < 0 || x >= kEnd || y >= kEnd) {
+        return std::nullopt;
+    }
+    return ScootSpot{Fixed::from_raw(static_cast<std::int32_t>(x)),
+                     Fixed::from_raw(static_cast<std::int32_t>(y))};
+}
+
+/// G166: how many tiles, up to `kRoamLegTiles`, the unit can drive STRAIGHT along (dx, dy) from
+/// where it stands: ground it may enter and edges it may climb, by the planner's own rule for a leg
+/// (`route_leg_open`), and on the map.
+[[nodiscard]] int open_way(const WorldGround& ground, const Unit& unit, std::int32_t dx,
+                           std::int32_t dy) noexcept {
+    const TileXY here = tile_of(unit.x, unit.y);
+    int open = 0;
+    for (int tiles = 1; tiles <= kRoamLegTiles; ++tiles) {
+        const std::optional<ScootSpot> at = roam_point(unit, dx, dy, tiles);
+        if (!at.has_value() || !route_leg_open(ground, here, tile_of(at->x, at->y))) {
+            break;
+        }
+        open = tiles;
+    }
+    return open;
+}
+
+/// G166: `Movement::Roam` at the beat (Harri: "keep the last direction, and keep going that way.
+/// When it gets to something unpassable, bounce in some repeatable way"). The worker drives
+/// straight on in the heading it last moved in (one that never moved: away from its own base), a
+/// leg of `kRoamLegTiles` at a time. Where the way ahead is shut -- ground it cannot enter, a
+/// cliff, the edge of the map -- it turns 90 degrees LEFT, else RIGHT, else BACK, and keeps that
+/// heading. A leg the mover refused, or ten seconds on one tile (`kRoamHeldBeats`), counts as shut:
+/// no corner and no crowd holds it. SHUT IN ON ALL FOUR SIDES (a steep face that is only left on
+/// the slant), it asks the planner for a way to the first of the four that has ground to stand on;
+/// a no is not asked again until the ten seconds are up, for a no is a search of the whole map.
+/// Integers, and no draw: the same battle bounces the same way.
+void roam_step(const std::vector<Unit>& units, Unit& unit, const WorkField& field,
+               std::uint64_t seed) noexcept {
+    const TileXY here = tile_of(unit.x, unit.y);
+    if (unit.roam_x == 0 && unit.roam_y == 0) {
+        std::int64_t dx = unit.went_x;
+        std::int64_t dy = unit.went_y;
+        if (dx == 0 && dy == 0) {
+            const std::array<int, 2>& base = field.bases.at(static_cast<std::size_t>(unit.side));
+            dx = static_cast<std::int64_t>(unit.x.raw) - Fixed::from_int(base.at(0)).raw;
+            dy = static_cast<std::int64_t>(unit.y.raw) - Fixed::from_int(base.at(1)).raw;
+        }
+        scale_heading(dx, dx == 0 && dy == 0 ? 1 : dy, unit.roam_x, unit.roam_y);
+    }
+    const bool under_way = unit.roam_beats != 0; // and not just come from its work
+    const bool refused
+        = under_way && unit.stance != Stance::MoveTo && unit.route.failure != RouteFailure::None;
+    if (!under_way || unit.roam_tile != here) {
+        unit.roam_tile = here;
+        unit.roam_beats = 1;
+    } else if (unit.roam_beats <= kRoamHeldBeats) {
+        ++unit.roam_beats;
+    }
+    const bool held = unit.roam_beats > kRoamHeldBeats;
+    const bool shut = refused || held;
+    if (!shut && under_way && unit.stance == Stance::MoveTo
+        && !within_tiles(unit, unit.guard_x, unit.guard_y, kRoamOnTiles)) {
+        return; // the leg in hand has a way to go
+    }
+    const std::int32_t dx = unit.roam_x;
+    const std::int32_t dy = unit.roam_y;
+    const std::array<std::array<std::int32_t, 2>, 4> headings{
+        {{dx, dy}, {-dy, dx}, {dy, -dx}, {-dx, -dy}}}; // on, left, right, back
+    const WorldGround ground = ground_of(seed, units, field.terrain, unit, Fixed::zero());
+    const auto drive = [&](std::size_t turn, const ScootSpot& goal) {
+        if (turn != 0) {
+            unit.roam_x = headings.at(turn).at(0);
+            unit.roam_y = headings.at(turn).at(1);
+            unit.roam_beats = 1;
+        }
+        apply_posted(unit, Stance::MoveTo, goal.x, goal.y, Fixed{}, Fixed{});
+        unit.posture_leg = PostureLeg::Approach;
+    };
+    const std::size_t first = shut ? 1 : 0;
+    for (std::size_t turn = first; turn < headings.size(); ++turn) {
+        const auto [x, y] = headings.at(turn);
+        const int tiles = open_way(ground, unit, x, y);
+        const std::optional<ScootSpot> goal = roam_point(unit, x, y, tiles);
+        if (tiles >= kRoamLeastTiles && goal.has_value()) {
+            drive(turn, *goal);
+            return;
+        }
+    }
+    if (refused && !held) {
+        return; // the planner has just said no: it is not asked again before the ten seconds are up
+    }
+    for (std::size_t turn = first; turn < headings.size(); ++turn) {
+        const auto [x, y] = headings.at(turn);
+        for (int tiles = kRoamLegTiles; tiles >= kRoamOnTiles; tiles /= 2) {
+            const std::optional<ScootSpot> goal = roam_point(unit, x, y, tiles);
+            if (goal.has_value()
+                && standable(seed, units, goal->x.floor_int(), goal->y.floor_int())) {
+                drive(turn, *goal);
+                return;
+            }
+        }
+    }
+    posture_halt(unit); // nothing to drive to at all: it looks again next beat
+    unit.roam_beats = 1;
+    unit.posture_leg = PostureLeg::Approach;
+}
+
+/// G166: `seek`, `leash` and `hunt` for a WORKER, at the beat: `approach_step` with `work_target`
+/// for its contact.
+///   - AT WORK it stays at it: the pile is taken by `scavenge_step`, the pool by
+///     `scavenger_deploy_step`, the patient mended by `service_repair_step`, and each ends its own
+///     errand. A patient that has left its radar or its leash is let go. Work whose way was refused
+///     is given up (`give_up_place`), or it would be planned to again every beat.
+///   - With none in hand it takes the nearest (`work_target`), on its way home as well.
+///   - With none to take: `hunt` roams (`roam_step`); `seek` and `leash` take THE RETURN LEG to
+///     their post, and stand there.
+/// A pool an ORDER sent it to (`Deploy` with its leg `Free`) is not looked at: it is not re-aimed.
+void work_step(std::vector<Unit>& units, Unit& unit, const WorkField& field,
+               std::uint64_t seed) noexcept {
+    const bool leashed = unit.posture == Posture::Leash;
+    if (unit.posture_leg == PostureLeg::Free) {
+        if (unit.stance == Stance::Deploy) {
+            return;
+        }
+        // An order's pool that was taken leaves it no post, and a post it cannot get to is none:
+        // where it stands is where it works from.
+        if (unit.post == PostKind::None
+            || (leashed && unit.post == PostKind::Place && !within_leash(unit, unit.x, unit.y))) {
+            post_where_it_stands(unit);
+        }
+    }
+    if (at_work(unit)) {
+        const Unit* patient = find_const(units, unit.target);
+        if (unit.stance != Stance::Repair
+            || (patient != nullptr && radar_reaches(unit, *patient)
+                && (!leashed || within_leash(unit, patient->x, patient->y)))) {
+            return;
+        }
+        posture_halt(unit);
+    } else if (unit.posture_leg == PostureLeg::Approach && unit.stance == Stance::Idle
+               && unit.roam_beats == 0 && unit.route.failure != RouteFailure::None) {
+        give_up_place(unit, unit.route.goal);
+        unit.route = Route{};
+    }
+    const bool strayed = leashed && !within_leash(unit, unit.x, unit.y);
+    const WorkTarget target = strayed ? WorkTarget{} : work_target(units, unit, field, seed);
+    if (target.stance != Stance::Idle) {
+        unit.roam_beats = 0;
+        if (target.pool != nullptr) {
+            go_deploy(unit, *target.pool);
+        } else if (target.pile != nullptr) {
+            apply_posted(unit, Stance::Fetch, target.pile->x, target.pile->y, Fixed{}, Fixed{});
+        } else {
+            unit.stance = Stance::Repair; // as the order sets it
+            unit.target = target.patient->id;
+            unit.route.age = kRouteAgeFresh;
+        }
+        unit.posture_leg = PostureLeg::Approach;
+        return;
+    }
+    if (movement_for(unit.kind, unit.posture) == Movement::Roam) {
+        roam_step(units, unit, field, seed);
+    } else if (unit.posture_leg == PostureLeg::Approach) {
+        begin_return(unit);
+    } else if (unit.posture_leg == PostureLeg::Return) {
+        return_step(unit);
+    }
+}
+
 /// G125: whether the posture step may act on this unit now. Its own errand (any leg but `Free`),
 /// or nothing of its own: Idle; guarding its post, once there; a scavenger's Deploy on its pool
 /// (the posted scavenger: only a hit moves it). Anything else is something the unit is working
@@ -4840,13 +5187,18 @@ void approach_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row, 
 /// phased by id as the guns are), ascending id, after the orders and before the mover. A unit acts
 /// only when the posture it acts on (`acting_posture`) moves its kind (`posture_governs`), nobody
 /// drives it, no order holds it (`PostureLeg::Ordered`) and it is free to (`free_to_act`). An
-/// approach row runs `approach_step`, a flee row `flee_step`. The contacts are the unit's OWN radar
+/// approach row runs `approach_step`, a flee row `flee_step`, and a worker's `seek`, `leash` and
+/// `hunt` `work_step` (G166). The contacts are the unit's OWN radar
 /// (`on_own_radar`), never its side's knowledge, so one scout's sighting does not wake every tank
 /// on the board. Integers only; nothing here reads a clock, and a battle with every unit `stand`
 /// and no scavenger shot to a quarter on its way to a pool runs none of it.
 void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t tick, UnitId driven,
-                  const std::array<std::array<int, 2>, 2>& bases) noexcept {
+                  const WorkField& field) noexcept {
     for (Unit& unit : units) {
+        if (has_work(unit.kind) && (unit.vx.raw != 0 || unit.vy.raw != 0)) {
+            unit.went_x = unit.vx.raw; // G166: the way it went last tick, for a hunt to keep
+            unit.went_y = unit.vy.raw;
+        }
         if (unit.kind == UnitKind::DeployedScavenger && holds_return_state(unit)) {
             clear_return_state(unit); // deployed for good: it will never move again
         }
@@ -4857,6 +5209,9 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
         if (posture == Posture::Stand || !posture_governs(unit.kind, posture)
             || under_construction(unit)) {
             continue;
+        }
+        if (posture == Posture::Leash && works_by_stance(unit) && at_work(unit)) {
+            keep_leash(units, unit);
         }
         if ((static_cast<std::uint64_t>(tick) + unit.id.value)
                 % static_cast<std::uint64_t>(kThinkBeatTicks)
@@ -4874,8 +5229,10 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
         const PostureRow& row = posture_row(posture);
         if (row.movement == Movement::Flee) {
             flee_step(units, unit, row, seed);
+        } else if (works_on(unit.kind, posture)) {
+            work_step(units, unit, field, seed);
         } else {
-            approach_step(units, unit, row, seed, bases);
+            approach_step(units, unit, row, seed, field.bases);
         }
     }
 }
@@ -5214,7 +5571,9 @@ void Sim::step(StepTimings* timings) {
 
     // 1b. THE POSTURES (G124): after the orders, so an order given this tick outranks them, and
     //     before the mover, so an errand posted here is driven this very tick.
-    posture_step(units_, scenario_.seed, tick_, driven_, scenario_.bases);
+    posture_step(units_, scenario_.seed, tick_, driven_,
+                 WorkField{&scraps_, &scenario_.pools, scenario_.volumes, scenario_.bases, ore_,
+                           scenario_.store_capacity});
 
     // 2. movement, ascending id (units_ is stored in id order).
     const std::uint64_t seed = scenario_.seed;
@@ -5276,10 +5635,13 @@ void Sim::step(StepTimings* timings) {
         const UnitProfile prof = profile(unit.kind);
         // Scavenging, before the mover: it takes from where the unit stands and sets no goal (C2).
         if (unit.kind == UnitKind::Scavenger) {
-            auto_deploy_step(units_, scenario_.pools, scraps_, unit, tick_);
+            const bool by_stance = unit.id != driven_ && works_by_stance(unit); // G166
+            if (!by_stance) {
+                auto_deploy_step(units_, scenario_.pools, scraps_, unit, tick_);
+            }
             scavenge_step(scraps_, units_, ore_, collected_, unit, tick_,
                           store_capacity(units_, unit.side, scenario_.store_capacity), seed,
-                          &scavenge_sink_);
+                          by_stance, &scavenge_sink_);
         }
         if (!prof.mobile) {
             unit.vx = Fixed::zero();
@@ -5731,11 +6093,15 @@ bool posture_governs(UnitKind kind, Posture posture) noexcept {
     if (posture == Posture::Stand || spec_of(kind).max_speed.raw <= 0 || !prof.mobile) {
         return false;
     }
-    switch (row.movement) {
+    switch (movement_for(kind, posture)) {
+    case Movement::Roam:
+        return true; // G166: a worker's `hunt`
     case Movement::Approach:
-        // G124/G125: a gun on wheels, woken by anything but its own weapon's reach.
-        return row.trigger != Trigger::WeaponsRange && row.trigger != Trigger::Never
-               && prof.weapon_range.raw > 0 && prof.damage > 0;
+        // G124/G125: a gun on wheels, woken by anything but its own weapon's reach; G166: or a
+        // worker after its work.
+        return works_on(kind, posture)
+               || (row.trigger != Trigger::WeaponsRange && row.trigger != Trigger::Never
+                   && prof.weapon_range.raw > 0 && prof.damage > 0);
     case Movement::Flee:
         return true; // G125: anything that can drive can run, armed or not
     case Movement::Stay:
@@ -6093,6 +6459,13 @@ std::uint64_t Sim::state_hash() const noexcept {
             if (u.refuge.valid()) {
                 h.u64(u.refuge.value); // G155: the bay or truck it is running to
             }
+        }
+        if (u.roam_x != 0 || u.roam_y != 0) {
+            h.i32(u.roam_x); // a worker that hunts (G166): set for no other unit
+            h.i32(u.roam_y);
+            h.u64(u.roam_tile.x);
+            h.u64(u.roam_tile.y);
+            h.u64(u.roam_beats);
         }
         if (u.host.valid()) {
             h.u64(u.host.value); // a Power Lung's structure: no other kind has one

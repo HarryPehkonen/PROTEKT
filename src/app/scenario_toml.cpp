@@ -119,9 +119,9 @@ constexpr std::array<KeySpec, 9> kGroupKeys{{
     {"stance",
      Shape::Stance,
      "G124: what the group's units do with what they KNOW; outranks the side's [human]/[alien] "
-     "stance (left out: the side's; and with none there either, its kind's own: a service_pod "
-     "bolts, "
-     "the other unarmed vehicles withdraw, the rest stand)",
+     "stance (left out: the side's, and with none there either 'stand'; an unarmed vehicle never "
+     "takes the side's: a service_pod bolts, the others withdraw). 'seek', 'hunt' and 'leash' send "
+     "a scavenger to scrap and pools and a service_truck to hurt friends",
      {"", "\"stand\"", ""}},
     {"leash",
      Shape::Leash,
@@ -211,11 +211,12 @@ constexpr std::array<KeySpec, 6> kSideKeys{{
      {"40", "", ""}},
     {"stance",
      Shape::Stance,
-     "G124: what this side's units do with what they KNOW, when no order holds them: every unit "
-     "of the side whose group names no stance of its own, its wave units and what its factory "
-     "makes (left out: each kind's own: a service_pod bolts, the other unarmed vehicles withdraw, "
-     "the rest stand). Only units that can drive AND fight approach for a stance; anything that "
-     "drives can run. An order (a wave, a hold, a click) outranks a written stance for good",
+     "G124: what this side's units do with what they KNOW, when no order holds them. It is "
+     "for its GUNS: every armed unit of the side whose group names no stance of its own, its wave "
+     "units and what its factory makes (left out: they stand). No unarmed vehicle takes it, so "
+     "'stand' here never idles the side's economy: each keeps its kind's own (a service_pod bolts, "
+     "the others withdraw) unless its group names one. An order (a wave, a hold, a click) outranks "
+     "a written stance for good",
      {"\"stand\"", "", ""}},
     {"target",
      Shape::Target,
@@ -2339,6 +2340,8 @@ std::string_view movement_name(sim::Movement movement) {
         return "approach";
     case sim::Movement::Flee:
         return "flee";
+    case sim::Movement::Roam:
+        return "roam";
     }
     return "?";
 }
