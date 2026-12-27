@@ -56,6 +56,7 @@ enum class Posture : std::uint8_t {
     Retaliate = 4, ///< G125
     Defend = 5,    ///< G125
     Withdraw = 6,  ///< G125
+    Bolt = 7,      ///< G165
 };
 
 struct PostureRow {
@@ -67,10 +68,12 @@ struct PostureRow {
     std::string_view what; ///< one line for the template and `--help`
 };
 
-/// THE TABLE. G124's three rows, then G125's four, which rest on the return leg.
-inline constexpr std::array<PostureRow, 7> kPostures{{
+/// THE TABLE. G124's three rows, then G125's four, which rest on the return leg, then G165's
+/// `bolt`: `withdraw`'s shape, woken by the SIGHT of a hostile and not by its touch.
+inline constexpr std::array<PostureRow, 8> kPostures{{
     {"stand", Posture::Stand, Trigger::WeaponsRange, Movement::Stay, ReturnsOn::Never,
-     "never moves for a stance reason; fires at what its weapon reaches (the default)"},
+     "never moves for a stance reason; fires at what its weapon reaches (the default "
+     "of whatever is armed)"},
     {"hunt", Posture::Hunt, Trigger::Always, Movement::Approach, ReturnsOn::Never,
      "never waits: heads for the enemy base, engages what its own radar finds on the way, and "
      "never returns"},
@@ -87,9 +90,12 @@ inline constexpr std::array<PostureRow, 7> kPostures{{
      "when a friend on its OWN radar is hit, goes to the place the friend was hit FROM, and "
      "walks back to its post when its radar is clear"},
     {"withdraw", Posture::Withdraw, Trigger::Damaged, Movement::Flee, ReturnsOn::RadarClear,
-     "hit with its hull at or below flee_on per cent (25 unless the group says; 0 is NEVER), it "
-     "runs to the nearest friendly service bay or service truck, or with neither to its post; back "
-     "when its radar is clear"},
+     "hit with its hull at or below flee_on per cent (unless the group says, 25, and 100 for a "
+     "worker with no gun; 0 is NEVER), it runs to the nearest friendly service bay or service "
+     "truck, or with neither to its post; back when its radar is clear"},
+    {"bolt", Posture::Bolt, Trigger::Radar, Movement::Flee, ReturnsOn::RadarClear,
+     "runs where 'withdraw' runs, but as soon as a hostile is on its OWN radar, before it is hit; "
+     "back when its radar is clear"},
 }};
 
 [[nodiscard]] constexpr bool rows_in_order() noexcept {
@@ -160,6 +166,8 @@ inline constexpr std::int32_t kPostureTileRaw = 65536;
 /// unit hit with `hp * 100 <= max_hp * flee_on` flees; 100 is the coward, who runs at a scratch,
 /// and 0 is NEVER (G148): no damage is enough.
 inline constexpr int kDefaultFleeOn = 25;
+/// G165: and of a WORKER, which has no gun to stay for: the first scratch (`default_flee_on`).
+inline constexpr int kWorkerFleeOn = 100;
 inline constexpr int kFleeOnNever = 0;
 inline constexpr int kMinFleeOn = kFleeOnNever;
 inline constexpr int kMaxFleeOn = 100;

@@ -241,17 +241,60 @@ struct ConstructRequirement {
 [[nodiscard]] ConstructRequirement construct_requirement(Faction faction, std::size_t row) noexcept;
 
 /// G126: THE STANCE MENU (protekt-plan/SCRIPT-LANGUAGE.md, the stance table). A selected unit's
-/// menu carries `8 Stance`, which opens the STANCE panel: the seven postures as numbered rows, and
-/// `8 Flee On`, which opens the six `flee_on` choices. A number, never a text box.
+/// menu carries `8 Stance`, which opens the STANCE panel: the postures its kind is offered (G165,
+/// `offers_stance`) as numbered rows, and `8 Flee On`, which opens the six `flee_on` choices. A
+/// number, never a text box.
 ///
 /// THE NUMBERS, as the brief wrote them: 1 STAND, 2 SEEK, 3 HUNT, 4 LEASH, 5 RETALIATE, 6 DEFEND,
-/// 7 WITHDRAW. NOT the table's own order (`kPostures`, which is its rows' history), so the panel
-/// reads THIS list and the choice is sent as the `sim::Posture` it names.
-inline constexpr std::array<sim::Posture, 7> kStanceLadder{
-    sim::Posture::Stand,     sim::Posture::Seek,   sim::Posture::Hunt,     sim::Posture::Leash,
-    sim::Posture::Retaliate, sim::Posture::Defend, sim::Posture::Withdraw,
+/// 7 WITHDRAW, and (G165) 9 BOLT: `8` was `Flee On` before there was an eighth posture and still is
+/// on every unit, so no key means one thing on a tank and another on a truck. For the same reason a
+/// row a kind is not offered leaves a GAP: the rows after it keep their numbers. NOT the table's
+/// own order (`kPostures`, which is its rows' history), so the panel reads THIS list and the choice
+/// is sent as the `sim::Posture` it names.
+struct StanceKey {
+    int digit{};
+    sim::Posture posture{};
 };
-static_assert(kStanceLadder.size() == sim::kPostures.size(), "every posture has a number");
+inline constexpr std::array<StanceKey, sim::kPostures.size()> kStanceLadder{{
+    {1, sim::Posture::Stand},
+    {2, sim::Posture::Seek},
+    {3, sim::Posture::Hunt},
+    {4, sim::Posture::Leash},
+    {5, sim::Posture::Retaliate},
+    {6, sim::Posture::Defend},
+    {7, sim::Posture::Withdraw},
+    {9, sim::Posture::Bolt},
+}};
+/// The panel's `8 Flee On`.
+inline constexpr int kFleeOnDigit = 8;
+/// Every row of the table is on the ladder once, on a key of its own that is not `8`'s. A posture
+/// added to the table and forgotten here does not build.
+[[nodiscard]] constexpr bool ladder_covers_the_table() noexcept {
+    for (const sim::PostureRow& row : sim::kPostures) {
+        int seen = 0;
+        for (const StanceKey& key : kStanceLadder) {
+            seen += key.posture == row.posture ? 1 : 0;
+        }
+        if (seen != 1) {
+            return false;
+        }
+    }
+    int last = 0;
+    for (const StanceKey& key : kStanceLadder) {
+        if (key.digit <= last || key.digit > 9 || key.digit == kFleeOnDigit) {
+            return false;
+        }
+        last = key.digit;
+    }
+    return true;
+}
+static_assert(ladder_covers_the_table(), "every posture has a key of its own");
+
+/// G165: whether a unit of `kind` is OFFERED `posture` in the panel. A row that means nothing to a
+/// kind is hidden, not drawn inert: an armed unit has no `bolt` (it has a gun to answer with); a
+/// Constructor and a wheeled recycler have `stand` and `withdraw` only; the other four workers have
+/// every row. It is the MENU's question: a scenario file may name any row for any unit.
+[[nodiscard]] bool offers_stance(sim::UnitKind kind, sim::Posture posture) noexcept;
 /// The `flee_on` choices, per cent of the hull, in key order: 1 is 10, 5 is 100 (the coward), and
 /// 6 is NEVER (G148) -- last, so the five he knew kept their keys.
 inline constexpr std::array<int, 6> kFleeOnChoices{10, 25, 50, 75, 100, sim::kFleeOnNever};
@@ -272,6 +315,9 @@ struct StanceSummary {
     std::array<int, kFleeOnChoices.size()> flee_choices{}; ///< by `kFleeOnChoices` index
     /// The `flee_on` every counted unit shares, or none when they differ (or none was counted).
     std::optional<int> flee_on{};
+    /// G165: the postures SOME counted unit is not offered (`offers_stance`), by `sim::Posture`
+    /// value: the panel draws only what every one of them may take.
+    std::array<bool, sim::kPostures.size()> hidden{};
 };
 
 /// The summary of `selected` (ids not in the sim, dead, the enemy's, the driven one and kinds
@@ -289,7 +335,8 @@ stance_summary(const sim::Sim& sim, std::span<const sim::UnitId> selected, sim::
 
 /// G126: THE POSTURE READOUT -- the word the HUD writes over a pointed-at unit (requirement 5),
 /// or empty. Only for the VIEWER's own units (an enemy's posture is not his to read) and only when
-/// it is not `stand`, the default, so a battle with no stance in it draws what it always drew.
+/// it is not `stand`. G165: a worker's default is a word like any other (WITHDRAW, BOLT: it says
+/// why the unit will run); and a kind no stance moves, a building, wears none.
 [[nodiscard]] std::string posture_readout(const sim::Unit& unit, sim::Side viewer);
 
 /// Everything the rows are a function of. No file, no clock, no sim: the caller derives each field

@@ -466,12 +466,24 @@ void post_where_it_stands(Unit& unit) noexcept {
     }
 }
 
+/// G165: a scavenger or a recycler about to become a building: it will never run again, so the
+/// posture its KIND gave it goes with its wheels. One written for it is left alone, as it was.
+void settle_for_good(Unit& unit) noexcept {
+    if (on_kind_default(unit)) {
+        clear_return_state(unit);
+        unit.posture = Posture::Stand;
+    }
+}
+
 /// G124/G125: AN ORDER OUTRANKS A STANCE. A unit told where to be (or to stop) is the order's from
 /// now on, and its posture never moves it again (`PostureLeg::Ordered`), with two exceptions, both
 /// of them A POST (`stationed_at`): a `GuardAt` on a unit whose posture has one
 /// (`posture_has_post`) moves its post to the guarded place -- a `[[script.holds]]` entry is a
 /// GuardAt -- and the posture goes on from there; and a scavenger's `Deploy` on a pool is its
-/// job, which is its post (`acting_posture`). Either way the return-leg state before it is
+/// job, which is its post (`acting_posture`). G165: and a unit on its KIND's posture
+/// (`on_kind_default`) is only suspended: the order is obeyed while it lasts, and once it is done
+/// the unit is on its default again WHERE IT WAS PUT, or a worker driven anywhere once would never
+/// flee again. Either way the return-leg state before it is
 /// dropped -- but never `provoked`, which is for the battle. Only the hull's orders count
 /// (`orders_the_hull`): the trigger, the helm and the queues leave the posture alone.
 void posture_takes_order(Unit& unit, const Order& order) noexcept {
@@ -496,6 +508,9 @@ void posture_takes_order(Unit& unit, const Order& order) noexcept {
     if (order.kind() == OrderKind::Deploy && unit.kind == UnitKind::Scavenger) {
         unit.posture_leg = PostureLeg::Free;
         return;
+    }
+    if (on_kind_default(unit)) {
+        return; // its leg is free and it has no post: it is posted where it stands when it runs
     }
     unit.posture_leg = PostureLeg::Ordered;
 }
@@ -1997,6 +2012,7 @@ bool scavenger_deploy_step(const std::vector<Unit>& units, const std::vector<Poo
     if (!deploy_count_done(unit, pool_spot_holder(units, unit), tick, sink)) {
         return true;
     }
+    settle_for_good(unit);
     unit.kind = deployed_form(unit.kind);
     unit.x = unit.guard_x;
     unit.y = unit.guard_y;
@@ -2195,6 +2211,7 @@ bool deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scraps, Uni
     // The transformation, IN PLACE: the same entry in the table, so the same id, and the hit points
     // it has now -- deploying neither heals nor wounds it. It settles on the site's centre, which
     // is what puts its footprint on the site's four tiles.
+    settle_for_good(unit);
     unit.kind = deployed_form(unit.kind);
     unit.x = unit.guard_x;
     unit.y = unit.guard_y;
@@ -4625,7 +4642,9 @@ void run_to(const std::vector<Unit>& units, Unit& unit, const Unit& mender,
     return true;
 }
 
-/// G125: `Movement::Flee` at the beat (`withdraw`, and the posted scavenger's default). A hit at or
+/// G125: `Movement::Flee` at the beat (`withdraw`, `bolt`, and the posted scavenger's default). For
+/// `bolt` (G165, `Trigger::Radar`) a hostile on its OWN radar is enough, whatever its `flee_on`;
+/// for both, a hit at or
 /// below `flee_on` (`Unit::flee`, set by `posture_hits`) sends it on its own MoveTo
 /// (`PostureLeg::Flee`) to the nearest friendly service bay or truck (`nearest_mender`, G155); with
 /// neither, to its POST if it is away from it. A scavenger leaving its pool remembers the pool as
@@ -4636,13 +4655,15 @@ void run_to(const std::vector<Unit>& units, Unit& unit, const Unit& mender,
 /// body to run with: the hit waits for it (and is dropped once it is deployed for good). A unit
 /// whose `flee_on` is NEVER (G148) never runs: told so with a hit still to answer it drops the hit,
 /// and told so on the run it turns round and takes the return leg.
-void flee_step(std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcept {
+void flee_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row,
+               std::uint64_t seed) noexcept {
     if (unit.kind == UnitKind::Scavenger && unit.deploy_ticks != 0) {
         return;
     }
+    const bool at_sight = row.trigger == Trigger::Radar;
     if (unit.flee_on == kFleeOnNever) {
         unit.flee = false;
-        if (unit.posture_leg == PostureLeg::Flee) {
+        if (unit.posture_leg == PostureLeg::Flee && !at_sight) {
             begin_return(unit);
             return;
         }
@@ -4661,6 +4682,9 @@ void flee_step(std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcep
         }
         return;
     }
+    if (at_sight && nearest_contact(units, unit, seed, d2, any) != nullptr) {
+        unit.flee = true;
+    }
     if (!unit.flee) {
         if (unit.posture_leg == PostureLeg::Return) {
             return_step(unit);
@@ -4675,6 +4699,8 @@ void flee_step(std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcep
         unit.post = PostKind::Pool; // its job: the return leg deploys it here again
         unit.post_x = unit.guard_x;
         unit.post_y = unit.guard_y;
+    } else if (unit.post == PostKind::None) {
+        post_where_it_stands(unit); // G165: an order put it here, so here is where it comes back to
     }
     if (const Unit* mender = nearest_mender(units, unit)) {
         run_to(units, unit, *mender, seed);
@@ -4838,11 +4864,16 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
             continue;
         }
         if (!free_to_act(unit)) {
+            // G165: a worker on its default is under an order: what hits it on the way is not kept
+            // to be run from once it has arrived. A trip to a pile is its own idea: that hit waits.
+            if (on_kind_default(unit) && unit.stance != Stance::Fetch) {
+                unit.flee = false;
+            }
             continue;
         }
         const PostureRow& row = posture_row(posture);
         if (row.movement == Movement::Flee) {
-            flee_step(units, unit, seed);
+            flee_step(units, unit, row, seed);
         } else {
             approach_step(units, unit, row, seed, bases);
         }
@@ -4985,7 +5016,7 @@ Sim Sim::create(const Scenario& scenario) {
         }
         sim.units_.push_back(fresh_unit(sim.next_id_++, spawn.kind, spawn.side, tile));
         sim.units_.back().leash_raw = spawn.leash_raw; // G125, the scenario's, like the posture
-        take_flee_on(sim.units_.back(), spawn.flee_on);
+        take_flee_on(sim.units_.back(), spawn.flee_on.value_or(default_flee_on(spawn.kind)));
         sim.units_.back().target_choice = spawn.target_choice;
         if (has_footprint(spawn.kind)) {
             centre_on_footprint(sim.units_.back(), site);
@@ -4997,8 +5028,10 @@ Sim Sim::create(const Scenario& scenario) {
             face_along(sim.units_.back(), spawn.face_x, spawn.face_y);
         }
         // G124/G125/G126: the scenario's stance, and its post where it stands, through THE ONE
-        // SETTER the stance menu's order uses (`orders::SetPosture`).
-        take_posture(sim.units_.back(), spawn.posture, spawn.posture_written);
+        // SETTER the stance menu's order uses (`orders::SetPosture`). G165: none written, its
+        // kind's.
+        take_posture(sim.units_.back(), spawn.posture.value_or(default_posture(spawn.kind)),
+                     spawn.posture_written);
     }
     // N3: every structure that STANDS from the first tick comes with its Lung, appended after every
     // spawn so no spawned unit's id moves.
@@ -5594,10 +5627,12 @@ void Sim::step(StepTimings* timings) {
         production_step(units_, ore_, next_id_, scenario_.seed, i);
     }
     // G124: what a producer made takes its side's posture (`Scenario::postures`); G125: and, if
-    // the posture has one, its post where it was made.
+    // the posture has one, its post where it was made. G165: or its kind's (`posture_under_side`).
     for (std::size_t i = made_from; i < units_.size(); ++i) {
         const auto side = static_cast<std::size_t>(units_[i].side);
-        take_posture(units_[i], scenario_.postures.at(side), false);
+        const UnitKind made = units_[i].kind;
+        take_posture(units_[i], posture_under_side(made, scenario_.postures.at(side)), false);
+        take_flee_on(units_[i], default_flee_on(made));
         units_[i].target_choice = scenario_.target_choices.at(side); // G163
         count_one(tally_.at(side).built); // G162: for a plan's `when = "unit_built"`
     }
@@ -6036,10 +6071,11 @@ std::uint64_t Sim::state_hash() const noexcept {
             h.i32(u.way.dir_x);
             h.i32(u.way.dir_y);
         }
-        const bool returning = holds_return_state(u);
-        if (u.posture != Posture::Stand || returning) {
+        const bool resting = at_rest_on_default(u);
+        const bool returning = holds_return_state(u) && !resting;
+        if ((u.posture != Posture::Stand && !resting) || returning) {
             // G124: the posture's errand, for a unit that has one; a battle with no stance in its
-            // file hashes exactly as it did before the table existed.
+            // file hashes exactly as it did before the table existed (G165: until a worker runs).
             h.u64(static_cast<std::uint64_t>(u.posture_leg));
         }
         if (returning) {

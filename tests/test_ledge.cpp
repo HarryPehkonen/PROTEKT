@@ -326,8 +326,11 @@ TEST(Ledge, HisSecondCaptureReplaysWithoutTheScavengerLivingOnTheLedge) {
     PROTEKT_SLOW_TEST();
     // 7 000 of the 16 066. RED before G31.
     // RE-RECORDED, G119: unit 25 is not in this replay at all (see the third capture, above);
-    // scavenger 24 lives 10 965 ticks, measured: 0 ticks on the ledge.
-    const Walk walk = walk_of("protekt-dump-seed42-tick16066.txt", 24);
+    // scavenger 24 lived 10 965 ticks there, measured: 0 ticks on the ledge.
+    // RE-RECORDED, G165 (A WORKER RUNS AT ITS FIRST SCRATCH): at tick 1655 his scavenger 10, shot,
+    // runs where it used to stand, and 24 is now a unit made late (it lives 1 365 ticks). The walk
+    // is scavenger 23's, which lives 12 355.
+    const Walk walk = walk_of("protekt-dump-seed42-tick16066.txt", 23);
     ASSERT_TRUE(walk.ok);
     ASSERT_GT(walk.x.size(), 3000U);
     EXPECT_LT(ticks_on_the_ledge(walk), 100U); // measured: 21 (a pass-by, down and gone)

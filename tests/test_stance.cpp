@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -98,7 +99,8 @@ TEST(Stance, TheTableHoldsTheThreeRowsOfThisSliceAsTheRulingWritesThem) {
 
 TEST(Stance, TheDefaultIsStandForAUnitASpawnAndAView) {
     EXPECT_EQ(Unit{}.posture, Posture::Stand);
-    EXPECT_EQ(Spawn{}.posture, Posture::Stand);
+    EXPECT_FALSE(Spawn{}.posture.has_value()) << "nobody wrote one: its kind's (G165)";
+    EXPECT_EQ(default_posture(UnitKind::Tank), Posture::Stand);
     EXPECT_EQ(UnitView{}.posture, Posture::Stand);
     EXPECT_FALSE(posture_governs(UnitKind::Tank, Posture::Stand));
     EXPECT_TRUE(posture_governs(UnitKind::Tank, Posture::Seek));
@@ -313,8 +315,12 @@ TEST(StanceFile, NoStanceAnywhereIsStandForEveryUnit) {
     for (const Spawn& spawn : scenario.spawns) {
         EXPECT_EQ(spawn.posture, Posture::Stand);
     }
-    EXPECT_EQ(scenario.postures.at(0), Posture::Stand);
-    EXPECT_EQ(scenario.postures.at(1), Posture::Stand);
+    EXPECT_FALSE(scenario.postures.at(0).has_value());
+    EXPECT_FALSE(scenario.postures.at(1).has_value());
+    const Sim sim = Sim::create(scenario);
+    for (const Unit& unit : sim.units()) {
+        EXPECT_EQ(unit.posture, Posture::Stand);
+    }
 }
 
 TEST(StanceFile, AGroupsStanceOutranksItsSidesAndTheOtherSideIsUntouched) {
@@ -345,7 +351,7 @@ dy = 2
         if (spawn.side == Side::Player) {
             EXPECT_EQ(spawn.posture, Posture::Stand);
         } else {
-            alien.push_back(spawn.posture);
+            alien.push_back(spawn.posture.value_or(Posture::Stand));
         }
     }
     ASSERT_EQ(alien.size(), 2U);
@@ -378,8 +384,16 @@ TEST(StanceFile, TheTemplatePrintsTheKeyAndTheTableAndStillParses) {
     const std::string text = app::scenario_template();
     EXPECT_NE(text.find("\nstance = \"stand\"\n"), std::string::npos) << "[alien]/[human]";
     EXPECT_NE(text.find("# stance = \"seek\"\n"), std::string::npos) << "the side's own groups";
+    // The template folds its comments: read past the fold, wherever a row's words put it.
+    std::string flat;
+    std::istringstream words(text);
+    for (std::string word; words >> word;) {
+        if (word != "#") {
+            flat += word + " ";
+        }
+    }
     for (const PostureRow& row : kPostures) {
-        EXPECT_NE(text.find("\"" + std::string(row.name) + "\" ("), std::string::npos) << row.name;
+        EXPECT_NE(flat.find("\"" + std::string(row.name) + "\" ("), std::string::npos) << row.name;
     }
     EXPECT_NE(text.find("radar / approach / radar_clear"), std::string::npos);
     const ScenarioParse parse = load_scenario_data(text);
@@ -392,7 +406,8 @@ TEST(StanceFile, TheHelpTableIsReadOffTheSameRows) {
         EXPECT_NE(help.find("  " + std::string(row.name) + " "), std::string::npos) << row.name;
         EXPECT_NE(help.find(std::string(row.what)), std::string::npos) << row.name;
     }
-    EXPECT_EQ(app::stance_names(), "stand, hunt, seek, leash, retaliate, defend and withdraw");
+    EXPECT_EQ(app::stance_names(),
+              "stand, hunt, seek, leash, retaliate, defend, withdraw and bolt");
 }
 
 // --- HIS ACCEPTANCE, through the scripted commander --------------------------------------------

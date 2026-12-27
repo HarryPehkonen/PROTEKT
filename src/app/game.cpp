@@ -2046,7 +2046,8 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         print_help(out, kGameHelp);
         // G124: THE STANCE TABLE, from the one table the parser reads (`sim::kPostures`).
         out << "\nStances (a --scenario file's `stance` key, in [human] / [alien] or a group; "
-               "a group's\noutranks its side's; none anywhere is stand):\n"
+               "a group's\noutranks its side's; none anywhere is its kind's own:\na service pod "
+               "bolts, the other unarmed vehicles withdraw, the rest stand):\n"
             << stance_help("  ");
         return 0;
     }

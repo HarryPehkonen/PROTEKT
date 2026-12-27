@@ -262,11 +262,11 @@ public:
     /// (G156), and so do TAB and Escape. Player intent, held here and never in the sim.
     [[nodiscard]] bool construct_armed() const noexcept;
     /// G126: `8 Stance` has opened the STANCE panel: the menu IS the panel while this is true. A
-    /// digit 1-7 sets that posture (`kStanceLadder`) for every selected unit but the driven one,
-    /// through `orders::SetPosture`, and closes the panel back to the unit's menu -- the selection
-    /// STAYS, because a stance is a setting, not an errand, and he may want `8` again to see it or
-    /// set `flee_on`. `8` opens the FLEE ON panel. TAB and Escape close it (and are spent doing
-    /// so); the movement keys pass over it; any other key closes it and does its own job.
+    /// digit sets the posture on that key (`kStanceLadder`) for every selected unit but the driven
+    /// one, through `orders::SetPosture`, and closes the panel back to the unit's menu -- the
+    /// selection STAYS, because a stance is a setting, not an errand, and he may want `8` again to
+    /// see it or set `flee_on`. `8` opens the FLEE ON panel. TAB and Escape close it (and are spent
+    /// doing so); the movement keys pass over it; any other key closes it and does its own job.
     [[nodiscard]] bool stance_armed() const noexcept;
     /// G126: the FLEE ON panel is open: a digit 1-6 sets `kFleeOnChoices` through
     /// `orders::SetFleeOn` for the same units, and closes it. Settled as the stance panel is.

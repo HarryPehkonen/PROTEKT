@@ -105,7 +105,7 @@ constexpr int kRow = 128;
 // --- THE TABLE ----------------------------------------------------------------------------------
 
 TEST(ReturnLeg, TheTableHoldsTheFourNewRowsAsTheRulingWritesThem) {
-    ASSERT_EQ(kPostures.size(), 7U);
+    ASSERT_GE(kPostures.size(), 7U); // G165 adds an eighth after these (test_unarmed_stance.cpp)
     const PostureRow& leash = posture_row(Posture::Leash);
     EXPECT_EQ(leash.name, "leash");
     EXPECT_EQ(leash.trigger, Trigger::Radar);
@@ -680,7 +680,8 @@ TEST(ReturnLegFile, LeashAndFleeOnAreReadPerGroupAndDefaultTo40And25) {
         return Spawn{};
     };
     EXPECT_EQ(alien(plain).leash_raw, leash_raw_of(40));
-    EXPECT_EQ(alien(plain).flee_on, 25);
+    EXPECT_FALSE(alien(plain).flee_on.has_value()) << "left to the kind (G165)";
+    EXPECT_EQ(default_flee_on(alien(plain).kind), 25);
     EXPECT_TRUE(alien(plain).posture_written) << "the group wrote it";
     EXPECT_EQ(alien(set).leash_raw, leash_raw_of(30));
     EXPECT_EQ(alien(set).leash_raw, 15 * Fixed::kOne) << "30 metres is 15 tiles";
@@ -744,13 +745,14 @@ TEST(ReturnLegFile, LeashIsWholeMetresInItsRange) {
     EXPECT_TRUE(load_scenario_data(alien_group("leash = 512\n")).ok);
 }
 
-TEST(ReturnLegFile, EverySevenRowIsAStanceTheFileMayName) {
+TEST(ReturnLegFile, EveryRowIsAStanceTheFileMayName) {
     for (const PostureRow& row : kPostures) {
         const ScenarioParse parse
             = load_scenario_data(alien_group("stance = \"" + std::string(row.name) + "\"\n"));
         EXPECT_TRUE(parse.ok) << row.name << ": " << parse.error;
     }
-    EXPECT_EQ(app::stance_names(), "stand, hunt, seek, leash, retaliate, defend and withdraw");
+    EXPECT_EQ(app::stance_names(),
+              "stand, hunt, seek, leash, retaliate, defend, withdraw and bolt");
     const std::string text = app::scenario_template();
     EXPECT_NE(text.find("leash = "), std::string::npos);
     EXPECT_NE(text.find("flee_on = "), std::string::npos);

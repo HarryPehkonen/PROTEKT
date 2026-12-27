@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 #include "protekt/sim/fixed.hpp"
@@ -602,12 +603,80 @@ struct Unit {
     TargetChoice target_choice{};
 };
 
+/// G165: A WORKER is a kind that drives and carries no weapon. The six there are;
+/// test_unarmed_stance holds this list to the unit sheet (spec.hpp, which includes this file and
+/// not the reverse).
+[[nodiscard]] constexpr bool is_worker(UnitKind kind) noexcept {
+    switch (kind) {
+    case UnitKind::Scavenger:
+    case UnitKind::Recycler:
+    case UnitKind::Tug:
+    case UnitKind::Constructor:
+    case UnitKind::ServiceTruck:
+    case UnitKind::ServicePod:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/// G165: THE POSTURE A UNIT TAKES WHEN NOBODY WROTE ONE FOR IT -- no `stance` for its group, none
+/// for its side -- a property of the KIND, as `body_radius` is (ruled 2026-12-26).
+[[nodiscard]] constexpr Posture default_posture(UnitKind kind) noexcept {
+    switch (kind) {
+    case UnitKind::ServicePod:
+        return Posture::Bolt;    // fast and thin: running costs it little, one hit costs it a lot
+    case UnitKind::Scavenger:    // a sighting is no reason to leave a pool; a hit is
+    case UnitKind::ServiceTruck: // its work is near the fighting: at sight it would never mend
+    case UnitKind::Recycler:     // the base on wheels: slow, so it goes only when it is touched
+    case UnitKind::Constructor:  // it builds at the front: a sighting must not stop a site
+    case UnitKind::Tug:          // it hauls where the wrecks are: the same
+        return Posture::Withdraw;
+    default:
+        return Posture::Stand; // a gun stands and fights, and a building stands
+    }
+}
+
+/// G165: what a SIDE's `stance` (none: the side wrote none) makes of a unit whose group wrote none.
+/// It reaches the side's guns and leaves its workers at their work, as it always has: a row that
+/// approaches moves no unit without a gun, so a side on `seek` leaves its workers on their kinds'
+/// defaults rather than on a word that would only stop them running. A row a worker does act on
+/// (`stand`, `withdraw`, `bolt`) is the side's to say.
+[[nodiscard]] constexpr Posture posture_under_side(UnitKind kind,
+                                                   std::optional<Posture> side) noexcept {
+    const bool passes_it_by
+        = side.has_value() && is_worker(kind) && posture_row(*side).movement == Movement::Approach;
+    return side.has_value() && !passes_it_by ? *side : default_posture(kind);
+}
+
+/// G165: the `flee_on` a unit takes when its group wrote none: a worker runs at the first scratch.
+[[nodiscard]] constexpr int default_flee_on(UnitKind kind) noexcept {
+    return is_worker(kind) ? kWorkerFleeOn : kDefaultFleeOn;
+}
+
+/// G165: whether the unit acts on its KIND's posture and not on one written for it. Such a posture
+/// is what it does when nobody has said otherwise, so an order suspends it and does not end it
+/// (`posture_takes_order`, sim.cpp), as the posted scavenger's always was.
+[[nodiscard]] constexpr bool on_kind_default(const Unit& unit) noexcept {
+    return !unit.posture_written && unit.posture != Posture::Stand
+           && unit.posture == default_posture(unit.kind);
+}
+
 /// G125: whether the unit holds any return-leg state: a post, a pending hit, a fleeing or provoked
 /// unit, a leg under way. False for every unit of a battle with no stance in its file (unless a
 /// scavenger at a pool flees by default), and then the hash and the dump carry none of it.
 [[nodiscard]] constexpr bool holds_return_state(const Unit& unit) noexcept {
     return unit.post != PostKind::None || unit.alarm || unit.flee || unit.provoked
            || unit.posture_leg != PostureLeg::Free;
+}
+
+/// G165: a worker at rest on its kind's default: nothing pending, nowhere to be. Its posture and
+/// its post are then functions of the scenario and the commands, as `Unit::posture` always was, so
+/// neither the hash nor the dump carries them: a battle in which no worker runs hashes and dumps
+/// as it did before the workers had a default.
+[[nodiscard]] constexpr bool at_rest_on_default(const Unit& unit) noexcept {
+    return on_kind_default(unit) && unit.posture_leg == PostureLeg::Free && !unit.alarm
+           && !unit.flee && !unit.provoked && unit.post != PostKind::Pool;
 }
 
 /// True while `unit` is in the air (a jump begun and not yet landed).

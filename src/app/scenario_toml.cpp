@@ -119,7 +119,9 @@ constexpr std::array<KeySpec, 9> kGroupKeys{{
     {"stance",
      Shape::Stance,
      "G124: what the group's units do with what they KNOW; outranks the side's [human]/[alien] "
-     "stance (left out: the side's, and a side with none stands)",
+     "stance (left out: the side's; and with none there either, its kind's own: a service_pod "
+     "bolts, "
+     "the other unarmed vehicles withdraw, the rest stand)",
      {"", "\"stand\"", ""}},
     {"leash",
      Shape::Leash,
@@ -128,8 +130,9 @@ constexpr std::array<KeySpec, 9> kGroupKeys{{
      {"40", "", ""}},
     {"flee_on",
      Shape::FleeOn,
-     "G125: the hull a 'withdraw' unit of the group runs at, in whole PER CENT (left out: 25; 100 "
-     "runs at the first scratch, 0 is NEVER: it stands however badly hurt). A scavenger sent to a "
+     "G125: the hull a 'withdraw' unit of the group runs at, in whole PER CENT (left out: 25, and "
+     "100 for an unarmed vehicle; 100 runs at the first scratch, 0 is NEVER: it stands however "
+     "badly hurt). A scavenger sent to a "
      "pool with no stance of its own runs at this too, and goes back to work",
      {"25", "", ""}},
     {"target",
@@ -174,8 +177,8 @@ constexpr std::array<KeySpec, 9> kSideGroupKeys{{
      {"30", "", ""}},
     {"flee_on",
      Shape::FleeOn,
-     "G125: the hull, in whole PER CENT, a 'withdraw' unit of this group runs at (left out: 25; "
-     "0 is NEVER)",
+     "G125: the hull, in whole PER CENT, a 'withdraw' unit of this group runs at (left out: 25, "
+     "and 100 for an unarmed vehicle; 0 is NEVER)",
      {"25", "", ""}},
     {"target",
      Shape::Target,
@@ -210,8 +213,9 @@ constexpr std::array<KeySpec, 6> kSideKeys{{
      Shape::Stance,
      "G124: what this side's units do with what they KNOW, when no order holds them: every unit "
      "of the side whose group names no stance of its own, its wave units and what its factory "
-     "makes (left out: stand, the game as it always was). Only units that can drive AND fight "
-     "move for a stance; an order (a wave, a hold, a click) outranks it for good",
+     "makes (left out: each kind's own: a service_pod bolts, the other unarmed vehicles withdraw, "
+     "the rest stand). Only units that can drive AND fight approach for a stance; anything that "
+     "drives can run. An order (a wave, a hold, a click) outranks a written stance for good",
      {"\"stand\"", "", ""}},
     {"target",
      Shape::Target,
@@ -2451,8 +2455,8 @@ std::string accepts(Shape shape) {
     case Shape::FleeOn:
         return "an integer " + range(sim::kMinFleeOn, sim::kMaxFleeOn)
                + ", a whole PER CENT of the hull (25, never 0.25: the sim holds no floats; 0 is "
-                 "NEVER, it does not run); only a 'withdraw' stance (and a scavenger posted at a "
-                 "pool) reads it";
+                 "NEVER, it does not run); only a 'withdraw' or 'bolt' stance (and a scavenger "
+                 "posted at a pool) reads it";
     case Shape::Stance: {
         std::string out = "a double-quoted stance, a row of THE STANCE TABLE (trigger / movement / "
                           "returns on): ";

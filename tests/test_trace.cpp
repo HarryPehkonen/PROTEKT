@@ -303,9 +303,11 @@ void expect_trace_of_the_replay_reads(const Stuck& stuck) {
 // off its pile at tick 70, so the replay is a different battle from there and his unit 25 is not in
 // it (absent from the 16 066, alive 1 922 ticks of the 19 023). The traced unit is scavenger 24,
 // which lives 10 965 and 13 922 ticks.
+// G165 (A WORKER RUNS AT ITS FIRST SCRATCH): in the 16 066 his scavenger 10 runs at tick 1655, and
+// the long-lived scavenger of the battle that follows is 23 (12 355 ticks); the 19 023 keeps 24.
 TEST(Trace, HisSecondCaptureReplaysAndIsTraced) {
     PROTEKT_SLOW_TEST();
-    const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick16066.txt", 24);
+    const Stuck stuck = trace_his_dump("protekt-dump-seed42-tick16066.txt", 23);
     expect_trace_of_the_replay_reads(stuck);
     EXPECT_NE(stuck.hash, stuck.dump_hash)
         << "a replay under G31's planner is not his battle (it replayed to his hash before it)";

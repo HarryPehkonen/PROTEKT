@@ -407,7 +407,12 @@ void append_nav_rows(std::vector<MenuRow>& rows, const std::vector<NavRow>& list
 }
 
 /// The keys the stance panels are pressed with, statics so a row's key view outlives the row.
-constexpr std::array<std::string_view, 8> kPanelKeys{"1", "2", "3", "4", "5", "6", "7", "8"};
+constexpr std::array<std::string_view, 9> kPanelKeys{"1", "2", "3", "4", "5", "6", "7", "8", "9"};
+
+/// The key of `digit` (1-9).
+[[nodiscard]] std::string_view panel_key(int digit) {
+    return kPanelKeys.at(static_cast<std::size_t>(digit - 1));
+}
 
 /// A panel row's RIGHT column: NOW when every counted unit already holds it, how many do when only
 /// some do (a mixed selection), nothing when none does.
@@ -467,27 +472,40 @@ void insert_stance_row(std::vector<MenuRow>& rows, const MenuInput& in) {
     rows.insert(nine, stance_row(in));
 }
 
-/// THE STANCE PANEL: `TAB Close Menu`, the `STANCE` heading, the seven postures in the brief's
-/// order (`kStanceLadder`), then `8 Flee On` reading the selection's `flee_on`.
+/// `8 Flee On`, reading the selection's `flee_on` at its right.
+[[nodiscard]] MenuRow flee_on_row(const MenuInput& in) {
+    MenuRow flee{panel_key(kFleeOnDigit), std::string{kVerbFleeOn}, true, MenuDim::None};
+    if (in.stance.units > 0) {
+        flee.right = in.stance.flee_on.has_value() ? flee_on_text(*in.stance.flee_on)
+                                                   : std::string{kStanceMixed};
+    }
+    return flee;
+}
+
+/// THE STANCE PANEL: `TAB Close Menu`, the `STANCE` heading, then in key order the postures of
+/// `kStanceLadder` that every selected unit is offered (`StanceSummary::hidden`) and `8 Flee On`.
 void append_stance_panel(std::vector<MenuRow>& rows, const MenuInput& in) {
     rows.push_back(MenuRow{kRowKeyTab, std::string{kVerbCloseMenu}, true, MenuDim::None});
     MenuRow heading{std::string_view{}, std::string{kStanceHeading}, true, MenuDim::None};
     heading.heading = true;
     rows.push_back(std::move(heading));
-    for (std::size_t i = 0; i < kStanceLadder.size(); ++i) {
-        const sim::Posture posture = kStanceLadder.at(i);
-        MenuRow row{kPanelKeys.at(i), posture_word(posture), true, MenuDim::None};
-        row.right = holders_text(in.stance.postures.at(static_cast<std::size_t>(posture)),
-                                 in.stance.units);
+    bool flee_drawn = false;
+    for (const StanceKey& key : kStanceLadder) {
+        if (key.digit > kFleeOnDigit && !flee_drawn) {
+            rows.push_back(flee_on_row(in));
+            flee_drawn = true;
+        }
+        const auto at = static_cast<std::size_t>(key.posture);
+        if (in.stance.hidden.at(at)) {
+            continue;
+        }
+        MenuRow row{panel_key(key.digit), posture_word(key.posture), true, MenuDim::None};
+        row.right = holders_text(in.stance.postures.at(at), in.stance.units);
         rows.push_back(std::move(row));
     }
-    MenuRow flee{kPanelKeys.at(kStanceLadder.size()), std::string{kVerbFleeOn}, true,
-                 MenuDim::None};
-    if (in.stance.units > 0) {
-        flee.right = in.stance.flee_on.has_value() ? flee_on_text(*in.stance.flee_on)
-                                                   : std::string{kStanceMixed};
+    if (!flee_drawn) {
+        rows.push_back(flee_on_row(in));
     }
-    rows.push_back(std::move(flee));
 }
 
 /// THE FLEE ON PANEL: `TAB Close Menu`, the `FLEE ON` heading, the six choices.
@@ -839,6 +857,16 @@ bool takes_stance(sim::UnitKind kind) noexcept {
            && sim::spec_of(kind).max_speed.raw > 0;
 }
 
+bool offers_stance(sim::UnitKind kind, sim::Posture posture) noexcept {
+    switch (kind) {
+    case sim::UnitKind::Constructor:
+    case sim::UnitKind::Recycler:
+        return posture == sim::Posture::Stand || posture == sim::Posture::Withdraw;
+    default:
+        return posture != sim::Posture::Bolt || sim::is_worker(kind);
+    }
+}
+
 StanceSummary stance_summary(const sim::Sim& sim, std::span<const sim::UnitId> selected,
                              sim::UnitId driven) {
     StanceSummary summary;
@@ -850,6 +878,10 @@ StanceSummary stance_summary(const sim::Sim& sim, std::span<const sim::UnitId> s
             continue;
         }
         ++summary.postures.at(static_cast<std::size_t>(sim::acting_posture(*unit)));
+        for (const sim::PostureRow& row : sim::kPostures) {
+            bool& hidden = summary.hidden.at(static_cast<std::size_t>(row.posture));
+            hidden = hidden || !offers_stance(unit->kind, row.posture);
+        }
         const int flee_on = unit->flee_on;
         const auto choice = std::find(kFleeOnChoices.begin(), kFleeOnChoices.end(), flee_on);
         if (choice != kFleeOnChoices.end()) {
@@ -878,7 +910,8 @@ std::string posture_word(sim::Posture posture) {
 
 std::string posture_readout(const sim::Unit& unit, sim::Side viewer) {
     const sim::Posture posture = sim::acting_posture(unit);
-    if (!unit.alive || unit.side != viewer || posture == sim::Posture::Stand) {
+    if (!unit.alive || unit.side != viewer || posture == sim::Posture::Stand
+        || !takes_stance(unit.kind)) {
         return {};
     }
     return posture_word(posture);

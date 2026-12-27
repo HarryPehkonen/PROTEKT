@@ -716,9 +716,10 @@ Scenario skirmish(std::uint64_t seed) { return skirmish(seed, default_data()); }
 
 namespace {
 
-/// G124: a group's `stance` outranks its side's, and a side that names none stands.
+/// G124: a group's `stance` outranks its side's; G165: a side's reaches a worker only if it acts on
+/// it, and with neither the unit takes its kind's (`posture_under_side`).
 [[nodiscard]] Posture posture_of(const Group& group, const SideStart& start) noexcept {
-    return group.posture.value_or(start.posture.value_or(Posture::Stand));
+    return group.posture.value_or(posture_under_side(group.kind, start.posture));
 }
 
 /// G163: what a unit of the side whose group names no `target` takes.
@@ -731,7 +732,9 @@ namespace {
 void take_group(Spawn& spawn, const Group& group, const SideStart& start) noexcept {
     spawn.posture = posture_of(group, start);
     spawn.leash_raw = leash_raw_of(group.leash_metres.value_or(kDefaultLeashMetres));
-    spawn.flee_on = static_cast<std::uint8_t>(group.flee_on.value_or(kDefaultFleeOn));
+    if (group.flee_on.has_value()) {
+        spawn.flee_on = static_cast<std::uint8_t>(*group.flee_on);
+    }
     spawn.posture_written = group.posture.has_value();
     spawn.target_choice = group.target_choice.value_or(target_choice_of(start));
 }
@@ -831,7 +834,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
                                             enemy_x - player_sign * kWaveDx,
                                             enemy_y - player_sign * kWaveDy));
             scenario.spawns.back().posture
-                = start_of(data, Side::Enemy).posture.value_or(Posture::Stand);
+                = posture_under_side(kind, start_of(data, Side::Enemy).posture);
             scenario.spawns.back().target_choice = target_choice_of(start_of(data, Side::Enemy));
         }
     }
@@ -846,7 +849,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
                                             player_x + player_sign * kWaveDx,
                                             player_y + player_sign * kWaveDy));
             scenario.spawns.back().posture
-                = start_of(data, Side::Player).posture.value_or(Posture::Stand);
+                = posture_under_side(kind, start_of(data, Side::Player).posture);
             scenario.spawns.back().target_choice = target_choice_of(start_of(data, Side::Player));
         }
     }
@@ -888,8 +891,7 @@ Scenario skirmish(std::uint64_t seed, const ScenarioData& data) {
     scenario.store_capacity = data.store_capacity;
     scenario.sight = data.sight;
     scenario.bases = {{{player_x, player_y}, {enemy_x, enemy_y}}};
-    scenario.postures = {start_of(data, Side::Player).posture.value_or(Posture::Stand),
-                         start_of(data, Side::Enemy).posture.value_or(Posture::Stand)};
+    scenario.postures = {start_of(data, Side::Player).posture, start_of(data, Side::Enemy).posture};
     scenario.target_choices = {target_choice_of(start_of(data, Side::Player)),
                                target_choice_of(start_of(data, Side::Enemy))};
     return scenario;

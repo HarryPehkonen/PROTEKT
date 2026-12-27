@@ -190,16 +190,15 @@ TEST(StanceMenu, ThePanelIsTheSevenPosturesInTheBriefsOrderThenFleeOn) {
 
 TEST(StanceMenu, TheNumbersSendTheLadderTheyName) {
     // Every digit, its posture: what the sim reads after the press, not the row's label.
-    for (int digit = 1; digit <= static_cast<int>(kStanceLadder.size()); ++digit) {
+    // Sent for the scavenger, which is offered every row (G165: a tank has no BOLT).
+    for (const auto& [digit, posture] : kStanceLadder) {
         Rig r = make_rig();
-        Interaction player = select(r, {r.stander});
+        Interaction player = select(r, {r.scav});
         press(player, r, 8);
         ASSERT_TRUE(player.stance_armed()) << "`8` did not open the stance panel";
         press(player, r, digit);
         apply(player, r);
-        EXPECT_EQ(unit_of(r, r.stander).posture,
-                  kStanceLadder.at(static_cast<std::size_t>(digit - 1)))
-            << "digit " << digit;
+        EXPECT_EQ(unit_of(r, r.scav).posture, posture) << "digit " << digit;
         EXPECT_FALSE(player.stance_armed()) << "a choice closes the panel";
         EXPECT_FALSE(player.selection().empty())
             << "a stance is a setting, not an errand: the unit stays selected";

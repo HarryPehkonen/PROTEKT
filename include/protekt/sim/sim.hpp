@@ -40,13 +40,15 @@ struct Spawn {
     int face_x{};
     int face_y{};
     /// G124: the unit's posture (`posture.hpp`), as the scenario's `stance` resolves for it (its
-    /// group's, else its side's, else `Stand`). Like `hp`, the replay format does not carry it: a
-    /// dump re-reads it from the scenario text it carries.
-    Posture posture{};
-    /// G125: the group's `leash` (raw), `flee_on` (per cent), and whether the GROUP wrote the
-    /// stance (`Unit::posture_written`). Scenario text, like `posture`: the replay re-reads them.
+    /// group's, else its side's, else its kind's). None: its KIND's (`default_posture`, G165). Like
+    /// `hp`, the replay format does not carry it: a dump re-reads it from the scenario text it
+    /// carries.
+    std::optional<Posture> posture{};
+    /// G125: the group's `leash` (raw), `flee_on` (per cent; none: its kind's, `default_flee_on`),
+    /// and whether the GROUP wrote the stance (`Unit::posture_written`). Scenario text, like
+    /// `posture`: the replay re-reads them.
     std::int32_t leash_raw{leash_raw_of(kDefaultLeashMetres)};
-    std::uint8_t flee_on{kDefaultFleeOn};
+    std::optional<std::uint8_t> flee_on{};
     bool posture_written{};
     /// G163: the unit's `target`, resolved like `posture` (its group's, else its side's).
     TargetChoice target_choice{};
@@ -94,8 +96,9 @@ struct Scenario {
     /// marked `player = true`, or -1 for none. [0] the player's, [1] the enemy's. Never hashed.
     std::array<int, 2> seats{-1, -1};
     /// G124: the posture a unit a PRODUCER makes during the battle takes: its side's `stance`
-    /// ([0] the player's, [1] the enemy's). `Stand` unless the file said otherwise. Never hashed.
-    std::array<Posture, 2> postures{};
+    /// ([0] the player's, [1] the enemy's). None unless the file said one: each kind's
+    /// own (`posture_under_side`). Never hashed.
+    std::array<std::optional<Posture>, 2> postures{};
     /// G163: the same for its `target`.
     std::array<TargetChoice, 2> target_choices{};
     /// G86: THE KNOWLEDGE MODEL (`sight.hpp`), `[fog] enabled`. False (the default) is the sim as

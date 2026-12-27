@@ -956,15 +956,21 @@ bool Interaction::stance_key(const input::KeyEvent& key, const sim::Sim& sim) {
     stance_armed_ = false;
     flee_armed_ = false;
     // The selection the panel was opened for may have gone (a death, a function key elsewhere).
-    if (stance_summary(sim, selection_.units(), driven_).units == 0) {
+    const StanceSummary held = stance_summary(sim, selection_.units(), driven_);
+    if (held.units == 0) {
         return false;
     }
     const int digit = input::mark_digit(key);
-    if (digit >= 1 && !flee && digit <= static_cast<int>(kStanceLadder.size())) {
-        set_posture(sim, kStanceLadder.at(static_cast<std::size_t>(digit - 1)));
+    const auto row
+        = std::find_if(kStanceLadder.begin(), kStanceLadder.end(), [&](const StanceKey& key_row) {
+              return key_row.digit == digit
+                     && !held.hidden.at(static_cast<std::size_t>(key_row.posture));
+          });
+    if (!flee && row != kStanceLadder.end()) { // a hidden row's key is a key with no row
+        set_posture(sim, row->posture);
         return true;
     }
-    if (digit == static_cast<int>(kStanceLadder.size()) + 1 && !flee) {
+    if (digit == kFleeOnDigit && !flee) {
         flee_armed_ = true; // `8 Flee On`
         return true;
     }

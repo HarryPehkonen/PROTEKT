@@ -182,7 +182,8 @@ std::vector<BattleEvent> events_between(const UnitSnapshot& before, const Sim& s
                 BattleEvent{tick, EventKind::Killed, impact.shooter, impact.victim, 0});
         }
     }
-    // G125: a withdraw unit that has just found it has nowhere to run (`PostureLeg::Cornered`).
+    // G125: a withdraw (or bolt) unit that has just found it has nowhere to run
+    // (`PostureLeg::Cornered`).
     for (std::size_t i = 0; i < before.size(); ++i) {
         if (after[i].posture_leg == PostureLeg::Cornered
             && before[i].posture_leg != PostureLeg::Cornered) {
@@ -270,8 +271,8 @@ std::string BattleLog::to_text(Tick status_period) const {
                 append_number(out, e.actor.value);
                 break;
             case EventKind::Cornered:
-                // G125: a withdraw unit with nowhere to run. Appears only in a battle with a
-                // `withdraw` stance in it, so no older log has the line.
+                // G125: a unit that would run (`withdraw`, `bolt`) with nowhere to run to. The word
+                // is the line's name for running away, not the unit's stance.
                 out += " cornered unit ";
                 append_number(out, e.actor.value);
                 out += " hp ";

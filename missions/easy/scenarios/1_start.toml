@@ -67,7 +67,8 @@ dy = -3
 # own radar finds, back when the radar is clear), "leash" (chases, but never past `leash` metres
 # from its post), "stand" (the default: hold the post, fire at what walks into reach), "defend"
 # (goes to the place a friend was hit from), "withdraw" (flees when badly hurt -- `flee_on` is
-# the per cent, 0 is never).  A GROUP may carry its own, which outranks the side's.
+# the per cent, 0 is never), "bolt" (flees as soon as its own radar
+# shows an enemy).  A GROUP may carry its own, which outranks the side's.
 [alien]
 stance = "stand"
 
