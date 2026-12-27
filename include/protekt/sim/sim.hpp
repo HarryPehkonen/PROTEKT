@@ -137,7 +137,9 @@ protected:
 /// G124: WHETHER A POSTURE MOVES THIS UNIT -- the one answer the sim's posture step and a
 /// commander standing aside for it both ask. True when the row moves (`Approach`, woken by
 /// `Always` or `Radar`) and the kind can drive AND fight: a side's `stance` reaches its guns and
-/// leaves its scavengers, recyclers and trucks at their work. `Stand` is never.
+/// leaves its scavengers, recyclers and trucks at their work (since G166 a scavenger or truck told
+/// so itself goes after its work, and since G167 stands by an armed friend on `defend`). `Stand` is
+/// never.
 [[nodiscard]] bool posture_governs(UnitKind kind, Posture posture) noexcept;
 
 /// G125: the posture a unit ACTS on now: its own (`Unit::posture`), except THE POSTED SCAVENGER --

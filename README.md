@@ -657,7 +657,18 @@ which cannot be undone.
   way every time; ten seconds on one tile counts as shut too. It works what its radar finds and roams on; a
   pool ends it, because the scavenger is a building then.
 
-`retaliate` and `defend` still move no worker. A service pod and a tug have no work.
+`retaliate` still moves no worker. A service pod and a tug have no work.
+
+**`defend` HAS TWO SHAPES FOR A WORKER (G167).** When an **armed** friend on its own radar is hit, it takes a place on
+the line from where the shot came from through that friend: a **service truck BEHIND it**, three tiles past it, turned
+to it and mending it; a **scavenger IN FRONT**, half way to the threat, to draw the fire. A hit on an unarmed friend
+moves neither.
+
+- A blocked place gives way to the nearest ground within six tiles on the same side of the friend; with none it stays.
+- It keeps the place, and takes a new one when the friend has moved more than two tiles or is hit from somewhere else.
+  It stays with that friend until it is dead, off its radar, or has gone ten seconds unhit while another is hit.
+- It does not flee. When its own radar is clear it goes back to its post, whether or not the friend is mended, and **a
+  move order moves the post**. At its post it stands by: a scavenger on `defend` fetches no scrap and takes no pool.
 
 **WHAT A UNIT DOES WHEN NOBODY SAID (G165).** With no `stance` for its group, a unit that carries a gun takes its
 side's, and with none there it stands, at `flee_on` 25. **A side's `stance` is for its guns (G166)**: no unarmed vehicle

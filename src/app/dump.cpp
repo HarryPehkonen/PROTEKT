@@ -162,6 +162,12 @@ void describe_unit(std::string& out, const sim::Unit& u) {
         field(out, "flee", u.flee);
         field(out, "provoked", u.provoked);
     }
+    if (u.ward.valid()) { // G167: the hash's own condition
+        field(out, "ward", u.ward.value);
+        field(out, "ward_x", u.ward_x.raw);
+        field(out, "ward_y", u.ward_y.raw);
+        field(out, "ward_beats", static_cast<unsigned>(u.ward_beats));
+    }
     if (u.roam_x != 0 || u.roam_y != 0) { // G166: the hash's own condition
         field(out, "roam_x", u.roam_x);
         field(out, "roam_y", u.roam_y);

@@ -94,7 +94,8 @@ inline constexpr std::array<PostureRow, 8> kPostures{{
      "what its radar finds, walks back when its radar is clear, and stays provoked all battle"},
     {"defend", Posture::Defend, Trigger::AllyDamaged, Movement::Approach, ReturnsOn::RadarClear,
      "when a friend on its OWN radar is hit, goes to the place the friend was hit FROM, and "
-     "walks back to its post when its radar is clear"},
+     "walks back to its post when its radar is clear; for an ARMED friend a service truck goes "
+     "behind it and mends it, and a scavenger goes half way to the threat to draw the fire"},
     {"withdraw", Posture::Withdraw, Trigger::Damaged, Movement::Flee, ReturnsOn::RadarClear,
      "hit with its hull at or below flee_on per cent (unless the group says, 25, and 100 for a "
      "worker with no gun; 0 is NEVER), it runs to the nearest friendly service bay or service "

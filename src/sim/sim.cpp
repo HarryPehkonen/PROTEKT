@@ -451,6 +451,10 @@ void clear_return_state(Unit& unit) noexcept {
     unit.alarm_y = 0;
     unit.flee = false;
     unit.refuge = UnitId{};
+    unit.ward = UnitId{};
+    unit.ward_x = Fixed{};
+    unit.ward_y = Fixed{};
+    unit.ward_beats = 0;
     unit.roam_x = 0;
     unit.roam_y = 0;
     unit.roam_tile = TileXY{};
@@ -484,7 +488,8 @@ void settle_for_good(Unit& unit) noexcept {
 /// of them A POST (`stationed_at`): a `GuardAt` on a unit whose posture has one
 /// (`posture_has_post`) moves its post to the guarded place -- a `[[script.holds]]` entry is a
 /// GuardAt -- and the posture goes on from there; and a scavenger's `Deploy` on a pool is its
-/// job, which is its post (`acting_posture`). G166: for a worker on `seek` or `leash` a MoveTo is a
+/// job, which is its post (`acting_posture`). G166: for a worker on `seek` or `leash` (and G167: on
+/// `defend`) a MoveTo is a
 /// post too: it works round the spot it was sent to, and goes back to it. G165: and a unit on its
 /// KIND's posture
 /// (`on_kind_default`) is only suspended: the order is obeyed while it lasts, and once it is done
@@ -512,7 +517,8 @@ void posture_takes_order(Unit& unit, const Order& order) noexcept {
         return;
     }
     if (const auto* move = std::get_if<orders::MoveTo>(&order.payload);
-        move != nullptr && works_on(unit.kind, unit.posture) && posture_has_post(unit.posture)) {
+        move != nullptr && posture_has_post(unit.posture)
+        && (works_on(unit.kind, unit.posture) || shields(unit.kind, unit.posture))) {
         unit.posture_leg = PostureLeg::Free;
         unit.post = PostKind::Place;
         unit.post_x = clamp_pos(move->x);
@@ -4521,6 +4527,7 @@ Posture acting_posture(const Unit& unit) noexcept {
 }
 
 void take_posture(Unit& unit, Posture posture, bool written) noexcept {
+    const bool has_it = works_on(unit.kind, posture) || shields(unit.kind, posture);
     // A unit on its posture's OWN errand (a walk to a sighting, the return leg, a flight) stops
     // it: that walk was the old posture's. An errand an ORDER gave it is its order's and runs on.
     // A fresh unit (spawned, or just made) holds none of this, so for it this is the bare three
@@ -4529,7 +4536,7 @@ void take_posture(Unit& unit, Posture posture, bool written) noexcept {
                             || unit.posture_leg == PostureLeg::Return
                             || unit.posture_leg == PostureLeg::Flee
                             // G166: a trip to a pile is nobody's order: the stance chooses anew
-                            || (unit.stance == Stance::Fetch && works_on(unit.kind, posture));
+                            || (unit.stance == Stance::Fetch && has_it);
     clear_return_state(unit);
     unit.posture_leg = PostureLeg::Free;
     if (own_errand) {
@@ -4538,8 +4545,7 @@ void take_posture(Unit& unit, Posture posture, bool written) noexcept {
     unit.posture = posture;
     unit.posture_written = written;
     post_where_it_stands(unit);
-    if (unit.post == PostKind::Place && unit.stance == Stance::MoveTo
-        && works_on(unit.kind, posture)) {
+    if (unit.post == PostKind::Place && unit.stance == Stance::MoveTo && has_it) {
         unit.post_x = unit.guard_x; // G166: on its way somewhere: that is its post, not half way
         unit.post_y = unit.guard_y;
     }
@@ -4572,6 +4578,10 @@ namespace {
 void begin_return(Unit& unit) noexcept {
     unit.alarm = false;
     unit.refuge = UnitId{};
+    unit.ward = UnitId{};
+    unit.ward_x = Fixed{};
+    unit.ward_y = Fixed{};
+    unit.ward_beats = 0;
     if (unit.post == PostKind::None) {
         posture_halt(unit);
         unit.posture_leg = PostureLeg::Free;
@@ -4945,9 +4955,11 @@ struct WorkTarget {
 }
 
 /// G166: whether `unit` is one its STANCE sends to work: on a row that does (`works_on`), with no
-/// order holding it. Nobody drives it: the caller says so.
+/// order holding it. Nobody drives it: the caller says so. G167: or one on `defend` (`shields`),
+/// which has no work: it stands by at its post, and does not leave it for a pile or a pool.
 [[nodiscard]] bool works_by_stance(const Unit& unit) noexcept {
-    return works_on(unit.kind, unit.posture) && unit.posture_leg != PostureLeg::Ordered;
+    return (works_on(unit.kind, unit.posture) || shields(unit.kind, unit.posture))
+           && unit.posture_leg != PostureLeg::Ordered;
 }
 
 /// G166: at work: on an errand `work_step` gave it, and not roaming.
@@ -5161,6 +5173,146 @@ void work_step(std::vector<Unit>& units, Unit& unit, const WorkField& field,
     }
 }
 
+/// G167: how far from the spot it wants, in tiles each way, a defending worker looks for ground to
+/// stand on when that spot is blocked. Past it there is none: it stays where it is.
+constexpr int kDefendSearchTiles = 6;
+
+/// G167: the posture beats a defending worker's friend goes unhit before a hit on another takes the
+/// worker off it: ten seconds, longer than any gun takes to reload.
+constexpr std::uint8_t kWardQuietBeats = 10 * kTicksPerSecond / kThinkBeatTicks;
+
+/// G167: WHERE A WORKER ON `defend` STANDS (Harri: the truck goes "behind vehicles with weapons so
+/// they can keep firing"; scavengers "in the middle of the firefight to draw fire"). THE ONE RULE,
+/// the kind choosing the side, on the line from the THREAT (the tile the friend was hit from)
+/// through the FRIEND:
+///   - a SERVICE TRUCK: BEHIND, past the friend, at the mending approach distance
+///     (`kServiceRepairApproachTiles`);
+///   - a SCAVENGER: BETWEEN, half way from the friend to the threat.
+/// It is the middle of a tile. One that is not `standable`, or that the rounding put on the other
+/// side of the friend, gives way to the nearest that is standable and on the same side, within
+/// `kDefendSearchTiles`; none when there is none, or when friend and threat are on one spot.
+[[nodiscard]] std::optional<ScootSpot> defend_spot(const std::vector<Unit>& units, const Unit& unit,
+                                                   const Unit& ward, TileXY threat,
+                                                   std::uint64_t seed) noexcept {
+    const std::int64_t away_x = static_cast<std::int64_t>(ward.x.raw) - tile_center(threat.x).raw;
+    const std::int64_t away_y = static_cast<std::int64_t>(ward.y.raw) - tile_center(threat.y).raw;
+    const std::int64_t gap = isqrt((away_x * away_x) + (away_y * away_y));
+    if (gap == 0) {
+        return std::nullopt;
+    }
+    const bool behind = unit.kind == UnitKind::ServiceTruck;
+    const std::int64_t out
+        = behind ? std::int64_t{kServiceRepairApproachTiles} * Fixed::kOne : -gap / 2;
+    const std::int64_t want_x = ward.x.raw + (away_x * out / gap);
+    const std::int64_t want_y = ward.y.raw + (away_y * out / gap);
+    const auto middle
+        = [](int tile) { return (std::int64_t{tile} * Fixed::kOne) + (Fixed::kOne / 2); };
+    const auto fits = [&](int x, int y) {
+        const std::int64_t past
+            = ((middle(x) - ward.x.raw) * away_x) + ((middle(y) - ward.y.raw) * away_y);
+        return (behind ? past > 0 : past < 0) && standable(seed, units, x, y);
+    };
+    const int tx = static_cast<int>(want_x >> Fixed::kShift);
+    const int ty = static_cast<int>(want_y >> Fixed::kShift);
+    std::optional<Coord> best;
+    if (fits(tx, ty)) {
+        best = Coord{tx, ty};
+    } else {
+        std::int64_t best_d2 = 0;
+        for (int y = ty - kDefendSearchTiles; y <= ty + kDefendSearchTiles; ++y) {
+            for (int x = tx - kDefendSearchTiles; x <= tx + kDefendSearchTiles; ++x) {
+                const std::int64_t dx = middle(x) - want_x;
+                const std::int64_t dy = middle(y) - want_y;
+                const std::int64_t d2 = (dx * dx) + (dy * dy);
+                if ((!best.has_value() || d2 < best_d2) && fits(x, y)) { // ties keep the first
+                    best = Coord{x, y};
+                    best_d2 = d2;
+                }
+            }
+        }
+    }
+    if (!best.has_value()) {
+        return std::nullopt;
+    }
+    return ScootSpot{tile_centre_of(best->x), tile_centre_of(best->y)};
+}
+
+/// G167: `defend` for a WORKER (`shields`), at the beat. `posture_hits` names the friend
+/// (`Unit::ward`) and the place it was hit from; this drives to `defend_spot` and keeps it.
+///   - THE SPOT IS CHOSEN AGAIN only when the alarm is up (a new friend, or a new place it is hit
+///     from) or the friend is more than two tiles from where it was, and driven to only when it is
+///     another tile.
+///   - STANDING, a truck turns to its friend, and the mending is `service_repair_step`'s: it mends
+///     only what is ahead of it, and a truck that drove past its friend faces away.
+///   - A friend that is dead or off its radar is let go: it stops, and waits for the next.
+///   - With its OWN radar clear, once there, it takes THE RETURN LEG.
+/// A pool an ORDER sent it to (`Deploy` with its leg `Free`) is not left.
+void defend_step(const std::vector<Unit>& units, Unit& unit, std::uint64_t seed) noexcept {
+    if (unit.posture_leg == PostureLeg::Free) {
+        if (unit.stance == Stance::Deploy) {
+            unit.alarm = false;
+            unit.ward = UnitId{};
+            return;
+        }
+        if (unit.post == PostKind::None) {
+            post_where_it_stands(unit);
+        }
+    }
+    if (unit.ward.valid() && unit.ward_beats < kWardQuietBeats) {
+        ++unit.ward_beats;
+    }
+    const Unit* ward = find_const(units, unit.ward);
+    if (ward != nullptr && (!ward->alive || !radar_reaches(unit, *ward))) {
+        ward = nullptr;
+    }
+    if (ward == nullptr) {
+        unit.ward = UnitId{};
+        unit.alarm = false;
+        if (unit.posture_leg == PostureLeg::Approach && unit.stance != Stance::Idle) {
+            posture_halt(unit);
+        }
+    } else if (unit.alarm || !within_tiles(*ward, unit.ward_x, unit.ward_y, kPostureArriveTiles)) {
+        unit.alarm = false;
+        unit.ward_x = ward->x;
+        unit.ward_y = ward->y;
+        const TileXY threat{static_cast<std::uint8_t>(unit.alarm_x),
+                            static_cast<std::uint8_t>(unit.alarm_y)};
+        const std::optional<ScootSpot> spot = defend_spot(units, unit, *ward, threat, seed);
+        // On its way there, there, or refused the way there: the same tile is not sent for again.
+        const bool in_hand
+            = unit.posture_leg == PostureLeg::Approach
+              && (unit.stance == Stance::MoveTo || unit.route.failure != RouteFailure::None
+                  || within_tiles(unit, unit.guard_x, unit.guard_y, kPostureArriveTiles));
+        if (!spot.has_value()) {
+            posture_halt(unit);
+        } else if (!in_hand || tile_of(unit.guard_x, unit.guard_y) != tile_of(spot->x, spot->y)) {
+            apply_posted(unit, Stance::MoveTo, spot->x, spot->y, Fixed{}, Fixed{});
+        }
+        unit.posture_leg = PostureLeg::Approach;
+        return;
+    }
+    if (unit.posture_leg == PostureLeg::Return) {
+        return_step(unit);
+        return;
+    }
+    if (unit.posture_leg != PostureLeg::Approach) {
+        return;
+    }
+    // A posture's MoveTo stays in hand at its end: standing still is what says it is there.
+    if (ward != nullptr && unit.kind == UnitKind::ServiceTruck && unit.vx.raw == 0
+        && unit.vy.raw == 0) {
+        face_along(unit, static_cast<std::int64_t>(ward->x.raw) - unit.x.raw,
+                   static_cast<std::int64_t>(ward->y.raw) - unit.y.raw);
+    }
+    const bool there = unit.stance != Stance::MoveTo
+                       || within_tiles(unit, unit.guard_x, unit.guard_y, kPostureArriveTiles);
+    std::int64_t d2 = 0;
+    if (there
+        && nearest_contact(units, unit, seed, d2, [](const Unit&) { return true; }) == nullptr) {
+        begin_return(unit);
+    }
+}
+
 /// G125: whether the posture step may act on this unit now. Its own errand (any leg but `Free`),
 /// or nothing of its own: Idle; guarding its post, once there; a scavenger's Deploy on its pool
 /// (the posted scavenger: only a hit moves it). Anything else is something the unit is working
@@ -5187,11 +5339,11 @@ void work_step(std::vector<Unit>& units, Unit& unit, const WorkField& field,
 /// phased by id as the guns are), ascending id, after the orders and before the mover. A unit acts
 /// only when the posture it acts on (`acting_posture`) moves its kind (`posture_governs`), nobody
 /// drives it, no order holds it (`PostureLeg::Ordered`) and it is free to (`free_to_act`). An
-/// approach row runs `approach_step`, a flee row `flee_step`, and a worker's `seek`, `leash` and
-/// `hunt` `work_step` (G166). The contacts are the unit's OWN radar
-/// (`on_own_radar`), never its side's knowledge, so one scout's sighting does not wake every tank
-/// on the board. Integers only; nothing here reads a clock, and a battle with every unit `stand`
-/// and no scavenger shot to a quarter on its way to a pool runs none of it.
+/// approach row runs `approach_step`, a flee row `flee_step`, a worker's `seek`, `leash` and
+/// `hunt` `work_step` (G166) and its `defend` `defend_step` (G167). The contacts are the unit's OWN
+/// radar (`on_own_radar`), never its side's knowledge, so one scout's sighting does not wake every
+/// tank on the board. Integers only; nothing here reads a clock, and a battle with every unit
+/// `stand` and no scavenger shot to a quarter on its way to a pool runs none of it.
 void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t tick, UnitId driven,
                   const WorkField& field) noexcept {
     for (Unit& unit : units) {
@@ -5224,6 +5376,10 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
             if (on_kind_default(unit) && unit.stance != Stance::Fetch) {
                 unit.flee = false;
             }
+            if (shields(unit.kind, posture)) { // G167: nor a friend's
+                unit.alarm = false;
+                unit.ward = UnitId{};
+            }
             continue;
         }
         const PostureRow& row = posture_row(posture);
@@ -5231,6 +5387,8 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
             flee_step(units, unit, row, seed);
         } else if (works_on(unit.kind, posture)) {
             work_step(units, unit, field, seed);
+        } else if (shields(unit.kind, posture)) {
+            defend_step(units, unit, seed);
         } else {
             approach_step(units, unit, row, seed, field.bases);
         }
@@ -5282,6 +5440,33 @@ void tally_hits(const std::vector<Unit>& units, const std::vector<Impact>& impac
     }
 }
 
+/// G167: A HIT ON A FRIEND of `unit`, a worker on `defend`, from the tile (`from_x`, `from_y`): the
+/// friend (`Unit::ward`), the threat's place and the alarm, for its next beat. The friend must be
+/// ARMED and alive. The one it stands by already is kept until it is dead, off its radar or unhit
+/// for ten seconds (`kWardQuietBeats`), or two fights at once would have it drive to and fro; and a
+/// hit on that friend from the place it knows is no news.
+void ward_hit(const std::vector<Unit>& units, Unit& unit, const Unit& victim, std::int16_t from_x,
+              std::int16_t from_y) noexcept {
+    if (!victim.alive || !is_armed(victim.kind)) {
+        return;
+    }
+    if (unit.ward == victim.id) {
+        unit.ward_beats = 0;
+        if (unit.alarm_x == from_x && unit.alarm_y == from_y) {
+            return;
+        }
+    } else if (const Unit* ward = find_const(units, unit.ward); ward != nullptr && ward->alive
+                                                                && unit.ward_beats < kWardQuietBeats
+                                                                && radar_reaches(unit, *ward)) {
+        return;
+    }
+    unit.ward = victim.id;
+    unit.ward_beats = 0;
+    unit.alarm = true;
+    unit.alarm_x = from_x;
+    unit.alarm_y = from_y;
+}
+
 /// G125: THE HITS A POSTURE ANSWERS, read off the step's own record of every hit (`impacts`, the
 /// one hook every damage path writes, as G88's reveal reads it), after the damage. For each hit by
 /// an enemy whose shooter still stands, the PLACE IT CAME FROM is the shooter's tile as the bolt
@@ -5292,6 +5477,8 @@ void tally_hits(const std::vector<Unit>& units, const std::vector<Impact>& impac
 ///     hull at or below its `flee_on` (`hull_at_or_below`, integers);
 ///   - every friend of the victim acting on `ally_damaged` (`defend`) that has the victim ON ITS
 ///     OWN RADAR (`on_own_radar`, never the side's knowledge) is given the place as its alarm.
+///     G167: a worker among them (`shields`) is given the friend too, and only an ARMED one that
+///     lived (`ward_hit`).
 /// Nothing reads a clock. Ascending impact order, so two hits in a tick leave the later's place.
 void posture_hits(std::vector<Unit>& units, const std::vector<Impact>& impacts,
                   std::uint64_t seed) noexcept {
@@ -5335,6 +5522,12 @@ void posture_hits(std::vector<Unit>& units, const std::vector<Impact>& impacts,
                 || posture_row(friend_unit.posture).trigger != Trigger::AllyDamaged
                 || friend_unit.posture_leg == PostureLeg::Ordered
                 || !on_own_radar(friend_unit, *victim, seed)) {
+                continue;
+            }
+            if (shields(friend_unit.kind, friend_unit.posture)) {
+                if (shooter->alive) { // a dead gun's last bolt names no threat
+                    ward_hit(units, friend_unit, *victim, from_x, from_y);
+                }
                 continue;
             }
             friend_unit.alarm = true;
@@ -6099,7 +6292,8 @@ bool posture_governs(UnitKind kind, Posture posture) noexcept {
     case Movement::Approach:
         // G124/G125: a gun on wheels, woken by anything but its own weapon's reach; G166: or a
         // worker after its work.
-        return works_on(kind, posture)
+        // G167: or one that stands by an armed friend.
+        return works_on(kind, posture) || shields(kind, posture)
                || (row.trigger != Trigger::WeaponsRange && row.trigger != Trigger::Never
                    && prof.weapon_range.raw > 0 && prof.damage > 0);
     case Movement::Flee:
@@ -6459,6 +6653,12 @@ std::uint64_t Sim::state_hash() const noexcept {
             if (u.refuge.valid()) {
                 h.u64(u.refuge.value); // G155: the bay or truck it is running to
             }
+        }
+        if (u.ward.valid()) {
+            h.u64(u.ward.value); // a worker by the friend it defends (G167): set for no other unit
+            h.i32(u.ward_x.raw);
+            h.i32(u.ward_y.raw);
+            h.u64(u.ward_beats);
         }
         if (u.roam_x != 0 || u.roam_y != 0) {
             h.i32(u.roam_x); // a worker that hunts (G166): set for no other unit

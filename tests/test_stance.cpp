@@ -108,7 +108,8 @@ TEST(Stance, TheDefaultIsStandForAUnitASpawnAndAView) {
     // rows that send it there. Nothing else does.
     EXPECT_TRUE(posture_governs(UnitKind::Scavenger, Posture::Hunt));
     EXPECT_TRUE(posture_governs(UnitKind::ServiceTruck, Posture::Seek));
-    EXPECT_FALSE(posture_governs(UnitKind::Scavenger, Posture::Defend));
+    EXPECT_TRUE(posture_governs(UnitKind::Scavenger, Posture::Defend)); // G167
+    EXPECT_FALSE(posture_governs(UnitKind::Scavenger, Posture::Retaliate));
     EXPECT_FALSE(posture_governs(UnitKind::DeployedScavenger, Posture::Hunt));
     EXPECT_FALSE(posture_governs(UnitKind::Tug, Posture::Hunt));
     EXPECT_FALSE(posture_governs(UnitKind::Recycler, Posture::Hunt));

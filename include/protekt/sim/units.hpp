@@ -588,6 +588,15 @@ struct Unit {
     /// a truck that drives off is followed and a dead one given up; none on a flight to its post.
     /// Hashed only while set. A dump does not write it: replaying the commands rebuilds it.
     UnitId refuge{};
+    /// G167: THE FRIEND A WORKER ON `defend` STANDS BY (`shields`), and where that friend stood
+    /// when its spot was last chosen (`defend_spot`): two tiles from there it is chosen again. The
+    /// THREAT is `alarm_x/alarm_y`, which stay after the alarm is answered. `ward_beats` is the
+    /// posture beats since that friend was last hit (`kWardQuietBeats`, sim.cpp). Hashed and dumped
+    /// only while there is a friend.
+    UnitId ward{};
+    Fixed ward_x{};
+    Fixed ward_y{};
+    std::uint8_t ward_beats{};
     /// G166: THE HUNT OF A WORKER (`Movement::Roam`). The heading it keeps, scaled as `heading_x`
     /// is and both zero while it does not roam; the tile it was last seen to change to; and the
     /// posture beats it has been on that tile, zero while it is at work and not driving on. Hashed
@@ -642,11 +651,18 @@ struct Unit {
 }
 
 /// G166: whether `posture` sends a unit of `kind` after its WORK: `seek`, `hunt` and `leash`, for a
-/// kind that has some. `retaliate` and `defend` wait for a hit and name no work: they still move no
-/// worker.
+/// kind that has some. `retaliate` and `defend` wait for a hit and name no work: `defend` is
+/// `shields`, and `retaliate` moves no worker.
 [[nodiscard]] constexpr bool works_on(UnitKind kind, Posture posture) noexcept {
     return has_work(kind)
            && (posture == Posture::Seek || posture == Posture::Hunt || posture == Posture::Leash);
+}
+
+/// G167: whether `posture` has a unit of `kind` STAND BY AN ARMED FRIEND that is hit, having no gun
+/// to answer with: `defend`, for the two kinds the menu offers it to -- the truck behind the
+/// friend, the scavenger in front of it (`defend_spot`, sim.cpp).
+[[nodiscard]] constexpr bool shields(UnitKind kind, Posture posture) noexcept {
+    return has_work(kind) && posture == Posture::Defend;
 }
 
 /// G166: the movement column as `kind` acts on it: the row's, but a worker has no enemy base to
