@@ -362,13 +362,14 @@ constexpr std::string_view kPointsHeader = "[script.points]";
 constexpr std::string_view kAlienPointsHeader = "[script.points.of.alien]"; // G93
 constexpr std::string_view kHumanPointsHeader = "[script.points.of.human]"; // G93
 constexpr std::string_view kEconomyHeader = "[script.economy]";
+constexpr std::string_view kMaintainHeader = "[script.maintain]"; // G169
 constexpr std::string_view kWaveHeader = "[[script.waves]]";
 constexpr std::string_view kHoldHeader = "[[script.holds]]";
 constexpr std::string_view kFogHeader = "[fog]";
 constexpr std::string_view kScrapHeader = "[[scrap]]"; // G109
 
 /// The tables, in the order the parser's refusal lists them.
-constexpr std::array<TableSpec, 15> kTables{{
+constexpr std::array<TableSpec, 16> kTables{{
     {kGroupHeader,
      "a batch of units the composition spawns, for BOTH sides (the alien's offsets are mirrored); "
      "repeat the table once per batch. Or write [[human.group]] and [[alien.group]] INSTEAD, "
@@ -411,6 +412,10 @@ constexpr std::array<TableSpec, 15> kTables{{
      "what the alien commander does with the orders it has: deploy, mine, "
      "build; at most once",
      1, kEconomyKeys},
+    {kMaintainHeader,
+     "the MINIMUMS: how many of each kind this side keeps, written KIND = COUNT; at most once",
+     1,
+     {}},
     {kWaveHeader,
      "a wave: units held back and sent at a moment or on a sighting; repeat once per wave", 3,
      kWaveKeys},
@@ -436,14 +441,14 @@ constexpr std::size_t table_index(std::string_view header) {
     return kTables.size();
 }
 
-static_assert(table_index(kGroupHeader) == 0 && table_index(kScrapHeader) == 14
-                  && table_index(kFogHeader) == 13 && table_index(kLayoutHeader) == 12
-                  && table_index(kHoldHeader) == 11 && table_index(kWaveHeader) == 10
-                  && table_index(kEconomyHeader) == 9 && table_index(kHumanPointsHeader) == 8
-                  && table_index(kAlienPointsHeader) == 7 && table_index(kPointsHeader) == 6
-                  && table_index(kScriptHeader) == 5 && table_index(kAlienHeader) == 4
-                  && table_index(kHumanHeader) == 3 && table_index(kAlienGroupHeader) == 2
-                  && table_index(kHumanGroupHeader) == 1,
+static_assert(table_index(kGroupHeader) == 0 && table_index(kScrapHeader) == 15
+                  && table_index(kFogHeader) == 14 && table_index(kLayoutHeader) == 13
+                  && table_index(kHoldHeader) == 12 && table_index(kWaveHeader) == 11
+                  && table_index(kMaintainHeader) == 10 && table_index(kEconomyHeader) == 9
+                  && table_index(kHumanPointsHeader) == 8 && table_index(kAlienPointsHeader) == 7
+                  && table_index(kPointsHeader) == 6 && table_index(kScriptHeader) == 5
+                  && table_index(kAlienHeader) == 4 && table_index(kHumanHeader) == 3
+                  && table_index(kAlienGroupHeader) == 2 && table_index(kHumanGroupHeader) == 1,
               "the header constants are the table's");
 
 constexpr bool same_key_names() {
@@ -731,6 +736,7 @@ private:
     std::string pile_assignment(int number, std::string_view key, std::string_view raw);
     std::string close_pile();
     std::string economy_assignment(int number, std::string_view key, std::string_view raw);
+    std::string maintain_assignment(int number, std::string_view key, std::string_view raw);
     std::string layout_header(int number, std::string_view name);
     std::string layout_assignment(int number, std::string_view key, std::string_view raw);
     std::string enter_section(int number, std::size_t section, std::string_view shown);
@@ -750,6 +756,7 @@ private:
         Points,
         Wave,
         Economy,
+        Maintain, ///< G169: `[script.maintain]`
         Hold,
         Scrap,  ///< G109: `[[scrap]]`
         Layout, ///< G85: the last of `script().layouts` is the one being read
@@ -792,6 +799,7 @@ private:
         int script_line{0};
         std::array<int, 3> points_line{}; ///< G93: where each frame's table opened, by PointFrame
         int economy_line{0};
+        int maintain_line{0}; ///< G169
         int deploy_line{0};
         std::array<bool, 3> economy_seen{};
     };
@@ -872,6 +880,7 @@ std::string Reader::header(int number, std::string_view text) {
         = name == kPointsHeader || name == kAlienPointsHeader || name == kHumanPointsHeader;
     const bool wave = name == kWaveHeader;
     const bool economy = name == kEconomyHeader;
+    const bool maintain = name == kMaintainHeader;
     const bool hold = name == kHoldHeader;
     const bool fog = name == kFogHeader;
     const bool scrap = name == kScrapHeader;
@@ -893,8 +902,8 @@ std::string Reader::header(int number, std::string_view text) {
         }
         return layout_header(number, name);
     }
-    if (!group && !player && !script && !points && !wave && !economy && !hold && !fog && !scrap
-        && name != kAlienHeader) {
+    if (!group && !player && !script && !points && !wave && !economy && !maintain && !hold && !fog
+        && !scrap && name != kAlienHeader) {
         std::string tables;
         for (std::size_t i = 0; i < kTables.size(); ++i) {
             tables += i == 0 ? "" : (i + 1 == kTables.size() ? " and " : ", ");
@@ -924,7 +933,7 @@ std::string Reader::header(int number, std::string_view text) {
     if (std::string error = close_group(); !error.empty()) {
         return error;
     }
-    if (script || points || wave || economy || hold) {
+    if (script || points || wave || economy || maintain || hold) {
         if (std::string error = enter_section(number, section, shown); !error.empty()) {
             return error;
         }
@@ -980,8 +989,10 @@ std::string Reader::header(int number, std::string_view text) {
         open_ = Open::Points;
         return {};
     }
-    if (script || economy) {
-        int& first = script ? part().script_line : part().economy_line;
+    if (script || economy || maintain) {
+        int& first = script    ? part().script_line
+                     : economy ? part().economy_line
+                               : part().maintain_line;
         if (first != 0) {
             return at_line(number, "'" + std::string(shown) + "' is given twice (first on line "
                                        + std::to_string(first) + ")");
@@ -990,7 +1001,10 @@ std::string Reader::header(int number, std::string_view text) {
         if (economy) {
             this->script().economy_written = true; // G128: written, even if it says nothing
         }
-        open_ = script ? Open::Script : Open::Economy;
+        if (maintain) {
+            this->script().maintain_written = true; // G169: likewise
+        }
+        open_ = script ? Open::Script : (economy ? Open::Economy : Open::Maintain);
         return {};
     }
     open_ = player ? Open::Player : Open::Enemy;
@@ -1077,6 +1091,9 @@ std::string Reader::assignment(int number, std::string_view text) {
     }
     if (open_ == Open::Economy) {
         return economy_assignment(number, key, text.substr(equals + 1));
+    }
+    if (open_ == Open::Maintain) {
+        return maintain_assignment(number, key, text.substr(equals + 1));
     }
     if (open_ == Open::Points) {
         return point_assignment(number, key, text.substr(equals + 1));
@@ -1206,6 +1223,10 @@ std::string Reader::point_assignment(int number, std::string_view key, std::stri
     return {};
 }
 
+/// Why `build` (G82) and `[script.maintain]` (G169) refuse a kind no queue takes.
+constexpr const char* kCannotBeBuilt = " cannot be built: it has no price or no build time, so no "
+                                       "factory's queue takes it";
+
 /// A key of `[script.economy]` (G82): deploy, mine, build.
 std::string Reader::economy_assignment(int number, std::string_view key, std::string_view raw) {
     const std::string who = "'" + std::string(key) + "'";
@@ -1233,9 +1254,7 @@ std::string Reader::economy_assignment(int number, std::string_view key, std::st
                                            + " in 'build': the kinds are " + kind_names());
             }
             if (!sim::is_queueable(found->kind)) {
-                return at_line(number, "'" + std::string(item.text)
-                                           + "' cannot be built: it has no price or no build time, "
-                                             "so no factory's queue takes it");
+                return at_line(number, "'" + std::string(item.text) + "'" + kCannotBeBuilt);
             }
             economy.build.push_back(found->kind);
         }
@@ -1260,6 +1279,48 @@ std::string Reader::economy_assignment(int number, std::string_view key, std::st
     }
     economy.deploy = std::string(value.text);
     part().deploy_line = number;
+    return {};
+}
+
+/// G169: `KIND = COUNT` under `[script.maintain]`. The order of the lines is the priority, so it is
+/// the order they are kept in; there is no key that says it a second time.
+std::string Reader::maintain_assignment(int number, std::string_view key, std::string_view raw) {
+    const std::string who = "'" + std::string(key) + "'";
+    const auto found = std::find_if(kKindNames.begin(), kKindNames.end(),
+                                    [&](const KindName& entry) { return entry.name == key; });
+    if (found == kKindNames.end()) {
+        return at_line(number, "unknown kind " + who
+                                   + " in [script.maintain]: each line is KIND = COUNT, and the "
+                                     "kinds are "
+                                   + kind_names());
+    }
+    if (!sim::is_queueable(found->kind)) {
+        return at_line(number, who + kCannotBeBuilt);
+    }
+    std::vector<sim::ScriptMinimum>& lines = script().maintain;
+    int total = 0;
+    for (const sim::ScriptMinimum& line : lines) {
+        if (line.kind == found->kind) {
+            return at_line(number, who + " is given twice in [script.maintain]");
+        }
+        total += line.count;
+    }
+    Value value;
+    if (const std::string error = read_value(raw, value); !error.empty()) {
+        return at_line(number, who + ": " + error);
+    }
+    int count = 0;
+    if (value.quoted || !parse_number(value.text, count) || count < 1) {
+        return at_line(number, who + " wants a whole number, 1 or more, got " + describe(value)
+                                   + " (leave the line out to keep none)");
+    }
+    if (count > sim::kMaxSideUnits - total) { // (not `total + count`, which could overflow)
+        return at_line(number, who + " brings the minimums to "
+                                   + std::to_string(static_cast<std::int64_t>(total) + count)
+                                   + " units, and the most a side may have is "
+                                   + std::to_string(sim::kMaxSideUnits));
+    }
+    lines.push_back(sim::ScriptMinimum{found->kind, count});
     return {};
 }
 
@@ -1720,20 +1781,26 @@ std::string Reader::check_one_script_names() {
             wave_units += static_cast<int>(std::count_if(wave.units.begin(), wave.units.end(),
                                                          sim::is_commandable)); // G147
         } else {
-            if (script.economy.build.empty()) {
+            if (script.economy.build.empty() && script.maintain.empty()) {
                 return at_line(line, "wave \"" + wave.name
                                          + "\" is 'from = \"built\"' and [script.economy] has no "
-                                           "'build' list, so nothing will ever be built for it");
+                                           "'build' list and there is no [script.maintain], so "
+                                           "nothing will ever be built for it");
             }
             for (const sim::UnitKind kind : wave.units) {
-                if (std::find(script.economy.build.begin(), script.economy.build.end(), kind)
-                    == script.economy.build.end()) {
+                const bool kept = std::any_of( // G169: a minimum makes units too
+                    script.maintain.begin(), script.maintain.end(),
+                    [kind](const sim::ScriptMinimum& line) { return line.kind == kind; });
+                if (!kept
+                    && std::find(script.economy.build.begin(), script.economy.build.end(), kind)
+                           == script.economy.build.end()) {
                     const auto named
                         = std::find_if(kKindNames.begin(), kKindNames.end(),
                                        [kind](const KindName& e) { return e.kind == kind; });
                     return at_line(line, "wave \"" + wave.name + "\" wants a '"
                                              + std::string(named->name)
-                                             + "', which [script.economy]'s 'build' never makes");
+                                             + "', which [script.economy]'s 'build' never makes "
+                                               "and [script.maintain] never asks for");
                 }
             }
         }
@@ -2206,11 +2273,13 @@ std::string Reader::check_seats() {
 /// a save would otherwise read as "stand the side down".
 std::string Reader::check_plan() {
     const auto idle = [](const sim::Script& s) {
-        return s.waves.empty() && s.holds.empty() && s.layouts.empty() && !s.economy_written;
+        return s.waves.empty() && s.holds.empty() && s.layouts.empty() && !s.economy_written
+               && !s.maintain_written;
     };
     if (idle(data_.script) && idle(data_.script_alien) && idle(data_.script_human)) {
         return "the file has no [[group]], so it is read as a plan, and it has no wave, no hold, "
-               "no layout and no [script.economy]: a plan with nothing to do is not a plan";
+               "no layout, no [script.economy] and no [script.maintain]: a plan with nothing to do "
+               "is not a plan";
     }
     return check_script_names();
 }
@@ -2556,7 +2625,9 @@ std::string accepts(Shape shape) {
     case Shape::FromMode:
         return "\"" + std::string(kFromNames.front()) + "\" (units standing at the base) or \""
                + std::string(kFromNames.back())
-               + "\" (what the factory makes; needs [script.economy] build to make them)";
+               + "\" (what the factory makes; needs [script.economy] build or [script.maintain] to "
+                 "make "
+                 "them)";
     }
     return {};
 }
@@ -2746,6 +2817,24 @@ std::string scenario_template() {
                     out += std::string(point.name) + " = [" + std::to_string(point.x) + ", "
                            + std::to_string(point.y) + "]\n";
                 }
+                continue;
+            }
+            if (table.header == kMaintainHeader) { // G169
+                comment(out, "# ",
+                        "KIND = COUNT: THE ORDER OF THE LINES IS THE PRIORITY -- the first one "
+                        "short is built first, one that is lost is built again, and when all are "
+                        "kept it stops. A deployed scavenger or turret counts, and so does one "
+                        "already in a queue. A line that waits for scrap is waited for; a kind "
+                        "that costs more than the store can hold is passed over. With a `build` "
+                        "list as well the minimums come first, and the list (which has no end) "
+                        "runs only while none is short; leave `build` out and the side stops "
+                        "here. At a reload an empty table means STOP; leave the whole table out "
+                        "to keep the minimums that are running.");
+                comment(out, "#   takes: ",
+                        "a kind a factory can build (listed above), each at most once, and an "
+                        "integer, 1 or more; together at most "
+                            + std::to_string(sim::kMaxSideUnits) + " units");
+                out += "scavenger = 3\nturret = 4\ntank = 6\n";
                 continue;
             }
             if (table.header == kAlienPointsHeader || table.header == kHumanPointsHeader) {

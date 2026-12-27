@@ -196,7 +196,7 @@ order: `--autodrive`'s W, then `--nav`, `--go`, `--map`, `--targets`, then `--di
 | `--dump-dir` | `DIR` | where `P` writes its dump (G23): `DIR/protekt-dump-seed<S>-tick<T>.txt`, with `-2`, `-3`... rather than overwrite one already there. Default: the current directory | none at parse time; a dump that cannot be written prints `protekt-game: P, but the dump could not be written to PATH` and the game plays on |
 | `--slow-frame-ms` | `N` | G54: logs ONE line to stderr for each frame that took `N` ms or more, and for each of the first 20 frames whatever they took: the tick, the frame's total and the period since the last frame, then its phases (poll, command, sim step, scene prep, the scene build's own split, the present and the renderer's split, the ground bake's tiles built and overlay changes, the dump). `0` is off and reads no clock. Default: 50 in a window played until it closes, and 50 with `--headless` (G64: there the `present` column is the offscreen resolve, not a presentation -- no swapchain, so `blit` and `resize` are 0); off with `--frames` in a window (a scripted run adds nothing to what its caller reads) unless given. A dump (`P`) also says how long it took, on stdout | `protekt-game: --slow-frame-ms wants a number of milliseconds (0 is off)` |
 | `--situation-report` | `FILE` | G83: every 300 ticks, write to `FILE` (replaced) what the alien commander knows and plans -- its scrap, every unit it may legally see, the pools it knows, the script's phase and waves. G136: `own-count NAME N deployed M` lines (one per kind it holds, enum order) count an asset under its plain kind -- a deployed turret is a `turret` with `deployed` raised -- before the unchanged per-unit `own ID KIND ...` rows. Plain lines, fixed order, no floating point: readable by a person and parseable by a machine |
-| `--script-trace` | `FILE` | G90: WHY NOTHING HAPPENED. Every think of the alien scripted commander (every 30 ticks) writes one plain line per script thing -- each wave, each hold, the economy's deploy, mine and build -- saying what it is waiting for: `[4140] wave "the flank" after "first probe"  blocked: that wave has not started` (G95: a wave sent `when = "alien_seen"` says `waiting (nothing sighted, tick 4120)`). `-` is standard error. A thing that has ended (a wave sent, a wave whose units died, a hold full, the recycler deployed) says so once; a reload and a refused reload are in it (G128: a reload also says once what became of the economy -- `economy: kept (no table)`, `economy: build stopped (empty list)` or `economy: build [scavenger, tank]`). G150: with `--afterlife`, one line a frame while the seat is dead -- the keys the free camera was given (scancodes, `+` pressed, `-` let go), the keys it holds, the seconds it flew by, the eye, and what the reader of `X` was given and answered. G97: the first line says which script is live (`script: alien side scripted, human side ignored (you are playing human)`). G164: a scavenger or a recycler whose ground a unit stands on says so once a second for as long as it waits: `deploy waits: the spot (17,150) is held by unit 11: unit 14 at tile (16,150)`. Integers only, fixed order. Off (no flag): nothing is written and the battle is byte-identical |
+| `--script-trace` | `FILE` | G90: WHY NOTHING HAPPENED. Every think of the alien scripted commander (every 30 ticks) writes one plain line per script thing -- each wave, each hold, the economy's deploy, mine and build -- saying what it is waiting for: `[4140] wave "the flank" after "first probe"  blocked: that wave has not started` (G95: a wave sent `when = "alien_seen"` says `waiting (nothing sighted, tick 4120)`). `-` is standard error. A thing that has ended (a wave sent, a wave whose units died, a hold full, the recycler deployed) says so once; a reload and a refused reload are in it (G128: a reload also says once what became of the economy -- `economy: kept (no table)`, `economy: build stopped (empty list)` or `economy: build [scavenger, tank]`; G169: and of the minimums -- `maintain: kept (no table)`, `maintain: stopped (empty table)` or `maintain: scavenger 2, tank 6`). G150: with `--afterlife`, one line a frame while the seat is dead -- the keys the free camera was given (scancodes, `+` pressed, `-` let go), the keys it holds, the seconds it flew by, the eye, and what the reader of `X` was given and answered. G97: the first line says which script is live (`script: alien side scripted, human side ignored (you are playing human)`). G164: a scavenger or a recycler whose ground a unit stands on says so once a second for as long as it waits: `deploy waits: the spot (17,150) is held by unit 11: unit 14 at tile (16,150)`. Integers only, fixed order. Off (no flag): nothing is written and the battle is byte-identical |
 | `--click` | `FRAME left\|right` (repeatable) | a mouse button pressed and released on that frame (1-based), at the crosshair: in the edit mode, a brush stroke or a placement with nobody at the mouse | `protekt-game: --click wants a frame number (1-based) and left or right` |
 | `--look` | `FRAME DX DY` (repeatable) | that much mouse motion, in pixels (right and down positive), on that frame (1-based): turns the edit mode's free camera, or the view in a battle, to another patch of ground | `protekt-game: --look wants a frame number (1-based) and two numbers: the mouse's motion right and down, in pixels` |
 | `--wheel` | `FRAME N` (repeatable) | turns the mouse wheel `N` notches on that frame (1-based; negative turns it down), so a capture can change a tool's kind with nobody at the wheel -- in the edit mode a wheel step picks the height the flatten tool sets, and the scenery or ground kind the brush paints (G78) |
@@ -546,7 +546,7 @@ the other", spelled for the alien.
 with no `[[group]]` (nor `[[human.group]]` / `[[alien.group]]`) is read as a PLAN: the script tables
 and nothing else. What sets up a battle (`[human]`, `[alien]`, `[fog]`, `[[scrap]]`, a seed, a light)
 is refused by name and line, and so is a wave's `at` -- a plan may go live at any moment, so it counts
-from that moment, with `delay`. A plan with no wave, hold, layout or economy is refused too: an empty or
+from that moment, with `delay`. A plan with no wave, hold, layout, economy or minimums is refused too: an empty or
 half-written file never disarms a side. In a game it may be `[script]` or the scripted side's own section;
 in a `--watch` it needs both sections. `--scenario` refuses to open a battle on one (`the file has no
 [[group]]`). A plan with no `[script.economy]` keeps the live economy, as any reload does.
@@ -561,6 +561,38 @@ delay = 900            # 30 s after this plan goes live, whenever that is
 to    = "ridge"
 units = ["tank"]
 ```
+
+**Minimums (G169): how many to keep, and then stop.** `build = [...]` goes round for ever; the only
+end it has is the cap of 100 a side. `[script.maintain]` (`[script.alien.maintain]`,
+`[script.human.maintain]`) says how many instead:
+
+```toml
+[script.alien.maintain]
+scavenger = 3      # the order of the lines IS the priority: the first one short is built first
+turret    = 4
+tank      = 6
+```
+
+An idle producer is given the first line that is short. A side HAS what stands, in either form (a
+deployed scavenger is a scavenger, a turret with its gun up is a turret), and what its queues already
+hold, so two factories never both fill one gap. One that is lost is built again.
+
+- **A line that waits for scrap is waited for.** Nothing below it is ordered, and nothing of `build`,
+  while the bank cannot pay for both: a cheaper kind at a second factory would spend the scrap for ever.
+- **A kind dearer than the store can hold is passed over** (a tank is 55, a store with no deployed
+  scavenger holds 40), until the store grows. It does not hold up the lines below it or the `build` list.
+- **With `build` as well**, the minimums come first and the list runs only while none is short. With no
+  `build`, the side stops there.
+- **At a reload** the table behaves as `[script.economy]` does, and apart from it: no table keeps the
+  live minimums, a table replaces them whole, an empty table stops them.
+- A wave `from = "built"` may ask for a kind a minimum makes. What it sends still counts while it lives.
+- Refused by name and line: a kind no factory's queue takes (`factory`), a kind twice, a count below 1,
+  a total over 100.
+
+`--script-trace` says where it stands, on change only: `maintain: scavenger 1 of 3, building`, then
+`maintain: all kept`. The first number is how many STAND. Instead of `building` it may say
+`waiting for scrap (55)`, `waiting for a producer`, `waiting: no producer stands` or
+`side at its unit cap (100)`; and once, `maintain: tank passed over: it costs 55 and the store holds 40`.
 
 **When a wave is sent (G95).** A `[[script.waves]]` entry says exactly one of these, and a
 wave that says two (or none) is refused by name and line:

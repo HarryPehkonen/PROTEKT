@@ -441,6 +441,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_side_groups.cpp
         tests/test_script_economy.cpp
         tests/test_script_economy_keep.cpp
+        tests/test_script_maintain.cpp
         tests/test_unit_cap.cpp
         tests/test_cap_notice.cpp
         tests/test_script_trace.cpp

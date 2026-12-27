@@ -75,8 +75,13 @@ struct ScenarioParse {
 /// recycler drives to that `[script.points]` tile and deploys), `mine = true|false` (scavengers
 /// deploy on the nearest free biometal pool) and `build = ["tank", ...]` (kinds a producer queues,
 /// round and round; each must be buildable). A wave may say `from = "built"` (no unit spawns for
-/// it: it takes what the factory makes, and a `build` list that makes its kinds is required) and
-/// `every = TICKS` (a built wave that repeats). Without these keys the parser is what it was.
+/// it: it takes what the factory makes, and a `build` list or a `[script.maintain]` that makes its
+/// kinds is required) and `every = TICKS` (a built wave that repeats). Without these keys the
+/// parser is what it was.
+///
+/// G169, THE MINIMUMS: a `[script.maintain]` table (once) of `KIND = COUNT` lines, whose ORDER is
+/// their priority. Refused by name: a kind no queue takes, a kind twice, a count below 1, and a
+/// total over `kMaxSideUnits`.
 ///
 /// G97, TWO SCRIPTS IN ONE FILE: `[script.alien]` and `[script.human]` (and
 /// `[script.alien.points]`,
@@ -96,8 +101,8 @@ struct ScenarioParse {
 /// no `[[group]]`, and what sets up a battle (groups, `[human]`, `[alien]`, `[fog]`, `[[scrap]]`, a
 /// seed, a light) is refused by name and line. So is a wave's `at`: a plan may go live at any
 /// moment, and has no tick to count from but that one (`delay` alone, or `after`). A plan with no
-/// wave, hold, economy or layout is refused too: an empty or half-written file is not a plan.
-/// `load_scenario_data` refuses such a file as it always did (no `[[group]]`).
+/// wave, hold, economy, minimums or layout is refused too: an empty or half-written file is not a
+/// plan. `load_scenario_data` refuses such a file as it always did (no `[[group]]`).
 [[nodiscard]] ScenarioParse load_plan_data(std::string_view text,
                                            const std::vector<std::string>& known_waves = {});
 

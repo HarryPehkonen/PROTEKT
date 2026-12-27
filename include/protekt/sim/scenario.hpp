@@ -222,6 +222,14 @@ struct ScriptEconomy {
     [[nodiscard]] bool empty() const noexcept { return deploy.empty() && !mine && build.empty(); }
 };
 
+/// G169: A MINIMUM -- one line of `[script.maintain]`: this side keeps `count` units of `kind`, in
+/// whichever form each stands (`asset_kind`), and builds no more of them for this line's sake. THE
+/// ORDER OF THE LINES IS THE PRIORITY: the first one short is built first.
+struct ScriptMinimum {
+    UnitKind kind{};
+    int count{};
+};
+
 /// G84: A HOLD -- units that go to a named point and STAY there. One slot per entry of `units`; a
 /// slot is filled by a unit of that kind no wave has taken (the opening ones in id order, then the
 /// built ones as they appear -- holds take their built units BEFORE the waves do, so a repeating
@@ -272,6 +280,10 @@ struct Script {
     /// STOP and a missing table is a KEEP, two spellings that `economy.empty()` cannot tell apart.
     /// `empty()` below does not read it: whether the plan DOES anything is unchanged.
     bool economy_written{false};
+    std::vector<ScriptMinimum> maintain{}; ///< G169: the minimums, in priority order
+    /// G169: the plan WROTE a `[script.maintain]` table (even an empty one). At a reload it is to
+    /// `maintain` what `economy_written` is to `economy`: absent keeps, empty stops.
+    bool maintain_written{false};
     std::vector<ScriptHold> holds{}; ///< G84
     /// G85: the layouts the script offers, in file order. Empty is no choice: the script stands as
     /// written. `resolve_layout` turns this into the one script the battle plays.
@@ -279,7 +291,8 @@ struct Script {
     /// G85: the layout `resolve_layout` chose (set only on its result, whose `layouts` is empty).
     std::string layout{};
     [[nodiscard]] bool empty() const noexcept {
-        return points.empty() && waves.empty() && economy.empty() && holds.empty();
+        return points.empty() && waves.empty() && economy.empty() && maintain.empty()
+               && holds.empty();
     }
 };
 

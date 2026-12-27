@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -51,6 +52,15 @@ namespace protekt::ai {
 ///     behind it (a queue is one batch of one kind). A kind that could never fit the store as it
 ///     stands is skipped, not waited on, or a tank at 55 would starve a side with one scavenger
 ///     fewer than it needs;
+///   - MAINTAIN (G169, `Script::maintain`): the minimums, asked before the list. A producer whose
+///     queue is empty is given the first line that is SHORT: fewer than its count, what stands in
+///     either form (`asset_kind`) and what this side's queues already hold both counted, orders of
+///     this very think included. A line whose unit still waits for its scrap is waited for: no
+///     line below it, and nothing of the list, is ordered while the bank cannot pay for both
+///     (one bank pays every queue, so a cheaper kind at a second producer would spend it for
+///     ever). A kind dearer than the store is passed over, as the list does. The list runs only
+///     when no line is short. A producer still being built is none. With no line written, none of
+///     this runs;
 ///   - HOLDS (G84, `Script::holds`): a unit that fills a slot of a hold is ordered ONCE to the
 ///     hold's named point and stays. A slot takes a unit of its kind that no wave has taken: the
 ///     opening ones first, then built ones as they appear, and holds are served BEFORE waves. A
@@ -189,6 +199,8 @@ public:
     ///   - G128: the economy follows what the plan WROTE. No `[script.economy]` table keeps the
     ///     live economy (deploy site, mine, build list) as it is; a table replaces it whole, so
     ///     `build = []` stops the producer queue; and the trace says which, once;
+    ///   - G169: `[script.maintain]` likewise, by itself: no table keeps the live minimums, a table
+    ///     replaces them whole, an empty one stops them;
     ///   - an `at` that is already past is sent at this very think, not skipped;
     ///   - G174: `delay` with no `after` counts from `now.tick`, the tick the script goes live
     ///     (from the opening's, tick 0, in `set_script`);
@@ -365,6 +377,27 @@ private:
     [[nodiscard]] bool waits_for_plan(const WaveState& wave) const;
     [[nodiscard]] bool sent_is_moving(const sim::Observation& observation) const;
     void think_economy(const sim::Observation& observation, std::vector<sim::Order>& out);
+    void think_build(const sim::Observation& observation, std::vector<sim::Order>& out);
+    /// G169: what the side has of each kind (`asset_kind`), by kind.
+    struct Stock {
+        std::array<int, sim::kUnitKindCount> living{};
+        std::array<int, sim::kUnitKindCount> queued{}; ///< in its queues, this think's included
+        std::array<int, sim::kUnitKindCount> unpaid{}; ///< of those, still waiting for their scrap
+    };
+    [[nodiscard]] static Stock stock_of(const sim::Observation& observation);
+    /// G169: what the minimums ask of one idle producer.
+    struct Ask {
+        enum class What : std::uint8_t {
+            Kept, ///< no line is short: the list may run
+            Wait, ///< an earlier line is waiting for scrap: nothing may be ordered
+            Build ///< `kind`
+        };
+        What what{What::Kept};
+        sim::UnitKind kind{};
+    };
+    [[nodiscard]] Ask ask_minimums(const sim::Observation& observation, const Stock& stock) const;
+    /// G169: notes for the trace which line is not kept yet, and what it waits for.
+    void note_minimums(const sim::Observation& observation, const Stock& stock, bool producer);
     /// G87: fog only. Notes what our radars reach, picks and steers the scout; returns it (id 0:
     /// none) so the caller leaves it out of the attack and guard rules this think.
     [[nodiscard]] sim::UnitId think_scout(const sim::Observation& observation,
@@ -379,6 +412,7 @@ private:
     [[nodiscard]] HoldState* hold_of(sim::UnitId unit);
     [[nodiscard]] bool hold_active(const HoldState& hold) const;
     void bind_economy(const sim::Script& script, bool keep);
+    void trace_reload(const sim::Script& script, sim::Tick tick, bool had_minimums) const;
     [[nodiscard]] WaveState make_wave(const sim::Script& script, const sim::ScriptWave& wave,
                                       const sim::Observation& now) const;
     [[nodiscard]] bool already_ordered(sim::UnitId unit) const;
@@ -416,6 +450,7 @@ private:
     [[nodiscard]] std::string wave_line(WaveState& wave, const sim::Observation& observation);
     [[nodiscard]] std::string hold_line(HoldState& hold, const sim::Observation& observation);
     void trace_economy(const sim::Observation& observation);
+    void trace_maintain(const sim::Observation& observation);
     [[nodiscard]] std::ostream& trace_at(sim::Tick tick) const;
 
     std::uint32_t period_ticks_;
@@ -436,7 +471,8 @@ private:
     std::int32_t last_base_y_{kMapCentreTiles};
     // G82
     sim::ScriptEconomy economy_{};
-    std::vector<sim::ScriptPoint> points_{}; ///< G83: the script's named points, for the report
+    std::vector<sim::ScriptMinimum> maintain_{}; ///< G169
+    std::vector<sim::ScriptPoint> points_{};     ///< G83: the script's named points, for the report
     bool has_site_{false};
     std::int32_t site_x_{};
     std::int32_t site_y_{};
@@ -467,6 +503,22 @@ private:
     bool build_ordered_{false};
     bool build_capped_{false}; ///< G132: the side holds `kMaxSideUnits`: no build is ordered
     bool told_capped_{false};  ///< G132: the trace has said so for this crossing
+    // G169: the first line whose units do not all stand yet, and why.
+    enum class MinimumWhy : std::uint8_t {
+        Kept,
+        KeptButPassed, ///< all but a kind the store cannot hold
+        Capped,
+        NoProducer,
+        Scrap, ///< in a queue, and the bank cannot pay for it yet
+        Building,
+        Producer ///< in no queue: the producers are at something else
+    };
+    MinimumWhy minimum_why_{MinimumWhy::Kept};
+    sim::ScriptMinimum minimum_{};
+    int minimum_living_{0};
+    bool build_withheld_{false};               ///< the list had a producer and waited for a minimum
+    std::string told_minimum_{};               ///< the last line said: said again only on change
+    std::vector<sim::UnitKind> told_passed_{}; ///< kinds said to be dearer than the store
 };
 
 } // namespace protekt::ai

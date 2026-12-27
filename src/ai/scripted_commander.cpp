@@ -279,6 +279,8 @@ ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& scr
 
 void ScriptedCommander::bind_economy(const sim::Script& script, bool keep) {
     points_ = script.points;
+    told_minimum_.clear(); // G169: a new plan's trace says where its minimums stand, once
+    told_passed_.clear();
     if (keep) {
         // G128: a plan with no `[script.economy]` table leaves the live economy as it was --
         // deploy site (and the tries made at it), mine, the build list and where it had got to.
@@ -345,12 +347,14 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     version_ = 1;
     told_deploy_done_ = false;
     bind_economy(script, false);
+    maintain_ = script.maintain;
     bind_holds(script, opening);
     if (trace_ != nullptr) {
         trace_at(opening.tick) << "script loaded (version 1): " << script.waves.size()
                                << " wave(s), " << script.holds.size() << " hold(s)\n";
     }
-    if (script.waves.empty() && script.economy.empty() && script.holds.empty()) {
+    if (script.waves.empty() && script.economy.empty() && script.maintain.empty()
+        && script.holds.empty()) {
         return;
     }
     for (const sim::UnitView& unit : opening.own) {
@@ -475,8 +479,11 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
         return std::find(held.begin(), held.end(), sim::UnitId{id}) != held.end();
     });
     plan_rested_ = false; // G162: a new plan is done when IT is
-    const bool keep_economy = !script.economy_written;
-    bind_economy(script, keep_economy);
+    bind_economy(script, !script.economy_written);
+    const bool had_minimums = !maintain_.empty();
+    if (script.maintain_written) {
+        maintain_ = script.maintain;
+    }
     bind_holds(script, now);
     scripted_ = true;
     ++version_;
@@ -488,23 +495,43 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
             *trace_ << ", " << missing << " unit(s) its waves ask for are not held, sent short";
         }
         *trace_ << '\n';
-        // G128: said once, so a reload is never silent about which of the three it was.
-        if (keep_economy) {
-            trace_at(now.tick) << "economy: kept (no table)\n";
-        } else if (economy_.build.empty()) {
-            trace_at(now.tick) << "economy: build stopped (empty list)\n";
-        } else {
-            trace_at(now.tick) << "economy: build [";
-            for (std::size_t i = 0; i < economy_.build.size(); ++i) {
-                *trace_ << (i == 0 ? "" : ", ") << sim::spec_of(economy_.build.at(i)).name;
-            }
-            *trace_ << "]\n";
-        }
+        trace_reload(script, now.tick, had_minimums);
     }
     if (unfilled != nullptr) {
         *unfilled = missing;
     }
     return {};
+}
+
+/// G128, G169: said once, so a reload is never silent about which of the three it was: kept,
+/// stopped or replaced. A side that has no minimums and is given none hears nothing of them.
+void ScriptedCommander::trace_reload(const sim::Script& script, sim::Tick tick,
+                                     bool had_minimums) const {
+    if (!script.economy_written) {
+        trace_at(tick) << "economy: kept (no table)\n";
+    } else if (economy_.build.empty()) {
+        trace_at(tick) << "economy: build stopped (empty list)\n";
+    } else {
+        trace_at(tick) << "economy: build [";
+        for (std::size_t i = 0; i < economy_.build.size(); ++i) {
+            *trace_ << (i == 0 ? "" : ", ") << sim::spec_of(economy_.build.at(i)).name;
+        }
+        *trace_ << "]\n";
+    }
+    if (!script.maintain_written) {
+        if (had_minimums) {
+            trace_at(tick) << "maintain: kept (no table)\n";
+        }
+    } else if (maintain_.empty()) {
+        trace_at(tick) << "maintain: stopped (empty table)\n";
+    } else {
+        trace_at(tick) << "maintain: ";
+        for (std::size_t i = 0; i < maintain_.size(); ++i) {
+            const sim::ScriptMinimum& line = maintain_.at(i);
+            *trace_ << (i == 0 ? "" : ", ") << sim::spec_of(line.kind).name << ' ' << line.count;
+        }
+        *trace_ << '\n';
+    }
 }
 
 bool ScriptedCommander::already_ordered(sim::UnitId unit) const {
@@ -543,6 +570,7 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
     build_busy_ = 0;
     build_no_fit_ = false;
     build_ordered_ = false;
+    build_withheld_ = false;
     // G132: THE UNIT CAP, asked of the view with the sim's one predicate. G147: `own_unit_count`,
     // what the side can command, never `own.size()` -- its buildings are in that list too.
     build_capped_ = sim::at_unit_cap(sim::own_unit_count(observation));
@@ -618,18 +646,101 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
             }
         }
     }
-    // BUILD: an empty queue is given the next kind that fits the store; a queue that holds an
-    // entry is left to the sim, which waits for the scrap and never cancels.
-    if (!economy_.build.empty() && !build_capped_) { // G132: at the cap the list is not touched
+    think_build(observation, out);
+}
+
+namespace {
+
+std::size_t slot_of(sim::UnitKind kind) { return static_cast<std::size_t>(sim::asset_kind(kind)); }
+
+/// G169: whether the store, as it stands, could ever hold the price of `kind`.
+bool store_holds(const sim::Observation& observation, sim::UnitKind kind) {
+    return sim::spec_of(kind).cost <= observation.capacity;
+}
+
+} // namespace
+
+ScriptedCommander::Stock ScriptedCommander::stock_of(const sim::Observation& observation) {
+    Stock stock;
+    for (const sim::UnitView& unit : observation.own) {
+        if (unit.hp == 0) {
+            continue;
+        }
+        ++stock.living.at(slot_of(unit.kind));
+        for (std::size_t i = 0; i < unit.queued && i < unit.queue.size(); ++i) {
+            const std::size_t slot = slot_of(unit.queue.at(i));
+            ++stock.queued.at(slot);
+            // An entry pays on the tick it starts, and only the front one starts.
+            stock.unpaid.at(slot) += i == 0 && unit.queue_started ? 0 : 1;
+        }
+    }
+    return stock;
+}
+
+ScriptedCommander::Ask ScriptedCommander::ask_minimums(const sim::Observation& observation,
+                                                       const Stock& stock) const {
+    int promised = 0; // the scrap the lines so far have been promised and have not taken
+    for (const sim::ScriptMinimum& line : maintain_) {
+        if (!store_holds(observation, line.kind)) {
+            continue; // waiting would be for ever
+        }
+        const std::size_t slot = slot_of(line.kind);
+        const bool waits = promised > observation.ore;
+        if (stock.living.at(slot) + stock.queued.at(slot) < line.count) {
+            return waits ? Ask{Ask::What::Wait, line.kind} : Ask{Ask::What::Build, line.kind};
+        }
+        promised += stock.unpaid.at(slot) * static_cast<int>(sim::spec_of(line.kind).cost);
+    }
+    return Ask{promised > observation.ore ? Ask::What::Wait : Ask::What::Kept, {}};
+}
+
+void ScriptedCommander::note_minimums(const sim::Observation& observation, const Stock& stock,
+                                      bool producer) {
+    minimum_why_ = MinimumWhy::Kept;
+    for (const sim::ScriptMinimum& line : maintain_) {
+        const std::size_t slot = slot_of(line.kind);
+        if (stock.living.at(slot) >= line.count) {
+            continue;
+        }
+        if (!store_holds(observation, line.kind)) {
+            minimum_why_ = MinimumWhy::KeptButPassed;
+            continue;
+        }
+        minimum_ = line;
+        minimum_living_ = stock.living.at(slot);
+        const bool unpaid = stock.unpaid.at(slot) == stock.queued.at(slot)
+                            && sim::spec_of(line.kind).cost > observation.ore;
+        minimum_why_ = build_capped_                ? MinimumWhy::Capped
+                       : !producer                  ? MinimumWhy::NoProducer
+                       : stock.queued.at(slot) == 0 ? MinimumWhy::Producer
+                       : unpaid                     ? MinimumWhy::Scrap
+                                                    : MinimumWhy::Building;
+        return;
+    }
+}
+
+/// BUILD: an empty queue is given the first minimum that is short (G169), else the next kind of
+/// the list that fits the store; a queue that holds an entry is left to the sim, which waits for
+/// the scrap and never cancels.
+void ScriptedCommander::think_build(const sim::Observation& observation,
+                                    std::vector<sim::Order>& out) {
+    const bool minimums = !maintain_.empty();
+    Stock stock = minimums ? stock_of(observation) : Stock{};
+    // G169: a producer still being built takes no queue (the sim refuses it), so the minimums do
+    // not wait for one. Without them it is counted, as it always was.
+    const auto stands = [&](const sim::UnitView& u) {
+        return sim::is_producer(u.kind) && u.hp != 0 && !(minimums && u.building);
+    };
+    if ((minimums || !economy_.build.empty())
+        && !build_capped_) { // G132: at the cap the list is not touched
         // One bank pays every queue, lowest id first (the sim's rule), so a second producer only
         // starves behind the first -- measured: a deployed recycler's tank waited 13000 ticks
         // behind a factory's. The factory builds; the recycler does only when no factory stands.
         const bool factory_stands = std::any_of(
             observation.own.begin(), observation.own.end(),
-            [](const sim::UnitView& u) { return u.kind == sim::UnitKind::Factory && u.hp != 0; });
+            [&](const sim::UnitView& u) { return u.kind == sim::UnitKind::Factory && stands(u); });
         for (const sim::UnitView& unit : observation.own) {
-            if (!sim::is_producer(unit.kind) || unit.hp == 0
-                || (factory_stands && unit.kind != sim::UnitKind::Factory)) {
+            if (!stands(unit) || (factory_stands && unit.kind != sim::UnitKind::Factory)) {
                 continue;
             }
             if (unit.queued != 0) {
@@ -637,11 +748,20 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
                 continue;
             }
             ++build_idle_;
+            if (const Ask ask = ask_minimums(observation, stock); ask.what != Ask::What::Kept) {
+                build_withheld_ = true;
+                if (ask.what == Ask::What::Build) {
+                    out.push_back(sim::Order{unit.id, sim::orders::Build{ask.kind, 0}});
+                    ++stock.queued.at(slot_of(ask.kind)); // so the next producer does not fill it
+                    ++stock.unpaid.at(slot_of(ask.kind));
+                }
+                continue;
+            }
             bool fitted = false;
             for (std::size_t tried = 0; tried < economy_.build.size(); ++tried) {
                 const std::size_t at = (next_build_ + tried) % economy_.build.size();
                 const sim::UnitKind kind = economy_.build.at(at);
-                if (sim::spec_of(kind).cost > observation.capacity) {
+                if (!store_holds(observation, kind)) {
                     continue; // the store could not hold its price: waiting would be for ever
                 }
                 next_build_ = (at + 1) % economy_.build.size();
@@ -653,6 +773,9 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
             }
             build_no_fit_ = build_no_fit_ || !fitted;
         }
+    }
+    if (minimums) {
+        note_minimums(observation, stock, build_idle_ + build_busy_ > 0);
     }
 }
 
@@ -1616,6 +1739,7 @@ void ScriptedCommander::trace_economy(const sim::Observation& observation) {
                 + (mine_sent_ < mine_idle_ ? " (no free pool for the rest)" : ""));
         }
     }
+    trace_maintain(observation);
     if (!economy_.build.empty() && build_capped_) {
         // G132: said ONCE per crossing (the flag is cleared the first think below the cap), not
         // once per think: the ordinary status line is silent while the side is full.
@@ -1629,6 +1753,8 @@ void ScriptedCommander::trace_economy(const sim::Observation& observation) {
         const std::string line = "economy build";
         if (build_ordered_) {
             say(line + "  ordered " + std::string(sim::spec_of(build_kind_).name));
+        } else if (build_withheld_) {
+            say(line + "  waiting: the minimums come first");
         } else if (build_no_fit_) {
             say(line + "  waiting: nothing in its list fits the store (capacity "
                 + std::to_string(observation.capacity) + ")");
@@ -1638,6 +1764,56 @@ void ScriptedCommander::trace_economy(const sim::Observation& observation) {
         } else {
             say(line + "  waiting: no producer stands");
         }
+    }
+}
+
+/// G169: one line when it CHANGES, so a side that waits an hour for a tank says so once; and once
+/// for each kind the store cannot hold, until it can.
+void ScriptedCommander::trace_maintain(const sim::Observation& observation) {
+    if (maintain_.empty()) {
+        return;
+    }
+    const auto say = [&](const std::string& text) { trace_at(observation.tick) << text << '\n'; };
+    std::erase_if(told_passed_, [&](sim::UnitKind kind) { return store_holds(observation, kind); });
+    for (const sim::ScriptMinimum& line : maintain_) {
+        if (!store_holds(observation, line.kind)
+            && std::find(told_passed_.begin(), told_passed_.end(), line.kind)
+                   == told_passed_.end()) {
+            told_passed_.push_back(line.kind);
+            say("maintain: " + std::string(sim::spec_of(line.kind).name) + " passed over: it costs "
+                + std::to_string(sim::spec_of(line.kind).cost) + " and the store holds "
+                + std::to_string(observation.capacity));
+        }
+    }
+    const sim::UnitSpec& spec = sim::spec_of(minimum_.kind);
+    std::string text = "maintain: " + std::string(spec.name) + ' ' + std::to_string(minimum_living_)
+                       + " of " + std::to_string(minimum_.count) + ", ";
+    switch (minimum_why_) {
+    case MinimumWhy::Kept:
+        text = "maintain: all kept";
+        break;
+    case MinimumWhy::KeptButPassed:
+        text = "maintain: all kept but what the store cannot hold";
+        break;
+    case MinimumWhy::Capped:
+        text += "side at its unit cap (" + std::to_string(sim::kMaxSideUnits) + ")";
+        break;
+    case MinimumWhy::NoProducer:
+        text += "waiting: no producer stands";
+        break;
+    case MinimumWhy::Scrap:
+        text += "waiting for scrap (" + std::to_string(spec.cost) + ")";
+        break;
+    case MinimumWhy::Building:
+        text += "building";
+        break;
+    case MinimumWhy::Producer:
+        text += "waiting for a producer";
+        break;
+    }
+    if (text != told_minimum_) {
+        told_minimum_ = text;
+        say(text);
     }
 }
 

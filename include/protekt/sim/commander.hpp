@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -59,6 +60,12 @@ struct UnitView {
     bool keeps_wheels{};  ///< G168: `Unit::keeps_wheels`, for an own unit only
     bool taking_pool{};   ///< G168: a scavenger as good as spent: on its way to a pool, or posted
     bool order_refused{}; ///< G168: its last errand ended for want of a way there
+    /// G169: WHAT THIS PRODUCER'S QUEUE HOLDS -- for an OWN unit only, like `posture`: the kinds of
+    /// its first `queued` entries, in order, and whether the front one has started (it pays on the
+    /// tick it starts, so one that has not is still waiting for its scrap). Last, and empty by
+    /// default, so a hand-built view names nothing.
+    std::array<UnitKind, kBuildQueueDepth> queue{};
+    bool queue_started{};
 };
 
 struct Observation {

@@ -502,7 +502,13 @@ Observation observe(const Sim& sim, Side side) {
             observation.own.push_back(view);
             observation.own.back().posture = unit.posture; // G124: its own side's, nobody else's
             observation.own.back().target_choice = unit.target_choice; // G163: likewise
-            if (has_work(unit.kind)) {                                 // G168
+            if (is_producer(unit.kind)) {                              // G169
+                for (std::size_t i = 0; i < unit.queue.count; ++i) {
+                    observation.own.back().queue.at(i) = unit.queue.entries.at(i).kind;
+                }
+                observation.own.back().queue_started = unit.queue.left != 0;
+            }
+            if (has_work(unit.kind)) { // G168
                 const AutoWork work = auto_work(sim, unit);
                 observation.own.back().free_pool = work.pool;
                 observation.own.back().patient = work.patient;
