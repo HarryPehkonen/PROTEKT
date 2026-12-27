@@ -182,8 +182,9 @@ inline constexpr std::array<WhenCause, 7> kWhenCauses{{
 
 /// G80: ONE WAVE -- units that exist at the enemy base from the start but are HELD until their
 /// moment. The moment is `at` ticks into the battle, or `delay` ticks after the wave named `after`
-/// was sent (exactly one of the two is said). `to` is a point's name, or `kScriptEnemy` for an
-/// attack on the nearest player unit.
+/// was sent (exactly one of the two is said) -- or, G174, neither: `delay` ticks after the script
+/// went live (tick 0 for the one the battle opened on, the reload's tick for another). `to` is a
+/// point's name, or `kScriptEnemy` for an attack on the nearest player unit.
 struct ScriptWave {
     std::string name{};
     std::optional<Tick> at{};
@@ -283,8 +284,9 @@ struct Script {
 };
 
 /// The tick each wave is sent on, in the order the waves are written (an `after` wave resolves to
-/// its predecessor's tick plus its delay). A wave whose `after` names no EARLIER wave gets 0; the
-/// parser refuses that, so it never reaches here from a file.
+/// its predecessor's tick plus its delay, a `delay` alone to the delay: the script's own tick 0). A
+/// wave whose `after` names no EARLIER wave gets 0; the parser refuses that, so it never reaches
+/// here from a file.
 [[nodiscard]] std::vector<Tick> wave_ticks(const Script& script);
 
 /// Whether every point is a tile a unit may enter, on the world the battle will be played on

@@ -91,6 +91,21 @@ struct ScenarioParse {
 [[nodiscard]] ScenarioParse load_scenario_data(std::string_view text,
                                                const std::vector<std::string>& known_waves = {});
 
+/// G174: A PLAN -- a file that is SWAPPED INTO a battle and never opens one. The same parser in
+/// another mode: it takes the `[script...]` tables (either spelling) and nothing else, so it needs
+/// no `[[group]]`, and what sets up a battle (groups, `[human]`, `[alien]`, `[fog]`, `[[scrap]]`, a
+/// seed, a light) is refused by name and line. So is a wave's `at`: a plan may go live at any
+/// moment, and has no tick to count from but that one (`delay` alone, or `after`). A plan with no
+/// wave, hold, economy or layout is refused too: an empty or half-written file is not a plan.
+/// `load_scenario_data` refuses such a file as it always did (no `[[group]]`).
+[[nodiscard]] ScenarioParse load_plan_data(std::string_view text,
+                                           const std::vector<std::string>& known_waves = {});
+
+/// Whether `text` is to be read as a plan when it is swapped in: it has no group table. (One with
+/// a group is a scenario, whose script alone is taken, as since G81.) A function of the text alone,
+/// so a dump's versions are read again as they were read in the battle.
+[[nodiscard]] bool is_plan_text(std::string_view text);
+
 /// G158: the waves each side has already sent, for a file whose TWO sections are both live.
 struct SentWaves {
     std::vector<std::string> human{};
@@ -101,6 +116,8 @@ struct SentWaves {
 /// (or hold `from`) a wave the humans have sent, `[script.alien]` one the aliens have, and neither
 /// may name the other's.
 [[nodiscard]] ScenarioParse load_watched_scenario(std::string_view text, const SentWaves& sent);
+/// The same for a plan (`load_plan_data`) with both sections.
+[[nodiscard]] ScenarioParse load_watched_plan(std::string_view text, const SentWaves& sent);
 
 /// G89: THE PARSER'S VOCABULARY AS DATA. The tables a scenario may open and the keys each takes are
 /// written ONCE, in `scenario_toml.cpp`; the parser's "is this a key of this table" checks read

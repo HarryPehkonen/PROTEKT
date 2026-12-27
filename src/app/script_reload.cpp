@@ -57,15 +57,27 @@ ScriptApply apply_script_version(std::string_view text, ai::ScriptedCommander& c
                                  int height, std::string_view layout, const sim::Bases* bases,
                                  bool playing_alien) {
     ScriptApply result;
-    ScenarioParse parse = load_scenario_data(text, commander.sent_wave_names());
+    const bool plan = is_plan_text(text); // G174: of the text alone, so a dump reads it the same
+    const std::vector<std::string> sent = commander.sent_wave_names();
+    ScenarioParse parse = plan ? load_plan_data(text, sent) : load_scenario_data(text, sent);
     if (!parse.ok) {
         result.error = parse.error;
         return result;
     }
     // G97: the one place the driven side decides. G121: and where `[script]`'s "enemy" resolves.
     result.error = sim::choose_script(parse.data, playing_alien);
+    // G174: a plan written for the other side only would leave this one with no plan at all.
+    const sim::Script& live = parse.data.script;
+    if (result.error.empty() && plan && live.waves.empty() && live.holds.empty()
+        && live.layouts.empty() && !live.economy_written) {
+        result.error = std::string("the plan has nothing for the side it was given to: it has no ")
+                       + (playing_alien ? "[script.human]" : "[script.alien]");
+    }
     if (result.error.empty()) {
-        result.error = settle(parse.data.script, seed, width, height, layout, bases);
+        // G174: a plan need not know the name of the layout the battle opened on.
+        const bool any = !plan || !live.layouts.empty();
+        result.error = settle(parse.data.script, seed, width, height,
+                              any ? layout : std::string_view{}, bases);
     }
     if (result.error.empty()) {
         result.error = commander.reload(parse.data.script, now, &result.unfilled);
@@ -79,8 +91,9 @@ ScriptApply apply_watched_scripts(std::string_view text, ai::ScriptedCommander& 
                                   const sim::Observation& enemy_now, std::uint64_t seed, int width,
                                   int height, std::string_view layout, const sim::Bases& bases) {
     ScriptApply result;
-    ScenarioParse parse = load_watched_scenario(
-        text, SentWaves{.human = player.sent_wave_names(), .alien = enemy.sent_wave_names()});
+    const SentWaves sent{.human = player.sent_wave_names(), .alien = enemy.sent_wave_names()};
+    const bool plan = is_plan_text(text); // G174
+    ScenarioParse parse = plan ? load_watched_plan(text, sent) : load_watched_scenario(text, sent);
     if (!parse.ok) {
         result.error = parse.error;
         return result;
@@ -104,7 +117,9 @@ ScriptApply apply_watched_scripts(std::string_view text, ai::ScriptedCommander& 
     // reloaded there is no way back, and one side new with the other old is the one thing a save
     // must never do.
     for (const Half& half : halves) {
-        std::string refusal = settle(*half.script, seed, width, height, layout, &bases);
+        const bool any = !plan || !half.script->layouts.empty();
+        std::string refusal
+            = settle(*half.script, seed, width, height, any ? layout : std::string_view{}, &bases);
         if (refusal.empty()) {
             refusal = rehearse(*half.commander, *half.script, *half.now);
         }

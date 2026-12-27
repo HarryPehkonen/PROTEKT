@@ -174,17 +174,24 @@ public:
 
     /// G81: A NEW SCRIPT, MID-BATTLE. Called between ticks (before `think` of tick `now.tick`),
     /// and the new script governs that very think. The rules, all frozen:
-    ///   - a wave already SENT stays as it was: its units keep the orders they have, and its name
-    ///     stays resolvable, so the new script's `after` may name it (the sent tick is real);
-    ///   - a wave NOT yet sent is dropped, and its living units are HELD again; the new script's
-    ///     waves take their units from those, in the order written, each unit asked for by KIND
-    ///     (a wave of "tank, scout" takes the first held tank and the first held scout). A reload
-    ///     creates no unit: a wave asking for more than is held is sent short, and the shortfall
-    ///     is returned. Held units no new wave wants defend where they stand;
+    ///   - a wave already SENT becomes a RECORD (G174): its units keep the orders they have, and
+    ///     its name stays resolvable, so the new script's `after` may name it (the sent tick is
+    ///     real) and `wave_lost` may ask after its units. It claims nobody and sends nobody again,
+    ///     whatever `every` it had. A wave of the same name in the new script is a new wave, with
+    ///     its own clock; `after` means that one when it is written earlier;
+    ///   - a wave NOT yet sent is dropped. Its living units, and those a sent `built` wave had
+    ///     claimed and not let go, are HELD again; the new script's waves take their units
+    ///     from those, in the order written, each unit asked for by KIND (a wave of "tank, scout"
+    ///     takes the first held tank and the first held scout), and a repeating wave then takes
+    ///     every other built one of its kinds. A reload creates no unit: a wave asking for more
+    ///     than is held is sent short, and the shortfall is returned. Held units no new wave wants
+    ///     defend where they stand;
     ///   - G128: the economy follows what the plan WROTE. No `[script.economy]` table keeps the
     ///     live economy (deploy site, mine, build list) as it is; a table replaces it whole, so
     ///     `build = []` stops the producer queue; and the trace says which, once;
     ///   - an `at` that is already past is sent at this very think, not skipped;
+    ///   - G174: `delay` with no `after` counts from `now.tick`, the tick the script goes live
+    ///     (from the opening's, tick 0, in `set_script`);
     ///   - an `after` names a wave written earlier in the NEW script, else a wave already sent; a
     ///     name that is neither refuses the reload (nothing changes) and says which.
     /// Returns an empty string and sets `unfilled` on success; otherwise the reason, the commander
@@ -200,10 +207,11 @@ public:
     struct PlanWave {
         std::string name{};
         bool sent{false};
-        /// The tick it is (or was) due: `at`, or its predecessor's real sent tick plus `delay`;
-        /// absent while it comes `after` a wave not yet sent.
+        /// The tick it is (or was) due: `at`, a lone `delay` after its plan went live, or its
+        /// predecessor's real sent tick plus `delay`; absent while it comes `after` a wave not yet
+        /// sent.
         std::optional<sim::Tick> due{};
-        std::string after{}; ///< the predecessor's name, empty for an absolute `at`
+        std::string after{}; ///< the predecessor's name, empty for an `at` or a `delay` alone
         std::string to{};    ///< a point's name, or "enemy"
         bool built{false};
         std::size_t units{}; ///< its own units alive (held, or sent: a built wave, claimed so far)
@@ -256,7 +264,7 @@ private:
         std::string name{};
         std::vector<sim::UnitId> ids{};
         sim::Tick at{};
-        int after{-1}; ///< index of the wave this one follows, -1 for an absolute `at`
+        int after{-1}; ///< index of the wave this one follows, -1 for a tick known at loading
         sim::Tick delay{};
         bool to_enemy{false};
         sim::Fixed x{};

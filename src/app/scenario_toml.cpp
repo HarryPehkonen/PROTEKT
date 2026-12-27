@@ -257,7 +257,7 @@ constexpr std::array<KeySpec, 9> kWaveKeys{{
      {"\"probe\"", "\"push\"", "\"answer\""}},
     {"at",
      Shape::Tick,
-     "when it is sent: ticks into the battle (say this OR 'after' OR 'when')",
+     "when it is sent: ticks into the battle (say this OR 'after' OR 'when' OR 'delay' alone)",
      {"900", "", ""},
      1},
     {"after",
@@ -266,7 +266,12 @@ constexpr std::array<KeySpec, 9> kWaveKeys{{
      "\"wave_lost\" it names the wave whose loss sends this one",
      {"", "\"probe\"", ""},
      2},
-    {"delay", Shape::Tick, "with 'after': that many ticks later (default 0)", {"", "600", ""}, 2},
+    {"delay",
+     Shape::Tick,
+     "with 'after': that many ticks later (default 0). ALONE: when it is sent, that many ticks "
+     "after this script went live -- the battle's start, or the moment it was swapped in",
+     {"", "600", ""},
+     2},
     {"when",
      Shape::WhenCause,
      "when it is sent: on a cause, the first time it happens (say this OR 'at' OR 'after'); once "
@@ -691,6 +696,11 @@ public:
     explicit Reader(const std::vector<std::string>& known) : known_waves_{known, known, known} {}
     /// G158: the same, each section knowing only its own side's.
     explicit Reader(const SentWaves& sent) : known_waves_{{{}, sent.alien, sent.human}} {}
+    /// G174: reads a PLAN (`load_plan_data`): the script tables only, and no absolute tick.
+    Reader& as_plan() {
+        plan_ = true;
+        return *this;
+    }
     std::string line(int number, std::string_view text);
     std::string finish();
     /// The groups read so far; call once, after finish().
@@ -724,6 +734,7 @@ private:
     std::string layout_header(int number, std::string_view name);
     std::string layout_assignment(int number, std::string_view key, std::string_view raw);
     std::string enter_section(int number, std::size_t section, std::string_view shown);
+    std::string check_plan();
     std::string check_script_names();
     std::string check_one_script_names();
     std::string fog_assignment(int number, std::string_view key, std::string_view raw);
@@ -747,6 +758,7 @@ private:
 
     /// By section, as `parts_` is: `[script]`, `[script.alien]`, `[script.human]`.
     std::array<std::vector<std::string>, 3> known_waves_{};
+    bool plan_{false}; ///< G174: the file is a plan, swapped in: it sets up no battle
     sim::ScenarioData data_{};
     Pending pending_{};
     Open open_{Open::Nothing};
@@ -813,6 +825,14 @@ std::string Reader::line(int number, std::string_view text) {
     return text.front() == '[' ? header(number, text) : assignment(number, text);
 }
 
+/// G174: why a plan may not say `what`, a table or a key that is none of the script's.
+std::string sets_up_a_battle(std::string_view what) {
+    return "'" + std::string(what)
+           + "' is not a plan's to say: a plan is swapped into a battle already being fought, "
+             "so it has the [script...] tables and nothing that sets a battle up (groups, [human], "
+             "[alien], [fog], [[scrap]], a seed, a light)";
+}
+
 /// G97: `[script.alien.points]` is `[script.points]` of the alien section. Returns the section
 /// (0: not a sided spelling, 1: alien, 2: human) and writes the header as `[script]` spells it.
 std::size_t sided_section(std::string_view name, std::string& canon) {
@@ -841,6 +861,9 @@ std::string Reader::header(int number, std::string_view text) {
     std::string canon;
     const std::size_t section = sided_section(shown, canon);
     const std::string_view name = canon;
+    if (plan_ && !name.starts_with("[script") && !name.starts_with("[[script")) {
+        return at_line(number, sets_up_a_battle(shown));
+    }
     const bool group
         = name == kGroupHeader || name == kHumanGroupHeader || name == kAlienGroupHeader;
     const bool player = name == kHumanHeader; // the side the sim calls Player
@@ -1031,6 +1054,9 @@ std::string Reader::assignment(int number, std::string_view text) {
     const std::size_t equals = text.find('=');
     if (equals == std::string_view::npos) {
         return at_line(number, "expected 'key = value' or a [[group]] header");
+    }
+    if (open_ == Open::Nothing && plan_) {
+        return at_line(number, sets_up_a_battle(trim(text.substr(0, equals))));
     }
     if (open_ == Open::Nothing) {
         return at_line(number, "a key outside a table: open one with [[group]], [human], "
@@ -1293,6 +1319,12 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
                                        + std::to_string(sim::kMaxScriptTick));
         }
         if (key == "at") {
+            if (plan_) {
+                return at_line(number,
+                               "'at' is a tick of the battle, and a plan may go live at any "
+                               "moment: write 'delay', the ticks after this plan goes live "
+                               "(or after the wave named in 'after')");
+            }
             if (wave.at.has_value()) {
                 return at_line(number, "'at' is given twice in one wave");
             }
@@ -1403,10 +1435,20 @@ std::string Reader::close_wave() {
             }
             return at_line(line, label + " says both " + all + ": exactly one says when");
         }
-        if (said.empty()) {
+        // G174: `delay` alone says when too: that long after the script went live.
+        if (said.empty() && !wave_.has_delay) {
             return at_line(line, label
                                      + " says neither 'at', 'after' nor 'when': exactly one "
-                                       "says when");
+                                       "says when (or 'delay' alone: that many ticks after this "
+                                       "script goes live)");
+        }
+        if (wave_.has_after && wave.after.empty()) {
+            return at_line(line, label + " comes 'after' \"\", which names no wave");
+        }
+        if (wave_.has_delay && !said.empty() && !wave_.has_after) {
+            return at_line(line, label + " says both " + said.front()
+                                     + " and 'delay': a delay is counted from the wave named in "
+                                       "'after', or, alone, from when this script goes live");
         }
     }
     if (wave.when == sim::WaveWhen::WaveLost) {
@@ -1438,9 +1480,6 @@ std::string Reader::close_wave() {
                                          + std::string(named->name) + "' cannot be built");
             }
         }
-    }
-    if (wave_.has_delay && !wave_.has_after) {
-        return at_line(line, label + " has a 'delay' but no 'after' to be late after");
     }
     script().waves.push_back(wave);
     part().wave_lines.push_back(line);
@@ -1708,8 +1747,7 @@ std::string Reader::check_one_script_names() {
                                      + "\", which is no point in [script.points] and not "
                                        "\"human\", \"alien\" or \"enemy\"");
         }
-        if (!wave.at.has_value()
-            && (wave.when == sim::WaveWhen::Tick || wave.when == sim::WaveWhen::WaveLost)) {
+        if (!wave.after.empty()) { // none: an `at`, a cause, or (G174) a `delay` alone
             bool earlier = std::find(sent.begin(), sent.end(), wave.after) != sent.end();
             for (std::size_t j = 0; j < i; ++j) {
                 earlier = earlier || script.waves.at(j).name == wave.after;
@@ -2164,6 +2202,19 @@ std::string Reader::check_seats() {
     return {};
 }
 
+/// G174: a plan has no units to check; it must have something to do. A file emptied or cut short by
+/// a save would otherwise read as "stand the side down".
+std::string Reader::check_plan() {
+    const auto idle = [](const sim::Script& s) {
+        return s.waves.empty() && s.holds.empty() && s.layouts.empty() && !s.economy_written;
+    };
+    if (idle(data_.script) && idle(data_.script_alien) && idle(data_.script_human)) {
+        return "the file has no [[group]], so it is read as a plan, and it has no wave, no hold, "
+               "no layout and no [script.economy]: a plan with nothing to do is not a plan";
+    }
+    return check_script_names();
+}
+
 std::string Reader::finish() {
     if (std::string error = close_wave(); !error.empty()) {
         return error;
@@ -2176,6 +2227,9 @@ std::string Reader::finish() {
     }
     if (std::string error = close_group(); !error.empty()) {
         return error;
+    }
+    if (plan_) {
+        return check_plan();
     }
     if (!own_groups_ && data_.groups.empty()) {
         return "the file has no [[group]]: a scenario needs units, 1.."
@@ -2254,6 +2308,27 @@ ScenarioParse load_scenario_data(std::string_view text, const std::vector<std::s
 
 ScenarioParse load_watched_scenario(std::string_view text, const SentWaves& sent) {
     return read_all(text, Reader(sent));
+}
+
+ScenarioParse load_plan_data(std::string_view text, const std::vector<std::string>& known) {
+    return read_all(text, Reader(known).as_plan());
+}
+
+ScenarioParse load_watched_plan(std::string_view text, const SentWaves& sent) {
+    return read_all(text, Reader(sent).as_plan());
+}
+
+bool is_plan_text(std::string_view text) {
+    while (!text.empty()) {
+        const std::size_t newline = text.find('\n');
+        const std::string_view line = trim(text.substr(0, newline));
+        const std::string_view header = trim(line.substr(0, line.find('#')));
+        if (header == kGroupHeader || header == kHumanGroupHeader || header == kAlienGroupHeader) {
+            return false;
+        }
+        text = newline == std::string_view::npos ? std::string_view{} : text.substr(newline + 1);
+    }
+    return true;
 }
 
 ScenarioParse load_scenario_file(const std::string& path) {
@@ -2572,7 +2647,10 @@ std::string preamble() {
     comment(out, "#   ",
             "A wave says exactly one of `at` (ticks into the battle), `after` (a wave written "
             "earlier, plus `delay`) and `when` (a cause: "
-                + when_causes() + "). `delay` needs `after`. `every` needs from = \"built\".");
+                + when_causes()
+                + "). Or `delay` ALONE: that many ticks after this script went live, which is the "
+                  "battle's start or the moment it was swapped in. `every` needs from = "
+                  "\"built\".");
     return out;
 }
 

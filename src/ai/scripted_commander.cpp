@@ -249,7 +249,9 @@ ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& scr
                                                           const sim::Observation& now) const {
     WaveState state;
     state.name = wave.name;
-    state.at = wave.at.value_or(0);
+    // G174: `delay` with nothing before it counts from now, the tick this plan goes live.
+    const bool from_now = !wave.at.has_value() && wave.after.empty();
+    state.at = from_now ? now.tick + wave.delay : wave.at.value_or(0);
     state.delay = wave.delay;
     state.to = wave.to;
     state.after_name = wave.after;
@@ -363,7 +365,8 @@ void ScriptedCommander::set_script(const sim::Script& script, const sim::Observa
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
         WaveState state = make_wave(script, wave, opening);
-        for (std::size_t i = 0; i < w && !wave.at.has_value() && state.names_wave(); ++i) {
+        const bool follows = !wave.at.has_value() && !wave.after.empty() && state.names_wave();
+        for (std::size_t i = 0; i < w && follows; ++i) {
             if (script.waves.at(i).name == wave.after) {
                 state.after = static_cast<int>(i);
             }
@@ -396,17 +399,30 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
     // Everything is decided on local copies, so a refusal leaves the commander as it was.
     std::vector<WaveState> next;
     std::vector<sim::UnitId> held;
-    for (const WaveState& wave : waves_) {
-        if (wave.sent) {
-            next.push_back(wave); // as it was: units, orders and tick
-            continue;
-        }
+    std::vector<int> moved(waves_.size(), -1); // where each sent wave of the old list is now
+    for (std::size_t w = 0; w < waves_.size(); ++w) {
+        const WaveState& wave = waves_.at(w);
         for (const sim::UnitId id : wave.ids) {
+            const bool waits = !wave.sent
+                               || (wave.built
+                                   && std::find(wave.released.begin(), wave.released.end(), id)
+                                          == wave.released.end());
             const bool alive = std::any_of(now.own.begin(), now.own.end(),
                                            [&](const sim::UnitView& u) { return u.id == id; });
-            if (alive) {
+            if (waits && alive) {
                 held.push_back(id);
             }
+        }
+        if (wave.sent) {
+            // G174: A RECORD of what went: name, units, tick. With no `every` and none but the
+            // units it let go, it claims nobody and sends nobody again.
+            moved.at(w) = static_cast<int>(next.size());
+            WaveState record = wave;
+            record.ids = wave.sent_ids();
+            record.every = 0;
+            // What it came after was sent before it, so it is earlier in this list too.
+            record.after = wave.after < 0 ? -1 : moved.at(static_cast<std::size_t>(wave.after));
+            next.push_back(std::move(record));
         }
     }
     const std::size_t retired = next.size();
@@ -422,7 +438,7 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
     for (std::size_t w = 0; w < script.waves.size(); ++w) {
         const sim::ScriptWave& wave = script.waves.at(w);
         WaveState state = make_wave(script, wave, now);
-        if (!wave.at.has_value() && state.names_wave()) {
+        if (!wave.at.has_value() && !wave.after.empty() && state.names_wave()) {
             // The new script's own earlier waves first, then a wave already sent.
             for (std::size_t i = 0; i < next.size() && state.after < 0; ++i) {
                 const std::size_t j = next.size() - 1 - i; // latest first
@@ -452,6 +468,12 @@ std::string ScriptedCommander::reload(const sim::Script& script, const sim::Obse
         next.push_back(std::move(state));
     }
     waves_ = std::move(next);
+    // G174: a held unit no new wave took for one of its slots is offered again, as one built this
+    // moment is (`claim_built`): a repeating wave asks for every unit of its kinds, not one of
+    // each.
+    std::erase_if(seen_, [&](std::uint32_t id) {
+        return std::find(held.begin(), held.end(), sim::UnitId{id}) != held.end();
+    });
     plan_rested_ = false; // G162: a new plan is done when IT is
     const bool keep_economy = !script.economy_written;
     bind_economy(script, keep_economy);

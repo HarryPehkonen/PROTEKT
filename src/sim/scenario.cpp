@@ -223,8 +223,8 @@ std::vector<UnitKind> side_roster(const ScenarioData& data, Side side) {
 std::vector<Tick> wave_ticks(const Script& script) {
     std::vector<Tick> ticks;
     for (const ScriptWave& wave : script.waves) {
-        Tick when = wave.at.value_or(0);
-        if (!wave.at.has_value()) {
+        Tick when = wave.at.value_or(wave.after.empty() ? wave.delay : 0);
+        if (!wave.at.has_value() && !wave.after.empty()) {
             for (std::size_t i = 0; i < ticks.size(); ++i) {
                 if (script.waves.at(i).name == wave.after) {
                     when = ticks.at(i) + wave.delay;
