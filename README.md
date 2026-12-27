@@ -679,6 +679,11 @@ finds by itself, then nothing.**
   `leash` or `retaliate` a move does not place it: it works from the new spot.
 - **`stand`** does no work at all, placed or not.
 
+**A FRIEND PARKED ON A POOL STEPS OFF IT (G178).** While a scavenger counts down at its pool, a vehicle of its side
+standing there moves aside by itself, just far enough, and the scavenger digs in. It keeps its order: a unit guarding
+the pool guards the place it moved to. The one you are driving is not moved (the scavenger waits for you), nor is an
+enemy, a deployed turret, or a unit with no way out.
+
 **`defend` HAS TWO SHAPES FOR A WORKER (G167).** When an **armed** friend on its own radar is hit, it takes a place on
 the line from where the shot came from through that friend: a **service truck BEHIND it**, three tiles past it, turned
 to it and mending it; a **scavenger IN FRONT**, half way to the threat, to draw the fire. A hit on an unarmed friend

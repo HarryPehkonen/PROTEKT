@@ -1963,13 +1963,24 @@ void auto_deploy_step(const std::vector<Unit>& units, const std::vector<Pool>& p
                         span_floor_of(other.kind));
 }
 
+/// G164: whether `other`'s body is on the ground the scavenger `self` is about to take: a solid
+/// body (`building_solid_at`) on the pool's tile, or anything else nearer its middle than
+/// `clearance(DeployedScavenger, kind)`, the predicate `deploy_blocker` keeps two turrets apart by.
+/// (Every clearance is longer than the way from a tile's middle to its corner, so a spot nobody
+/// holds has nobody's centre on the tile.)
+[[nodiscard]] bool holds_pool_spot(const Unit& other, const Unit& self) noexcept {
+    if (has_solid_body(other.kind)) {
+        return building_solid_at(other, self.guard_x.floor_int(), self.guard_y.floor_int());
+    }
+    const std::int64_t keep = clearance(UnitKind::DeployedScavenger, other.kind);
+    return dist2(other.x, other.y, self.guard_x, self.guard_y) < keep * keep
+           && other.kind != UnitKind::PowerLung && would_stop(UnitKind::DeployedScavenger, other);
+}
+
 /// G164: WHO HOLDS THE GROUND a scavenger is about to take. `self`, deployed, stands on the middle
 /// of its pool (`guard_x`, `guard_y`), up to a tile from where it counts, and it is a solid body
-/// there: a vehicle under it was trapped. The lowest-id other living unit whose body is on that
-/// spot -- a solid body (`building_solid_at`) on the pool's tile, or anything else nearer its
-/// middle than `clearance(DeployedScavenger, kind)`, the predicate `deploy_blocker` keeps two
-/// turrets apart by. (Every clearance is longer than the way from a tile's middle to its corner, so
-/// a spot nobody holds has nobody's centre on the tile.) Invalid when the spot is free.
+/// there: a vehicle under it was trapped. The lowest-id other living unit that `holds_pool_spot`;
+/// invalid when the spot is free. G178: a friend PARKED there is on its way off (`step_off_pool`).
 ///
 /// TWO SENT TO ONE POOL would each wait for the other for ever, so a rival under the same order
 /// holds the spot only when it is the nearer to it (a tie to the lower id): the nearer deploys, and
@@ -1986,19 +1997,26 @@ void auto_deploy_step(const std::vector<Unit>& units, const std::vector<Pool>& p
             && (gap > mine || (gap == mine && self.id < other.id))) {
             continue; // a rival behind this one: it waits for this one
         }
-        if (has_solid_body(other.kind)) {
-            if (building_solid_at(other, self.guard_x.floor_int(), self.guard_y.floor_int())) {
-                return other.id;
-            }
-            continue;
-        }
-        const std::int64_t keep = clearance(UnitKind::DeployedScavenger, other.kind);
-        if (gap < keep * keep && other.kind != UnitKind::PowerLung
-            && would_stop(UnitKind::DeployedScavenger, other)) {
+        if (holds_pool_spot(other, self)) {
             return other.id; // units are in id order: the first is the lowest
         }
     }
     return UnitId{};
+}
+
+/// G178: the scavenger of `unit`'s own side that is COUNTING at a pool `unit` holds the spot of,
+/// or null. Asked of every vehicle that is not on a deploy of its own.
+[[nodiscard]] const Unit* pool_wanted_by(const std::vector<Unit>& units,
+                                         const Unit& unit) noexcept {
+    if (unit.stance == Stance::Deploy || unit.deploy_ticks != 0) {
+        return nullptr;
+    }
+    const auto found = std::find_if(units.begin(), units.end(), [&unit](const Unit& self) {
+        return self.alive && self.kind == UnitKind::Scavenger && self.stance == Stance::Deploy
+               && self.deploy_ticks != 0 && self.side == unit.side && self.id != unit.id
+               && holds_pool_spot(unit, self);
+    });
+    return found == units.end() ? nullptr : &*found;
 }
 
 /// G164: whether `unit` stands on the site the recycler `base` is counting at. A vehicle only -- it
@@ -3969,6 +3987,47 @@ template <class Open>
     return Step{};
 }
 
+/// One tick of a walk to the nearest tile, by the way there is (`way_out`), that `open(x, y)` says
+/// yes to: `walk_out`'s, and G178 `step_off_pool`'s. `leaving` is the ground as `Asker::leaving`
+/// answers. The step is `plan_step`'s; a vehicle in the way is shoved, friend or foe
+/// (`shove_step`: never a wall); the order is kept, and its route is planned afresh afterwards.
+/// Returns whether the unit's tick is spent: not when there is no way.
+template <class Open>
+bool walk_to_open(std::vector<Unit>& units, const WorldGround& leaving, const UnitProfile& prof,
+                  Unit& unit, const Open& open) noexcept {
+    const Step way = way_out(leaving, unit, open);
+    const std::int64_t length = isqrt((way.dx * way.dx) + (way.dy * way.dy));
+    if (length == 0) {
+        return false; // no way out
+    }
+    StepRequest request;
+    request.x = unit.x;
+    request.y = unit.y;
+    request.speed = prof.max_speed.raw;
+    request.want_dx = way.dx * request.speed / length;
+    request.want_dy = way.dy * request.speed / length;
+    request.detour = unit.detour;
+    const StepPlan plan = plan_step(request, leaving);
+    if (!plan.moved) {
+        return false;
+    }
+    unit.vx = Fixed::from_raw(static_cast<std::int32_t>(request.want_dx));
+    unit.vy = Fixed::from_raw(static_cast<std::int32_t>(request.want_dy));
+    if (unit.kind == UnitKind::Turret && !turret_may_move(unit)) {
+        return true; // its gun comes off the mount first
+    }
+    unit.detour = plan.detour;
+    unit.route.age = kRouteAgeFresh; // planned from in here, or from before: again, once out
+    Step step = plan.step;
+    shove_step(units, leaving, unit, step, Whose::Any);
+    unit.x = Fixed::from_raw(
+        static_cast<std::int32_t>(std::clamp<std::int64_t>(unit.x.raw + step.dx, 0, kMaxPosRaw)));
+    unit.y = Fixed::from_raw(
+        static_cast<std::int32_t>(std::clamp<std::int64_t>(unit.y.raw + step.dy, 0, kMaxPosRaw)));
+    unit.still_ticks = 0;
+    return true;
+}
+
 /// G164: A UNIT INSIDE A SOLID BODY WALKS OUT, before anything else it was told. Its centre is
 /// INSIDE when the tile under it is one another unit's body is solid on, at the height it has
 /// (`building_blocker`): stood there by a scenario, a shove or a battle saved before a deploy
@@ -4013,37 +4072,61 @@ bool walk_out(std::vector<Unit>& units, const WorldGround& ground, const UnitPro
             }))) {
         return false;
     }
-    const Step way = way_out(leaving, unit,
-                             [&stranger](int tx, int ty) { return stranger.factor(tx, ty) != 0; });
-    const std::int64_t length = isqrt((way.dx * way.dx) + (way.dy * way.dy));
-    if (length == 0) {
-        return false; // no way out
-    }
-    StepRequest request;
-    request.x = unit.x;
-    request.y = unit.y;
-    request.speed = prof.max_speed.raw;
-    request.want_dx = way.dx * request.speed / length;
-    request.want_dy = way.dy * request.speed / length;
-    request.detour = unit.detour;
-    const StepPlan plan = plan_step(request, leaving);
-    if (!plan.moved) {
+    return walk_to_open(units, leaving, prof, unit,
+                        [&stranger](int tx, int ty) { return stranger.factor(tx, ty) != 0; });
+}
+
+/// G178: A FRIEND PARKED ON THE POOL STEPS OFF IT (Harri: "should get nudged off, just like scrap
+/// from a footprint when deploying anything"). While a scavenger counts at its pool, a vehicle of
+/// its side that holds the spot walks to the nearest open ground from which it no longer does, the
+/// way a unit walks out of a body (`walk_to_open`), and no farther: the tick `holds_pool_spot` is
+/// false it is its own again, and the count, done by then, need not wait.
+///
+/// PARKED: asked after `steer`, of a unit that is going nowhere this tick, or that guards a place
+/// on that very spot. One driving across is off by itself. The player's own unit is never moved,
+/// nor is one with no way out: the scavenger waits for it and the trace says so.
+///
+/// IT KEEPS ITS ORDER, AND DOES NOT COME BACK: the place it was told to keep (the guarded spot, a
+/// move that has arrived, its post) moves with it when that place is on the spot. A `Pool` post is
+/// a scavenger's job there and stays. `placed` is not touched: it was put here, or it was not.
+bool step_off_pool(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile& prof,
+                   Unit& unit, bool helm) noexcept {
+    if (helm || !ground.buildings) {
         return false;
     }
-    unit.vx = Fixed::from_raw(static_cast<std::int32_t>(request.want_dx));
-    unit.vy = Fixed::from_raw(static_cast<std::int32_t>(request.want_dy));
-    if (unit.kind == UnitKind::Turret && !turret_may_move(unit)) {
-        return true; // its gun comes off the mount first
+    const Unit* counting = pool_wanted_by(units, unit);
+    if (counting == nullptr) {
+        return false;
     }
-    unit.detour = plan.detour;
-    unit.route.age = kRouteAgeFresh; // planned from in here, or from before: again, once out
-    Step step = plan.step;
-    shove_step(units, leaving, unit, step, Whose::Any);
-    unit.x = Fixed::from_raw(
-        static_cast<std::int32_t>(std::clamp<std::int64_t>(unit.x.raw + step.dx, 0, kMaxPosRaw)));
-    unit.y = Fixed::from_raw(
-        static_cast<std::int32_t>(std::clamp<std::int64_t>(unit.y.raw + step.dy, 0, kMaxPosRaw)));
-    unit.still_ticks = 0;
+    const auto on_spot = [&unit, &counting](Fixed x, Fixed y) { // would it hold the pool there?
+        Unit there = unit;
+        there.x = x;
+        there.y = y;
+        return holds_pool_spot(there, *counting);
+    };
+    const bool keeps_place = (unit.stance == Stance::GuardAt || unit.stance == Stance::MoveTo)
+                             && on_spot(unit.guard_x, unit.guard_y);
+    const bool going = unit.vx.raw != 0 || unit.vy.raw != 0;
+    if (going && !(keeps_place && unit.stance == Stance::GuardAt)) { // a move ends once it is there
+        return false;
+    }
+    WorldGround leaving = ground;
+    leaving.asker.leaving = true;
+    const auto off_it = [&on_spot, &leaving](int tx, int ty) {
+        return leaving.factor(tx, ty) != 0 && !on_spot(tile_centre_of(tx), tile_centre_of(ty));
+    };
+    if (!walk_to_open(units, leaving, prof, unit, off_it)) {
+        return false;
+    }
+    if (keeps_place) {
+        unit.guard_x = unit.x;
+        unit.guard_y = unit.y;
+    }
+    if ((unit.post == PostKind::Place || unit.post == PostKind::Guard)
+        && on_spot(unit.post_x, unit.post_y)) {
+        unit.post_x = unit.x;
+        unit.post_y = unit.y;
+    }
     return true;
 }
 
@@ -6003,6 +6086,11 @@ void Sim::step(StepTimings* timings) {
             timings->steer_ns
                 += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - steer_from)
                        .count();
+        }
+        // G178: parked where a friend is about to deploy, it steps off.
+        if (!aloft && step_off_pool(units_, ground, prof, unit, unit.id == driven_)) {
+            held(unit);
+            continue;
         }
         if (watched) {
             UnitTick& record = traced[slot];
