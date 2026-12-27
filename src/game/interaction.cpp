@@ -557,6 +557,59 @@ void Interaction::tend(const sim::Observation& own_side) {
             pending_.insert(pending_.end(), fire.begin(), fire.end());
         }
     }
+    find_work(own_side);
+}
+
+void Interaction::find_work(const sim::Observation& own_side) {
+    if (looked_for_work_ == own_side.tick) {
+        return;
+    }
+    looked_for_work_ = own_side.tick;
+    auto on_wheels
+        = std::count_if(own_side.own.begin(), own_side.own.end(), [](const sim::UnitView& unit) {
+              return unit.kind == sim::UnitKind::Scavenger && !unit.taking_pool;
+          });
+    std::vector<sim::Pool> taken; // two in one tick do not go to one pool
+    for (const sim::UnitView& unit : own_side.own) {
+        if (!unit.free_pool.has_value() && !unit.patient.valid()) {
+            continue;
+        }
+        // What he told it this very frame is not in the view yet, and a later order would win.
+        if (std::any_of(pending_.begin(), pending_.end(),
+                        [&unit](const sim::Order& order) { return order.unit == unit.id; })) {
+            continue;
+        }
+        if (unit.free_pool.has_value() && on_wheels <= 1) {
+            if (!unit.keeps_wheels) {
+                pending_.push_back(sim::Order{unit.id, sim::orders::KeepWheels{}});
+            }
+            if (!told_last_kept_ && message().empty()) { // his own key's answer goes first
+                message_ = kLastScavengerKept;
+                told_last_kept_ = true;
+            }
+            continue;
+        }
+        const auto sent = put_to_work_.find(unit.id);
+        if (unit.id == driven_
+            || (unit.order_refused && sent != put_to_work_.end()
+                && own_side.tick < sent->second + kAutoWorkRetryTicks)) {
+            continue;
+        }
+        if (unit.free_pool.has_value()) {
+            const sim::Pool& pool = *unit.free_pool;
+            if (std::any_of(taken.begin(), taken.end(), [&pool](const sim::Pool& other) {
+                    return other.tile_x == pool.tile_x && other.tile_y == pool.tile_y;
+                })) {
+                continue; // it is offered the next one a tick later
+            }
+            taken.push_back(pool);
+            --on_wheels;
+            pending_.push_back(sim::Order{unit.id, sim::orders::Deploy{pool.tile_x, pool.tile_y}});
+        } else {
+            pending_.push_back(sim::Order{unit.id, sim::orders::Repair{unit.patient}});
+        }
+        put_to_work_[unit.id] = own_side.tick;
+    }
 }
 
 void Interaction::remember(const std::vector<sim::Order>& orders) {

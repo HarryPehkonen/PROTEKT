@@ -657,7 +657,23 @@ which cannot be undone.
   way every time; ten seconds on one tile counts as shut too. It works what its radar finds and roams on; a
   pool ends it, because the scavenger is a building then.
 
-`retaliate` still moves no worker. A service pod and a tug have no work.
+- **`retaliate`** works as `seek` does and works on UNDER FIRE: no hit breaks it off, whatever `flee_on` says (G168).
+
+A service pod and a tug have no work.
+
+**WHO DECIDES WHAT A WORKER DOES (G168): an order, then the spot you put it, then a stance you chose, then work it
+finds by itself, then nothing.**
+
+- **An idle scavenger or truck of yours goes to work.** A scavenger fetches the scrap on its radar and, with none there,
+  is sent to deploy on the nearest free pool on it; a truck is sent to mend the nearest hurt friend on its radar, and
+  runs from that by its default when it is hit. **Your last scavenger on wheels is never spent on a pool** unless you
+  order it: the notice line says `last scavenger kept for scrap`, once.
+- **One you sent somewhere is PLACED when it gets there** (a move or a guard order): it fetches nothing, takes no pool
+  and goes to mend nobody. It still flees when hit, and comes back to that spot. (A parked truck still mends what stands
+  hurt in its cone.) `8 Stance` reads PLACED at its right, and so does the plate over its head when you point at it.
+- **What lifts it:** Stop (which is a scavenger's `3 Scavenge`), any other order, or choosing a stance. On `seek`,
+  `leash` or `retaliate` a move does not place it: it works from the new spot.
+- **`stand`** does no work at all, placed or not.
 
 **`defend` HAS TWO SHAPES FOR A WORKER (G167).** When an **armed** friend on its own radar is hit, it takes a place on
 the line from where the shot came from through that friend: a **service truck BEHIND it**, three tiles past it, turned
@@ -691,7 +707,7 @@ keeps it driving on under fire (bait). (A DEPLOYED scavenger never moves again, 
 Only units that can drive and fight, and the two workers above, move for an approaching stance; anything that can drive can `withdraw`.
 **An order outranks a written stance for good** -- a unit you order anywhere (or Stop), or that a script's wave
 takes, is the order's from then on -- except a guard order, which moves its post, and a scavenger's deploy on
-a pool, which is its job, and a move for a scavenger or truck on `seek` or `leash` (G166). `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 0..100, 0 is
+a pool or a truck's repair, which are their jobs, and a move for a scavenger or truck on `seek`, `leash`, `defend` or `retaliate` (G166). `leash = N` (metres, 2..512) and `flee_on = N` (per cent, 0..100, 0 is
 NEVER) are group keys.
 
 **WHO IT SHOOTS FIRST (G163).** `target`, a key of a side (`[human]`, `[alien]`) or of a group (which outranks

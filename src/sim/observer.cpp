@@ -449,6 +449,8 @@ const char* to_string(OrderKind kind) noexcept {
         return "setposture";
     case OrderKind::SetFleeOn:
         return "setfleeon";
+    case OrderKind::KeepWheels:
+        return "keepwheels";
     }
     return "unknown";
 }
@@ -500,6 +502,16 @@ Observation observe(const Sim& sim, Side side) {
             observation.own.push_back(view);
             observation.own.back().posture = unit.posture; // G124: its own side's, nobody else's
             observation.own.back().target_choice = unit.target_choice; // G163: likewise
+            if (has_work(unit.kind)) {                                 // G168
+                const AutoWork work = auto_work(sim, unit);
+                observation.own.back().free_pool = work.pool;
+                observation.own.back().patient = work.patient;
+                observation.own.back().keeps_wheels = unit.keeps_wheels;
+                observation.own.back().taking_pool
+                    = unit.kind == UnitKind::Scavenger
+                      && (unit.stance == Stance::Deploy || unit.post == PostKind::Pool);
+                observation.own.back().order_refused = unit.route.failure != RouteFailure::None;
+            }
             continue;
         }
         observation.enemy.push_back(view);

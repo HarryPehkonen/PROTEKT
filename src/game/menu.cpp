@@ -442,6 +442,9 @@ constexpr std::array<std::string_view, 9> kPanelKeys{"1", "2", "3", "4", "5", "6
     if (live) {
         const std::optional<sim::Posture> shared = shared_posture(in.stance);
         row.right = shared.has_value() ? posture_word(*shared) : std::string{kStanceMixed};
+        if (in.stance.placed == in.stance.units) {
+            row.right = kPlaced; // G168: why it stands there; the panel still names the stance
+        }
     }
     return row;
 }
@@ -886,6 +889,7 @@ StanceSummary stance_summary(const sim::Sim& sim, std::span<const sim::UnitId> s
             bool& hidden = summary.hidden.at(static_cast<std::size_t>(row.posture));
             hidden = hidden || !offers_stance(unit->kind, row.posture);
         }
+        summary.placed += unit->placed ? 1 : 0;
         const int flee_on = unit->flee_on;
         const auto choice = std::find(kFleeOnChoices.begin(), kFleeOnChoices.end(), flee_on);
         if (choice != kFleeOnChoices.end()) {
@@ -913,12 +917,16 @@ std::string posture_word(sim::Posture posture) {
 }
 
 std::string posture_readout(const sim::Unit& unit, sim::Side viewer) {
-    const sim::Posture posture = sim::acting_posture(unit);
-    if (!unit.alive || unit.side != viewer || posture == sim::Posture::Stand
-        || !takes_stance(unit.kind)) {
+    if (!unit.alive || unit.side != viewer || !takes_stance(unit.kind)) {
         return {};
     }
-    return posture_word(posture);
+    const sim::Posture posture = sim::acting_posture(unit);
+    std::string word = posture == sim::Posture::Stand ? std::string{} : posture_word(posture);
+    if (unit.placed) { // G168: why a worker stands beside its work
+        word += word.empty() ? "" : " ";
+        word += kPlaced;
+    }
+    return word;
 }
 
 std::span<const BuildItem> build_items(Faction faction, MenuSubject subject) noexcept {

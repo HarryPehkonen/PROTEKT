@@ -623,6 +623,15 @@ struct Unit {
     /// G163: who its gun picks among what it can see and reach (`target_choice.hpp`), from the
     /// scenario's `target`. Scenario text, like `leash_raw`: neither hashed nor dumped.
     TargetChoice target_choice{};
+    /// G168: HE PUT IT HERE (`work_from`). A unit with work of its own that arrived where a
+    /// `MoveTo` or a `GuardAt` sent it, and that no stance of its own takes to work from there. Any
+    /// later order of the hull lifts it, and so does choosing a stance; a flight does not. Set for
+    /// either side (the sim cannot tell who gives an order). Hashed and dumped only while set, so a
+    /// battle in which no worker was moved hashes and dumps as before.
+    bool placed{};
+    /// G168: this scavenger takes no pool of its OWN accord (`orders::KeepWheels`): the commander
+    /// that said so hands the pools out. Hashed and dumped only while set.
+    bool keeps_wheels{};
 };
 
 /// G165: A WORKER is a kind that drives and carries no weapon. The six there are;
@@ -651,11 +660,13 @@ struct Unit {
 }
 
 /// G166: whether `posture` sends a unit of `kind` after its WORK: `seek`, `hunt` and `leash`, for a
-/// kind that has some. `retaliate` and `defend` wait for a hit and name no work: `defend` is
-/// `shields`, and `retaliate` moves no worker.
+/// kind that has some, and since G168 `retaliate`, which works as `seek` does and lets no hit break
+/// it off (no row of the table that approaches ever flees). `defend` names no work: it is
+/// `shields`.
 [[nodiscard]] constexpr bool works_on(UnitKind kind, Posture posture) noexcept {
     return has_work(kind)
-           && (posture == Posture::Seek || posture == Posture::Hunt || posture == Posture::Leash);
+           && (posture == Posture::Seek || posture == Posture::Hunt || posture == Posture::Leash
+               || posture == Posture::Retaliate);
 }
 
 /// G167: whether `posture` has a unit of `kind` STAND BY AN ARMED FRIEND that is hit, having no gun
@@ -717,6 +728,42 @@ struct Unit {
 [[nodiscard]] constexpr bool holds_return_state(const Unit& unit) noexcept {
     return unit.post != PostKind::None || unit.alarm || unit.flee || unit.provoked
            || unit.posture_leg != PostureLeg::Free;
+}
+
+/// G166: whether `unit` is one its STANCE sends to work: on a row that does (`works_on`), with no
+/// order holding it. Nobody drives it: the caller says so. G167: or one on `defend` (`shields`),
+/// which has no work: it stands by at its post, and does not leave it for a pile or a pool.
+[[nodiscard]] constexpr bool works_by_stance(const Unit& unit) noexcept {
+    return (works_on(unit.kind, unit.posture) || shields(unit.kind, unit.posture))
+           && unit.posture_leg != PostureLeg::Ordered;
+}
+
+/// G168: WHO DECIDES WHAT A WORKER DOES NOW. THE RULE, and the one place it is written (Harri: "Yes
+/// to all, but 'hold' it something should make it refrain, to stay in the spot I put it"):
+/// ORDER > THE SPOT HE PUT IT > A STANCE HE CHOSE > AUTO-WORK > NOTHING.
+enum class WorkFrom : std::uint8_t {
+    Order,   ///< it is on an errand it was given (or, on its default, running from a hit)
+    Spot,    ///< it was put here (`Unit::placed`): it stays, and does no work
+    Stance,  ///< `seek`, `leash`, `hunt`, `retaliate` or `defend` chooses for it (`work_step`)
+    Auto,    ///< nobody said anything: it finds work by itself
+    Nothing, ///< `stand`, or a kind with no work
+};
+
+[[nodiscard]] constexpr WorkFrom work_from(const Unit& unit) noexcept {
+    if (!has_work(unit.kind)) {
+        return WorkFrom::Nothing;
+    }
+    // A trip to a pile is nobody's order (`scavenge_step` makes it): it asks who may end it.
+    if (unit.stance != Stance::Idle && unit.stance != Stance::Fetch) {
+        return WorkFrom::Order;
+    }
+    if (unit.placed) {
+        return WorkFrom::Spot;
+    }
+    if (works_by_stance(unit)) {
+        return WorkFrom::Stance;
+    }
+    return unit.posture == Posture::Stand ? WorkFrom::Nothing : WorkFrom::Auto;
 }
 
 /// G165: a worker at rest on its kind's default: nothing pending, nowhere to be. Its posture and

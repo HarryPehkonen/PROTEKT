@@ -51,6 +51,7 @@ constexpr std::array<VerbInfo, kOrderKindCount> kVerbs{{
     {"cancelsite", OrderKind::CancelSite},
     {"setposture", OrderKind::SetPosture},
     {"setfleeon", OrderKind::SetFleeOn},
+    {"keepwheels", OrderKind::KeepWheels},
 }};
 
 const VerbInfo* find_verb(OrderKind kind) {
@@ -118,6 +119,8 @@ OrderPayload blank_payload(OrderKind kind) {
         return orders::SetPosture{};
     case OrderKind::SetFleeOn:
         return orders::SetFleeOn{};
+    case OrderKind::KeepWheels:
+        return orders::KeepWheels{};
     }
     return orders::Stop{};
 }
@@ -191,6 +194,8 @@ OrderPayload payload_from(OrderKind kind, const OrderFields& f) {
         return orders::SetFleeOn{static_cast<std::uint8_t>(
             per_cent < 0 ? int{UINT8_MAX} : std::min(per_cent, int{UINT8_MAX}))};
     }
+    case OrderKind::KeepWheels:
+        return orders::KeepWheels{};
     }
     return orders::Stop{};
 }

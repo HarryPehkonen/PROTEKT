@@ -30,6 +30,13 @@ inline constexpr sim::Tick kManualShotIntervalTicks = 8;
 /// controllers use. Between beats nothing is emitted; the sim's own aim and cooldown carry on.
 inline constexpr sim::Tick kDefendCadence = sim::kThinkBeatTicks;
 
+/// G168: how long a worker whose way to its work was refused waits before `tend` sends it out
+/// again: thirty seconds, for a refused way is a search of the whole map.
+inline constexpr sim::Tick kAutoWorkRetryTicks = 30 * sim::kTicksPerSecond;
+
+/// G168: the notice when his last scavenger on wheels is not given a pool it could have had.
+inline constexpr std::string_view kLastScavengerKept = "last scavenger kept for scrap";
+
 /// What the HUD says while G is armed. Shown the whole time `Interaction::go_armed()` is true.
 inline constexpr std::string_view kGoPrompt = "go where? 0-9 for a mark.";
 
@@ -200,6 +207,15 @@ public:
     /// FocusFire sets no stance and no destination: the tank fires from where it stands, never
     /// pursues, and a target that leaves range is simply not shot at. It never overrides an order
     /// the player gave.
+    ///
+    /// And G168 THE AUTO-WORK OF HIS SIDE: a worker of his that is idle and whose work is its own
+    /// to find (`sim::work_from`: not placed, on no stance that says otherwise) is given it as an
+    /// ORDER -- a scavenger that sees no scrap `Deploy` on the nearest free pool on its radar, a
+    /// service truck `Repair` on the nearest hurt friend on its own (`sim::auto_work`). They are
+    /// not his orders: nothing remembers them, and neither places a unit. A POOL IS FOR EVER, so
+    /// his last scavenger on wheels is never spent on one: it is told `KeepWheels`, which stops the
+    /// sim's own idle rule too, and `kLastScavengerKept` says so, once. A worker refused the way is
+    /// not sent again for `kAutoWorkRetryTicks`. The driven one is sent nowhere.
     void tend(const sim::Observation& own_side);
 
     /// Drain the orders this input implied. Empty when nothing was asked, or when the last thing
@@ -469,6 +485,9 @@ private:
     /// replaces the first, as `refuse` already does.
     void refuse_owned(std::string why);
 
+    /// G168: `tend`'s half for the workers (see there).
+    void find_work(const sim::Observation& own_side);
+
     /// Record what the player ordered `orders` to do, for the return leg: a Stop forgets, and the
     /// driven tank is never recorded.
     void remember(const std::vector<sim::Order>& orders);
@@ -478,6 +497,11 @@ private:
     sim::UnitId readout_lock_{}; ///< the asset whose readout `T` holds up; none when zero
     std::map<sim::UnitId, sim::OrderPayload> remembered_; ///< each unit's last player order
     std::set<sim::UnitId> retreating_;                    ///< tanks sent home and not yet healed
+    /// G168: when each worker was last sent to work by `tend`, and the tick it last looked: two
+    /// frames of one tick must not order twice.
+    std::map<sim::UnitId, sim::Tick> put_to_work_;
+    std::optional<sim::Tick> looked_for_work_;
+    bool told_last_kept_{false}; ///< `kLastScavengerKept` has been said
     cmd::Selection selection_;
     Weapon weapon_{Weapon::Gun};
     std::vector<sim::Order> pending_;

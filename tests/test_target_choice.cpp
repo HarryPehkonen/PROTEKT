@@ -161,10 +161,11 @@ TEST_F(TargetChoiceRule, ArmedIsTheKindsWeapon) {
 }
 
 TEST_F(TargetChoiceRule, NearestHashesAsItDidBeforeThereWasAChoice) {
-    // Recorded on e23edc8, the commit before G163: this battle, 600 ticks. G165: its scavenger is
-    // told to `stand`, as every scavenger did then; left to its kind it would run when it is shot.
+    // Recorded on e23edc8, the commit before G163: this battle, 600 ticks. Its scavenger
+    // never flees, as none did then (G165). G168: it was told to `stand` for that, but `stand` now
+    // means no work, and a scavenger did collect then. The hash is the one recorded.
     Spawn scavenger = kNearScavenger;
-    scavenger.posture = Posture::Stand;
+    scavenger.flee_on = 0;
     Sim sim = build({shooter(TargetChoice::Nearest), Spawn{UnitKind::Turret, Side::Player, 96, 103},
                      scavenger, kFarTank, Spawn{UnitKind::MortarBike, Side::Enemy, 108, 104}});
     for (int tick = 0; tick < 600; ++tick) {

@@ -276,6 +276,15 @@ struct SetFleeOn {
     std::uint8_t per_cent{kDefaultFleeOn};
 };
 
+/// G168: KEEP YOUR WHEELS: the scavenger takes no pool of its own accord from now on
+/// (`Unit::keeps_wheels`), because whoever commands it hands the pools out. A pool is for ever, and
+/// the player's side (`Interaction::tend`) never spends its last wheeled scavenger on one by
+/// itself; the sim's own idle rule (`auto_deploy_step`) cannot hold back, or every battle recorded
+/// before this would replay to another end. It is no order of the hull (`orders_the_hull`): it
+/// still fetches scrap, still obeys a `Deploy`, and is not placed by it. Empty; never taken back,
+/// because the same commander's `Deploy` is what spends it. Refused for any other kind.
+struct KeepWheels {};
+
 } // namespace orders
 
 using OrderPayload
@@ -284,7 +293,8 @@ using OrderPayload
                    orders::FireLob, orders::Deploy, orders::Recycle, orders::FireFan,
                    orders::FireRocket, orders::TakeControl, orders::Build, orders::Undeploy,
                    orders::Defend, orders::CancelBuild, orders::Repair, orders::Place, orders::Jump,
-                   orders::Boost, orders::CancelSite, orders::SetPosture, orders::SetFleeOn>;
+                   orders::Boost, orders::CancelSite, orders::SetPosture, orders::SetFleeOn,
+                   orders::KeepWheels>;
 
 /// How each payload alternative is named and reported. This is the payload's index, in the
 /// payload's order, and the assertions below make that true rather than intended.
@@ -328,9 +338,11 @@ enum class OrderKind : std::uint8_t {
     /// Appended after CancelSite, never inserted, for the reason every value above was (G126).
     SetPosture = 24,
     SetFleeOn = 25,
+    /// Appended after SetFleeOn, never inserted, for the reason every value above was (G168).
+    KeepWheels = 26,
 };
 
-inline constexpr std::size_t kOrderKindCount = static_cast<std::size_t>(OrderKind::SetFleeOn) + 1;
+inline constexpr std::size_t kOrderKindCount = static_cast<std::size_t>(OrderKind::KeepWheels) + 1;
 
 static_assert(std::variant_size_v<OrderPayload> == kOrderKindCount,
               "every alternative needs a kind, and every kind an alternative");
@@ -367,6 +379,7 @@ static_assert(std::is_same_v<PayloadOf<OrderKind::Boost>, orders::Boost>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::CancelSite>, orders::CancelSite>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::SetPosture>, orders::SetPosture>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::SetFleeOn>, orders::SetFleeOn>);
+static_assert(std::is_same_v<PayloadOf<OrderKind::KeepWheels>, orders::KeepWheels>);
 
 /// The kind is the payload's own index. There is no second field that can disagree with it, which
 /// is precisely what the flat record could not promise.

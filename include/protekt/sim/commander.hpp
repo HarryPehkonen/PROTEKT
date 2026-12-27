@@ -50,6 +50,15 @@ struct UnitView {
     bool building{false};
     /// G163: the unit's `target` (`target_choice.hpp`) -- for an OWN unit only, like `posture`.
     TargetChoice target_choice{};
+    /// G168: THE WORK AN IDLE WORKER WOULD FIND BY ITSELF (`auto_work`) -- for an OWN unit only:
+    /// the pool a scavenger would take, or the hurt friend a truck would mend. Neither for a unit
+    /// on an errand, one he placed, one on `stand` and one its stance sends to work. Last, and
+    /// empty by default, so a hand-built view has nothing to do.
+    std::optional<Pool> free_pool{};
+    UnitId patient{};
+    bool keeps_wheels{};  ///< G168: `Unit::keeps_wheels`, for an own unit only
+    bool taking_pool{};   ///< G168: a scavenger as good as spent: on its way to a pool, or posted
+    bool order_refused{}; ///< G168: its last errand ended for want of a way there
 };
 
 struct Observation {

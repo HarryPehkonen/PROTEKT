@@ -724,4 +724,21 @@ private:
     std::array<std::uint32_t, 2> collected_{};
 };
 
+/// G168: THE WORK AN IDLE WORKER WOULD FIND BY ITSELF: a pool to deploy on, or a hurt friend to
+/// mend, or neither.
+struct AutoWork {
+    std::optional<Pool> pool{};
+    UnitId patient{};
+};
+
+/// G168: what `unit` would go to now, being idle with its work its own to find (`work_from`,
+/// `WorkFrom::Auto`), by the searches the sim itself uses:
+///   - a SCAVENGER, with no scrap on its radar: the nearest free pool there (`auto_deploy_step`'s
+///     own test);
+///   - a SERVICE TRUCK, not running and not cornered: the nearest hurt friend on its own radar
+///     (`next_patient`), but not one standing where it has just been refused the way.
+/// A question only. `observe` puts the answer in the unit's view, and the player's side makes the
+/// orders of it (`Interaction::tend`).
+[[nodiscard]] AutoWork auto_work(const Sim& sim, const Unit& unit) noexcept;
+
 } // namespace protekt::sim

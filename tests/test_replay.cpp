@@ -182,6 +182,7 @@ TEST(Replay, EveryOrderKindSurvivesARoundTripAndNoneIsDropped) {
         Command{24, Order{UnitId{9}, orders::CancelSite{}}},
         Command{25, Order{UnitId{2}, orders::SetPosture{Posture::Leash}}},
         Command{26, Order{UnitId{3}, orders::SetFleeOn{75}}},
+        Command{27, Order{UnitId{4}, orders::KeepWheels{}}},
     };
     ASSERT_EQ(r.commands.size(), kOrderKindCount) << "this test must cover every kind";
     for (std::size_t i = 0; i < r.commands.size(); ++i) {

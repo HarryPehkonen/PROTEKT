@@ -173,8 +173,8 @@ TEST(Scavenger, AWreckIsBankedPieceByPieceOnTrips) {
 
 TEST(Scavenger, AnOrderOutranksScavengingEvenOverScrap) {
     // Told to go somewhere, it goes there and takes NOTHING on the way: only an idle scavenger
-    // collects, and the player leads it to new litter with an order. G145: the order ends when it
-    // arrives, so THERE it is idle, and collects what it was led to (it used to stand on it).
+    // collects. G145: the order ends when it arrives. G168: he PUT it there, so it stays, with the
+    // litter beside it, until he says `Stop` ("3 Scavenge").
     Sim sim = Sim::create(fetch_battle());
     ASSERT_TRUE(step_until(sim, 600, [](const Sim& s) { return !s.scraps().empty(); }));
     const std::size_t pieces = sim.scraps().size();
@@ -189,8 +189,14 @@ TEST(Scavenger, AnOrderOutranksScavengingEvenOverScrap) {
     }
     EXPECT_GT(driving, 0) << "it was there already: the setup is wrong";
     EXPECT_LT(driving, 600) << "it never arrived";
+    // G168: it was put there, so it stays and takes nothing until `Stop` sets it working.
+    for (int tick = 0; tick < 600; ++tick) {
+        sim.step();
+    }
+    EXPECT_EQ(sim.scraps().size(), pieces) << "placed: it leaves what lies there";
+    sim.enqueue(Order{sim.units().at(1).id, protekt::sim::orders::Stop{}});
     EXPECT_TRUE(step_until(sim, 600, [](const Sim& s) { return s.scraps().empty(); }))
-        << "arrived, it is idle: it collects what lies there";
+        << "told to scavenge again: it collects what lies there";
 }
 
 TEST(Scavenger, TwoRunsOfTheSameBattleBankTheSameOre) {

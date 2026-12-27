@@ -1246,6 +1246,10 @@ public:
         if (session_.message() == game::kRefusalStillBuilding) {
             hold_notice(std::string(game::kRefusalStillBuilding));
         }
+        // G168: said once, unasked, so it has to stay long enough to be read.
+        if (session_.message() == game::kLastScavengerKept) {
+            hold_notice(std::string(game::kLastScavengerKept));
+        }
         if (stopped && session_.message() != capped) {
             out << "protekt-game: " << capped << '\n';
         }

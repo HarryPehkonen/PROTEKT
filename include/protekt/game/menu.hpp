@@ -307,6 +307,10 @@ static_assert(std::all_of(kFleeOnChoices.begin(), kFleeOnChoices.end(), [](int c
 /// "0%" would look like a bug rather than a decision.
 [[nodiscard]] std::string flee_on_text(int per_cent);
 
+/// G168: what a unit he put where it stands reads (`sim::Unit::placed`): over its head, after its
+/// posture, and at the right of `8 Stance` when the whole selection is.
+inline constexpr std::string_view kPlaced = "PLACED";
+
 /// What the selection's units stand on, for the `8 Stance` row and the two panels. Counted over
 /// the units a stance can be set for: the selection's living units of the player's side that take
 /// a stance (`takes_stance`), and NEVER the driven craft -- he drives that one by hand.
@@ -319,6 +323,7 @@ struct StanceSummary {
     /// G165: the postures SOME counted unit is not offered (`offers_stance`), by `sim::Posture`
     /// value: the panel draws only what every one of them may take.
     std::array<bool, sim::kPostures.size()> hidden{};
+    int placed{}; ///< G168: how many stand where he put them (`sim::Unit::placed`)
 };
 
 /// The summary of `selected` (ids not in the sim, dead, the enemy's, the driven one and kinds
@@ -337,7 +342,8 @@ stance_summary(const sim::Sim& sim, std::span<const sim::UnitId> selected, sim::
 /// G126: THE POSTURE READOUT -- the word the HUD writes over a pointed-at unit (requirement 5),
 /// or empty. Only for the VIEWER's own units (an enemy's posture is not his to read) and only when
 /// it is not `stand`. G165: a worker's default is a word like any other (WITHDRAW, BOLT: it says
-/// why the unit will run); and a kind no stance moves, a building, wears none.
+/// why the unit will run); and a kind no stance moves, a building, wears none. G168: a worker he
+/// put where it stands reads PLACED after it ("WITHDRAW PLACED"), whatever its posture.
 [[nodiscard]] std::string posture_readout(const sim::Unit& unit, sim::Side viewer);
 
 /// Everything the rows are a function of. No file, no clock, no sim: the caller derives each field

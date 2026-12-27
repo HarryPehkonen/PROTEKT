@@ -91,7 +91,9 @@ inline constexpr std::array<PostureRow, 8> kPostures{{
      "scavenger or service truck works inside it"},
     {"retaliate", Posture::Retaliate, Trigger::Damaged, Movement::Approach, ReturnsOn::RadarClear,
      "ignores what it sees until it is HIT; then it goes to where the shot came from, fights "
-     "what its radar finds, walks back when its radar is clear, and stays provoked all battle"},
+     "what its radar finds, walks back when its radar is clear, and stays provoked all battle; a "
+     "scavenger or service truck works as on seek, and no hit breaks it off, whatever flee_on "
+     "says"},
     {"defend", Posture::Defend, Trigger::AllyDamaged, Movement::Approach, ReturnsOn::RadarClear,
      "when a friend on its OWN radar is hit, goes to the place the friend was hit FROM, and "
      "walks back to its post when its radar is clear; for an ARMED friend a service truck goes "
