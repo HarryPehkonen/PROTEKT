@@ -574,7 +574,9 @@ struct Unit {
     Fixed post_y{};
     /// G125: A HIT TO ANSWER, pending the unit's next posture beat: the TILE the shot came from
     /// (the shooter's, as the bolt landed). `retaliate` sets it on its own hit, `defend` when a
-    /// friend on its own radar is hit. Hashed only while `holds_return_state`.
+    /// friend on its own radar is hit. G173: a kind that runs from the hostile
+    /// (`runs_from_hostile`) keeps the place alone, with `flee`. Hashed only while
+    /// `holds_return_state`.
     bool alarm{};
     std::int16_t alarm_x{};
     std::int16_t alarm_y{};
@@ -585,8 +587,9 @@ struct Unit {
     /// on it acts on what its own radar sees, as `seek` does. Never cleared.
     bool provoked{};
     /// G155: WHO IT IS RUNNING TO: the service bay or truck a flight (`PostureLeg::Flee`) is to, so
-    /// a truck that drives off is followed and a dead one given up; none on a flight to its post.
-    /// Hashed only while set. A dump does not write it: replaying the commands rebuilds it.
+    /// a truck that drives off is followed and a dead one given up; none on a flight to its post,
+    /// or (G173) away from a hostile. Hashed only while set. A dump does not write it: replaying
+    /// the commands rebuilds it.
     UnitId refuge{};
     /// G167: THE FRIEND A WORKER ON `defend` STANDS BY (`shields`), and where that friend stood
     /// when its spot was last chosen (`defend_spot`): two tiles from there it is chosen again. The
@@ -650,6 +653,15 @@ struct Unit {
         return false;
     }
 }
+
+/// G173: A KIND THAT RUNS AWAY FROM THE ENEMY (Harri: "run away to "safety", meaning away from the
+/// enemy or whatever"), not towards a mender: the builder and the recycler on wheels, which a side
+/// can least afford to drive through a gun to its base. Every other kind's flight is G155's.
+[[nodiscard]] constexpr bool runs_from_hostile(UnitKind kind) noexcept {
+    return kind == UnitKind::Constructor || kind == UnitKind::Recycler;
+}
+/// G173: how far that flight goes, in tiles, at most.
+inline constexpr int kSafetyTiles = 20;
 
 /// G166: A WORKER WHOSE WORK IS A TARGET, as an enemy is a gun's (`work_target`, sim.cpp): the
 /// scavenger's is scrap and pools, the service truck's a hurt friend. The pod and the tug have none

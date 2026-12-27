@@ -1,3 +1,4 @@
+#include "protekt/sim/posture.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
 #include "protekt/sim/timings.hpp"
@@ -76,6 +77,9 @@ struct Field {
         spawn.kind = add.kind;
         spawn.tile_x = row.x + add.dx;
         spawn.tile_y = row.y + add.dy;
+        if (add.kind == UnitKind::Recycler) {
+            spawn.posture = Posture::Stand; // G173: a target here, and a shot one now runs away
+        }
         scenario.spawns.push_back(spawn);
     }
     Field out{};

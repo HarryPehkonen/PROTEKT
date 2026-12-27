@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "protekt/sim/posture.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
 
@@ -54,6 +55,11 @@ constexpr int kWindow = 60;
     Scenario scenario{};
     scenario.seed = kSeed;
     scenario.spawns = std::move(spawns);
+    for (Spawn& spawn : scenario.spawns) {
+        if (spawn.kind == UnitKind::Recycler) {
+            spawn.posture = Posture::Stand; // G173: a target here, and a shot one now runs away
+        }
+    }
     return Sim::create(scenario);
 }
 

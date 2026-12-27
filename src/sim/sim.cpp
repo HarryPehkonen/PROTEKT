@@ -4749,6 +4749,33 @@ void run_to(const std::vector<Unit>& units, Unit& unit, const Unit& mender,
     return true;
 }
 
+struct WorkField;
+
+/// G173: AWAY FROM THE HOSTILE (below, with the roam's geometry).
+void run_clear(const std::vector<Unit>& units, Unit& unit, const WorkField& field,
+               std::uint64_t seed) noexcept;
+
+/// G173: THE FLIGHT FROM A HOSTILE IS LOOKED AT AGAIN, once a beat. It is aimed again only when the
+/// nearest hostile on the unit's own radar is now closer to the goal than to the unit. Once it
+/// stands where it ran to (or was refused the way) there is no aim left, and a new HIT begins a new
+/// flight: a gun that came after it finds it running again.
+void keep_clear(const std::vector<Unit>& units, Unit& unit, bool hit, const WorkField& field,
+                std::uint64_t seed) noexcept {
+    const bool there = unit.stance != Stance::MoveTo
+                       || within_tiles(unit, unit.guard_x, unit.guard_y, kPostureArriveTiles);
+    if (there) {
+        if (hit) {
+            run_clear(units, unit, field, seed);
+        }
+        return;
+    }
+    std::int64_t d2 = 0;
+    const Unit* hostile = nearest_contact(units, unit, seed, d2, [](const Unit&) { return true; });
+    if (hostile != nullptr && dist2(hostile->x, hostile->y, unit.guard_x, unit.guard_y) < d2) {
+        run_clear(units, unit, field, seed);
+    }
+}
+
 /// G125: `Movement::Flee` at the beat (`withdraw`, `bolt`, and the posted scavenger's default). For
 /// `bolt` (G165, `Trigger::Radar`) a hostile on its OWN radar is enough, whatever its `flee_on`;
 /// for both, a hit at or
@@ -4762,7 +4789,9 @@ void run_to(const std::vector<Unit>& units, Unit& unit, const Unit& mender,
 /// body to run with: the hit waits for it (and is dropped once it is deployed for good). A unit
 /// whose `flee_on` is NEVER (G148) never runs: told so with a hit still to answer it drops the hit,
 /// and told so on the run it turns round and takes the return leg.
-void flee_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row,
+/// G173: a Constructor or a wheeled recycler (`runs_from_hostile`) runs to no mender and to no
+/// post, but AWAY from the hostile (`run_clear`, `keep_clear`); all the rest is the same.
+void flee_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row, const WorkField& field,
                std::uint64_t seed) noexcept {
     if (unit.kind == UnitKind::Scavenger && unit.deploy_ticks != 0) {
         return;
@@ -4778,8 +4807,10 @@ void flee_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row,
     std::int64_t d2 = 0;
     const auto any = [](const Unit&) { return true; };
     if (unit.posture_leg == PostureLeg::Flee) {
-        unit.flee = false; // already running
-        if (!keep_to_refuge(units, unit, seed)) {
+        const bool hit = std::exchange(unit.flee, false); // already running
+        if (runs_from_hostile(unit.kind)) {
+            keep_clear(units, unit, hit, field, seed);
+        } else if (!keep_to_refuge(units, unit, seed)) {
             return;
         }
         const bool there = unit.stance != Stance::MoveTo
@@ -4808,6 +4839,10 @@ void flee_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row,
         unit.post_y = unit.guard_y;
     } else if (unit.post == PostKind::None) {
         post_where_it_stands(unit); // G165: an order put it here, so here is where it comes back to
+    }
+    if (runs_from_hostile(unit.kind)) {
+        run_clear(units, unit, field, seed);
+        return;
     }
     if (const Unit* mender = nearest_mender(units, unit)) {
         run_to(units, unit, *mender, seed);
@@ -5041,14 +5076,14 @@ constexpr std::uint8_t kRoamHeldBeats = 10 * kTicksPerSecond / kThinkBeatTicks;
                      Fixed::from_raw(static_cast<std::int32_t>(y))};
 }
 
-/// G166: how many tiles, up to `kRoamLegTiles`, the unit can drive STRAIGHT along (dx, dy) from
+/// G166: how many tiles, up to `most`, the unit can drive STRAIGHT along (dx, dy) from
 /// where it stands: ground it may enter and edges it may climb, by the planner's own rule for a leg
 /// (`route_leg_open`), and on the map.
 [[nodiscard]] int open_way(const WorldGround& ground, const Unit& unit, std::int32_t dx,
-                           std::int32_t dy) noexcept {
+                           std::int32_t dy, int most) noexcept {
     const TileXY here = tile_of(unit.x, unit.y);
     int open = 0;
-    for (int tiles = 1; tiles <= kRoamLegTiles; ++tiles) {
+    for (int tiles = 1; tiles <= most; ++tiles) {
         const std::optional<ScootSpot> at = roam_point(unit, dx, dy, tiles);
         if (!at.has_value() || !route_leg_open(ground, here, tile_of(at->x, at->y))) {
             break;
@@ -5056,6 +5091,60 @@ constexpr std::uint8_t kRoamHeldBeats = 10 * kTicksPerSecond / kThinkBeatTicks;
         open = tiles;
     }
     return open;
+}
+
+/// G173: WHERE SAFETY IS (Harri: "away from the enemy or whatever"): from the nearest hostile on
+/// the unit's OWN radar, or with none there from the place the hit came from
+/// (`alarm_x/alarm_y`), straight on through the unit and out to the farthest tile it can drive to
+/// in a straight line (`open_way`: standable and reached with no way round, which could lead past
+/// the gun), at most `kSafetyTiles`. A line shut within `kPostureArriveTiles` is BLOCKED: a goal
+/// that near is one it stands at already. Then 45 degrees left of it is tried, then right, then 90
+/// left, then right; none when all five are blocked. Integers, and no draw.
+[[nodiscard]] std::optional<ScootSpot> safety_from(const std::vector<Unit>& units, const Unit& unit,
+                                                   const WorkField& field,
+                                                   std::uint64_t seed) noexcept {
+    std::int64_t d2 = 0;
+    const Unit* hostile = nearest_contact(units, unit, seed, d2, [](const Unit&) { return true; });
+    const std::int64_t from_x
+        = hostile != nullptr ? hostile->x.raw : tile_centre_of(unit.alarm_x).raw;
+    const std::int64_t from_y
+        = hostile != nullptr ? hostile->y.raw : tile_centre_of(unit.alarm_y).raw;
+    const std::int64_t dx = unit.x.raw - from_x;
+    const std::int64_t dy = dx == 0 && unit.y.raw == from_y ? 1 : unit.y.raw - from_y;
+    const std::array<std::array<std::int64_t, 2>, 5> ways{
+        {{dx, dy}, {dx - dy, dy + dx}, {dx + dy, dy - dx}, {-dy, dx}, {dy, -dx}}};
+    const WorldGround ground = ground_of(seed, units, field.terrain, unit, Fixed::zero());
+    for (const auto& [way_x, way_y] : ways) {
+        std::int32_t x = 0;
+        std::int32_t y = 0;
+        scale_heading(way_x, way_y, x, y);
+        const int tiles = open_way(ground, unit, x, y, kSafetyTiles);
+        if (tiles <= kPostureArriveTiles) {
+            continue;
+        }
+        if (const std::optional<ScootSpot> goal = roam_point(unit, x, y, tiles)) {
+            return goal;
+        }
+    }
+    return std::nullopt;
+}
+
+/// G173: the unit's own MoveTo to safety (`safety_from`), as a flight. With nowhere to run it
+/// stays: `Cornered` where it stood, and one that was already on a leg stops and takes the return
+/// leg when its radar is clear.
+void run_clear(const std::vector<Unit>& units, Unit& unit, const WorkField& field,
+               std::uint64_t seed) noexcept {
+    if (const std::optional<ScootSpot> goal = safety_from(units, unit, field, seed)) {
+        apply_posted(unit, Stance::MoveTo, goal->x, goal->y, Fixed{}, Fixed{});
+        unit.posture_leg = PostureLeg::Flee;
+        return;
+    }
+    if (unit.posture_leg == PostureLeg::Flee || unit.posture_leg == PostureLeg::Return) {
+        posture_halt(unit);
+        unit.posture_leg = PostureLeg::Flee;
+        return;
+    }
+    unit.posture_leg = PostureLeg::Cornered;
 }
 
 /// G166: `Movement::Roam` at the beat (Harri: "keep the last direction, and keep going that way.
@@ -5113,7 +5202,7 @@ void roam_step(const std::vector<Unit>& units, Unit& unit, const WorkField& fiel
     const std::size_t first = shut ? 1 : 0;
     for (std::size_t turn = first; turn < headings.size(); ++turn) {
         const auto [x, y] = headings.at(turn);
-        const int tiles = open_way(ground, unit, x, y);
+        const int tiles = open_way(ground, unit, x, y, kRoamLegTiles);
         const std::optional<ScootSpot> goal = roam_point(unit, x, y, tiles);
         if (tiles >= kRoamLeastTiles && goal.has_value()) {
             drive(turn, *goal);
@@ -5407,6 +5496,13 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
             != 0) {
             continue;
         }
+        if (unit.stance == Stance::Build) {
+            // G173: AN ORDER OUTRANKS A STANCE, and `Place` is one that leaves the hull's legs
+            // alone (`orders_the_hull`): a run under way is over, or its return leg would walk the
+            // builder off its site; and where it built is the spot it comes back to from now on.
+            unit.posture_leg = PostureLeg::Free;
+            unit.post = PostKind::None;
+        }
         if (!free_to_act(unit)) {
             // G165: a worker on its default is under an order: what hits it on the way is not kept
             // to be run from once it has arrived. A trip to a pile is its own idea: that hit waits.
@@ -5421,7 +5517,7 @@ void posture_step(std::vector<Unit>& units, std::uint64_t seed, std::uint32_t ti
         }
         const PostureRow& row = posture_row(posture);
         if (row.movement == Movement::Flee) {
-            flee_step(units, unit, row, seed);
+            flee_step(units, unit, row, field, seed);
         } else if (works_on(unit.kind, posture)) {
             work_step(units, unit, field, seed);
         } else if (shields(unit.kind, posture)) {
@@ -5511,7 +5607,8 @@ void ward_hit(const std::vector<Unit>& units, Unit& unit, const Unit& victim, st
 ///   - the victim, if it acts on `damaged` and approaches (`retaliate`), is PROVOKED for good and
 ///     given the place as its alarm;
 ///   - the victim, if it acts on a flee row, is told to run (`Unit::flee`) when the hit left its
-///     hull at or below its `flee_on` (`hull_at_or_below`, integers);
+///     hull at or below its `flee_on` (`hull_at_or_below`, integers), and G173: one that runs from
+///     the hostile (`runs_from_hostile`) keeps the place;
 ///   - every friend of the victim acting on `ally_damaged` (`defend`) that has the victim ON ITS
 ///     OWN RADAR (`on_own_radar`, never the side's knowledge) is given the place as its alarm.
 ///     G167: a worker among them (`shields`) is given the friend too, and only an ARMED one that
@@ -5550,6 +5647,10 @@ void posture_hits(std::vector<Unit>& units, const std::vector<Impact>& impacts,
             if (row.movement == Movement::Flee
                 && hull_at_or_below(impact.victim_hp, profile(victim->kind).hp, victim->flee_on)) {
                 victim->flee = true;
+                if (runs_from_hostile(victim->kind)) { // G173: a long shot is run from all the same
+                    victim->alarm_x = from_x;
+                    victim->alarm_y = from_y;
+                }
             }
         }
         if (!defenders) {

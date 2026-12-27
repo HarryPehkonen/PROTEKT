@@ -640,6 +640,10 @@ rows of one table (trigger / movement / returns on), and `protekt-game --help` a
   **0 is NEVER**: it stands and fights however badly hurt), it runs to the nearest friendly SERVICE BAY OR SERVICE TRUCK (never a factory: it does not mend); a truck
   that drives off is followed. There, when its radar is clear, it walks back. With neither, it goes to its post,
   and at its post it stands and fights, and the battle log says so (`tick T cornered unit N ...`).
+  **A Constructor and an undeployed recycler run AWAY FROM THE ENEMY instead (G173)**, to no bay and no post: from
+  the nearest hostile on their own radar (or, with none there, from where the shot came from), straight on for up
+  to 20 tiles; where that way is shut, 45 degrees left, then right, then 90 left, then right; shut on all five they stay.
+  One that is driving to a site or building it is under an order and does not run.
 - **`bolt`** (radar / flee / radar_clear) -- `withdraw` that does not wait to be hit (G165): it runs to the same
   places as soon as a hostile (any: a building or an unarmed one too) is on its OWN radar, and comes back when
   its radar is clear. A hit runs it too, by `flee_on`; `flee_on = 0` stops only that half.

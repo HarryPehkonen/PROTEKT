@@ -101,7 +101,8 @@ inline constexpr std::array<PostureRow, 8> kPostures{{
     {"withdraw", Posture::Withdraw, Trigger::Damaged, Movement::Flee, ReturnsOn::RadarClear,
      "hit with its hull at or below flee_on per cent (unless the group says, 25, and 100 for a "
      "worker with no gun; 0 is NEVER), it runs to the nearest friendly service bay or service "
-     "truck, or with neither to its post; back when its radar is clear"},
+     "truck, or with neither to its post; a constructor or a recycler runs AWAY from the nearest "
+     "hostile instead, up to 20 tiles; back when its radar is clear"},
     {"bolt", Posture::Bolt, Trigger::Radar, Movement::Flee, ReturnsOn::RadarClear,
      "runs where 'withdraw' runs, but as soon as a hostile is on its OWN radar, before it is hit; "
      "back when its radar is clear"},
@@ -145,7 +146,7 @@ enum class PostureLeg : std::uint8_t {
     Approach = 1, ///< the posture's own errand: the stance (MoveTo, or Idle in range) is its doing
     Ordered = 2,  ///< an explicit order reached it: AN ORDER OUTRANKS A STANCE, for good
     Return = 3,   ///< G125: THE RETURN LEG -- a MoveTo to `Unit::post`, and it resumes there
-    Flee = 4,     ///< G125: running from a hit (`Movement::Flee`), to its refuge
+    Flee = 4,     ///< G125: running from a hit (`Movement::Flee`): to its refuge, or (G173) away
     Cornered = 5, ///< G125: it would flee and has nowhere to go: it stands and fights (logged)
 };
 
