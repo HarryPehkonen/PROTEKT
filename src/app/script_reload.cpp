@@ -69,7 +69,8 @@ ScriptApply apply_script_version(std::string_view text, ai::ScriptedCommander& c
     // G174: a plan written for the other side only would leave this one with no plan at all.
     const sim::Script& live = parse.data.script;
     if (result.error.empty() && plan && live.waves.empty() && live.holds.empty()
-        && live.layouts.empty() && !live.economy_written && !live.maintain_written) {
+        && live.groups.empty() && live.layouts.empty() && !live.economy_written
+        && !live.maintain_written) {
         result.error = std::string("the plan has nothing for the side it was given to: it has no ")
                        + (playing_alien ? "[script.human]" : "[script.alien]");
     }

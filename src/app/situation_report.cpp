@@ -88,12 +88,15 @@ std::string situation_report(const sim::Observation& observation,
 
     for (std::size_t i = 0; i < plan.waves.size(); ++i) {
         const auto& wave = plan.waves[i];
+        // G170: only a wave that has them says `who` and `why`. The name is still last but for a
+        // `why`, whose quote no name can hold.
         line(out, "wave " + num(static_cast<long long>(i)) + " due "
                       + (wave.due.has_value() ? num(*wave.due) : std::string("unknown")) + " sent "
                       + flag(wave.sent) + " built " + flag(wave.built) + " units "
                       + num(static_cast<long long>(wave.units)) + " to " + wave.to + " after "
-                      + (wave.after.empty() ? std::string("-") : wave.after) + " name "
-                      + wave.name);
+                      + (wave.after.empty() ? std::string("-") : wave.after)
+                      + (wave.who.empty() ? "" : " who " + wave.who) + " name " + wave.name
+                      + (wave.why.empty() ? "" : " why \"" + wave.why + "\""));
     }
 
     for (const auto& hold :

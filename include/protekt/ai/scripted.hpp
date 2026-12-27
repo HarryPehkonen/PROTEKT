@@ -93,6 +93,18 @@ namespace protekt::ai {
 ///     it, held, and sent when it is due and at least one is alive; a unit no built wave wants
 ///     defends where it stands, as an unwaved combatant always did.
 ///
+/// G170, ONE OWNER PER UNIT, AND TASK GROUPS (`Script::groups`; not the player's F1-F10 groups). At
+/// any think a unit belongs to one hold, one task group, one wave that named `units`, or THE
+/// RESERVE, which is everybody else (`owner_of`, the one answer):
+///   - once a think, after the holds and before the built waves, each empty slot of each group, in
+///     the order written, takes the lowest-id reserve unit of its kind; never another owner's;
+///   - a member is sent ONCE to its own seat at `home` (GuardAt), or with no home to guard where it
+///     stood when it was claimed;
+///   - a wave with a `who` sends the group's living members, short if it must, but not with nobody.
+///     They stay the group's; it is OUT, and takes nobody, until all of them are dead or a new plan
+///     is live. A later wave may send the same group on. With `every`, it goes again once the time
+///     is up and every slot is full.
+///
 /// G87, GO AND LOOK (only with `Observation::fog`; off, none of this runs and the orders are
 /// byte-for-byte what they were). A side that knows only what its radars reach:
 ///   - TARGETS: a SEEN enemy is attacked as ever (the nearest Seen one wins over any memory); a
@@ -196,6 +208,12 @@ public:
     ///     every other built one of its kinds. A reload creates no unit: a wave asking for more
     ///     than is held is sent short, and the shortfall is returned. Held units no new wave wants
     ///     defend where they stand;
+    ///   - G170: EVERY UNIT NOBODY OWNS NOW IS IN THE RESERVE -- the survivors of the waves just
+    ///     retired, the units of holds and task groups that are gone -- and keeps the order it has
+    ///     until something claims it: a reload recalls nobody. The new plan's holds and groups may
+    ///     claim any of them, its built waves any built one that is not out in the field. A task
+    ///     group of the same name, and a hold at the same point, keep the units that fit; a group
+    ///     that was out is at home again, so what is left of it goes to the new plan's `home`;
     ///   - G128: the economy follows what the plan WROTE. No `[script.economy]` table keeps the
     ///     live economy (deploy site, mine, build list) as it is; a table replaces it whole, so
     ///     `build = []` stops the producer queue; and the trace says which, once;
@@ -226,7 +244,11 @@ public:
         std::string after{}; ///< the predecessor's name, empty for an `at` or a `delay` alone
         std::string to{};    ///< a point's name, or "enemy"
         bool built{false};
-        std::size_t units{}; ///< its own units alive (held, or sent: a built wave, claimed so far)
+        /// Its own units alive (held, or sent: a built wave, claimed so far). G170: with a `who`,
+        /// the group's, until it is sent.
+        std::size_t units{};
+        std::string who{}; ///< G170: the task group it sends, empty for none
+        std::string why{}; ///< G170: its author's one line, empty for none
     };
     struct PlanHold {
         std::string at{};     ///< the point's name
@@ -234,10 +256,19 @@ public:
         std::size_t slots{};  ///< how many units it asks for
         std::size_t filled{}; ///< how many of those are alive and claimed
         bool active{false};   ///< its orders have gone out (its `from` wave, if any, was sent)
+        std::vector<sim::UnitId> units{}; ///< G170: those units
+    };
+    /// G170: a task group as it stands.
+    struct PlanGroup {
+        std::string name{};
+        std::size_t slots{};              ///< how many units it asks for
+        std::vector<sim::UnitId> units{}; ///< its living members, in slot order
+        bool out{false};                  ///< a wave has sent it: it is not refilled
     };
     struct Plan {
         bool scripted{false};
         std::vector<PlanHold> holds{};
+        std::vector<PlanGroup> groups{};
         std::vector<sim::ScriptPoint> points{};
         std::vector<PlanWave> waves{};
         sim::ScriptEconomy economy{};
@@ -245,6 +276,19 @@ public:
         bool deploy_gave_up{};
     };
     [[nodiscard]] Plan plan(const sim::Observation& observation) const;
+
+    /// G170: WHO OWNS A UNIT. One of the live plan's holds, task groups or waves that named
+    /// `units`; or nobody, and then it is in THE RESERVE. A wave an earlier plan sent owns nobody.
+    struct Owner {
+        enum class What : std::uint8_t { Reserve, Hold, Group, Wave };
+        What what{What::Reserve};
+        std::size_t index{}; ///< which hold, group or wave, in the commander's lists
+        [[nodiscard]] bool reserve() const noexcept { return what == What::Reserve; }
+    };
+    /// THE ONE ANSWER: every claim asks it first, and every order below is given by it.
+    [[nodiscard]] Owner owner_of(sim::UnitId unit) const;
+    /// How many of them list `unit`. Never more than one: that is what the tests assert.
+    [[nodiscard]] std::size_t owner_count(sim::UnitId unit) const;
 
     /// G82: how many times a recycler may be sent to its deploy site before the commander
     /// stops asking.
@@ -333,6 +377,16 @@ private:
         }
         bool told_sent{false};
         bool told_dead{false};
+        // G170
+        std::string who{};     ///< the task group it sends, as written; `ids` is whom it has sent
+        int group{-1};         ///< that group in `groups_`, -1 for none
+        std::string because{}; ///< the plan's `why`, for the trace and the report alone
+        std::size_t went{};    ///< of a group: how many went at its last sending ...
+        std::size_t asked{};   ///< ... of how many slots
+        sim::Tick went_tick{}; ///< ... and when
+        bool retired{false};   ///< an earlier plan's: a record that owns and steers nobody
+        /// Whether `unit`, one of `ids`, has not been let go yet.
+        [[nodiscard]] bool holds_back(sim::UnitId unit) const;
     };
     /// G84: a hold's bound state. `ids` has one entry per slot (an id of zero is a slot not
     /// filled).
@@ -347,6 +401,30 @@ private:
         bool point_found{true}; ///< `at` named a point of the script when it was bound
         std::string sent_now{}; ///< the orders given this think, for the trace line
         bool told_full{false};
+    };
+    /// G170: one slot of a task group.
+    struct Member {
+        sim::UnitId id{}; ///< zero: nobody
+        sim::Fixed x{};   ///< its place at home: its seat, or with no home where it was claimed
+        sim::Fixed y{};
+        bool posted{false}; ///< it has been sent there: once
+    };
+    struct GroupState {
+        std::string name{};
+        std::vector<sim::UnitKind> kinds{};
+        std::vector<Member> members{};      ///< one per entry of `kinds`
+        std::vector<sim::HoldSeat> seats{}; ///< the same, at `home`; empty with no home
+        int out{-1};        ///< the wave whose errand it is on; -1 at home, where it is refilled
+        std::string told{}; ///< the trace's last line about it: said again only on change
+    };
+    /// G170: WHAT A RESERVE UNIT WAS LAST TOLD, by the owner a reload took it from. It keeps that
+    /// order until something claims it, and is given it again after a search (G94).
+    struct Errand {
+        sim::UnitId unit{};
+        bool to_enemy{false}; ///< it attacks the nearest, every think; otherwise it guards (x, y)
+        sim::Fixed x{};
+        sim::Fixed y{};
+        bool sent{false}; ///< a wave sent it: it is in the field, not standing at a post
     };
     struct Claim {
         sim::UnitId scavenger{};
@@ -406,10 +484,33 @@ private:
                                 const sim::UnitView& scout) const;
     [[nodiscard]] bool on_mission(sim::UnitId unit) const;
     void claim_built(const sim::Observation& observation);
-    void bind_holds(const sim::Script& script, const sim::Observation& now);
+    /// Holds and task groups, whose places are seated together so that no two share one. A hold at
+    /// the same point as before, and a group of the same name, keep the living units that fit.
+    void bind_posts(const sim::Script& script, const sim::Observation& now);
+    static void keep_hold(HoldState& hold, const HoldState& old, const sim::Observation& now);
+    static void keep_group(GroupState& group, const GroupState& old, const sim::Observation& now);
     void fill_holds(const sim::Observation& observation);
-    /// G84: the hold `unit` fills, or null. Issues its order once, when the hold is active.
+    void fill_groups(const sim::Observation& observation);
+    /// G84: the hold `unit` fills, or null.
     [[nodiscard]] HoldState* hold_of(sim::UnitId unit);
+    /// G170: every live owner that lists `unit` is counted; the first is the answer.
+    [[nodiscard]] Owner find_owner(sim::UnitId unit, std::size_t& count) const;
+    /// G170: the reserve unit of `kind` with the lowest id, or null.
+    [[nodiscard]] const sim::UnitView* lowest_reserve(const sim::Observation& observation,
+                                                      sim::UnitKind kind) const;
+    /// G170: `unit` leaves the reserve: what it was told before is over. The caller lists it.
+    void claim(sim::UnitId unit, Owner::What by);
+    [[nodiscard]] const Errand* errand_of(sim::UnitId unit) const;
+    [[nodiscard]] static Errand errand_from(const WaveState& wave, sim::UnitId unit);
+    /// G170: every living unit's order as the plan now ending left it, for `errands_`.
+    void keep_errands(const sim::Observation& now);
+    /// G170: the wave whose errand `unit` is on or waits for, or null.
+    [[nodiscard]] const WaveState* wave_of(const Owner& owner) const;
+    /// Whether `unit` is kept for a moment that has not come.
+    [[nodiscard]] bool held_back(const Owner& owner, sim::UnitId unit) const;
+    [[nodiscard]] bool awaits_wave(std::size_t group) const;
+    void send_group(WaveState& wave, std::size_t index, const std::vector<sim::UnitId>& ready,
+                    sim::Tick tick);
     [[nodiscard]] bool hold_active(const HoldState& hold) const;
     void bind_economy(const sim::Script& script, bool keep);
     void trace_reload(const sim::Script& script, sim::Tick tick, bool had_minimums) const;
@@ -449,6 +550,7 @@ private:
     /// Each returns the line to write ("" when the thing has nothing new to say).
     [[nodiscard]] std::string wave_line(WaveState& wave, const sim::Observation& observation);
     [[nodiscard]] std::string hold_line(HoldState& hold, const sim::Observation& observation);
+    [[nodiscard]] std::string group_line(GroupState& group) const;
     void trace_economy(const sim::Observation& observation);
     void trace_maintain(const sim::Observation& observation);
     [[nodiscard]] std::ostream& trace_at(sim::Tick tick) const;
@@ -482,6 +584,8 @@ private:
     std::size_t next_build_{0};
     std::vector<Claim> claims_{};
     std::vector<HoldState> holds_{};       ///< G84
+    std::vector<GroupState> groups_{};     ///< G170: in written order
+    std::vector<Errand> errands_{};        ///< G170: reserve units only
     std::vector<std::uint32_t> opening_{}; ///< every id the side opened with
     std::vector<std::uint32_t> seen_{};    ///< built units already matched against the waves
     // G87: when each area was last in our radar (never: far in the past); the scout and its goal.

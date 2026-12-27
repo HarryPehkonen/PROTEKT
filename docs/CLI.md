@@ -546,7 +546,7 @@ the other", spelled for the alien.
 with no `[[group]]` (nor `[[human.group]]` / `[[alien.group]]`) is read as a PLAN: the script tables
 and nothing else. What sets up a battle (`[human]`, `[alien]`, `[fog]`, `[[scrap]]`, a seed, a light)
 is refused by name and line, and so is a wave's `at` -- a plan may go live at any moment, so it counts
-from that moment, with `delay`. A plan with no wave, hold, layout, economy or minimums is refused too: an empty or
+from that moment, with `delay`. A plan with no wave, hold, task group, layout, economy or minimums is refused too: an empty or
 half-written file never disarms a side. In a game it may be `[script]` or the scripted side's own section;
 in a `--watch` it needs both sections. `--scenario` refuses to open a battle on one (`the file has no
 [[group]]`). A plan with no `[script.economy]` keeps the live economy, as any reload does.
@@ -593,6 +593,52 @@ hold, so two factories never both fill one gap. One that is lost is built again.
 `maintain: all kept`. The first number is how many STAND. Instead of `building` it may say
 `waiting for scrap (55)`, `waiting for a producer`, `waiting: no producer stands` or
 `side at its unit cap (100)`; and once, `maintain: tank passed over: it costs 55 and the store holds 40`.
+
+**Task groups (G170): a formation with a name.** (Not your F1-F10 groups.) A plan can say "the strike
+group", gather it, and send it as one:
+
+```toml
+[script.alien.groups.strike]
+units = ["tank", "tank", "tank", "scout"]
+home  = "ridge"          # a point; optional
+
+[[script.alien.waves]]
+name  = "the push"
+delay = 1800
+who   = "strike"         # instead of `units` and `from`
+to    = "enemy"
+why   = "break the turret line before he mounts more"
+```
+
+Every unit of the scripted side belongs to ONE of these at a time: a hold, a task group, a wave that
+named its `units`, or **the reserve**, which is everybody else.
+
+- **Filling.** Once a think, after the holds, the groups are filled in the order they are WRITTEN: each
+  empty slot takes the lowest-id reserve unit of its kind, never one that belongs to something else. A
+  member that falls at home is replaced the same way.
+- **Home.** A member is sent to `home` once, each to its own place, as a hold's units are. With no
+  `home` it guards where it stood when it joined.
+- **Going.** The wave sends whoever of the group is alive at its moment: SHORT rather than late, but
+  never with nobody. While it is out it takes no new members. When all of it is dead, or a new plan
+  goes live, it fills again. A later wave may send the same group on. With `every` it goes again when
+  the ticks are up AND every slot is full.
+- **`why`** is a line for the reader, on any wave. `--script-trace` and the situation report repeat it;
+  it changes no order.
+- **When a plan is swapped in**, a group of the same name keeps the units that still fit, and a hold at
+  the same point keeps its own. Everybody else -- what lives of the old waves, the units of groups and
+  holds that are gone, built units nobody wanted -- is in the reserve, for the new plan's holds and
+  groups to take. Until something does, each keeps the order it has: a reload recalls nobody. (A wave
+  `from = "built"` takes none that is out in the field.) A group that was out counts as home again, so
+  what is left of it is sent to the new plan's `home`.
+- Refused by name and line: `who` with `units` or `from`; a `who` that is no group; an unknown `home`;
+  a name twice; no `units`; a building; a kind with no gun. A group that nothing in the plan could ever
+  fill is not refused, but the trace says so.
+
+The trace says, on change only: `task group "strike"  waiting for units: 2 of 4`, `full: 4 of 4`,
+`out with wave "the push": 3 of 4 live`, `0 of 1, and nothing will ever fill it: bomber is in no build
+list ...`; and when it goes, `wave "the push"  sent at tick 1800 to "human" with 3 unit(s): strike goes,
+3 of 4: break the turret line before he mounts more`. In the situation report such a wave's row has
+`who strike` before its `name`, and ends `why "..."`.
 
 **When a wave is sent (G95).** A `[[script.waves]]` entry says exactly one of these, and a
 wave that says two (or none) is refused by name and line:

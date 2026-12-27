@@ -71,8 +71,8 @@ TEST(ScenarioTemplate, ParsesThroughTheFileLoadTheGameUses) {
 TEST(ScenarioTemplate, EveryTableAndEveryKeyTheParserAcceptsIsInIt) {
     const std::string text = scenario_template();
     for (const auto& table : scenario_tables()) {
-        std::string header = table.header == "[script.layouts.NAME]" ? "[script.layouts."
-                                                                     : std::string(table.header);
+        std::string header(table.header); // a layout or a task group: its NAME is the template's
+        header = header.substr(0, header.find("NAME]"));
         header = alien_spelling(header);
         // G99: a commented table is written behind `# `, and a key no instance says is one
         // commented line; both are still IN the template, and the tests of the G99 file load them.
@@ -111,8 +111,11 @@ TEST(ScenarioTemplate, EveryKeyIsRefusedByNameInItsOwnTableWhenItIsNotThere) {
         if (table.keys.empty() || table.commented) { // a commented table has no live line to edit
             continue;
         }
-        std::string header = table.header == "[script.layouts.NAME]" ? "[script.layouts.yard]"
-                                                                     : std::string(table.header);
+        std::string header(table.header);
+        if (const std::size_t name = header.find("NAME]"); name != std::string::npos) {
+            header.replace(name, 4,
+                           header.find("layouts") != std::string::npos ? "yard" : "strike");
+        }
         header = alien_spelling(header);
         const std::size_t at = text.find("\n" + header + "\n");
         ASSERT_NE(at, std::string::npos) << header;

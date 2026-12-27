@@ -205,6 +205,22 @@ struct ScriptWave {
     /// G121: the line the wave opened on, for a refusal made after the file is read (`[script]`
     /// going live); 0 for a wave built in code.
     int line{0};
+    /// G170: THE TASK GROUP that goes (`ScriptGroup::name`); then `units` is empty and `built` is
+    /// false. Empty for a wave that names its own units.
+    std::string who{};
+    /// G170: one line for whoever reads the plan: the trace and the situation report repeat it, and
+    /// nothing else reads it.
+    std::string why{};
+};
+
+/// G170: A TASK GROUP -- `[script.groups.NAME]`: units with a name that a wave can send (`who`).
+/// (Not the player's F1-F10 groups, which are his selection.) One slot per entry of `units`; the
+/// groups are filled in the order written, from the units nothing else of the plan owns. `home`,
+/// when said, is the point its members gather at.
+struct ScriptGroup {
+    std::string name{};
+    std::vector<UnitKind> units{};
+    std::string home{};
 };
 
 /// G82: THE ENEMY'S ECONOMY -- three things the script may ask the commander to do with the
@@ -284,7 +300,8 @@ struct Script {
     /// G169: the plan WROTE a `[script.maintain]` table (even an empty one). At a reload it is to
     /// `maintain` what `economy_written` is to `economy`: absent keeps, empty stops.
     bool maintain_written{false};
-    std::vector<ScriptHold> holds{}; ///< G84
+    std::vector<ScriptHold> holds{};   ///< G84
+    std::vector<ScriptGroup> groups{}; ///< G170: in the order written, which is the priority
     /// G85: the layouts the script offers, in file order. Empty is no choice: the script stands as
     /// written. `resolve_layout` turns this into the one script the battle plays.
     std::vector<ScriptLayout> layouts{};
@@ -292,7 +309,7 @@ struct Script {
     std::string layout{};
     [[nodiscard]] bool empty() const noexcept {
         return points.empty() && waves.empty() && economy.empty() && maintain.empty()
-               && holds.empty();
+               && holds.empty() && groups.empty();
     }
 };
 

@@ -83,6 +83,13 @@ struct ScenarioParse {
 /// their priority. Refused by name: a kind no queue takes, a kind twice, a count below 1, and a
 /// total over `kMaxSideUnits`.
 ///
+/// G170, TASK GROUPS: `[script.groups.NAME]` (once a name) with `units` (armed kinds that drive, at
+/// least one) and `home` (a point; optional), and on a wave `who = "NAME"` INSTEAD of `units` and
+/// `from`. `every` is allowed with it. Any wave may say `why = "one line"`, which orders nothing.
+/// Refused by name: `who` beside `units` or `from`, a `who` that is no group, an unknown `home`, a
+/// name twice, no units, a building, a kind with no gun. A group nothing can ever fill is not
+/// refused: the script trace says so.
+///
 /// G97, TWO SCRIPTS IN ONE FILE: `[script.alien]` and `[script.human]` (and
 /// `[script.alien.points]`,
 /// `[[script.human.waves]]`, ... -- `.alien` / `.human` after `script`) are two sections of one
@@ -101,8 +108,8 @@ struct ScenarioParse {
 /// no `[[group]]`, and what sets up a battle (groups, `[human]`, `[alien]`, `[fog]`, `[[scrap]]`, a
 /// seed, a light) is refused by name and line. So is a wave's `at`: a plan may go live at any
 /// moment, and has no tick to count from but that one (`delay` alone, or `after`). A plan with no
-/// wave, hold, economy, minimums or layout is refused too: an empty or half-written file is not a
-/// plan. `load_scenario_data` refuses such a file as it always did (no `[[group]]`).
+/// wave, hold, task group, economy, minimums or layout is refused too: an empty or half-written
+/// file is not a plan. `load_scenario_data` refuses such a file as it always did (no `[[group]]`).
 [[nodiscard]] ScenarioParse load_plan_data(std::string_view text,
                                            const std::vector<std::string>& known_waves = {});
 
@@ -144,6 +151,9 @@ enum class Shape : std::uint8_t {
     PointName,    ///< the name of a point (`deploy`, a hold's `at`, a layout's `recycler`)
     PointNames,   ///< a list of point names
     UnitKinds,    ///< a list of kinds that can drive (a wave's or hold's `units`)
+    ArmedKinds,   ///< a list of kinds that drive and have a gun (a task group's `units`, G170)
+    GroupName,    ///< a wave's `who` (G170): a task group of this script
+    Text,         ///< a wave's `why` (G170): free text
     BuildKinds,   ///< a list of kinds a factory can build (`build`)
     Tick,         ///< `at`, `delay`
     TickPositive, ///< `every`
@@ -179,7 +189,8 @@ struct KeySpec {
 /// One table of the format: the header as written, what it is for, how many times the template
 /// writes it, and its keys in the order the template writes them.
 struct TableSpec {
-    std::string_view header; ///< `[[group]]`, ..., or `[script.layouts.NAME]` (NAME is a name)
+    std::string_view
+        header; ///< `[[group]]`, ..., or `[script.layouts.NAME]`, `[script.groups.NAME]`
     std::string_view what;
     int instances;
     std::span<const KeySpec> keys;

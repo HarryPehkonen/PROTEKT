@@ -250,7 +250,7 @@ constexpr std::array<KeySpec, 3> kEconomyKeys{{
      {"[\"tank\", \"scout\"]", "", ""}},
 }};
 
-constexpr std::array<KeySpec, 9> kWaveKeys{{
+constexpr std::array<KeySpec, 11> kWaveKeys{{
     {"name",
      Shape::WaveName,
      "required: what other waves and holds call this wave",
@@ -281,17 +281,30 @@ constexpr std::array<KeySpec, 9> kWaveKeys{{
     {"to", Shape::Destination, "required: where it goes", {"\"human\"", "\"ridge\"", "\"enemy\""}},
     {"units",
      Shape::UnitKinds,
-     "required: the units in it, one entry each",
-     {"[\"tank\", \"tank\"]", "[\"tank\"]", "[\"tank\"]"}},
+     "the units in it, one entry each (say this OR 'who')",
+     {"[\"tank\", \"tank\"]", "[\"tank\"]", ""},
+     3},
+    {"who",
+     Shape::GroupName,
+     "INSTEAD of 'units' and 'from': the task group that goes -- whoever of it lives, short if it "
+     "must, but not with nobody. It takes no new members until all it sent are dead",
+     {"", "", "\"strike\""},
+     4},
     {"from",
      Shape::FromMode,
      "where its units come from (default \"start\")",
      {"\"start\"", "\"built\"", ""}},
     {"every",
      Shape::TickPositive,
-     "a built wave that repeats: sent again this many ticks after each sending",
+     "a wave that repeats: sent again this many ticks after each sending; one with a 'who' not "
+     "before its group is full again",
      {"", "1800", ""},
      2},
+    {"why",
+     Shape::Text,
+     "a line for whoever reads the plan: the situation report repeats it, and it changes no order",
+     {"", "", "\"the tanks are home and he has shown himself\""},
+     4},
 }};
 
 constexpr std::array<KeySpec, 4> kHoldKeys{{
@@ -313,6 +326,18 @@ constexpr std::array<KeySpec, 4> kHoldKeys{{
      Shape::WaveAny,
      "ordered only once this wave has been sent (default: from the start)",
      {"\"probe\"", "", ""}},
+}};
+
+/// G170: the keys of `[script.groups.NAME]`.
+constexpr std::array<KeySpec, 2> kTaskGroupKeys{{
+    {"units",
+     Shape::ArmedKinds,
+     "required: its units, one slot each",
+     {"[\"tank\", \"tank\", \"scout\"]", "", ""}},
+    {"home",
+     Shape::PointName,
+     "the point its members gather at, each sent there once (left out: each stays where it is)",
+     {"\"gate\"", "", ""}},
 }};
 
 /// G109: the keys of `[[scrap]]`. `x` and `y` are required; `count` defaults to 1. Three instances:
@@ -351,6 +376,9 @@ constexpr std::array<KeySpec, 3> kLayoutKeys{{
 constexpr std::string_view kLayoutHeader = "[script.layouts.NAME]";
 constexpr std::string_view kLayoutPrefix = "[script.layouts.";
 static_assert(kLayoutHeader.starts_with(kLayoutPrefix), "one spelling of the layout header");
+constexpr std::string_view kTaskGroupHeader = "[script.groups.NAME]"; // G170
+constexpr std::string_view kTaskGroupPrefix = "[script.groups.";
+static_assert(kTaskGroupHeader.starts_with(kTaskGroupPrefix), "one spelling of the group header");
 
 constexpr std::string_view kGroupHeader = "[[group]]";
 constexpr std::string_view kHumanGroupHeader = "[[human.group]]"; // G99
@@ -369,7 +397,7 @@ constexpr std::string_view kFogHeader = "[fog]";
 constexpr std::string_view kScrapHeader = "[[scrap]]"; // G109
 
 /// The tables, in the order the parser's refusal lists them.
-constexpr std::array<TableSpec, 16> kTables{{
+constexpr std::array<TableSpec, 17> kTables{{
     {kGroupHeader,
      "a batch of units the composition spawns, for BOTH sides (the alien's offsets are mirrored); "
      "repeat the table once per batch. Or write [[human.group]] and [[alien.group]] INSTEAD, "
@@ -420,6 +448,14 @@ constexpr std::array<TableSpec, 16> kTables{{
      "a wave: units held back and sent at a moment or on a sighting; repeat once per wave", 3,
      kWaveKeys},
     {kHoldHeader, "a hold: units that go to a point and STAY; repeat once per hold", 2, kHoldKeys},
+    {kTaskGroupHeader,
+     "a TASK GROUP: units with a name, which a wave can send as one with 'who' (not the F1-F10 "
+     "groups of the keyboard); one table per group. THE ORDER THEY ARE WRITTEN IN IS THE PRIORITY: "
+     "after the holds, each group's empty slots take the oldest unit of their kind that no hold, "
+     "group or wave has. When a new script is swapped in, a group of the same name keeps its "
+     "units, "
+     "and the rest of the old army is there to be taken",
+     1, kTaskGroupKeys},
     {kLayoutHeader,
      "a layout: a whole base arrangement by point names; the seed picks one of those written", 1,
      kLayoutKeys},
@@ -441,14 +477,15 @@ constexpr std::size_t table_index(std::string_view header) {
     return kTables.size();
 }
 
-static_assert(table_index(kGroupHeader) == 0 && table_index(kScrapHeader) == 15
-                  && table_index(kFogHeader) == 14 && table_index(kLayoutHeader) == 13
-                  && table_index(kHoldHeader) == 12 && table_index(kWaveHeader) == 11
-                  && table_index(kMaintainHeader) == 10 && table_index(kEconomyHeader) == 9
-                  && table_index(kHumanPointsHeader) == 8 && table_index(kAlienPointsHeader) == 7
-                  && table_index(kPointsHeader) == 6 && table_index(kScriptHeader) == 5
-                  && table_index(kAlienHeader) == 4 && table_index(kHumanHeader) == 3
-                  && table_index(kAlienGroupHeader) == 2 && table_index(kHumanGroupHeader) == 1,
+static_assert(table_index(kGroupHeader) == 0 && table_index(kScrapHeader) == 16
+                  && table_index(kFogHeader) == 15 && table_index(kLayoutHeader) == 14
+                  && table_index(kTaskGroupHeader) == 13 && table_index(kHoldHeader) == 12
+                  && table_index(kWaveHeader) == 11 && table_index(kMaintainHeader) == 10
+                  && table_index(kEconomyHeader) == 9 && table_index(kHumanPointsHeader) == 8
+                  && table_index(kAlienPointsHeader) == 7 && table_index(kPointsHeader) == 6
+                  && table_index(kScriptHeader) == 5 && table_index(kAlienHeader) == 4
+                  && table_index(kHumanHeader) == 3 && table_index(kAlienGroupHeader) == 2
+                  && table_index(kHumanGroupHeader) == 1,
               "the header constants are the table's");
 
 constexpr bool same_key_names() {
@@ -670,6 +707,8 @@ struct PendingWave {
     bool has_delay{false};
     bool has_from{false};
     bool has_every{false};
+    bool has_who{false};
+    bool has_why{false};
     int header_line{0};
 };
 
@@ -739,6 +778,10 @@ private:
     std::string maintain_assignment(int number, std::string_view key, std::string_view raw);
     std::string layout_header(int number, std::string_view name);
     std::string layout_assignment(int number, std::string_view key, std::string_view raw);
+    std::string task_group_header(int number, std::string_view name);
+    std::string task_group_assignment(int number, std::string_view key, std::string_view raw);
+    std::string close_task_group();
+    std::string close_open();
     std::string enter_section(int number, std::size_t section, std::string_view shown);
     std::string check_plan();
     std::string check_script_names();
@@ -758,9 +801,10 @@ private:
         Economy,
         Maintain, ///< G169: `[script.maintain]`
         Hold,
-        Scrap,  ///< G109: `[[scrap]]`
-        Layout, ///< G85: the last of `script().layouts` is the one being read
-        Fog     ///< G86: `[fog]`
+        Scrap,     ///< G109: `[[scrap]]`
+        TaskGroup, ///< G170: the last of `script().groups` is the one being read
+        Layout,    ///< G85: the last of `script().layouts` is the one being read
+        Fog        ///< G86: `[fog]`
     };
 
     /// By section, as `parts_` is: `[script]`, `[script.alien]`, `[script.human]`.
@@ -794,7 +838,9 @@ private:
         std::vector<int> hold_lines{}; ///< the line each finished hold opened on
         std::vector<int> wave_lines{}; ///< the line each finished wave opened on
         std::vector<int> point_lines{};
-        std::vector<int> layout_lines{};                ///< the line each layout opened on
+        std::vector<int> group_lines{};   ///< G170: the line each task group opened on
+        std::array<bool, 2> group_seen{}; ///< G170: of the last one: units, home said
+        std::vector<int> layout_lines{};  ///< the line each layout opened on
         std::vector<std::array<bool, 3>> layout_seen{}; ///< recycler, turrets, tanks said
         int script_line{0};
         std::array<int, 3> points_line{}; ///< G93: where each frame's table opened, by PointFrame
@@ -864,6 +910,17 @@ std::size_t sided_section(std::string_view name, std::string& canon) {
     return 0;
 }
 
+/// Ends whatever table is being read.
+std::string Reader::close_open() {
+    for (auto close : {&Reader::close_wave, &Reader::close_hold, &Reader::close_task_group,
+                       &Reader::close_pile, &Reader::close_group}) {
+        if (std::string error = (this->*close)(); !error.empty()) {
+            return error;
+        }
+    }
+    return {};
+}
+
 std::string Reader::header(int number, std::string_view text) {
     const std::string_view shown = trim(text.substr(0, text.find('#')));
     std::string canon;
@@ -884,23 +941,15 @@ std::string Reader::header(int number, std::string_view text) {
     const bool hold = name == kHoldHeader;
     const bool fog = name == kFogHeader;
     const bool scrap = name == kScrapHeader;
-    if (name.starts_with(kLayoutPrefix)) {
-        if (std::string error = close_wave(); !error.empty()) {
-            return error;
-        }
-        if (std::string error = close_hold(); !error.empty()) {
-            return error;
-        }
-        if (std::string error = close_pile(); !error.empty()) {
-            return error;
-        }
-        if (std::string error = close_group(); !error.empty()) {
+    const bool task_group = name.starts_with(kTaskGroupPrefix);
+    if (task_group || name.starts_with(kLayoutPrefix)) {
+        if (std::string error = close_open(); !error.empty()) {
             return error;
         }
         if (std::string error = enter_section(number, section, shown); !error.empty()) {
             return error;
         }
-        return layout_header(number, name);
+        return task_group ? task_group_header(number, name) : layout_header(number, name);
     }
     if (!group && !player && !script && !points && !wave && !economy && !maintain && !hold && !fog
         && !scrap && name != kAlienHeader) {
@@ -921,16 +970,7 @@ std::string Reader::header(int number, std::string_view text) {
         return at_line(number,
                        "unknown table '" + std::string(shown) + "': the tables are " + tables);
     }
-    if (std::string error = close_wave(); !error.empty()) {
-        return error;
-    }
-    if (std::string error = close_hold(); !error.empty()) {
-        return error;
-    }
-    if (std::string error = close_pile(); !error.empty()) {
-        return error;
-    }
-    if (std::string error = close_group(); !error.empty()) {
+    if (std::string error = close_open(); !error.empty()) {
         return error;
     }
     if (script || points || wave || economy || maintain || hold) {
@@ -1085,6 +1125,9 @@ std::string Reader::assignment(int number, std::string_view text) {
     }
     if (open_ == Open::Fog) {
         return fog_assignment(number, key, text.substr(equals + 1));
+    }
+    if (open_ == Open::TaskGroup) {
+        return task_group_assignment(number, key, text.substr(equals + 1));
     }
     if (open_ == Open::Layout) {
         return layout_assignment(number, key, text.substr(equals + 1));
@@ -1324,7 +1367,7 @@ std::string Reader::maintain_assignment(int number, std::string_view key, std::s
     return {};
 }
 
-/// A key of a wave: name, at, after, delay, to, units, from, every.
+/// A key of a wave: name, at, after, delay, to, units, who, from, every, why.
 std::string Reader::wave_assignment(int number, std::string_view key, std::string_view raw) {
     const std::string who = "'" + std::string(key) + "'";
     const auto once = [&](bool& seen) -> std::string {
@@ -1450,6 +1493,12 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
                                        + describe(value));
         }
         wave.built = value.text == kFromNames.back();
+    } else if (key == "who" || key == "why") { // G170
+        if (std::string error = once(key == "who" ? wave_.has_who : wave_.has_why);
+            !error.empty()) {
+            return error;
+        }
+        (key == "who" ? wave.who : wave.why) = std::string(value.text);
     } else {
         if (std::string error = once(wave_.has_to); !error.empty()) {
             return error;
@@ -1473,8 +1522,13 @@ std::string Reader::close_wave() {
     if (!wave_.has_to) {
         return at_line(line, label + " has no 'to': a point's name, or \"human\"");
     }
-    if (!wave_.has_units) {
-        return at_line(line, label + " has no 'units'");
+    if (wave_.has_who && (wave_.has_units || wave_.has_from)) { // G170
+        return at_line(line, label + " says both 'who' and '" + (wave_.has_units ? "units" : "from")
+                                 + "': a task group's wave is made of the group's units, so it "
+                                   "names none and says nothing of where they come from");
+    }
+    if (!wave_.has_units && !wave_.has_who) {
+        return at_line(line, label + " has no 'units', and no 'who' to say which task group goes");
     }
     {
         // G95: exactly one of three says when. The refusal names which were said.
@@ -1526,10 +1580,10 @@ std::string Reader::close_wave() {
                                  "'delay'");
         }
     }
-    if (wave_.has_every && !wave.built) {
+    if (wave_.has_every && !wave.built && !wave_.has_who) {
         return at_line(line, label
                                  + " has 'every' but is not 'from = \"built\"': only what the "
-                                   "factory makes can keep coming");
+                                   "factory makes can keep coming (or a task group, with 'who')");
     }
     if (wave.built) {
         for (const sim::UnitKind kind : wave.units) {
@@ -1544,6 +1598,103 @@ std::string Reader::close_wave() {
     }
     script().waves.push_back(wave);
     part().wave_lines.push_back(line);
+    open_ = Open::Nothing;
+    return {};
+}
+
+/// `[script.groups.NAME]` (G170): opens a task group.
+std::string Reader::task_group_header(int number, std::string_view name) {
+    if (name.back() != ']') {
+        return at_line(number, "unknown table '" + std::string(name) + "': it needs a closing ']'");
+    }
+    const std::string_view group
+        = name.substr(kTaskGroupPrefix.size(), name.size() - kTaskGroupPrefix.size() - 1);
+    const bool bare = !group.empty() && std::all_of(group.begin(), group.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+               || c == '_' || c == '-';
+    });
+    if (!bare) {
+        return at_line(number, "a task group's name is letters, digits, '_' and '-', got '"
+                                   + std::string(group) + "'");
+    }
+    for (std::size_t i = 0; i < script().groups.size(); ++i) {
+        if (script().groups.at(i).name == group) {
+            return at_line(number, "task group '" + std::string(group)
+                                       + "' is given twice (first on line "
+                                       + std::to_string(part().group_lines.at(i)) + ")");
+        }
+    }
+    script().groups.push_back(sim::ScriptGroup{std::string(group), {}, {}});
+    part().group_lines.push_back(number);
+    part().group_seen = {};
+    open_ = Open::TaskGroup;
+    return {};
+}
+
+/// A key of a task group (G170): units, home.
+std::string Reader::task_group_assignment(int number, std::string_view key, std::string_view raw) {
+    sim::ScriptGroup& group = script().groups.back();
+    const std::string who = "'" + std::string(key) + "'";
+    const std::string in = " in task group '" + group.name + "'";
+    const std::size_t index = key_index(kTaskGroupKeys, key); // units 0, home 1
+    if (index == kTaskGroupKeys.size()) {
+        return at_line(number, "unknown key " + who + in + ": a task group has "
+                                   + key_list(kTaskGroupKeys));
+    }
+    if (part().group_seen.at(index)) {
+        return at_line(number, who + " is given twice" + in);
+    }
+    part().group_seen.at(index) = true;
+    if (index == 1) {
+        Value value;
+        if (const std::string error = read_value(raw, value); !error.empty()) {
+            return at_line(number, who + in + ": " + error);
+        }
+        if (!value.quoted || value.text.empty()) {
+            return at_line(number, who + in + " wants the double-quoted name of a point, got "
+                                       + describe(value));
+        }
+        group.home = std::string(value.text);
+        return {};
+    }
+    std::vector<Value> items;
+    if (const std::string error = read_array(raw, items); !error.empty()) {
+        return at_line(number, who + in + ": " + error);
+    }
+    for (const Value& item : items) {
+        const auto found
+            = std::find_if(kKindNames.begin(), kKindNames.end(),
+                           [&](const KindName& entry) { return entry.name == item.text; });
+        if (!item.quoted || found == kKindNames.end()) {
+            return at_line(number, "unknown kind " + describe(item) + in + ": the kinds are "
+                                       + kind_names());
+        }
+        const std::string kind = "'" + std::string(item.text) + "'" + in;
+        if (sim::has_footprint(found->kind)) {
+            return at_line(number, kind + " is a building: a task group is units that can drive");
+        }
+        if (!sim::is_armed(found->kind)) {
+            return at_line(number, kind
+                                       + " has no gun: a task group is sent to fight, and the "
+                                         "workers have the economy");
+        }
+        group.units.push_back(found->kind);
+    }
+    if (group.units.empty()) {
+        return at_line(number, who + " is empty" + in + ": it needs at least one unit");
+    }
+    return {};
+}
+
+/// Ends the task group being read, if any.
+std::string Reader::close_task_group() {
+    if (open_ != Open::TaskGroup) {
+        return {};
+    }
+    if (script().groups.back().units.empty()) {
+        return at_line(part().group_lines.back(),
+                       "task group '" + script().groups.back().name + "' has no 'units'");
+    }
     open_ = Open::Nothing;
     return {};
 }
@@ -1767,6 +1918,14 @@ std::string Reader::check_script_names() {
     return {};
 }
 
+/// G170: a wave with neither `units` nor a group that exists sends nobody. (`units` is never empty
+/// in a file, so a wave without them has said `who`.)
+bool wave_names_no_group(const sim::Script& script, const sim::ScriptWave& wave) {
+    return wave.units.empty()
+           && std::none_of(script.groups.begin(), script.groups.end(),
+                           [&](const sim::ScriptGroup& g) { return g.name == wave.who; });
+}
+
 std::string Reader::check_one_script_names() {
     sim::Script& script = this->script();
     const std::vector<std::string>& sent = known_waves_.at(section_);
@@ -1803,6 +1962,11 @@ std::string Reader::check_one_script_names() {
                                                "and [script.maintain] never asks for");
                 }
             }
+        }
+        if (wave_names_no_group(script, wave)) { // G170
+            return at_line(line, "wave \"" + wave.name + "\" sends 'who' \"" + wave.who
+                                     + "\", which is no task group of this script "
+                                       "([script.groups.NAME])");
         }
         const bool known
             = wave.to == sim::kScriptEnemy || wave.to == sim::kScriptAlien
@@ -1871,6 +2035,16 @@ std::string Reader::check_one_script_names() {
             && std::find(sent.begin(), sent.end(), hold.from) == sent.end()) {
             return at_line(line, "the hold at \"" + hold.at + "\" is 'from' \"" + hold.from
                                      + "\", which is no wave of this script");
+        }
+    }
+    for (std::size_t i = 0; i < script.groups.size(); ++i) { // G170
+        const sim::ScriptGroup& group = script.groups.at(i);
+        if (!group.home.empty()
+            && std::none_of(script.points.begin(), script.points.end(),
+                            [&](const sim::ScriptPoint& p) { return p.name == group.home; })) {
+            return at_line(part().group_lines.at(i),
+                           "task group '" + group.name + "' has its 'home' at \"" + group.home
+                               + "\", which is no point in [script.points]");
         }
     }
     if (!script.economy.deploy.empty()) {
@@ -2273,28 +2447,19 @@ std::string Reader::check_seats() {
 /// a save would otherwise read as "stand the side down".
 std::string Reader::check_plan() {
     const auto idle = [](const sim::Script& s) {
-        return s.waves.empty() && s.holds.empty() && s.layouts.empty() && !s.economy_written
-               && !s.maintain_written;
+        return s.waves.empty() && s.holds.empty() && s.groups.empty() && s.layouts.empty()
+               && !s.economy_written && !s.maintain_written;
     };
     if (idle(data_.script) && idle(data_.script_alien) && idle(data_.script_human)) {
         return "the file has no [[group]], so it is read as a plan, and it has no wave, no hold, "
-               "no layout, no [script.economy] and no [script.maintain]: a plan with nothing to do "
-               "is not a plan";
+               "no task group, no layout, no [script.economy] and no [script.maintain]: a plan "
+               "with nothing to do is not a plan";
     }
     return check_script_names();
 }
 
 std::string Reader::finish() {
-    if (std::string error = close_wave(); !error.empty()) {
-        return error;
-    }
-    if (std::string error = close_hold(); !error.empty()) {
-        return error;
-    }
-    if (std::string error = close_pile(); !error.empty()) {
-        return error;
-    }
-    if (std::string error = close_group(); !error.empty()) {
+    if (std::string error = close_open(); !error.empty()) {
         return error;
     }
     if (plan_) {
@@ -2455,6 +2620,7 @@ bool any_kind(sim::UnitKind /*kind*/) { return true; }
 bool is_unit(sim::UnitKind kind) { return !sim::has_footprint(kind); }
 bool is_building(sim::UnitKind kind) { return sim::has_footprint(kind); }
 bool is_built(sim::UnitKind kind) { return sim::is_queueable(kind); }
+bool is_soldier(sim::UnitKind kind) { return is_unit(kind) && sim::is_armed(kind); }
 
 std::string range(int low, int high) { return std::to_string(low) + ".." + std::to_string(high); }
 
@@ -2569,11 +2735,18 @@ std::string accepts(Shape shape) {
         return "an integer " + ticks + " (30 ticks are one second)";
     case Shape::TickPositive:
         return "an integer " + range(1, static_cast<int>(sim::kMaxScriptTick))
-               + "; only with from = \"built\"";
+               + "; only with from = \"built\" or a 'who'";
     case Shape::WaveName:
         return "double-quoted text, different for every wave";
     case Shape::WaveBefore:
         return "a double-quoted name of a wave written EARLIER in this file";
+    case Shape::GroupName:
+        return "a double-quoted NAME of a [script.groups.NAME] of this script";
+    case Shape::ArmedKinds:
+        return "a list of double-quoted kinds that drive and have a gun, at least one: "
+               + kinds_where(is_soldier);
+    case Shape::Text:
+        return "double-quoted text, one line";
     case Shape::WhenCause:
         // G127: every cause of the parser's table, in its order.
         return "one of " + when_causes() + ". \"" + std::string(sim::kWhenAlienSeen)
@@ -2671,8 +2844,8 @@ std::string preamble() {
     out += "# TWO SCRIPTS IN ONE FILE (G97)\n";
     comment(out, "#   ",
             "A script tells the side you are not driving what to do. Write one for each side: "
-            "[script.alien] and [script.human], each with its own points, economy, waves, holds "
-            "and layouts (a table is spelled with .alien or .human after `script`: "
+            "[script.alien] and [script.human], each with its own points, economy, waves, holds, "
+            "groups and layouts (a table is spelled with .alien or .human after `script`: "
             "[script.alien.points], [[script.human.waves]]). The section for the side you "
             "DRIVE is ignored -- playing human, [script.human] does nothing; with --alien, "
             "[script.alien] does nothing. "
@@ -2699,7 +2872,8 @@ std::string preamble() {
         "ended up the human's): that is refused, and `to = \"enemy\"` is what to write. So no "
         "point may be named \""
             + std::string(kScriptEnemyName)
-            + "\". A point's or a layout's name is letters, digits, '_' and '-' and nothing "
+            + "\". A point's, a layout's or a task group's name is letters, digits, '_' and '-' "
+              "and nothing "
               "else, so it cannot contain '@'. A wave's name is any double-quoted text, "
               "different for every wave.");
     comment(out, "#   ",
@@ -2721,14 +2895,17 @@ std::string preamble() {
                 + when_causes()
                 + "). Or `delay` ALONE: that many ticks after this script went live, which is the "
                   "battle's start or the moment it was swapped in. `every` needs from = "
-                  "\"built\".");
+                  "\"built\" or a `who`.");
     return out;
 }
 
-/// The header line of one instance of a table: a layout's NAME is filled in.
+/// The header line of one instance of a table: a layout's or a task group's NAME is filled in.
 std::string header_line(const TableSpec& table) {
     if (table.header == kLayoutHeader) {
         return std::string(kLayoutPrefix) + "yard]";
+    }
+    if (table.header == kTaskGroupHeader) {
+        return std::string(kTaskGroupPrefix) + "strike]";
     }
     return std::string(table.header);
 }
