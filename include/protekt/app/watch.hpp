@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "protekt/ai/scripted.hpp"
+#include "protekt/ai/situations.hpp"
 #include "protekt/app/fly_camera.hpp"
 #include "protekt/app/order_gate.hpp"
 #include "protekt/app/script_reload.hpp"
@@ -64,6 +66,7 @@ struct WatchSetup {
         false}; ///< the Player side wears the alien kit (names and shapes only); a watch: never
     sim::Bases bases{};
     std::vector<game::SceneryPlant> scenery{};
+    std::array<ai::Thresholds, 2> thresholds{}; ///< G172: humans first, as `bases`
 };
 
 /// Why a watch is over.

@@ -230,6 +230,35 @@ TEST_F(MissionDir, AMissionTomlThatDoesNotParseIsRefusedWithItsLine) {
     }
 }
 
+// G172: `[thresholds.SIDE]` is by PEOPLE, whichever chair he sits in. The bank is empty at tick 0,
+// so a side is short of scrap unless its own table says it keeps none.
+TEST_F(MissionDir, EachSidesThresholdsReachItsOwnReport) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << kTsanReason;
+    }
+    const fs::path dir = mission({{"map.map", slurp(kEasyMap)},
+                                  {"mission.toml", "[thresholds.alien]\nkeep_scrap = 0\n"},
+                                  {"scenarios/1_start.toml", slurp(kEasyPlan)}});
+    const std::string report = (root_ / "report").string();
+    const auto short_of_scrap = [&](std::vector<std::string> words, const std::string& file) {
+        words.insert(words.end(), {"--scenario", dir.string(), "--situation-report", report});
+        const Ran ran = game(1, words);
+        EXPECT_EQ(ran.code, 0) << ran.err;
+        const std::string text = slurp(file);
+        EXPECT_NE(text.find("\nscrap 0 "), std::string::npos) << text;
+        return text.find("\nsituation scrap_short 1\n") != std::string::npos;
+    };
+    EXPECT_FALSE(short_of_scrap({"--watch"}, report + ".alien"));
+    EXPECT_TRUE(short_of_scrap({"--watch"}, report + ".human"));
+    EXPECT_FALSE(short_of_scrap({}, report)) << "the enemy is the aliens";
+    EXPECT_TRUE(short_of_scrap({"--alien"}, report)) << "the enemy is the humans";
+    refused({"--scenario", mission({{"map.map", "x"},
+                                    {"mission.toml", "[thresholds.alien]\narmmy = 6\n"},
+                                    {"scenarios/1_start.toml", kOtherPlan}})
+                               .string()},
+            {"mission.toml: line 2: 'armmy' is no threshold"});
+}
+
 TEST_F(MissionDir, ABadMapOrPlanInItIsRefusedNamingThatFile) {
     const fs::path map = mission({{"map.map", "x\n"}, {"scenarios/1.toml", kOtherPlan}});
     refused({"--scenario", map.string()},

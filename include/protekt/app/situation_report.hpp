@@ -2,12 +2,22 @@
 
 #include <filesystem>
 #include <iosfwd>
+#include <optional>
 #include <string>
 
 #include "protekt/ai/scripted.hpp"
+#include "protekt/ai/situations.hpp"
 #include "protekt/sim/commander.hpp"
+#include "protekt/sim/scenario.hpp"
 
 namespace protekt::app {
+
+/// G172: what the `situation` rows are judged by: the mission's numbers for the side, and the
+/// side's base tile (`ai::situations`).
+struct SituationRules {
+    ai::Thresholds thresholds{};
+    std::optional<sim::BaseTile> base{};
+};
 
 /// G83: THE SITUATION REPORT -- what a side's commander knows and what it plans to do next, as a
 /// FILE a strategist outside the simulation can read and a machine can parse.
@@ -36,6 +46,7 @@ namespace protekt::app {
 ///   event built N                units its producers finished
 ///   event destroyed N            its units (buildings too) that died
 ///   event base_hits N            hits by the other side on its buildings
+///   situation NAME 0|1           G172: one per situation of `sim::kSituations`, in its order
 ///   economy deploy NAME|none
 ///   economy mine 0|1
 ///   economy build KIND...|none
@@ -65,11 +76,14 @@ namespace protekt::app {
 /// (only the count); the player's script, if it had one. Nothing here is estimated: a unit is
 /// listed where the observation puts it, or for a `stale` contact where it last did.
 ///
+/// `situation`: `ai::situations` says what makes each true, by the numbers in `rules`.
+///
 /// COST: one pass over the units, pools and waves, appending integers to one string -- a few
 /// microseconds for a hundred units -- and one small file write (see `write_situation_report`).
 [[nodiscard]] std::string situation_report(const sim::Observation& observation,
                                            const ai::ScriptedCommander& commander, int width,
-                                           int height, sim::Side side = sim::Side::Enemy);
+                                           int height, sim::Side side = sim::Side::Enemy,
+                                           const SituationRules& rules = {});
 
 /// Writes `text` to `path`, replacing what was there, by writing a sibling and renaming it over,
 /// so a strategist reading the path never sees half a report. False when it cannot.
@@ -85,7 +99,7 @@ class SituationWriter {
 public:
     /// `err` outlives it.
     SituationWriter(std::filesystem::path path, sim::Side side, int width, int height,
-                    std::ostream& err);
+                    const SituationRules& rules, std::ostream& err);
 
     /// Call it every tick, after the side's think and before anything is enqueued. Writes when a
     /// report is due. It only reads, so it cannot touch the battle. A file that cannot be written
@@ -97,6 +111,7 @@ private:
     sim::Side side_;
     int width_;
     int height_;
+    SituationRules rules_;
     std::ostream* err_;
     sim::Tick next_{0};
     bool warned_{false};

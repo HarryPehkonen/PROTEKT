@@ -54,7 +54,7 @@ void contact_lines(std::string& out, const sim::Observation& observation) {
 
 std::string situation_report(const sim::Observation& observation,
                              const ai::ScriptedCommander& commander, int width, int height,
-                             sim::Side side) {
+                             sim::Side side, const SituationRules& rules) {
     const std::string who = side == sim::Side::Enemy ? "enemy" : "player";
     const ai::ScriptedCommander::Plan plan = commander.plan(observation);
     std::string out;
@@ -99,6 +99,12 @@ std::string situation_report(const sim::Observation& observation,
     line(out, "event built " + num(observation.tally.built));
     line(out, "event destroyed " + num(observation.tally.destroyed));
     line(out, "event base_hits " + num(observation.tally.base_hits));
+
+    const ai::Situations now = ai::situations(observation, commander, rules.thresholds, rules.base);
+    for (const sim::FactRow& situation : sim::kSituations) {
+        line(out,
+             "situation " + std::string(situation.name) + ' ' + flag(now.holds(situation.when)));
+    }
 
     line(out, "economy deploy " + (plan.economy.deploy.empty() ? "none" : plan.economy.deploy));
     line(out, std::string("economy mine ") + flag(plan.economy.mine));
@@ -191,8 +197,9 @@ bool write_situation_report(const std::filesystem::path& path, const std::string
 }
 
 SituationWriter::SituationWriter(std::filesystem::path path, sim::Side side, int width, int height,
-                                 std::ostream& err)
-    : path_(std::move(path)), side_(side), width_(width), height_(height), err_(&err) {}
+                                 const SituationRules& rules, std::ostream& err)
+    : path_(std::move(path)), side_(side), width_(width), height_(height), rules_(rules),
+      err_(&err) {}
 
 void SituationWriter::update(const sim::Observation& observation,
                              const ai::ScriptedCommander& commander) {
@@ -200,8 +207,8 @@ void SituationWriter::update(const sim::Observation& observation,
         return;
     }
     next_ = observation.tick + kSituationPeriodTicks;
-    if (!write_situation_report(path_,
-                                situation_report(observation, commander, width_, height_, side_))
+    if (!write_situation_report(
+            path_, situation_report(observation, commander, width_, height_, side_, rules_))
         && !warned_) {
         warned_ = true;
         *err_ << "protekt-game: cannot write situation report '" << path_.string() << "'\n";

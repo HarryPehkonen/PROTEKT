@@ -175,6 +175,7 @@ struct Options {
     /// directory's plan in `scenario` and its map in `mapfile`, so nothing after it plays a
     /// directory: only a refusal of the map says where the map came from.
     std::string mission{};
+    std::array<ai::Thresholds, 2> thresholds{}; ///< G172: the mission's, humans first
     std::string layout{}; ///< G85: `--layout NAME`: force the script's layout (empty: the seed's)
     /// G81 `--watch-script`: while the battle runs, look at the `--scenario` file once a second of
     /// game time, and when it changes apply its script between two ticks (`script_reload.hpp`).
@@ -894,8 +895,9 @@ public:
         world_height_ = height;
     }
     /// G83: write the enemy commander's situation report to `path` as the battle runs.
-    void report_to(const std::string& path, int width, int height, std::ostream& err) {
-        report_.emplace(path, sim::Side::Enemy, width, height, err);
+    void report_to(const std::string& path, int width, int height, const SituationRules& rules,
+                   std::ostream& err) {
+        report_.emplace(path, sim::Side::Enemy, width, height, rules, err);
         world_width_ = width;
         world_height_ = height;
     }
@@ -1970,13 +1972,15 @@ bool open_mission(Options& options, std::string& found, std::ostream& err) {
         err << "protekt-game: --scenario " << options.mission << ": " << mission.error << '\n';
         return false;
     }
+    options.thresholds = mission.thresholds;
     options.mapfile = mission.map;
     options.scenario = mission.plan;
     found = "protekt-game: mission " + options.mission + ": the ground is " + mission.map
             + ", the plan is " + mission.plan + "\n";
     if (mission.has_settings) {
-        found += "protekt-game: mission.toml reads, and nothing in it is applied yet: the light is "
-                 "the map's\n";
+        found
+            += "protekt-game: mission.toml reads: its [thresholds] are the situation report's, and "
+               "nothing else in it is applied yet: the light is the map's\n";
     }
     return true;
 }
@@ -2406,6 +2410,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         std::optional<sim::Sim> built;
         if (loaded.has_value()) {
             built = std::move(loaded->sim);
+            battle_bases = loaded->bases;
             script_live_note
                 = "script: as the loaded battle left it at tick " + std::to_string(built->tick());
         } else if (const int code = open_battle(scenario_data, built); code != 0) {
@@ -2480,6 +2485,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             setup.time_of_day = options.time_of_day;
             setup.day_length_minutes = options.day_length_minutes;
             setup.bases = battle_bases;
+            setup.thresholds = options.thresholds;
             if (map.has_value()) {
                 setup.scenery = scenery_plants(map->map);
             }
@@ -2535,7 +2541,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             game.script_enemy(scenario_data.script);
         }
         if (!options.situation_report.empty()) {
-            game.report_to(options.situation_report, world_width, world_height, err);
+            const std::size_t enemy = options.alien ? 0 : 1; // whose people are the enemy
+            game.report_to(options.situation_report, world_width, world_height,
+                           SituationRules{options.thresholds.at(enemy), battle_bases.at(enemy)},
+                           err);
         }
         if (options.watch_script) {
             game.watch_script(scenario_source.path, scenario_source.text, world_width, world_height,

@@ -196,13 +196,9 @@ std::optional<std::uint32_t> cause_count(const sim::Observation& observation, si
         return observation.tally.destroyed;
     case sim::WaveWhen::BaseHit:
         return observation.tally.base_hits;
-    case sim::WaveWhen::Tick:
-    case sim::WaveWhen::AlienSeen:
-    case sim::WaveWhen::WaveLost:
-    case sim::WaveWhen::PlanDone:
-        break;
+    default:
+        return std::nullopt;
     }
-    return std::nullopt;
 }
 
 /// The trace's words for a count that has not grown.
@@ -2213,6 +2209,15 @@ void ScriptedCommander::trace_things(const sim::Observation& observation) {
     trace_->flush(); // a battle that dies, or an author tailing the file, loses nothing
 }
 
+/// G172: whether a held unit stands at `seat` (`kSeatTiles`), a turret with its gun up.
+bool ScriptedCommander::at_seat(const sim::UnitView& unit, const sim::HoldSeat& seat) {
+    const std::int64_t dx = unit.raw_x - (static_cast<std::int64_t>(seat.x) << sim::Fixed::kShift);
+    const std::int64_t dy = unit.raw_y - (static_cast<std::int64_t>(seat.y) << sim::Fixed::kShift);
+    constexpr std::int64_t kReach = static_cast<std::int64_t>(kSeatTiles) << sim::Fixed::kShift;
+    return (!sim::is_turret(unit.kind) || unit.kind == sim::UnitKind::DeployedTurret)
+           && dx * dx + dy * dy <= kReach * kReach;
+}
+
 ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observation) const {
     Plan result;
     result.scripted = scripted_;
@@ -2232,6 +2237,10 @@ ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observat
         out.active = hold_active(hold);
         std::copy_if(hold.ids.begin(), hold.ids.end(), std::back_inserter(out.units),
                      [&](sim::UnitId id) { return is_alive_own(observation, id); });
+        for (std::size_t slot = 0; slot < hold.ids.size(); ++slot) {
+            const sim::UnitView* unit = own_view(observation, hold.ids.at(slot));
+            out.standing += unit != nullptr && at_seat(*unit, hold.seats.at(slot)) ? 1U : 0U;
+        }
         result.holds.push_back(std::move(out));
     }
     for (const GroupState& group : groups_) {

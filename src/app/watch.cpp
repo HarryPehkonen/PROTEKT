@@ -146,9 +146,11 @@ void Watcher::say_refusals(std::ostream* to) noexcept {
 void Watcher::report_to(const std::string& path, std::ostream& err) {
     // A watch has no `--alien`: the Player side is the humans.
     player_report_.emplace(path + ".human", sim::Side::Player, setup_.width_tiles,
-                           setup_.height_tiles, err);
+                           setup_.height_tiles,
+                           SituationRules{setup_.thresholds.at(0), setup_.bases.at(0)}, err);
     enemy_report_.emplace(path + ".alien", sim::Side::Enemy, setup_.width_tiles,
-                          setup_.height_tiles, err);
+                          setup_.height_tiles,
+                          SituationRules{setup_.thresholds.at(1), setup_.bases.at(1)}, err);
 }
 
 void Watcher::watch_script(std::string path, std::string live_text, std::string layout,

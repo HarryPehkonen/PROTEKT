@@ -132,14 +132,51 @@ void find_plan(const fs::path& dir, Mission& mission) {
     mission.plan = (folder / plans.front()).string();
 }
 
+/// The thresholds `table` tunes, or null when it is not one of the two tables that do.
+[[nodiscard]] ai::Thresholds* thresholds_of(MissionSettings& settings, std::string_view table) {
+    if (table == "thresholds.human") {
+        return &settings.thresholds.at(0);
+    }
+    return table == "thresholds.alien" ? &settings.thresholds.at(1) : nullptr;
+}
+
+/// Sets the number `key` names. Empty when it is one and `text` is a value for it, else why not.
+[[nodiscard]] std::string threshold_refusal(ai::Thresholds& thresholds, std::string_view key,
+                                            std::string_view text) {
+    const auto row
+        = std::find_if(ai::kThresholds.begin(), ai::kThresholds.end(),
+                       [key](const ai::ThresholdRow& known) { return known.name == key; });
+    if (row == ai::kThresholds.end()) {
+        std::string names;
+        for (const ai::ThresholdRow& known : ai::kThresholds) {
+            names += (names.empty() ? "" : ", ") + std::string{known.name};
+        }
+        return "is no threshold: they are " + names;
+    }
+    const std::string_view word = trim(text.substr(0, text.find('#')));
+    std::int64_t number = 0;
+    if (!parse_number(word, number) || number < row->low || number > row->high) {
+        return "is a whole number " + std::to_string(row->low) + ".." + std::to_string(row->high)
+               + ", got '" + std::string{word} + "'";
+    }
+    thresholds.*(row->value) = static_cast<int>(number);
+    return {};
+}
+
 } // namespace
 
-std::string mission_settings_refusal(std::string_view text) {
+MissionSettings read_mission_settings(std::string_view text) {
+    MissionSettings read;
     std::istringstream in{std::string{text}};
     std::string raw;
     std::set<std::string> tables;
-    std::set<std::string> keys; // of the table being read
+    std::set<std::string> keys;           // of the table being read
+    ai::Thresholds* thresholds = nullptr; // the ones the table being read tunes, if it does
     int line = 0;
+    const auto refused = [&read](int at, std::string_view why) {
+        read.error = on_line(at, why);
+        return read;
+    };
     while (std::getline(in, raw)) {
         ++line;
         const std::string_view row = trim(raw);
@@ -151,34 +188,44 @@ std::string mission_settings_refusal(std::string_view text) {
             const std::string_view name
                 = close == std::string_view::npos ? std::string_view{} : row.substr(1, close - 1);
             if (!is_name(name) || !only_comment(row.substr(close + 1))) {
-                return on_line(line, "a table header is [name]");
+                return refused(line, "a table header is [name]");
             }
             if (!tables.insert(std::string{name}).second) {
-                return on_line(line, "the table [" + std::string{name} + "] is opened twice");
+                return refused(line, "the table [" + std::string{name} + "] is opened twice");
             }
             keys.clear();
+            thresholds = thresholds_of(read, name);
             continue;
         }
         const std::size_t equals = row.find('=');
         const std::string key{trim(row.substr(0, equals))};
         if (equals == std::string_view::npos || !is_name(key)) {
-            return on_line(line, "expected 'key = value'");
+            return refused(line, "expected 'key = value'");
         }
         if (tables.empty()) {
-            return on_line(line, "'" + key + "' comes before any [table]");
+            return refused(line, "'" + key + "' comes before any [table]");
         }
         if (!keys.insert(key).second) {
-            return on_line(line, "'" + key + "' is given twice in one table");
+            return refused(line, "'" + key + "' is given twice in one table");
+        }
+        if (thresholds != nullptr) {
+            if (const std::string why = threshold_refusal(*thresholds, key, row.substr(equals + 1));
+                !why.empty()) {
+                std::string said = "'";
+                said.append(key).append("' ").append(why);
+                return refused(line, said);
+            }
+            continue;
         }
         const int opened = line;
         if (const std::string why = value_refusal(trim(row.substr(equals + 1)), in, line);
             !why.empty()) {
             std::string said = "'";
             said.append(key).append("': ").append(why);
-            return on_line(opened, said);
+            return refused(opened, said);
         }
     }
-    return {};
+    return read;
 }
 
 Mission find_mission(const fs::path& dir) {
@@ -198,10 +245,12 @@ Mission find_mission(const fs::path& dir) {
             mission.error = "cannot read '" + settings.string() + "'";
             return mission;
         }
-        if (const std::string why = mission_settings_refusal(text); !why.empty()) {
-            mission.error = settings.string() + ": " + why;
+        const MissionSettings read = read_mission_settings(text);
+        if (!read.error.empty()) {
+            mission.error = settings.string() + ": " + read.error;
             return mission;
         }
+        mission.thresholds = read.thresholds;
     }
     find_plan(dir, mission);
     return mission;

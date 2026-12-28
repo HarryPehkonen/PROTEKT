@@ -31,6 +31,7 @@ public:
     /// unscripted.
     void open(const sim::ScenarioData& data, const sim::Sim& battle) {
         bases_ = sim::base_tiles(dump_->seed, data);
+        loaded_->bases = bases_;
         // The map's own text, not the header's `map-size`: an older dump has no such line.
         if (const MapParse map = parse_map(dump_->map.text); !dump_->map.path.empty() && map.ok) {
             width_ = map.map.width;

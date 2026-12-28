@@ -1,8 +1,10 @@
 # PROTEKT MISSION "easy" -- the brief, and the light.
 #
-# THIS FILE IS READ AND CHANGES NOTHING YET.  `protekt-game --scenario missions/easy` plays the
-# directory (G161) and refuses it, by line, when this file does not parse; but no key in it is
-# applied: the light below is not used, and the map's own is what you see.
+# THIS FILE IS READ AND CHANGES NO BATTLE YET.  `protekt-game --scenario missions/easy` plays the
+# directory (G161) and refuses it, by line, when this file does not parse; but the light below is
+# not used, and the map's own is what you see.  Only [thresholds.alien] and [thresholds.human]
+# would be applied (G172: the numbers behind the `situation` rows of --situation-report); this
+# mission writes neither, so it has the defaults.
 #
 # An MISSION is a DIRECTORY.  The directory is the ONLY authority for its map: no
 # `--mapfile` beside it, because two answers to "which ground" is how a plan's points end up

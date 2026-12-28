@@ -77,6 +77,7 @@ add_library(protekt_core STATIC
     src/sim/sight.cpp
     src/sim/trace.cpp
     src/ai/scripted_commander.cpp
+    src/ai/situations.cpp
     src/ai/utility.cpp
 )
 target_include_directories(protekt_core PUBLIC
@@ -459,6 +460,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_inspect.cpp
         tests/test_afterlife.cpp
         tests/test_situation_report.cpp
+        tests/test_situations.cpp
         tests/test_deploy_pairs.cpp
         tests/test_replay.cpp
         tests/test_observer.cpp

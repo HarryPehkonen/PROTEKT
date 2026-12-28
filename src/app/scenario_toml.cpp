@@ -1479,6 +1479,19 @@ std::string Reader::wave_assignment(int number, std::string_view key, std::strin
             = std::find_if(sim::kWhenCauses.begin(), sim::kWhenCauses.end(),
                            [&](const sim::WhenCause& c) { return c.name == value.text; });
         if (cause == sim::kWhenCauses.end()) {
+            // G172: a word of the alphabet that is not a wave's is refused as what it is.
+            const auto fact
+                = std::find_if(sim::kFacts.begin(), sim::kFacts.end(),
+                               [&](const sim::FactRow& row) { return row.name == value.text; });
+            if (fact != sim::kFacts.end()) {
+                return at_line(number, "\"" + std::string(fact->name) + "\" is "
+                                           + (fact->sort == sim::FactSort::Situation
+                                                  ? "a situation (" + std::string(fact->means)
+                                                        + "), and no wave is sent on one"
+                                                  : "no cause: a wave sent once another was says "
+                                                    "'after'")
+                                           + ". 'when' is one of " + when_causes());
+            }
             return at_line(number,
                            "'when' is one of " + when_causes() + ", got " + describe(value));
         }

@@ -164,6 +164,9 @@ public:
     /// G88: how far from its post a guard answers a known enemy, in tiles (a radar's reach is 40; a
     /// guard does not cross the map for what it was shot by).
     static constexpr int kDefendTiles = 30;
+    /// G172: a held unit this near its seat stands at it. A guard's drive ends within a tile of its
+    /// spot, or beside it when a friend is in the way.
+    static constexpr int kSeatTiles = 2;
     /// G88: where a wave sent to "enemy" looks when it knows nothing: the last enemy base it ever
     /// learned of, else the map's centre.
     static constexpr int kMapCentreTiles = kScoutGrid * kScoutAreaTiles / 2;
@@ -257,6 +260,9 @@ public:
         std::size_t filled{}; ///< how many of those are alive and claimed
         bool active{false};   ///< its orders have gone out (its `from` wave, if any, was sent)
         std::vector<sim::UnitId> units{}; ///< G170: those units
+        /// G172: how many of them stand at their seats: within `kSeatTiles`, a turret with its gun
+        /// up.
+        std::size_t standing{};
     };
     /// G170: a task group as it stands.
     struct PlanGroup {
@@ -522,6 +528,7 @@ private:
     [[nodiscard]] bool awaits_wave(std::size_t group) const;
     void send_group(WaveState& wave, std::size_t index, const std::vector<sim::UnitId>& ready,
                     sim::Tick tick);
+    [[nodiscard]] static bool at_seat(const sim::UnitView& unit, const sim::HoldSeat& seat);
     [[nodiscard]] bool hold_active(const HoldState& hold) const;
     void bind_economy(const sim::Script& script, bool keep);
     void trace_reload(const sim::Script& script, sim::Tick tick, bool had_minimums) const;

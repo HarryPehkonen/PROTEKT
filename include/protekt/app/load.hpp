@@ -8,6 +8,7 @@
 #include "protekt/ai/scripted.hpp"
 #include "protekt/app/dump.hpp"
 #include "protekt/game/stats.hpp"
+#include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
 #include "protekt/sim/units.hpp"
 
@@ -31,6 +32,7 @@ struct LoadedBattle {
     /// has the real ones): its waves, posts and build list stand where the battle left them.
     /// Nothing in a dump says them, and a commander bound afresh would start its script over.
     ai::ScriptedCommander enemy{};
+    sim::Bases bases{}; ///< G172: the bases it was built from, humans first
     /// The statistics screen's counts from tick zero.
     std::optional<game::BattleStats> stats{};
     /// Every way this is not the battle that was saved, one sentence each, in plain words. Empty

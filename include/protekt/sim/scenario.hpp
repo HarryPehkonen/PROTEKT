@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "protekt/sim/alphabet.hpp"
 #include "protekt/sim/objective.hpp"
 #include "protekt/sim/pool.hpp"
 #include "protekt/sim/scrap.hpp"
@@ -117,68 +118,7 @@ struct ScriptPoint {
     PointFrame frame{PointFrame::Absolute};
 };
 
-/// G95: THE FIRST CAUSE. A wave may say `when = "alien_seen"` instead of `at` / `after`: it is sent
-/// on the first think at which this side's shared knowledge holds a SIGHTED human unit
-/// (`Sight::Seen` -- reached by a radar now, or hurt by it this tick; a remembered `Stale` one is
-/// NOT a sighting), once, and not before `kSeenCooldownTicks` after the last wave that fired on a
-/// sighting. With the knowledge model off every living human unit is known, so it fires on the
-/// first think.
-///
-/// G127: THE SECOND CAUSE. `when = "attacked"`: the wave is sent on the first think at which the
-/// side has been HIT (`Sim::hits_taken`, `Observation::hits_taken`: one of its units damaged by the
-/// other side -- the sim's own record of every hit, the one the `damaged` stance trigger reads)
-/// since the wave was loaded, once. Which unit is not asked: a plan runs because a class of thing
-/// dinged. There is no `ally_attacked`: for a side's plan every unit of the side is "us", so it
-/// would be this word again. No cooldown: two `attacked` waves go on the same hit.
-///
-/// G162: FIVE MORE, each sent on the first think after the thing happened, once, no cooldown. Like
-/// a hit, a thing that happened before the wave was loaded is not its cause.
-///   - `UnitBuilt`: one of the side's PRODUCERS finished a unit (`SideTally::built`). A building a
-///     Constructor put up, or a unit that turned into its other form, is not that;
-///   - `UnitDestroyed`: one of the side's units, a building too, was shot dead by anyone
-///     (`SideTally::destroyed`). A recycled unit or a cancelled site did not die;
-///   - `BaseHit`: the other side damaged a BUILDING of this side (`SideTally::base_hits`);
-///   - `WaveLost`: every unit the wave named in `after` sent is dead. The one cause that reads
-///     another key: `after` says WHICH wave, so it must name an earlier one;
-///   - `PlanDone`: every wave sent, every hold standing, nothing the plan sent still moving
-///     (`ScriptedCommander::plan_lack`).
-enum class WaveWhen : std::uint8_t {
-    Tick,
-    AlienSeen,
-    Attacked,
-    UnitBuilt,
-    UnitDestroyed,
-    WaveLost,
-    BaseHit,
-    PlanDone
-};
-
-inline constexpr std::string_view kWhenAlienSeen = "alien_seen"; ///< the file's word for it
-inline constexpr std::string_view kWhenAttacked = "attacked";    ///< G127
-inline constexpr std::string_view kWhenWaveLost = "wave_lost";   ///< G162
 inline constexpr Tick kSeenCooldownTicks = 900; ///< 30 s between two sightings' waves
-
-/// G127: THE CLOSED LIST of causes, the one table the parser reads a `when` from, refuses an
-/// unknown one with, and the template (`protekt-map scenario`) prints. `Tick` is not in it: a clock
-/// is said with `at` or `after`, never with `when`.
-struct WhenCause {
-    std::string_view name;
-    WaveWhen when;
-    std::string_view means; ///< for the refusal and the template
-};
-inline constexpr std::array<WhenCause, 7> kWhenCauses{{
-    {kWhenAlienSeen, WaveWhen::AlienSeen, "the first time the alien side sees a human unit"},
-    {kWhenAttacked, WaveWhen::Attacked, "the first time one of this side's units is hit"},
-    {"unit_built", WaveWhen::UnitBuilt,
-     "the first time one of this side's producers finishes a unit"},
-    {"unit_destroyed", WaveWhen::UnitDestroyed,
-     "the first time one of this side's units is destroyed"},
-    {kWhenWaveLost, WaveWhen::WaveLost,
-     "when every unit sent by the wave named in 'after' is dead"},
-    {"base_hit", WaveWhen::BaseHit, "the first time one of this side's buildings is hit"},
-    {"plan_done", WaveWhen::PlanDone,
-     "when every wave is sent, every hold stands and nothing sent is still moving"},
-}};
 
 /// G80: ONE WAVE -- units that exist at the enemy base from the start but are HELD until their
 /// moment. The moment is `at` ticks into the battle, or `delay` ticks after the wave named `after`
