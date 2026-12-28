@@ -165,6 +165,12 @@ Weapon Session::weapon() const noexcept { return interaction_.weapon(); }
 
 const cmd::Selection& Session::selection() const noexcept { return interaction_.selection(); }
 
+bool Session::site_said() const noexcept { return interaction_.site_said(); }
+
+std::vector<std::string> Session::take_site_lines() noexcept {
+    return interaction_.take_site_lines();
+}
+
 bool Session::go_armed() const noexcept { return interaction_.go_armed(); }
 
 bool Session::tilde_steps() const noexcept { return interaction_.tilde_steps(); }

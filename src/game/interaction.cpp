@@ -103,6 +103,7 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
                          const SceneOptions& options) {
     message_ = std::string_view{};
     owned_ = false;
+    site_said_ = false;
     pending_.clear();
     shot_voice_ = false;
 
@@ -509,6 +510,7 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
            })) {
         refuse_owned(unit_cap_message());
     }
+    tend_sites(sim, options);
 }
 
 void Interaction::tend(const sim::Observation& own_side) {
@@ -774,12 +776,44 @@ void Interaction::hop_only(const input::InputFrame& frame, const sim::Sim& sim,
                            const SceneOptions& options) {
     message_ = std::string_view{};
     owned_ = false;
+    site_said_ = false;
     pending_.clear();
     shot_voice_ = false;
     for (const input::KeyEvent& key : frame.keys) {
         if (key.pressed && key.scancode == input::kKeyX && !key.ctrl && !key.alt) {
             swap_to_crosshair(sim, options, false);
         }
+    }
+    tend_sites(sim, options);
+}
+
+void Interaction::tend_sites(const sim::Sim& sim, const SceneOptions& options) {
+    std::optional<std::string> said = sites_.update(sim, driven_, options.factions, pending_);
+    // The place a tank is sent back to when it is mended (`remember`) moves with it, or it would
+    // come back to a spot inside the building.
+    for (const sim::Order& order : pending_) {
+        const auto* step = std::get_if<sim::orders::StepAside>(&order.payload);
+        const auto last = remembered_.find(order.unit);
+        if (step == nullptr || last == remembered_.end()) {
+            continue;
+        }
+        const sim::Footprint site{step->site_x, step->site_y, step->site_width, step->site_height};
+        const auto move = [&site, step](sim::Fixed& x, sim::Fixed& y) {
+            if (site.covers(x.floor_int(), y.floor_int())) {
+                const std::int32_t half = sim::Fixed::kOne / 2;
+                x = sim::Fixed::from_raw((step->tile_x * sim::Fixed::kOne) + half);
+                y = sim::Fixed::from_raw((step->tile_y * sim::Fixed::kOne) + half);
+            }
+        };
+        if (auto* to = std::get_if<sim::orders::MoveTo>(&last->second)) {
+            move(to->x, to->y);
+        } else if (auto* at = std::get_if<sim::orders::GuardAt>(&last->second)) {
+            move(at->x, at->y);
+        }
+    }
+    if (said.has_value() && message().empty()) { // his own key's answer goes first
+        refuse_owned(std::move(*said));
+        site_said_ = true;
     }
 }
 
@@ -1690,9 +1724,10 @@ void Interaction::arm_construct(const sim::Sim& sim) {
 sim::UnitId Interaction::free_builder(const sim::Sim& sim) const {
     std::vector<sim::UnitId> roster = orderable();
     std::sort(roster.begin(), roster.end());
-    const auto free = std::find_if(roster.begin(), roster.end(), [&sim](sim::UnitId id) {
+    const auto free = std::find_if(roster.begin(), roster.end(), [this, &sim](sim::UnitId id) {
         const sim::Unit* unit = sim.find(id);
-        return unit != nullptr && unit->alive && !sim::builder_busy(sim.units(), *unit);
+        return unit != nullptr && unit->alive && !sim::builder_busy(sim.units(), *unit)
+               && !sites_.holds(id);
     });
     return free != roster.end() ? *free : sim::UnitId{};
 }
@@ -1730,11 +1765,17 @@ void Interaction::place_at_crosshair(const sim::Sim& sim, const SceneOptions& op
     }
     // The preview's own answer, from its own call: the rectangle it drew and whether it was green.
     // A refusal here is out loud, charges nothing and leaves the building armed so the player can
-    // aim elsewhere. It names why: no room, or (K4) nothing powered touches the spot.
-    const DeployPreview preview = placement_preview(sim, *armed, picked.tile_x, picked.tile_y);
+    // aim elsewhere. It names why: who or what is in the way (G180), or (K4) nothing powered
+    // touches the spot.
+    const DeployPreview preview
+        = placement_preview(sim, *armed, picked.tile_x, picked.tile_y, driven_);
     if (!preview.valid) {
-        refuse(placement_fits(sim, *armed, preview.site) ? kRefusalNotConnected
-                                                         : "There is no room to build there.");
+        const SiteReading why = read_site(sim, *armed, preview.site, driven_);
+        if (why.fits()) {
+            refuse(kRefusalNotConnected);
+        } else {
+            refuse_site(sim, why, options);
+        }
         return;
     }
     if (static_cast<int>(sim.ore(sim::Side::Player)) < armed->cost) {
@@ -1753,13 +1794,33 @@ void Interaction::place_at_crosshair(const sim::Sim& sim, const SceneOptions& op
         refuse(kRefusalStillBuilding);
         return;
     }
-    pending_.push_back(sim::Order{
-        builder, sim::orders::Place{armed->kind, preview.site.x, preview.site.y, armed->turned}});
-    message_ = "Building.";
+    // G180: his own vehicles on the site step aside first, and the order waits for them. Asked
+    // again because which tile each goes to hangs on where the builder is.
+    const SiteReading reading = read_site(sim, *armed, preview.site, driven_, builder);
+    if (!reading.fits()) {
+        refuse_site(sim, reading, options);
+        return;
+    }
+    if (reading.sweep.empty()) {
+        pending_.push_back(sim::Order{builder, sim::orders::Place{armed->kind, preview.site.x,
+                                                                  preview.site.y, armed->turned}});
+        message_ = "Building.";
+    } else {
+        sites_.begin(sim, *armed, preview.site, builder, reading, pending_);
+        refuse_owned(site_waits(reading.sweep.size()));
+        site_said_ = true;
+    }
     // G156 (Harri: "the menu should go away completely"): the arming, the panel, and the
     // Constructor's own menu under it, which is drawn from the selection (see `menu_digit`).
     disarm_construct();
     selection_.clear();
+}
+
+void Interaction::refuse_site(const sim::Sim& sim, const SiteReading& why,
+                              const SceneOptions& options) {
+    sites_.refused(sim, why);
+    refuse_owned(site_refusal(sim, why, options.factions));
+    site_said_ = true;
 }
 
 void Interaction::construct_row(const sim::Sim& sim, const SceneOptions& options, int digit) {

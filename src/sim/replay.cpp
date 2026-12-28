@@ -52,6 +52,7 @@ constexpr std::array<VerbInfo, kOrderKindCount> kVerbs{{
     {"setposture", OrderKind::SetPosture},
     {"setfleeon", OrderKind::SetFleeOn},
     {"keepwheels", OrderKind::KeepWheels},
+    {"stepaside", OrderKind::StepAside},
 }};
 
 const VerbInfo* find_verb(OrderKind kind) {
@@ -121,6 +122,8 @@ OrderPayload blank_payload(OrderKind kind) {
         return orders::SetFleeOn{};
     case OrderKind::KeepWheels:
         return orders::KeepWheels{};
+    case OrderKind::StepAside:
+        return orders::StepAside{};
     }
     return orders::Stop{};
 }
@@ -196,6 +199,16 @@ OrderPayload payload_from(OrderKind kind, const OrderFields& f) {
     }
     case OrderKind::KeepWheels:
         return orders::KeepWheels{};
+    case OrderKind::StepAside: {
+        const Fixed across = f.positions.at(2); // whole part the tile, raw fraction the size
+        const Fixed down = f.positions.at(3);
+        return orders::StepAside{f.positions.at(0).floor_int(),
+                                 f.positions.at(1).floor_int(),
+                                 across.floor_int(),
+                                 down.floor_int(),
+                                 across.raw - (across.floor_int() * Fixed::kOne),
+                                 down.raw - (down.floor_int() * Fixed::kOne)};
+    }
     }
     return orders::Stop{};
 }

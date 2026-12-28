@@ -1268,6 +1268,16 @@ public:
         if (session_.message() == game::kRefusalStillBuilding) {
             hold_notice(std::string(game::kRefusalStillBuilding));
         }
+        // G180: who is in the way of a building, or that they are stepping aside: SPACE's answer,
+        // or the site's own a moment later.
+        if (session_.site_said()) {
+            hold_notice(std::string(session_.message()));
+        }
+        for (const std::string& line : session_.take_site_lines()) {
+            if (trace_ != nullptr) {
+                *trace_ << '[' << sim_.tick() << "] " << line << '\n';
+            }
+        }
         // G168: said once, unasked, so it has to stay long enough to be read.
         if (session_.message() == game::kLastScavengerKept) {
             hold_notice(std::string(game::kLastScavengerKept));
@@ -1456,10 +1466,10 @@ public:
         if (const std::optional<game::Placing> placing
             = flying ? std::nullopt : session_.placing()) {
             // The building armed in the CONSTRUCT panel: its footprint, turned as it is, on the
-            // ground under the reticle -- green where the sim would place it, red where not.
+            // ground under the reticle -- green where SPACE builds it, red where it refuses.
             if (const game::NavAim aim = game::nav_aim(sim_, scene_options); aim.on_ground()) {
-                scene_options.deploy_preview
-                    = game::placement_preview(sim_, *placing, aim.tile_x, aim.tile_y);
+                scene_options.deploy_preview = game::placement_preview(
+                    sim_, *placing, aim.tile_x, aim.tile_y, session_.driven());
             }
         }
         scene_options.show_radar_mesh = !options_.no_radar_mesh;

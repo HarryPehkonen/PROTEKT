@@ -285,6 +285,24 @@ struct SetFleeOn {
 /// because the same commander's `Deploy` is what spends it. Refused for any other kind.
 struct KeepWheels {};
 
+/// G180: STEP ASIDE, then go on with what you were doing. The unit leaves the ground a building is
+/// about to take (`site_*`: the rectangle, north-west tile and size) for the tile (`tile_x`,
+/// `tile_y`) beside it, and stands there. It is no order of the hull (`orders_the_hull`): the
+/// stance, the target and the posture are kept, and a place the unit was told to keep that lies ON
+/// the site moves with it (`end_aside`, sim.cpp), so it does not walk back in. A DEPLOYED TURRET
+/// comes off its mount first, as it does for any order that goes somewhere, and deploys again where
+/// it lands. A later order of the hull, or the player's own hands, ends it. Refused for what cannot
+/// move, and for a tile no unit may stand on or that is on the site. The player's side gives it
+/// (`game::SiteSweeps`); no commander does.
+struct StepAside {
+    std::int32_t tile_x{};
+    std::int32_t tile_y{};
+    std::int32_t site_x{};
+    std::int32_t site_y{};
+    std::int32_t site_width{};
+    std::int32_t site_height{};
+};
+
 } // namespace orders
 
 using OrderPayload
@@ -294,7 +312,7 @@ using OrderPayload
                    orders::FireRocket, orders::TakeControl, orders::Build, orders::Undeploy,
                    orders::Defend, orders::CancelBuild, orders::Repair, orders::Place, orders::Jump,
                    orders::Boost, orders::CancelSite, orders::SetPosture, orders::SetFleeOn,
-                   orders::KeepWheels>;
+                   orders::KeepWheels, orders::StepAside>;
 
 /// How each payload alternative is named and reported. This is the payload's index, in the
 /// payload's order, and the assertions below make that true rather than intended.
@@ -340,9 +358,11 @@ enum class OrderKind : std::uint8_t {
     SetFleeOn = 25,
     /// Appended after SetFleeOn, never inserted, for the reason every value above was (G168).
     KeepWheels = 26,
+    /// Appended after KeepWheels, never inserted, for the reason every value above was (G180).
+    StepAside = 27,
 };
 
-inline constexpr std::size_t kOrderKindCount = static_cast<std::size_t>(OrderKind::KeepWheels) + 1;
+inline constexpr std::size_t kOrderKindCount = static_cast<std::size_t>(OrderKind::StepAside) + 1;
 
 static_assert(std::variant_size_v<OrderPayload> == kOrderKindCount,
               "every alternative needs a kind, and every kind an alternative");
@@ -380,6 +400,7 @@ static_assert(std::is_same_v<PayloadOf<OrderKind::CancelSite>, orders::CancelSit
 static_assert(std::is_same_v<PayloadOf<OrderKind::SetPosture>, orders::SetPosture>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::SetFleeOn>, orders::SetFleeOn>);
 static_assert(std::is_same_v<PayloadOf<OrderKind::KeepWheels>, orders::KeepWheels>);
+static_assert(std::is_same_v<PayloadOf<OrderKind::StepAside>, orders::StepAside>);
 
 /// The kind is the payload's own index. There is no second field that can disagree with it, which
 /// is precisely what the flat record could not promise.
@@ -504,6 +525,15 @@ struct OrderFields {
         // G126: the per cent as a whole number, read back with `floor_int`.
         out.positions[0] = Fixed::from_int(static_cast<std::int32_t>(p->per_cent));
         out.position_count = 1;
+    } else if (const auto* p = std::get_if<orders::StepAside>(&payload)) {
+        // G180: the tile, then the site: its north-west tile as the whole part of a position and
+        // its size as the raw fraction under it, so six numbers fit the four slots the hashed
+        // stream has.
+        out.positions[0] = Fixed::from_int(p->tile_x);
+        out.positions[1] = Fixed::from_int(p->tile_y);
+        out.positions[2] = Fixed::from_raw((p->site_x * Fixed::kOne) + p->site_width);
+        out.positions[3] = Fixed::from_raw((p->site_y * Fixed::kOne) + p->site_height);
+        out.position_count = 4;
     } else if (const auto* p = std::get_if<orders::Recycle>(&payload)) {
         // The recycler as the target and nothing else: the destination is read from the unit when
         // the order is applied, so a recycler that drives away is followed rather than missed.

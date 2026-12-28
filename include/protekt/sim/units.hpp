@@ -391,6 +391,17 @@ struct BuildQueue {
 inline constexpr std::uint8_t kFetchGiveUpBeats = 60;
 inline constexpr std::size_t kFetchShunned = 4;
 
+/// G180: where a unit is stepping to, out of which rectangle (`orders::StepAside`), and whether it
+/// was a deployed turret, which deploys again when it is there.
+struct Aside {
+    bool walking{};
+    bool redeploy{};
+    TileXY tile{};
+    TileXY site{}; ///< the north-west tile of the ground it leaves
+    std::uint8_t width{};
+    std::uint8_t height{};
+};
+
 /// G154: THE WAY ON A DRIVEN VEHICLE HAS -- how fast its helm has it going and which way: the speed
 /// built up while the helm is held and coasted off when it is let go (`helm_steer` in sim.cpp;
 /// `ticks_to_top_speed` in spec.hpp says how quickly). The direction is a vector whose larger
@@ -635,6 +646,9 @@ struct Unit {
     /// G168: this scavenger takes no pool of its OWN accord (`orders::KeepWheels`): the commander
     /// that said so hands the pools out. Hashed and dumped only while set.
     bool keeps_wheels{};
+    /// G180: a unit STEPPING ASIDE for a building (`orders::StepAside`). Hashed and dumped only
+    /// while it walks, so a battle in which nobody is swept hashes and dumps as before.
+    Aside aside{};
 };
 
 /// G165: A WORKER is a kind that drives and carries no weapon. The six there are;

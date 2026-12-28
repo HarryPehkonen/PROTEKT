@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <variant>
 
 namespace protekt::sim {
@@ -159,6 +160,17 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
     }
     if (std::holds_alternative<orders::KeepWheels>(order.payload)) {
         return unit->kind == UnitKind::Scavenger; // G168: nobody else takes a pool
+    }
+    // G180: STEP ASIDE is for what can leave the site: a vehicle, or a turret off its mount.
+    if (const auto* step = std::get_if<orders::StepAside>(&order.payload)) {
+        constexpr int kMaxSide = UINT8_MAX;
+        const Footprint site{step->site_x, step->site_y, step->site_width, step->site_height};
+        return (profile(unit->kind).mobile || unit->kind == UnitKind::DeployedTurret) && site.x >= 0
+               && site.y >= 0 && site.x < kMapTiles && site.y < kMapTiles && site.width > 0
+               && site.height > 0 && site.width <= kMaxSide && site.height <= kMaxSide
+               && !site.covers(step->tile_x, step->tile_y)
+               && tile_passable(seed, step->tile_x, step->tile_y)
+               && !building_blocks(units, step->tile_x, step->tile_y);
     }
     // PLACE is a Constructor's, for a kind it may place and a site `place_ok` accepts. The bank is
     // not asked here (this function sees no bank): `Sim::enqueue` and the apply step ask it.
@@ -439,6 +451,7 @@ void set_way(Unit& unit, std::int64_t speed, std::int64_t dx, std::int64_t dy) n
     case OrderKind::SetPosture: // G126: it IS the stance, not an order that outranks one
     case OrderKind::SetFleeOn:
     case OrderKind::KeepWheels: // G168: about the pools it takes unasked, not about where it goes
+    case OrderKind::StepAside:  // G180: what it was doing goes on once it is out of the way
         return false;
     }
     return false;
@@ -505,7 +518,8 @@ void posture_takes_order(Unit& unit, const Order& order) noexcept {
     if (!orders_the_hull(order.kind())) {
         return;
     }
-    unit.placed = false; // G168: put somewhere again when it gets there (`arrived_on_order`)
+    unit.aside = Aside{}; // G180: told to go somewhere else, it goes there
+    unit.placed = false;  // G168: put somewhere again when it gets there (`arrived_on_order`)
     if (unit.posture == Posture::Stand) {
         if (holds_return_state(unit)) {
             clear_return_state(unit); // a posted scavenger told something else: that is its job now
@@ -814,6 +828,21 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         break;
     case OrderKind::KeepWheels:
         unit.keeps_wheels = true;
+        break;
+    case OrderKind::StepAside:
+        if (const auto* o = std::get_if<orders::StepAside>(&order.payload)) {
+            // G180. A turret already on its way down was told so by somebody: it stays down.
+            const bool redeploy
+                = unit.aside.redeploy
+                  || (unit.kind == UnitKind::DeployedTurret && unit.deploy_ticks == 0);
+            unit.aside = Aside{
+                true,
+                redeploy,
+                TileXY{static_cast<std::uint8_t>(o->tile_x), static_cast<std::uint8_t>(o->tile_y)},
+                TileXY{static_cast<std::uint8_t>(o->site_x), static_cast<std::uint8_t>(o->site_y)},
+                static_cast<std::uint8_t>(o->site_width),
+                static_cast<std::uint8_t>(o->site_height)};
+        }
         break;
     case OrderKind::Jump:
         // Off the ground at the launch speed. The route is dropped: a jump is a hop along the line
@@ -2425,6 +2454,9 @@ void lung_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore) noex
 /// any stance that goes somewhere -- a move, a patrol, a follow, a redeploy, a defend, a recycle,
 /// or a post it is not standing at. Hold (a post under its own feet), Attack and Idle keep it up.
 bool wants_to_leave(const Unit& unit) noexcept {
+    if (unit.aside.walking) {
+        return true; // G180: a building is about to stand here
+    }
     switch (unit.stance) {
     case Stance::Undeploy:
     case Stance::MoveTo:
@@ -3987,15 +4019,12 @@ template <class Open>
     return Step{};
 }
 
-/// One tick of a walk to the nearest tile, by the way there is (`way_out`), that `open(x, y)` says
-/// yes to: `walk_out`'s, and G178 `step_off_pool`'s. `leaving` is the ground as `Asker::leaving`
-/// answers. The step is `plan_step`'s; a vehicle in the way is shoved, friend or foe
-/// (`shove_step`: never a wall); the order is kept, and its route is planned afresh afterwards.
+/// One tick of a walk along `way`, out of the way of something. `leaving` is the ground as
+/// `Asker::leaving` answers. The step is `plan_step`'s; a vehicle in the way is shoved, friend or
+/// foe (`shove_step`: never a wall); the order is kept, and its route is planned afresh afterwards.
 /// Returns whether the unit's tick is spent: not when there is no way.
-template <class Open>
-bool walk_to_open(std::vector<Unit>& units, const WorldGround& leaving, const UnitProfile& prof,
-                  Unit& unit, const Open& open) noexcept {
-    const Step way = way_out(leaving, unit, open);
+bool walk_leg(std::vector<Unit>& units, const WorldGround& leaving, const UnitProfile& prof,
+              Unit& unit, Step way) noexcept {
     const std::int64_t length = isqrt((way.dx * way.dx) + (way.dy * way.dy));
     if (length == 0) {
         return false; // no way out
@@ -4026,6 +4055,14 @@ bool walk_to_open(std::vector<Unit>& units, const WorldGround& leaving, const Un
         static_cast<std::int32_t>(std::clamp<std::int64_t>(unit.y.raw + step.dy, 0, kMaxPosRaw)));
     unit.still_ticks = 0;
     return true;
+}
+
+/// One tick of a walk (`walk_leg`) to the nearest tile, by the way there is (`way_out`), that
+/// `open(x, y)` says yes to: `walk_out`'s, G178 `step_off_pool`'s and G180 `step_aside`'s.
+template <class Open>
+bool walk_to_open(std::vector<Unit>& units, const WorldGround& leaving, const UnitProfile& prof,
+                  Unit& unit, const Open& open) noexcept {
+    return walk_leg(units, leaving, prof, unit, way_out(leaving, unit, open));
 }
 
 /// G164: A UNIT INSIDE A SOLID BODY WALKS OUT, before anything else it was told. Its centre is
@@ -4128,6 +4165,69 @@ bool step_off_pool(std::vector<Unit>& units, const WorldGround& ground, const Un
         unit.post_y = unit.y;
     }
     return true;
+}
+
+/// G180: `unit` has stepped aside, as far as it could. It is its own again WHERE IT STANDS: a place
+/// it was told to keep that lies on the site it left (the guarded spot, a move's end, a leg of its
+/// patrol, a turret's deploy spot, its post) moves here, so it does not walk back in. A place
+/// elsewhere is not touched: it was on its way there, and goes on. A turret that came off its mount
+/// for this deploys again here.
+void end_aside(Unit& unit) noexcept {
+    const Aside aside = std::exchange(unit.aside, Aside{});
+    const Footprint site{aside.site.x, aside.site.y, aside.width, aside.height};
+    const auto keep_off = [&unit, &site](Fixed& x, Fixed& y) {
+        if (site.covers(x.floor_int(), y.floor_int())) {
+            x = unit.x;
+            y = unit.y;
+        }
+    };
+    if (unit.stance == Stance::GuardAt || unit.stance == Stance::MoveTo
+        || unit.stance == Stance::Patrol || deploying_turret(unit)) {
+        keep_off(unit.guard_x, unit.guard_y);
+    }
+    if (unit.stance == Stance::Patrol) {
+        keep_off(unit.patrol_x, unit.patrol_y);
+    }
+    if (unit.post == PostKind::Place || unit.post == PostKind::Guard) {
+        keep_off(unit.post_x, unit.post_y);
+    }
+    if (aside.redeploy && unit.kind == UnitKind::Turret) {
+        apply_posted(unit, Stance::Deploy, unit.x, unit.y, Fixed{}, Fixed{});
+    }
+}
+
+/// G180: ONE TICK OF STEPPING ASIDE (`orders::StepAside`), before anything else the unit was told:
+/// to the tile it was given (`walk_to_open`), and on to that tile's middle, so that no hull is left
+/// half inside the wall that rises beside it. It ends there, or where it can go no further. Not for
+/// the unit the player drives: his hands are on it. Returns whether the unit's tick is spent.
+bool step_aside(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile& prof,
+                Unit& unit, bool helm) noexcept {
+    if (helm) {
+        unit.aside = Aside{};
+        return false;
+    }
+    unit.deploy_ticks = 0; // a count under way is off: it is no longer standing at its spot
+    WorldGround leaving = ground;
+    leaving.asker.leaving = true;
+    const TileXY goal = unit.aside.tile;
+    if (!(tile_of(unit.x, unit.y) == goal)) {
+        if (walk_to_open(units, leaving, prof, unit,
+                         [goal](int tx, int ty) { return tx == goal.x && ty == goal.y; })) {
+            return true;
+        }
+        end_aside(unit);
+        return false;
+    }
+    const Fixed from_x = unit.x;
+    const Fixed from_y = unit.y;
+    const Step in{std::int64_t{tile_centre_of(goal.x).raw} - from_x.raw,
+                  std::int64_t{tile_centre_of(goal.y).raw} - from_y.raw};
+    if (isqrt((in.dx * in.dx) + (in.dy * in.dy)) > prof.max_speed.raw
+        && walk_leg(units, leaving, prof, unit, in) && (unit.x != from_x || unit.y != from_y)) {
+        return true;
+    }
+    end_aside(unit);
+    return false;
 }
 
 /// Whether a unit is planted: a Turret that has finished mounting holds its ground, it is not
@@ -6012,6 +6112,14 @@ void Sim::step(StepTimings* timings) {
             u.roll_vy = Fixed::zero();
             u.way = HelmWay{}; // nor does a driven one keep its way on (G154)
         };
+        // G180: in the way of a building about to stand here, it steps aside before anything it was
+        // told, a count of its own included. (A deployed turret comes down first, just below.)
+        if (unit.aside.walking && unit.kind != UnitKind::DeployedTurret && !airborne(unit)
+            && step_aside(units_, ground_of(seed, units_, scenario_.volumes, unit, Fixed::zero()),
+                          profile(unit.kind), unit, unit.id == driven_)) {
+            held(unit);
+            continue;
+        }
         if (unit.kind == UnitKind::Recycler
             && deploy_step(units_, scraps_, unit, seed, tick_, &deploy_sink_)) {
             held(unit);
@@ -6932,6 +7040,13 @@ std::uint64_t Sim::state_hash() const noexcept {
         }
         if (u.keeps_wheels) {
             h.u64(2); // a scavenger told to leave the pools alone (G168)
+        }
+        if (u.aside.walking) { // stepping aside for a building (G180)
+            h.u64(u.aside.redeploy ? 4U : 3U);
+            for (const std::uint8_t part : {u.aside.tile.x, u.aside.tile.y, u.aside.site.x,
+                                            u.aside.site.y, u.aside.width, u.aside.height}) {
+                h.u64(part);
+            }
         }
         if (u.host.valid()) {
             h.u64(u.host.value); // a Power Lung's structure: no other kind has one

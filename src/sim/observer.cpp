@@ -451,6 +451,8 @@ const char* to_string(OrderKind kind) noexcept {
         return "setfleeon";
     case OrderKind::KeepWheels:
         return "keepwheels";
+    case OrderKind::StepAside:
+        return "stepaside";
     }
     return "unknown";
 }

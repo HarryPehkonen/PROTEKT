@@ -684,6 +684,17 @@ standing there moves aside by itself, just far enough, and the scavenger digs in
 the pool guards the place it moved to. The one you are driving is not moved (the scavenger waits for you), nor is an
 enemy, a deployed turret, or a unit with no way out.
 
+**A FRIENDLY VEHICLE IN THE WAY IS SWEPT OFF A BUILDING SITE (G180).** `SPACE` on a site your own vehicles stand on tells
+each of them to step aside, to the nearest free tile beside the site, and the building starts the moment the last is off
+(the Constructor waits for it, itself included when it is the one in the way). The preview is green for that. Each keeps
+its order; a spot on the site it was guarding moves with it, so it does not come back. A **deployed turret** comes down
+(3 s), steps off and deploys again where it lands (5 s). The scrap is paid when the building starts. Giving the
+Constructor another order calls it off.
+
+- **What is not swept refuses the site, and the notice line says what it is:** a deployed scavenger (it can never move), a
+  building or one being built, an enemy, a biometal pool, a vehicle with no free tile to go to, and the unit you drive.
+- `--script-trace` has a line for each thing moved, waited for or refused, all beginning `sweep:`.
+
 **`defend` HAS TWO SHAPES FOR A WORKER (G167).** When an **armed** friend on its own radar is hit, it takes a place on
 the line from where the shot came from through that friend: a **service truck BEHIND it**, three tiles past it, turned
 to it and mending it; a **scavenger IN FRONT**, half way to the threat, to draw the fire. A hit on an unarmed friend

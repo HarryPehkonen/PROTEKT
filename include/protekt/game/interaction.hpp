@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "protekt/cmd/selection.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/scene.hpp"
+#include "protekt/game/site_sweep.hpp"
 #include "protekt/game/targets.hpp"
 #include "protekt/game/weapon.hpp"
 #include "protekt/input/input.hpp"
@@ -48,16 +50,6 @@ inline constexpr std::string_view kGoPrompt = "go where? 0-9 for a mark.";
 struct BuildItem;
 struct DeployOffer;
 
-/// A BUILDING ARMED FOR PLACEMENT (round 17, J3): what the Constructor's panel row armed and what
-/// the next SPACE would place. `size` is the footprint AS TURNED -- the kind's rectangle with width
-/// and height swapped once `~ Rotate Buildings` has quarter-turned it -- and `cost` is the spec
-/// row's, the price the sim charges when the building stands.
-struct Placing {
-    sim::UnitKind kind{};
-    bool turned{false};
-    int cost{};
-    sim::FootprintSize size{};
-};
 struct GoHereOffer;
 
 /// Whether any living unit of `selected` is a `DeployedTurret`: the one fact `7 Undeploy`'s ink
@@ -332,7 +324,19 @@ public:
     /// else.
     [[nodiscard]] std::string_view message() const noexcept;
 
+    /// G180: whether `message()` is about a building's site -- somebody has to step aside first, or
+    /// who stands there and will not. The game holds it on the notice line whatever key it
+    /// answered.
+    [[nodiscard]] bool site_said() const noexcept { return site_said_; }
+    /// G180: the sweep's trace lines since the last call, without the tick.
+    [[nodiscard]] std::vector<std::string> take_site_lines() noexcept {
+        return sites_.take_lines();
+    }
+
 private:
+    /// G180: the frame's half for the sites that wait for their tiles, after the hands.
+    void tend_sites(const sim::Sim& sim, const SceneOptions& options);
+
     /// Units in the selection that may be ordered: everything except the driven tank, and nothing
     /// at all if that is all there is.
     [[nodiscard]] std::vector<sim::UnitId> orderable() const;
@@ -448,7 +452,7 @@ private:
     /// read, and each of its rows refuses.
     void arm_construct(const sim::Sim& sim);
     /// G156: the Constructor the open panel would build with: the lowest-id orderable one that is
-    /// not busy building (`sim::builder_busy`). No unit when every one of them is.
+    /// not busy building (`sim::builder_busy`) nor waiting to (G180). No unit when every one is.
     [[nodiscard]] sim::UnitId free_builder(const sim::Sim& sim) const;
     void disarm_construct() noexcept;
     /// G126: `8 Stance`: open the panel, or refuse when nothing but the driven craft is selected.
@@ -461,9 +465,12 @@ private:
     /// `~` while a building is armed: turn it a quarter, which swaps its footprint's two sides.
     void rotate_placing() noexcept;
     /// SPACE while a building is armed: place it where the reticle meets the ground, or refuse out
-    /// loud (the sim's own `place_ok`) and stay armed. Placed, the command is done: the panel
-    /// closes and the selection goes (G156).
+    /// loud (`read_site`, over the sim's own `place_ok`) and stay armed. Placed, the command is
+    /// done: the panel closes and the selection goes (G156). G180: with vehicles of his on the site
+    /// the command is done too, but the `Place` waits until they are off it (`SiteSweeps`).
     void place_at_crosshair(const sim::Sim& sim, const SceneOptions& options);
+    /// G180: SPACE refused for who or what is on the site: out loud, and on the trace.
+    void refuse_site(const sim::Sim& sim, const SiteReading& why, const SceneOptions& options);
     /// A digit pressed in the open panel: refuse the row in words, by its own dim.
     void construct_row(const sim::Sim& sim, const SceneOptions& options, int digit);
     /// The key that settles the open list: send the selection's trucks to the patient it names, or
@@ -513,6 +520,8 @@ private:
     bool stance_armed_{false};         ///< G126: the STANCE panel is open
     bool flee_armed_{false};           ///< G126: the FLEE ON panel is open
     std::optional<Placing> placing_{}; ///< the building armed in the open panel (round 17, J3)
+    SiteSweeps sites_{};               ///< G180: the sites whose tiles are being cleared
+    bool site_said_{false};            ///< `site_said()`
     bool unit_list_armed_{false};
     bool nav_list_armed_{false};
     std::vector<NavRow> nav_rows_;     ///< the open nav list (`nav_list()`)

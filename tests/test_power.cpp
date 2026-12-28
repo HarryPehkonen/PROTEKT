@@ -563,7 +563,12 @@ TEST(PowerPanel, ASpaceThatTheSimWouldRefuseIsRefusedHereOutLoudAndChargesNothin
     orders.clear();
     press(r, session, orders, input::kKeySpace);
     EXPECT_TRUE(constructor_orders(r, orders).empty()) << "a refused SPACE issues no order";
-    EXPECT_EQ(session.message(), "There is no room to build there.");
+    const sim::Unit& first = *first_of(r.sim, UnitKind::Power);
+    const sim::Footprint taken = sim::footprint_around(first);
+    EXPECT_EQ(session.message(), // G180: the refusal names what is in the way
+              "No room to build there. The power " + std::to_string(first.id.value)
+                  + " is in the way at " + std::to_string(taken.x) + " " + std::to_string(taken.y)
+                  + ".");
     EXPECT_TRUE(session.placing().has_value()) << "and the building stays armed";
     EXPECT_EQ(r.sim.ore(Side::Player), 370U) << "nothing more is charged";
     EXPECT_EQ(count_of(r.sim, UnitKind::Power), 1U);

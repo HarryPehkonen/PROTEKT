@@ -148,6 +148,7 @@ add_library(protekt_game STATIC
     src/game/stats.cpp
     src/game/nav_marks.cpp
     src/game/cap_notice.cpp
+    src/game/site_sweep.cpp
     src/game/row.cpp
     src/game/kind_icon.cpp
     src/game/vehicle_shape.cpp
@@ -425,6 +426,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_turret_deploy.cpp
         tests/test_turret_spacing.cpp
         tests/test_deploy_on_vehicle.cpp
+        tests/test_site_sweep.cpp
         tests/test_turret_commands.cpp
         tests/test_stance_menu.cpp
         tests/test_command_row.cpp

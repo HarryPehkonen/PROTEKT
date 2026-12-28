@@ -86,6 +86,9 @@ public:
     [[nodiscard]] const cmd::Selection& selection() const noexcept;
     /// The interaction's refusal, for a HUD: "you are driving that one", "nothing selected".
     [[nodiscard]] std::string_view message() const noexcept;
+    /// G180: `Interaction::site_said` and `Interaction::take_site_lines`.
+    [[nodiscard]] bool site_said() const noexcept;
+    [[nodiscard]] std::vector<std::string> take_site_lines() noexcept;
     /// G is armed and waiting for its mark number (N3): the HUD must say so while it is.
     [[nodiscard]] bool go_armed() const noexcept;
     /// `~` belongs to the stepping through a function key's group, not to the nav menu (see

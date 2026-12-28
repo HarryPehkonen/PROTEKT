@@ -318,8 +318,11 @@ TEST(BuilderBusyMenu, ARefusedPlaceLeavesTheBuildingArmedAndTheMenuUp) {
     s.press(kConstruct);
     s.press(kBunker);
     ASSERT_TRUE(s.player.placing().has_value()) << s.player.message();
-    s.look_at(13, 21); // on the plant that stands there
-    EXPECT_EQ(s.press(input::kKeySpace), "There is no room to build there.");
+    s.look_at(13, 21);                   // on the plant that stands there
+    EXPECT_EQ(s.press(input::kKeySpace), // G180: the refusal names what is in the way
+              "No room to build there. The power 4 is in the way at "
+                  + std::to_string(s.yard.at.x + 12) + " " + std::to_string(s.yard.at.y + 23)
+                  + ".");
     EXPECT_TRUE(s.player.placing().has_value());
     EXPECT_TRUE(s.player.construct_armed());
     EXPECT_FALSE(s.player.selection().empty());

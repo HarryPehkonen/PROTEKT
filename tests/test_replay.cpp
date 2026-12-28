@@ -183,6 +183,7 @@ TEST(Replay, EveryOrderKindSurvivesARoundTripAndNoneIsDropped) {
         Command{25, Order{UnitId{2}, orders::SetPosture{Posture::Leash}}},
         Command{26, Order{UnitId{3}, orders::SetFleeOn{75}}},
         Command{27, Order{UnitId{4}, orders::KeepWheels{}}},
+        Command{28, Order{UnitId{5}, orders::StepAside{44, 92, 44, 90, 4, 8}}},
     };
     ASSERT_EQ(r.commands.size(), kOrderKindCount) << "this test must cover every kind";
     for (std::size_t i = 0; i < r.commands.size(); ++i) {
@@ -212,6 +213,8 @@ TEST(Replay, EveryOrderKindSurvivesARoundTripAndNoneIsDropped) {
         << "a site's cancel carries the site and nothing else (G114): " << text;
     EXPECT_NE(text.find("25 setposture 2 196608\n"), std::string::npos)
         << "a posture is its row's index as a whole-number position (G126): " << text;
+    EXPECT_NE(text.find("28 stepaside 5 2883584 6029312 2883588 5898248\n"), std::string::npos)
+        << "a tile, and a site whose size is the raw fraction of its corner (G180): " << text;
     EXPECT_NE(text.find("26 setfleeon 3 4915200\n"), std::string::npos)
         << "flee_on is its per cent as a whole-number position (G126): " << text;
     EXPECT_NE(text.find("15 takecontrol 4\n"), std::string::npos)

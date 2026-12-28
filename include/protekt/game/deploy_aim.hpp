@@ -76,16 +76,19 @@ inline constexpr std::string_view kRefusalNotConnected
                           size.width, size.height};
 }
 
-/// Whether the sim would stand `placing` on `site`: wholly on the map (never slid back onto it)
-/// and `sim::place_ok`. Power's reach is `placement_connected`'s question.
+/// Whether `placing` can come to stand on `site`: wholly on the map (never slid back onto it), and
+/// either the sim would take it now (`sim::place_ok`) or, G180, only vehicles of the player's that
+/// can be swept off it are in the way (`read_site`, which says why not). `driven` is the unit he is
+/// in, which is not swept. Power's reach is `placement_connected`'s question.
 [[nodiscard]] bool placement_fits(const sim::Sim& sim, const Placing& placing,
-                                  const sim::Footprint& site) noexcept;
+                                  const sim::Footprint& site, sim::UnitId driven = sim::UnitId{});
 
 /// The preview an armed building (`Interaction::placing`) draws at the tile the reticle meets
 /// (`tile_x`, `tile_y`): `placement_site` round that tile, and `valid` -- `placement_fits` and
 /// `placement_connected`, so the colour is a claim about what SPACE will do. The same function the
 /// app draws from, SPACE places from and the tests read.
 [[nodiscard]] DeployPreview placement_preview(const sim::Sim& sim, const Placing& placing,
-                                              int tile_x, int tile_y) noexcept;
+                                              int tile_x, int tile_y,
+                                              sim::UnitId driven = sim::UnitId{});
 
 } // namespace protekt::game

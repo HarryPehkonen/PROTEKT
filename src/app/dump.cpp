@@ -181,6 +181,15 @@ void describe_unit(std::string& out, const sim::Unit& u) {
     if (u.keeps_wheels) {
         field(out, "keeps_wheels", u.keeps_wheels);
     }
+    if (u.aside.walking) { // G180: the hash's own condition
+        field(out, "aside_x", static_cast<unsigned>(u.aside.tile.x));
+        field(out, "aside_y", static_cast<unsigned>(u.aside.tile.y));
+        field(out, "aside_site_x", static_cast<unsigned>(u.aside.site.x));
+        field(out, "aside_site_y", static_cast<unsigned>(u.aside.site.y));
+        field(out, "aside_width", static_cast<unsigned>(u.aside.width));
+        field(out, "aside_height", static_cast<unsigned>(u.aside.height));
+        field(out, "aside_redeploy", u.aside.redeploy);
+    }
     const sim::Route& r = u.route;
     field(out, "route_has_goal", r.has_goal);
     field(out, "partial", r.partial);
