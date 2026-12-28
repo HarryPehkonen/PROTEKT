@@ -256,4 +256,120 @@ TEST(MapCli, TheEightWideChunkIsTheSameBytesAsEver) {
     EXPECT_EQ(small_line.rfind("hash 0x", 0), 0U);
 }
 
+/// `missions/easy`'s ground and plan, with this `mission.toml` and a state file for each name.
+class MapCheckDir : public ::testing::Test {
+protected:
+    void SetUp() override {
+        static int counter = 0;
+        dir_ = fs::path(::testing::TempDir())
+               / ("protekt-g175-map-" + std::to_string(::getpid()) + "-"
+                  + std::to_string(++counter));
+        const fs::path easy = fs::path(PROTEKT_SOURCE_DIR) / "missions" / "easy";
+        fs::create_directories(dir_ / "states");
+        fs::copy_file(easy / "map.map", dir_ / "map.map");
+        fs::copy_file(easy / "scenarios" / "1_start.toml", dir_ / "active.toml");
+    }
+    void TearDown() override {
+        std::error_code ignored;
+        fs::remove_all(dir_, ignored);
+    }
+    [[nodiscard]] MapRun check(const std::string& settings,
+                               const std::vector<std::string>& states) const {
+        std::ofstream(dir_ / "mission.toml") << settings;
+        for (const std::string& state : states) {
+            std::ofstream(dir_ / "states" / (state + ".toml")) << "[script.economy]\nmine = true\n";
+        }
+        return run_map({"check", dir_.string()});
+    }
+    static bool has(const MapRun& run, const std::string& text) {
+        return run.out.find(text) != std::string::npos;
+    }
+    fs::path dir_;
+};
+
+const std::vector<std::string> kFiveStates{"10_open", "20_fortify", "30_defend", "40_assault",
+                                           "50_last_stand"};
+
+TEST_F(MapCheckDir, HisAcceptanceItSaysWhatTheCommanderWillDoAndWhy) {
+    const MapRun run = check(R"([doctrine.alien]
+start   = "10_open"
+default = "20_fortify"
+dwell   = 900
+when = [
+  "base_hit -> 50_last_stand",
+  "attacked -> 30_defend",
+  "economy_ready -> 20_fortify",
+  "army_ready -> 40_assault",
+  "plan_done -> 20_fortify",
+]
+)",
+                             kFiveStates);
+    EXPECT_EQ(run.code, 0) << run.err;
+    EXPECT_EQ(run.err, "");
+    EXPECT_TRUE(has(run, "map.map: ")) << run.out;
+    const std::string wanted
+        = R"([doctrine.alien]: starts in 10_open, and stays at least 900 ticks (30.0 s) in a state
+  then the first of these that has happened since the state was entered decides:
+    1. base_hit -> 50_last_stand   (one of this side's buildings is hit)
+    2. attacked -> 30_defend   (one of this side's units is hit)
+    3. economy_ready -> 20_fortify   (the recycler is deployed and enough scavengers are deployed on pools)
+    4. army_ready -> 40_assault   (enough armed vehicles are in the reserve or in a task group that is not out)
+    5. plan_done -> 20_fortify   (every wave is sent, every hold stands and nothing sent is still moving)
+  states:
+    10_open: the start; no rule leads to it
+    20_fortify: the default (a situation already true on arrival counts); from economy_ready, plan_done
+    30_defend: from attacked
+    40_assault: from army_ready
+    50_last_stand: from base_hit
+)";
+    const std::size_t at = run.out.find("[doctrine.alien]");
+    ASSERT_NE(at, std::string::npos) << run.out;
+    EXPECT_EQ(run.out.substr(at), wanted) << "and it warns of nothing";
+}
+
+TEST_F(MapCheckDir, ItNamesAStateNoRuleLeadsToAndOneNoRuleLeadsOutOf) {
+    const MapRun run = check("[doctrine.human]\nstart = \"a\"\ndefault = \"home\"\n"
+                             "when = [\"attacked -> b\"]\n",
+                             {"a", "b", "home", "spare"});
+    EXPECT_EQ(run.code, 0) << run.err;
+    EXPECT_TRUE(has(run, "    a: the start; no rule leads to it\n")) << run.out;
+    EXPECT_TRUE(has(run, "    b: from attacked; no rule leads out of it\n")) << run.out;
+    EXPECT_TRUE(has(run, "; no rule leads to it, so it is never entered\n")) << run.out;
+    EXPECT_TRUE(has(run, "    spare: no rule leads to it, so it is never entered\n")) << run.out;
+
+    const MapRun none = check("[doctrine.human]\nstart = \"a\"\ndefault = \"a\"\n", {});
+    EXPECT_TRUE(has(none, "no rule leads to it; no rule leads out of it\n")) << none.out;
+}
+
+TEST_F(MapCheckDir, ItWarnsWhenAttackedIsWrittenAboveBaseHit) {
+    const std::string top = "[doctrine.alien]\nstart = \"a\"\ndefault = \"a\"\nwhen = [";
+    const MapRun run = check(top + R"("attacked -> b", "base_hit -> c"])" + "\n", {"a", "b", "c"});
+    EXPECT_EQ(run.code, 0) << "a warning is no refusal: " << run.err;
+    EXPECT_TRUE(has(run,
+                    "  WARNING: attacked is written above base_hit, and a hit on a building is "
+                    "both: base_hit -> c can win only in b, where attacked is passed over. "
+                    "Write base_hit first.\n"))
+        << run.out;
+    const MapRun same = check(top + R"("attacked -> b", "base_hit -> b"])" + "\n", {});
+    EXPECT_TRUE(has(same, "base_hit -> b never wins")) << same.out;
+    const MapRun right = check(top + R"("base_hit -> c", "attacked -> b"])" + "\n", {});
+    EXPECT_FALSE(has(right, "WARNING")) << right.out;
+}
+
+TEST_F(MapCheckDir, AMissionWithNoDoctrineSaysSoAndABadOneIsRefused) {
+    const MapRun none = check("[mission]\nabout = \"x\"\n", {});
+    EXPECT_EQ(none.code, 0) << none.err;
+    EXPECT_TRUE(has(none, "no doctrine: ")) << none.out;
+
+    const MapRun bad = check("[doctrine.alien]\nstart = \"a\"\ndefault = \"zz\"\n", {"a"});
+    EXPECT_EQ(bad.code, 2);
+    EXPECT_EQ(bad.out, "");
+    EXPECT_NE(bad.err.find("'zz'"), std::string::npos) << bad.err;
+
+    std::ofstream(dir_ / "active.toml") << "nonsense\n";
+    const MapRun plan = check("", {});
+    EXPECT_EQ(plan.code, 2);
+    EXPECT_NE(plan.err.find("active.toml: line 1"), std::string::npos) << plan.err;
+}
+
 } // namespace

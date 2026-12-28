@@ -356,8 +356,7 @@ TEST(MissionThresholds, ABadNameIsRefusedWithTheListAndABadNumberWithItsRange) {
 }
 
 TEST(MissionThresholds, EveryOtherTableStaysAcceptedAndUnread) {
-    const MissionSettings read
-        = read_mission_settings("[doctrine.alien]\narmmy = 6\n[look]\narmy = 0\n");
+    const MissionSettings read = read_mission_settings("[director]\narmmy = 6\n[look]\narmy = 0\n");
     EXPECT_EQ(read.error, "");
     EXPECT_EQ(read.thresholds.at(0), Thresholds{});
     EXPECT_EQ(read.thresholds.at(1), Thresholds{});

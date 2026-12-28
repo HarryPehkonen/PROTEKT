@@ -184,23 +184,6 @@ bool remembers_human(const sim::Observation& observation) {
                           [](const sim::Sighting& s) { return s.sight == sim::Sight::Stale; });
 }
 
-/// G127, G162: the side's own count that a wave on `when` waits to see grow; none for a cause that
-/// is not a count.
-std::optional<std::uint32_t> cause_count(const sim::Observation& observation, sim::WaveWhen when) {
-    switch (when) {
-    case sim::WaveWhen::Attacked:
-        return observation.hits_taken;
-    case sim::WaveWhen::UnitBuilt:
-        return observation.tally.built;
-    case sim::WaveWhen::UnitDestroyed:
-        return observation.tally.destroyed;
-    case sim::WaveWhen::BaseHit:
-        return observation.tally.base_hits;
-    default:
-        return std::nullopt;
-    }
-}
-
 /// The trace's words for a count that has not grown.
 std::string_view not_counted(sim::WaveWhen when) {
     switch (when) {
@@ -280,6 +263,21 @@ std::int64_t distance2(std::int32_t ax, std::int32_t ay, std::int32_t bx, std::i
 }
 
 } // namespace
+
+std::optional<std::uint32_t> cause_count(const sim::Observation& observation, sim::Fact fact) {
+    switch (fact) {
+    case sim::Fact::Attacked:
+        return observation.hits_taken;
+    case sim::Fact::UnitBuilt:
+        return observation.tally.built;
+    case sim::Fact::UnitDestroyed:
+        return observation.tally.destroyed;
+    case sim::Fact::BaseHit:
+        return observation.tally.base_hits;
+    default:
+        return std::nullopt;
+    }
+}
 
 ScriptedCommander::WaveState ScriptedCommander::make_wave(const sim::Script& script,
                                                           const sim::ScriptWave& wave,
@@ -2294,6 +2292,24 @@ ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observat
         result.waves.push_back(std::move(out));
     }
     return result;
+}
+
+ScriptedCommander::PlanEvents
+ScriptedCommander::plan_events(const sim::Observation& observation) const {
+    PlanEvents events;
+    for (const WaveState& wave : waves_) {
+        if (!wave.sent || wave.retired) {
+            continue;
+        }
+        ++events.sent;
+        const std::vector<sim::UnitId>& ids = wave.sent_ids();
+        const bool lost = !ids.empty() && std::none_of(ids.begin(), ids.end(), [&](sim::UnitId id) {
+            return is_alive_own(observation, id);
+        });
+        events.lost += lost ? 1U : 0U;
+    }
+    events.done = scripted_ && plan_lack_ == WaveState::Why::None;
+    return events;
 }
 
 } // namespace protekt::ai

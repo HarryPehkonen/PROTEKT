@@ -6,6 +6,7 @@
 #include <limits>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #include "protekt/ai/scripted.hpp"
 #include "protekt/sim/alphabet.hpp"
@@ -51,6 +52,10 @@ struct Situations {
     [[nodiscard]] bool holds(sim::Fact fact) const noexcept;
     bool operator==(const Situations&) const = default;
 };
+
+/// The living enemy units this side has in sight now (`sim::Sight::Seen`), where they stand; every
+/// one with the knowledge model off.
+[[nodiscard]] std::vector<sim::UnitView> seen_enemies(const sim::Observation& observation);
 
 /// G172: WHICH SITUATIONS ARE TRUE NOW for the side whose view and commander these are. A pure
 /// function: it changes nothing, and nothing acts on it yet.

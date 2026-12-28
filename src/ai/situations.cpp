@@ -8,9 +8,6 @@
 
 namespace protekt::ai {
 
-namespace {
-
-/// The enemy units this side sees now, where they stand.
 std::vector<sim::UnitView> seen_enemies(const sim::Observation& observation) {
     std::vector<sim::UnitView> seen;
     for (std::size_t i = 0; i < observation.enemy.size(); ++i) {
@@ -24,6 +21,8 @@ std::vector<sim::UnitView> seen_enemies(const sim::Observation& observation) {
     }
     return seen;
 }
+
+namespace {
 
 /// The tiles this side's base stands on: its deployed recyclers', or `base` while it has none.
 std::vector<sim::BaseTile> bases_of(const sim::Observation& observation,

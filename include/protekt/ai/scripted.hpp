@@ -14,6 +14,11 @@
 
 namespace protekt::ai {
 
+/// G127, G162: the side's own count that a fact waits to see grow (`attacked`, `unit_built`,
+/// `unit_destroyed`, `base_hit`); none for a fact that is not a count.
+[[nodiscard]] std::optional<std::uint32_t> cause_count(const sim::Observation& observation,
+                                                       sim::Fact fact);
+
 /// The trivial opponent M2 ships with, and the baseline any cleverer commander must beat.
 /// Frozen rules, so it is testable without asserting anything about the sim:
 ///   - it does nothing except on ticks where tick % period_ticks == 0;
@@ -293,6 +298,14 @@ public:
         bool deploy_gave_up{};
     };
     [[nodiscard]] Plan plan(const sim::Observation& observation) const;
+
+    /// G175: WHAT THE LIVE PLAN HAS DONE, for the manager: its own waves, never an earlier plan's.
+    struct PlanEvents {
+        std::size_t sent{}; ///< its waves that have gone
+        std::size_t lost{}; ///< of those, the ones that sent units and have none alive now
+        bool done{false};   ///< `plan_done`, as the last think judged it
+    };
+    [[nodiscard]] PlanEvents plan_events(const sim::Observation& observation) const;
 
     /// G170: WHO OWNS A UNIT. One of the live plan's holds, task groups or waves that named
     /// `units`; or nobody, and then it is in THE RESERVE. A wave an earlier plan sent owns nobody.

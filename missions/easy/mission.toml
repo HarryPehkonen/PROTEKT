@@ -50,4 +50,6 @@ If any of that stalls, that is the finding -- not a reason to send tanks.
 # `active.toml` beside this file is the plan when it exists; without it `scenarios/` must hold
 # exactly one plan.
 #
-# NOT YET: the doctrine (event -> plan rules), and anything that writes `active.toml`.
+# A `[doctrine.alien]` table here (event -> plan rules, G175) is read and checked with the plans in
+# `states/`, and `protekt-map check missions/easy` says what it is.  NOT YET: a battle that acts on it,
+# and anything that writes `active.toml`.

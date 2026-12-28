@@ -2,6 +2,8 @@
 // protekt-map gen --seed <u64> [--size <N>] [--out PATH]      write a seed's map as a TEXT document
 // protekt-map draw MAP.map [--out PATH.png]                   render a map document to an image
 // protekt-map check MAP.map                                   load it, say what it holds
+// protekt-map check DIR                                       a mission directory: its map, its
+//   plan, and what each side's doctrine is (G175)
 // protekt-map save MAP.map [--out PATH]                       load it, write it back (G20)
 // protekt-map scenario [--out PATH]                           write a template scenario holding
 // every
@@ -24,10 +26,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 #include "protekt/app/args.hpp"
+#include "protekt/app/doctrine.hpp"
 #include "protekt/app/help.hpp"
 #include "protekt/app/map_file.hpp"
+#include "protekt/app/mission.hpp"
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/world/world.hpp"
 
@@ -41,7 +46,9 @@ constexpr std::array<protekt::app::OptionSpec, 9> kMapOptions{{
      "write a seed's map as a text document (the whole world, the one protekt-game --seed N "
      "plays)"},
     {"draw", "MAP [--out PATH.png]", "render a map document to an image"},
-    {"check", "MAP", "load a map document and say what it holds"},
+    {"check", "MAP|DIR",
+     "load a map document and say what it holds; with a mission directory, say what each side's "
+     "doctrine is too: its rules, its states and what leads to each"},
     {"save", "MAP [--out PATH]", "load a map and write it back in canonical form"},
     {"scenario", "[--out PATH]",
      "write a template scenario naming every table and key the parser accepts, each with a "
@@ -119,6 +126,41 @@ int write_text(const std::string& text, const std::string& out, const std::strin
     return 0;
 }
 
+/// `check`: what a map holds. Returns the exit code, as the rest do.
+int check_map(const std::string& input) {
+    const protekt::app::MapParse parsed = protekt::app::load_map_file(input);
+    if (!parsed.ok) {
+        std::cerr << "protekt-map: " << input << ": " << parsed.error << "\n";
+        return 2;
+    }
+    const protekt::app::MapDoc& map = parsed.map;
+    std::cout << std::format(
+        "{}: \"{}\" seed {} {}x{}, {} spawns, {} places, {} volumes, {} pools\n", input, map.name,
+        map.seed, map.width, map.height, map.spawns.size(), map.places.size(), map.volumes.size(),
+        map.pools.size());
+    return 0;
+}
+
+/// G175: `check DIR`: the mission is read as a battle would read it, and refused as it would be.
+int check_mission(const std::string& input) {
+    const protekt::app::Mission mission = protekt::app::find_mission(input);
+    std::string error = mission.error;
+    if (error.empty()) {
+        const protekt::app::ScenarioParse plan = protekt::app::load_scenario_file(mission.plan);
+        error = plan.ok ? std::string{} : mission.plan + ": " + plan.error;
+    }
+    if (!error.empty()) {
+        std::cerr << "protekt-map: " << input << ": " << error << "\n";
+        return 2;
+    }
+    if (const int code = check_map(mission.map); code != 0) {
+        return code;
+    }
+    std::cout << mission.plan << ": the plan it opens with\n"
+              << protekt::app::doctrine_text(mission);
+    return 0;
+}
+
 /// The document subcommands: gen, draw, check, save, scenario. Same refusal shape as the rest: a
 /// line on stderr, 2.
 int run_document(std::string_view verb, std::span<char*> args) {
@@ -167,19 +209,17 @@ int run_document(std::string_view verb, std::span<char*> args) {
         std::cerr << "protekt-map: " << verb << " needs a map file\n";
         return 2;
     }
+    if (verb == "check") {
+        std::error_code ignored;
+        return std::filesystem::is_directory(input, ignored) ? check_mission(input)
+                                                             : check_map(input);
+    }
     const protekt::app::MapParse parsed = protekt::app::load_map_file(input);
     if (!parsed.ok) {
         std::cerr << "protekt-map: " << input << ": " << parsed.error << "\n";
         return 2;
     }
     const protekt::app::MapDoc& map = parsed.map;
-    if (verb == "check") {
-        std::cout << std::format(
-            "{}: \"{}\" seed {} {}x{}, {} spawns, {} places, {} volumes, {} pools\n", input,
-            map.name, map.seed, map.width, map.height, map.spawns.size(), map.places.size(),
-            map.volumes.size(), map.pools.size());
-        return 0;
-    }
     if (verb == "save") {
         return save_document(input, parsed, out.empty() ? input : out);
     }
