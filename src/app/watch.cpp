@@ -116,6 +116,7 @@ std::uint32_t Watcher::advance(std::uint32_t ticks) {
         const sim::Observation player_view = sim::observe(sim_, sim::Side::Player);
         const sim::Observation enemy_view = sim::observe(sim_, sim::Side::Enemy);
         poll_script(player_view, enemy_view); // G158: between two ticks, before either thinks
+        ask_managers(player_view, enemy_view);
         player_.think(player_view, orders);
         player_orders_.check(sim_, orders, 0);
         const std::size_t before_enemy = orders.size();
@@ -170,25 +171,118 @@ void Watcher::poll_script(const sim::Observation& player_view, const sim::Observ
         player_view, player_, enemy_view, enemy_, setup_.seed, setup_.width_tiles,
         setup_.height_tiles, *out_, *err_, layout_);
     if (applied.has_value()) {
-        reload_notice_ = applied->ok
-                             ? "script version " + std::to_string(reloads() + 1) + " - both sides"
-                             : "script refused - both sides keep their plan - " + applied->error;
-        reload_notice_until_ = sim_.tick() + (applied->ok ? kReloadedTicks : kRefusedTicks);
+        hold(applied->ok ? "script version " + std::to_string(reloads() + 1) + " - both sides"
+                         : "script refused - both sides keep their plan - " + applied->error,
+             applied->ok ? kReloadedTicks : kRefusedTicks);
     }
 }
 
-std::string Watcher::notice() const {
-    // A battle that is over ticks no more, so nothing would ever take the reload's word down.
-    if (over() || sim_.tick() >= reload_notice_until_) {
-        return status_line();
+void Watcher::hold(std::string text, sim::Tick ticks) {
+    reload_notice_ = std::move(text);
+    reload_notice_until_ = sim_.tick() + ticks;
+}
+
+void Watcher::manage(const ManagedMission& mission, std::string layout, std::ostream& out,
+                     std::ostream& err) {
+    const BattleGround ground{.seed = setup_.seed,
+                              .width = setup_.width_tiles,
+                              .height = setup_.height_tiles,
+                              .layout = std::move(layout),
+                              .bases = setup_.bases};
+    for (std::size_t people = 0; people < managers_.size(); ++people) {
+        if (mission.doctrines.at(people).has_value()) {
+            managers_.at(people).emplace(mission, people, ground);
+        }
     }
+    out_ = &out;
+    err_ = &err;
+}
+
+void Watcher::resume(LoadedBattle& loaded, std::vector<ScriptVersion> versions, std::ostream& out,
+                     std::ostream& err) {
+    player_ = std::move(loaded.player);
+    enemy_ = std::move(loaded.enemy);
+    managers_ = std::move(loaded.managers);
+    versions_ = std::move(versions);
+    out_ = &out;
+    err_ = &err;
+    if (!loaded.notice.empty()) {
+        hold(loaded.notice, kRefusedTicks);
+    }
+}
+
+DumpContext Watcher::dump_context() const {
+    DumpContext context;
+    context.watch = true;
+    context.script_versions = script_watch_.has_value() ? &script_watch_->versions() : &versions_;
+    context.day_time = day_time_now();
+    return context;
+}
+
+float Watcher::day_time_now() const {
+    return game::clock_time(setup_.time_of_day, setup_.day_length_minutes,
+                            static_cast<double>(sim_.tick())
+                                / static_cast<double>(sim::kTicksPerSecond));
+}
+
+void Watcher::ask_managers(const sim::Observation& player_view,
+                           const sim::Observation& enemy_view) {
+    // A watch has no `--alien`: the Player side is the humans.
+    const auto ask = [this](std::optional<SideManager>& manager, const sim::Observation& view,
+                            ai::ScriptedCommander& commander, sim::Side side) {
+        if (!manager.has_value()) {
+            return;
+        }
+        SideManager::Turn turn = manager->turn(view, commander);
+        if (turn.said.empty()) {
+            return;
+        }
+        const std::string said = faction_name(side) + " " + turn.said;
+        *(turn.version.has_value() ? out_ : err_)
+            << "protekt-game: tick " << view.tick << ": " << said << '\n';
+        if (turn.version.has_value()) {
+            versions_.push_back(std::move(*turn.version));
+        } else {
+            hold(said, kRefusedTicks);
+        }
+    };
+    ask(managers_.at(0), player_view, player_, sim::Side::Player);
+    ask(managers_.at(1), enemy_view, enemy_, sim::Side::Enemy);
+}
+
+std::vector<std::string> Watcher::standing() const {
+    std::vector<std::string> lines;
+    for (const std::optional<SideManager>& manager : managers_) {
+        if (manager.has_value()) {
+            const sim::Side side = manager->people() == 0 ? sim::Side::Player : sim::Side::Enemy;
+            lines.push_back(faction_name(side) + " " + manager->standing());
+        }
+    }
+    return lines;
+}
+
+std::string Watcher::notice() const {
+    std::string text = status_line();
     // What fits across the frame at the notice's letter: 6 cells a letter, 720 to the height.
     const int across = extent_.height > 0 ? static_cast<int>(extent_.width) * 720
                                                 / static_cast<int>(extent_.height)
                                           : 0;
-    const int columns = (across / static_cast<int>(6.0F * game::kStripNoticeCell)) - 3;
-    return status_line() + '\n'
-           + in_rows(reload_notice_, static_cast<std::size_t>(std::max(columns, 1)));
+    const auto columns = static_cast<std::size_t>(
+        std::max((across / static_cast<int>(6.0F * game::kStripNoticeCell)) - 3, 1));
+    for (std::string line : standing()) {
+        // The HUD font has no underscore and no brackets: "HUMAN 30 PUSH - WAVE SENT".
+        line = line.substr(0, line.rfind(')'));
+        if (const std::size_t why = line.rfind('('); why != std::string::npos) {
+            line.replace(why, 1, "- ");
+        }
+        std::replace(line.begin(), line.end(), '_', ' ');
+        text += '\n' + in_rows(line, columns);
+    }
+    // A battle that is over ticks no more, so nothing would ever take the reload's word down.
+    if (!over() && sim_.tick() < reload_notice_until_) {
+        text += '\n' + in_rows(reload_notice_, columns);
+    }
+    return text;
 }
 
 void Watcher::judge() {
@@ -258,9 +352,7 @@ game::Scene Watcher::scene() {
     game::SceneOptions options;
     options.seed = setup_.seed;
     options.climate = setup_.climate;
-    options.day_time = game::clock_time(setup_.time_of_day, setup_.day_length_minutes,
-                                        static_cast<double>(sim_.tick())
-                                            / static_cast<double>(sim::kTicksPerSecond));
+    options.day_time = day_time_now();
     options.camera = flyer_.camera;
     options.extent = extent_;
     options.radius_tiles = kWatchViewRadiusTiles;

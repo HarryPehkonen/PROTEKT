@@ -1,6 +1,7 @@
 // G175: THE MANAGER -- which state next. One test for each rule (a-g) on hand-built observations,
 // with a real commander under them; the example's whole loop; and the doctrine as `mission.toml`
-// says it, with every refusal. Nothing in the game calls the manager yet.
+// says it, with every refusal. How it takes command is
+// `test_managed_battle.cpp`'s.
 #include <gtest/gtest.h>
 
 #include <unistd.h>
@@ -34,7 +35,7 @@ namespace {
 
 namespace fs = std::filesystem;
 using namespace protekt::sim;
-using protekt::ai::Decision;
+using Decision = protekt::ai::ManagerDecision;
 using protekt::ai::Doctrine;
 using protekt::ai::DoctrineRule;
 using protekt::ai::Manager;
@@ -124,7 +125,10 @@ struct Rig {
         view.tick = next;
         next += kThink;
         const Decision decision = manager.decide(view, commander);
-        if (!decision.stay()) {
+        if (decision.to == refuse && !decision.stay()) {
+            manager.refused();
+            changes.push_back(std::to_string(view.tick) + " " + decision.to + " refused");
+        } else if (!decision.stay()) {
             const auto written = plans.find(decision.to);
             const auto plan = protekt::app::load_plan_data(
                 written == plans.end() ? kWaits : std::string_view{written->second});
@@ -164,6 +168,7 @@ struct Rig {
     ScriptedCommander commander;
     Manager manager;
     std::map<std::string, std::string> plans; ///< by state; `kWaits` for one not here
+    std::string refuse{};                     ///< the state that cannot be applied
     std::ostringstream trace;
     Changes changes;
     Tick next{0};
@@ -324,6 +329,57 @@ TEST(Manager, D_WhatTheLastPlanSentIsNoEventOfThisOne) {
         rig.until(900);
         EXPECT_EQ(rig.changes.size(), 2U) << rig.last();
     }
+}
+
+TEST(Manager, G176_ARefusedStateWasNeverEnteredAndIsNotTriedUntilAnotherRuleWins) {
+    Doctrine doctrine = example();
+    doctrine.rules = {{Fact::BaseHit, "bad"}, {Fact::Attacked, "b"}, {Fact::UnitBuilt, "c"}};
+    Rig rig(doctrine);
+    rig.refuse = "bad";
+    rig.until(0);
+    ++rig.view.tally.base_hits;
+    rig.until(900);
+    EXPECT_EQ(rig.changes, (Changes{"0 10_open start", "300 bad refused"})) << "tried once";
+    EXPECT_EQ(rig.manager.state(), "10_open");
+    ++rig.view.hits_taken;
+    rig.until(930);
+    EXPECT_EQ(rig.last(), "930 b attacked") << "at once: the dwell is still the old state's";
+    ++rig.view.tally.base_hits;
+    rig.until(1230);
+    EXPECT_EQ(rig.last(), "1230 bad refused") << "another rule has won, so it may be tried again";
+    EXPECT_EQ(rig.manager.state(), "b");
+    // Two refused at once are each passed over, and not tried in turn for ever.
+    rig.refuse = "c";
+    rig.plans.clear();
+    ++rig.view.tally.built;
+    rig.until(1800);
+    EXPECT_EQ(rig.last(), "1260 c refused");
+    EXPECT_EQ(rig.changes.size(), 5U);
+}
+
+TEST(Manager, G176_ARefusedStartLeavesItInNoStateWithItsRulesInForce) {
+    Rig rig(one_rule(Fact::Attacked));
+    rig.refuse = "a";
+    rig.until(60);
+    EXPECT_EQ(rig.changes, (Changes{"0 a refused"}));
+    EXPECT_EQ(rig.manager.state(), "");
+    ++rig.view.hits_taken;
+    rig.until(120);
+    EXPECT_EQ(rig.last(), "90 b attacked");
+    EXPECT_NE(rig.trace.str().find("manager: no state -> b (attacked)"), std::string::npos)
+        << rig.trace.str();
+}
+
+TEST(Manager, G176_PutInAStateItGoesOnFromThere) {
+    Rig rig(example());
+    rig.until(30);
+    rig.manager.put_in("30_defend", rig.view, rig.commander);
+    ++rig.view.hits_taken;
+    rig.until(300);
+    ASSERT_EQ(rig.changes.size(), 1U) << "its dwell began when it was put there, at 30";
+    ++rig.view.tally.base_hits;
+    rig.until(330);
+    EXPECT_EQ(rig.last(), "330 50_last_stand base_hit");
 }
 
 TEST(Manager, E_ASituationHasHappenedIfItBecameTrueInThisStateAndStillIs) {

@@ -9,84 +9,14 @@
 #include <utility>
 
 #include "protekt/app/args.hpp"
-#include "protekt/app/map_file.hpp"
 #include "protekt/app/player_view.hpp"
-#include "protekt/app/script_reload.hpp"
-#include "protekt/sim/observer.hpp"
+#include "protekt/app/think_along.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/version.hpp"
 
 namespace protekt::app {
 
 namespace {
-
-/// The enemy commander at the replay's side: bound as the battle bound it, given every tick the
-/// battle gave it, its orders dropped.
-class ThinkingAlong {
-public:
-    ThinkingAlong(const Dump& dump, LoadedBattle& loaded) : dump_(&dump), loaded_(&loaded) {}
-
-    /// At tick zero, with the map's ground installed. A script this build will not have is a
-    /// warning, not a refusal: the recorded orders still replay, and from there the commander plays
-    /// unscripted.
-    void open(const sim::ScenarioData& data, const sim::Sim& battle) {
-        bases_ = sim::base_tiles(dump_->seed, data);
-        loaded_->bases = bases_;
-        // The map's own text, not the header's `map-size`: an older dump has no such line.
-        if (const MapParse map = parse_map(dump_->map.text); !dump_->map.path.empty() && map.ok) {
-            width_ = map.map.width;
-            height_ = map.map.height;
-        }
-        sim::Script script = data.script;
-        std::string refusal = sim::resolve_points(script, bases_, width_, height_);
-        if (refusal.empty()) {
-            sim::ResolvedScript resolved = sim::resolve_layout(script, dump_->seed, dump_->layout);
-            refusal = std::move(resolved.error);
-            script = std::move(resolved.script);
-        }
-        if (!refusal.empty()) {
-            loaded_->warnings.push_back("the save's script does not bind in this build (" + refusal
-                                        + "): from here the enemy plays without one");
-            return;
-        }
-        loaded_->enemy.set_script(script, sim::observe(battle, sim::Side::Enemy));
-    }
-
-    void think(const sim::Sim& battle) {
-        const sim::Tick tick = battle.tick();
-        const bool newer = next_version_ < dump_->script_versions.size()
-                           && dump_->script_versions[next_version_].tick <= tick;
-        if (!newer && !loaded_->enemy.thinks_at(tick)) {
-            return; // an observation is the dear part, and nobody would read this one
-        }
-        const sim::Observation view = sim::observe(battle, sim::Side::Enemy);
-        while (next_version_ < dump_->script_versions.size()
-               && dump_->script_versions[next_version_].tick <= tick) {
-            const ScriptVersion& version = dump_->script_versions[next_version_];
-            const ScriptApply applied
-                = apply_script_version(version.text, loaded_->enemy, view, dump_->seed, width_,
-                                       height_, dump_->layout, &bases_, dump_->alien);
-            ++next_version_;
-            if (!applied.ok) {
-                loaded_->warnings.push_back("the save's script version "
-                                            + std::to_string(next_version_ + 1) + " (tick "
-                                            + std::to_string(version.tick)
-                                            + ") does not apply in this build: " + applied.error);
-            }
-        }
-        dropped_.clear();
-        loaded_->enemy.think(view, dropped_);
-    }
-
-private:
-    const Dump* dump_;
-    LoadedBattle* loaded_;
-    sim::Bases bases_{};
-    int width_{sim::kMapTiles};
-    int height_{sim::kMapTiles};
-    std::size_t next_version_{0};
-    std::vector<sim::Order> dropped_{};
-};
 
 /// The dump was written with the enemy's orders for its own tick already given (a frame in which no
 /// tick ran): the commander has had that think.
@@ -112,13 +42,43 @@ LoadedBattle load_battle(const Dump& dump, std::ostream& progress) {
             + ": this save was written by another build; the battle you get is not the battle that "
               "was saved");
     }
-    ThinkingAlong enemy(dump, loaded);
+    ThinkingAlong sides(dump);
+    bool bound = false;
+    bool manager_differs = false;
+    std::vector<sim::Order> dropped;
+    const auto think = [&](const sim::Sim& battle) {
+        if (!bound) {
+            return;
+        }
+        dropped.clear();
+        for (const ThinkingAlong::Difference& difference : sides.think(battle, dropped)) {
+            if (difference.version == 0) {
+                manager_differs = true;
+                loaded.warnings.push_back("at tick " + std::to_string(difference.tick) + " "
+                                          + difference.why
+                                          + ": it is held to the record up to the save, and "
+                                            "chooses by this build's rules from there");
+            } else {
+                loaded.warnings.push_back("the save's script version "
+                                          + std::to_string(difference.version) + " (tick "
+                                          + std::to_string(difference.tick)
+                                          + ") does not apply in this build: " + difference.why);
+            }
+        }
+    };
     ReplayWatch watch;
     watch.opened = [&](const sim::ScenarioData& data, const sim::Sim& battle) {
         loaded.stats.emplace(battle);
-        enemy.open(data, battle);
+        // A script this build will not have is a warning, not a refusal: the recorded orders still
+        // replay, and from there the commander plays unscripted.
+        const std::string refusal = sides.open(data, battle);
+        bound = refusal.empty();
+        if (!bound) {
+            loaded.warnings.push_back("the save's script does not bind in this build (" + refusal
+                                      + "): from here the enemy plays without one");
+        }
     };
-    watch.before_step = [&](const sim::Sim& battle) { enemy.think(battle); };
+    watch.before_step = think;
     watch.after_step = [&](const sim::Sim& battle) {
         loaded.stats->observe(battle);
         if (battle.tick() % kLoadProgressTicks == 0 || battle.tick() == dump.tick) {
@@ -129,8 +89,12 @@ LoadedBattle load_battle(const Dump& dump, std::ostream& progress) {
     };
     watch.finished = [&](sim::Sim& battle) {
         if (enemy_has_thought(dump, battle)) {
-            enemy.think(battle);
+            think(battle);
         }
+        loaded.enemy = std::move(sides.enemy);
+        loaded.player = std::move(sides.player);
+        loaded.managers = std::move(sides.managers);
+        loaded.bases = sides.bases;
         loaded.sim.emplace(std::move(battle));
     };
     const DumpReplay replay = replay_dump(dump, {}, {}, 0, 0, watch);
@@ -152,6 +116,8 @@ LoadedBattle load_battle(const Dump& dump, std::ostream& progress) {
                             : "WARNING - SAVED BY ANOTHER BUILD - NOT THE BATTLE THAT WAS SAVED";
     } else if (!same_state) {
         loaded.notice = "WARNING - STATE HASH MISMATCH - NOT THE BATTLE THAT WAS SAVED";
+    } else if (manager_differs) {
+        loaded.notice = "WARNING - A MANAGER CHOSE OTHERWISE THAN IN THIS SAVE";
     } else if (!loaded.warnings.empty()) {
         loaded.notice = "WARNING - THE ENEMY SCRIPT IN THIS SAVE DID NOT LOAD";
     }

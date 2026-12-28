@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <iosfwd>
 #include <optional>
 #include <string>
@@ -7,6 +8,7 @@
 
 #include "protekt/ai/scripted.hpp"
 #include "protekt/app/dump.hpp"
+#include "protekt/app/side_manager.hpp"
 #include "protekt/game/stats.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
@@ -32,6 +34,10 @@ struct LoadedBattle {
     /// has the real ones): its waves, posts and build list stand where the battle left them.
     /// Nothing in a dump says them, and a commander bound afresh would start its script over.
     ai::ScriptedCommander enemy{};
+    /// G176: the same of a watch's Player side, and of each people's manager, humans first: what it
+    /// is in, since when, and what has happened there are nowhere else.
+    ai::ScriptedCommander player{};
+    std::array<std::optional<SideManager>, 2> managers{};
     sim::Bases bases{}; ///< G172: the bases it was built from, humans first
     /// The statistics screen's counts from tick zero.
     std::optional<game::BattleStats> stats{};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <span>
 #include <vector>
@@ -85,6 +86,9 @@ struct AudioFrame {
     /// The bouncer is the weapon up. The sim records a bouncer's shot as the mortar's (same
     /// weapon row), so the weapon the player holds is what says which bang to make.
     bool bouncer_up{false};
+    /// G176: called before each step, with the sim as it stands: whoever is asked once a TICK, and
+    /// not once a frame, gives its orders here. Empty is nobody.
+    std::function<void()> before_step{};
 };
 
 /// What a call to `advance` learned that the caller must act on.

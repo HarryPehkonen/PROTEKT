@@ -11,9 +11,13 @@
 
 #include "protekt/ai/scripted.hpp"
 #include "protekt/ai/situations.hpp"
+#include "protekt/app/dump.hpp"
 #include "protekt/app/fly_camera.hpp"
+#include "protekt/app/load.hpp"
+#include "protekt/app/mission.hpp"
 #include "protekt/app/order_gate.hpp"
 #include "protekt/app/script_reload.hpp"
+#include "protekt/app/side_manager.hpp"
 #include "protekt/app/situation_report.hpp"
 #include "protekt/game/building_cache.hpp"
 #include "protekt/game/climate.hpp"
@@ -102,6 +106,20 @@ public:
     /// streams are told of each version and each refusal, and outlive the watcher.
     void watch_script(std::string path, std::string live_text, std::string layout,
                       std::ostream& out, std::ostream& err);
+    /// G176: from here on a people that has a doctrine in `mission` has a manager, which gives its
+    /// side's commander its plans; the plan the watch opened on goes at the first tick. `layout` is
+    /// the `--layout` it was opened with. `out` is told of each change and `err` of each state that
+    /// cannot be applied; they outlive the watcher.
+    void manage(const ManagedMission& mission, std::string layout, std::ostream& out,
+                std::ostream& err);
+    /// G176: a watch loaded from a dump: its commanders and managers as the replay left them.
+    /// `versions` are the dump's own, so a dump of this watch loads as that one did.
+    void resume(LoadedBattle& loaded, std::vector<ScriptVersion> versions, std::ostream& out,
+                std::ostream& err);
+    /// G176: what a dump of this watch says besides its files. It points into the watcher.
+    [[nodiscard]] DumpContext dump_context() const;
+    /// G176: one line a managed side, "HUMAN 30_push (wave_sent)"; empty when nobody is managed.
+    [[nodiscard]] std::vector<std::string> standing() const;
     /// G171: from here on each side's situation report is kept in a file of its own, `path` +
     /// `.human` (the Player side's) and `path` + `.alien`: what THAT side knows, never the
     /// watcher's own view. `err` is told of a file that cannot be written, and outlives the
@@ -111,9 +129,9 @@ public:
     [[nodiscard]] std::size_t reloads() const noexcept {
         return script_watch_.has_value() ? script_watch_->versions().size() : 0;
     }
-    /// The notice line: the status line, or for a few seconds what came of the last reload. A
-    /// refusal is the parser's own sentence, in the capitals the HUD font has, on as many rows as
-    /// it needs.
+    /// The notice line: the status line, a row for each managed side saying the state it is in and
+    /// the rule that chose it (G176), and for a few seconds what came of the last reload. A refusal
+    /// is the parser's own sentence, in the capitals the HUD font has, on as many rows as it needs.
     [[nodiscard]] std::string notice() const;
 
     /// The picture as it stands: the whole world, nothing hidden.
@@ -138,7 +156,11 @@ public:
 private:
     void judge();
     void poll_script(const sim::Observation& player_view, const sim::Observation& enemy_view);
+    void ask_managers(const sim::Observation& player_view, const sim::Observation& enemy_view);
+    /// Holds `text` under the status line.
+    void hold(std::string text, sim::Tick ticks);
     [[nodiscard]] std::string faction_name(sim::Side side) const;
+    [[nodiscard]] float day_time_now() const;
 
     sim::Tick target_{};
     sim::Sim sim_;
@@ -147,7 +169,9 @@ private:
     ai::ScriptedCommander enemy_;
     OrderGate player_orders_{sim::Side::Player};
     OrderGate enemy_orders_{sim::Side::Enemy};
-    std::optional<ScriptWatch> script_watch_{};      ///< G158
+    std::optional<ScriptWatch> script_watch_{};            ///< G158
+    std::array<std::optional<SideManager>, 2> managers_{}; ///< G176: humans first
+    std::vector<ScriptVersion> versions_{};          ///< G176: a loaded dump's, and the managers'
     std::optional<SituationWriter> player_report_{}; ///< G171
     std::optional<SituationWriter> enemy_report_{};
     std::string layout_{};

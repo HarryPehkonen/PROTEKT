@@ -12,6 +12,35 @@
 
 namespace protekt::app {
 
+/// The two peoples, in the order everything a mission says by side is kept in.
+inline constexpr std::array<std::string_view, 2> kPeoples{"human", "alien"};
+
+/// One state of a doctrine: its name, and its file's bytes.
+struct StatePlan {
+    std::string name{};
+    std::string text{};
+    bool operator==(const StatePlan&) const = default;
+};
+
+/// G176: WHAT A MISSION'S MANAGERS RUN ON: its `mission.toml` and its states, the bytes as they
+/// were read ONCE when the battle was opened -- so what was checked is what is played, and what a
+/// dump carries -- and what the first of them says.
+struct ManagedMission {
+    std::string settings{}; ///< `mission.toml`; empty when there is no doctrine
+    std::vector<StatePlan> states{};
+    std::array<ai::Thresholds, 2> thresholds{};             ///< humans first
+    std::array<std::optional<ai::Doctrine>, 2> doctrines{}; ///< humans first
+    [[nodiscard]] const StatePlan* state(std::string_view name) const;
+};
+
+/// A `ManagedMission` from its bytes alone, as a dump has them. The refusal, or empty: settings
+/// that do not read or have no doctrine, a state's name that is none or is there twice, a state a
+/// doctrine names that is not there. Whether a state is a plan is the swap's to say.
+[[nodiscard]] std::string read_managed(ManagedMission& mission);
+
+/// Whether `text` may name a state: a file's name without its `.toml`, so no path.
+[[nodiscard]] bool is_state_name(std::string_view text);
+
 /// G161: A MISSION DIRECTORY, resolved to the two files a battle is played from. It is a way of
 /// finding files and nothing else: what it finds is played exactly as `--mapfile map` and
 /// `--scenario plan` play it.
@@ -28,9 +57,10 @@ struct Mission {
     std::string plan{};
     bool has_settings{false};                   ///< there is a `mission.toml` (it may be left out)
     std::array<ai::Thresholds, 2> thresholds{}; ///< G172: humans first, as `sim::Bases`
-    /// G175: humans first; none for a side that has none. Nothing acts on one yet.
+    /// G175: humans first; none for a side that has none.
     std::array<std::optional<ai::Doctrine>, 2> doctrines{};
     std::vector<std::string> states{}; ///< every state there is, sorted; empty with no doctrine
+    ManagedMission managed{};          ///< G176: the bytes of the same; empty with no doctrine
     /// Why the directory cannot be played, a sentence naming the file it looked for; empty when it
     /// can.
     std::string error{};
@@ -56,8 +86,8 @@ struct MissionSettings {
 /// `ai::kThresholds` and whole numbers in their ranges, and nothing else. G175: `[doctrine.human]`
 /// and `[doctrine.alien]` take `start`, `default` (both needed), `dwell` (ticks; 900 when it is not
 /// said) and `when`, a list of "event -> state" that may run over lines; no other `[doctrine...]`
-/// is taken. Whether a state exists is `find_mission`'s to say. WHICH other tables and keys there
-/// are is not checked, because nothing acts on one yet.
+/// is taken. Whether a state exists is `read_managed`'s to say. WHICH other tables and keys there
+/// are is not checked, because nothing acts on them yet.
 [[nodiscard]] MissionSettings read_mission_settings(std::string_view text);
 
 } // namespace protekt::app

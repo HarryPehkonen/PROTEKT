@@ -27,7 +27,7 @@ std::vector<sim::UnitId> ids_in_sight(const sim::Observation& observation) {
 }
 
 /// What the trace says of a change.
-std::string change_line(const std::string& from, const Decision& decision, sim::Tick after) {
+std::string change_line(const std::string& from, const ManagerDecision& decision, sim::Tick after) {
     if (!decision.rule.has_value()) {
         return "manager: " + decision.to + " (start)";
     }
@@ -47,39 +47,64 @@ bool Doctrine::names(std::string_view state) const {
 Manager::Manager(Doctrine doctrine, const Thresholds& thresholds, std::optional<sim::BaseTile> base)
     : doctrine_(std::move(doctrine)), thresholds_(thresholds), base_(base) {}
 
-Decision Manager::decide(const sim::Observation& observation, const ScriptedCommander& commander) {
+ManagerDecision Manager::decide(const sim::Observation& observation,
+                                const ScriptedCommander& commander) {
     if (!commander.thinks_at(observation.tick)) {
         return {};
     }
     const Situations now = situations(observation, commander, thresholds_, base_);
-    if (state_.empty()) {
-        return enter(Decision{doctrine_.start, std::nullopt}, observation, commander, now);
+    ManagerDecision decision;
+    if (!now_.started) {
+        decision.to = doctrine_.start;
+    } else {
+        look(observation, commander, now);
+        if (observation.tick - now_.entered < doctrine_.dwell) {
+            return {};
+        }
+        const auto rule = std::find_if(
+            doctrine_.rules.begin(), doctrine_.rules.end(), [this](const DoctrineRule& line) {
+                const std::size_t row = row_of(line.event);
+                return line.state != now_.state && now_.happened.at(row) && !now_.refused.at(row);
+            });
+        if (rule == doctrine_.rules.end()) {
+            return {};
+        }
+        decision = ManagerDecision{rule->state, *rule};
     }
-    look(observation, commander, now);
-    if (observation.tick - entered_ < doctrine_.dwell) {
-        return {};
+    commander.trace_note(observation.tick, change_line(now_.state.empty() ? "no state" : now_.state,
+                                                       decision, observation.tick - now_.entered));
+    before_ = now_;
+    last_rule_ = decision.rule;
+    enter(decision.to, observation, now);
+    return decision;
+}
+
+void Manager::refused() {
+    if (last_rule_.has_value()) {
+        now_ = before_;
+        now_.refused.at(row_of(last_rule_->event)) = true;
+    } else {
+        now_.state.clear();
     }
-    const auto rule = std::find_if(
-        doctrine_.rules.begin(), doctrine_.rules.end(), [this](const DoctrineRule& line) {
-            return line.state != state_ && happened_.at(row_of(line.event));
-        });
-    return rule == doctrine_.rules.end()
-               ? Decision{}
-               : enter(Decision{rule->state, *rule}, observation, commander, now);
+}
+
+void Manager::put_in(const std::string& state, const sim::Observation& observation,
+                     const ScriptedCommander& commander) {
+    enter(state, observation, situations(observation, commander, thresholds_, base_));
 }
 
 void Manager::look(const sim::Observation& observation, const ScriptedCommander& commander,
                    const Situations& now) {
     const std::vector<sim::UnitId> in_sight = ids_in_sight(observation);
     const auto is_new = [this](sim::UnitId id) {
-        return std::find(in_sight_.begin(), in_sight_.end(), id) == in_sight_.end();
+        return std::find(now_.in_sight.begin(), now_.in_sight.end(), id) == now_.in_sight.end();
     };
     const ScriptedCommander::PlanEvents plan = commander.plan_events(observation);
     for (std::size_t i = 0; i < sim::kFacts.size(); ++i) {
         const sim::FactRow& row = sim::kFacts.at(i);
-        bool& happened = happened_.at(i);
+        bool& happened = now_.happened.at(i);
         if (row.sort == sim::FactSort::Situation) {
-            happened = now.holds(row.when) && (happened || !was_.holds(row.when));
+            happened = now.holds(row.when) && (happened || !now_.was.holds(row.when));
             continue;
         }
         switch (row.when) {
@@ -96,28 +121,28 @@ void Manager::look(const sim::Observation& observation, const ScriptedCommander&
             happened = happened || plan.done;
             break;
         default:
-            happened = happened || cause_count(observation, row.when).value_or(0) > marks_.at(i);
+            happened
+                = happened || cause_count(observation, row.when).value_or(0) > now_.marks.at(i);
         }
     }
-    was_ = now;
-    in_sight_ = in_sight;
+    now_.was = now;
+    now_.in_sight = in_sight;
 }
 
-Decision Manager::enter(Decision decision, const sim::Observation& observation,
-                        const ScriptedCommander& commander, const Situations& now) {
-    commander.trace_note(observation.tick,
-                         change_line(state_, decision, observation.tick - entered_));
-    state_ = decision.to;
-    entered_ = observation.tick;
+void Manager::enter(const std::string& state, const sim::Observation& observation,
+                    const Situations& now) {
+    now_ = Memory{};
+    now_.started = true;
+    now_.state = state;
+    now_.entered = observation.tick;
     for (std::size_t i = 0; i < sim::kFacts.size(); ++i) {
         const sim::Fact fact = sim::kFacts.at(i).when;
-        marks_.at(i) = cause_count(observation, fact).value_or(0);
+        now_.marks.at(i) = cause_count(observation, fact).value_or(0);
         // False for an event: `holds` knows situations alone.
-        happened_.at(i) = state_ == doctrine_.fallback && now.holds(fact);
+        now_.happened.at(i) = state == doctrine_.fallback && now.holds(fact);
     }
-    was_ = now;
-    in_sight_ = ids_in_sight(observation);
-    return decision;
+    now_.was = now;
+    now_.in_sight = ids_in_sight(observation);
 }
 
 } // namespace protekt::ai

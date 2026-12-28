@@ -24,13 +24,26 @@ int protekt_fuzz_dump(const std::uint8_t* data, std::size_t size) {
     }
     const std::optional<protekt::app::Dump> again = protekt::app::parse_dump(text);
     if (!again.has_value() || again->tick != dump->tick || again->hash != dump->hash
-        || again->state != dump->state || again->map.text != dump->map.text) {
+        || again->state != dump->state || again->map.text != dump->map.text
+        || again->watch != dump->watch
+        || again->script_versions.size() != dump->script_versions.size()
+        || again->managed.settings != dump->managed.settings
+        || again->managed.states.size() != dump->managed.states.size()) {
         std::cerr << "the same dump read two ways\n";
         return 1;
     }
     if (dump->tick > protekt::app::kMaxDumpTick) {
         std::cerr << "a tick past the bound was accepted: " << dump->tick << '\n';
         return 4;
+    }
+    // G176: whatever a loader will index by a version's side or look up by its state is there.
+    for (const protekt::app::ScriptVersion& version : dump->script_versions) {
+        if (version.people.has_value()
+            && (!dump->managed.doctrines.at(*version.people).has_value()
+                || dump->managed.state(version.state) == nullptr)) {
+            std::cerr << "a version of no manager was accepted\n";
+            return 5;
+        }
     }
     const std::string canonical = protekt::sim::to_text(dump->commands);
     const std::optional<protekt::sim::Replay> log = protekt::sim::parse(canonical);

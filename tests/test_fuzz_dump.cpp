@@ -51,9 +51,27 @@ TEST(FuzzDump, TheValidCorpusEntryParsesReplaysAndTheInvalidOnesAreRefused) {
     ASSERT_TRUE(replay.ok) << replay.error;
     EXPECT_EQ(replay.hash, dump.hash) << "the corpus's valid dump no longer replays: regenerate it";
     for (const char* name :
-         {"invalid_header.dump", "invalid_count.dump", "invalid_tick.dump", "invalid_seed.dump"}) {
+         {"invalid_header.dump", "invalid_count.dump", "invalid_tick.dump", "invalid_seed.dump",
+          "invalid_managed_rule.dump", "invalid_managed_state.dump"}) {
         EXPECT_FALSE(protekt::app::parse_dump(slurp(kCorpus / name), &error).has_value()) << name;
         EXPECT_FALSE(error.empty()) << name;
+    }
+}
+
+/// G176: the same battle with a manager's blocks beside it, put in by hand: the replay needs
+/// neither, and every cut of them is refused or read, never run past.
+TEST(FuzzDump, TheManagedCorpusEntryParsesReplaysAndItsTruncationsAreSurvived) {
+    const std::string valid = slurp(kCorpus / "valid_managed.dump");
+    std::string error;
+    const protekt::app::Dump dump
+        = protekt::app::parse_dump(valid, &error).value_or(protekt::app::Dump{});
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_EQ(dump.script_versions.size(), 1U);
+    EXPECT_EQ(dump.script_versions.front().state, "1_wait");
+    EXPECT_EQ(dump.managed.states.size(), 2U);
+    EXPECT_EQ(protekt::app::replay_dump(dump).hash, dump.hash);
+    for (std::size_t n = valid.find("begin script-versions"); n <= valid.size(); ++n) {
+        ASSERT_EQ(feed(valid.substr(0, n)), 0) << "truncation at " << n;
     }
 }
 

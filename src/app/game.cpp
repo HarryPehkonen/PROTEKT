@@ -176,6 +176,7 @@ struct Options {
     /// directory: only a refusal of the map says where the map came from.
     std::string mission{};
     std::array<ai::Thresholds, 2> thresholds{}; ///< G172: the mission's, humans first
+    ManagedMission managed{}; ///< G176: its doctrines and their states; or the loaded dump's
     std::string layout{}; ///< G85: `--layout NAME`: force the script's layout (empty: the seed's)
     /// G81 `--watch-script`: while the battle runs, look at the `--scenario` file once a second of
     /// game time, and when it changes apply its script between two ticks (`script_reload.hpp`).
@@ -350,11 +351,11 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
      "protekt-map scenario --out FILE). A [script] in it is the side you are NOT driving; a "
      "wave's to = \"enemy\" is the side its script is against. G161: a DIRECTORY is a mission: its "
      "map.map is the ground (so no --mapfile), its plan is active.toml, else the one .toml in "
-     "scenarios/"},
+     "scenarios/; a [doctrine.SIDE] in its mission.toml gives a scripted side a manager (G176)"},
     {"--load", "FILE",
      "G149: play on from a dump (the P key's file): its commands are replayed to its tick first, "
      "with a line of progress; one saved by another build warns and plays anyway. The file carries "
-     "its own map, scenario, seed, side and fog"},
+     "its own map, scenario, seed, side and fog; a watch's goes on as a watch (G176)"},
     {"--layout", "NAME",
      "G85: play this layout of the --scenario script's [script.layouts.NAME] (default: the "
      "seed's pick)"},
@@ -380,7 +381,7 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
      "start in the map editor on --mapfile (F12 saves and plays, Esc discards and plays)"},
     {"--watch", "",
      "G98: watch --scenario's [script.alien] and [script.human] fight each other: no orders, no "
-     "fog for you, a free camera (WASD, Q/E, Shift, mouse; Esc leaves)"},
+     "fog for you, a free camera (WASD, Q/E, Shift, mouse; Esc leaves); G176: P writes a dump"},
     {"--inspect", "",
      "G118: arm the I key: it freezes the battle (no tick, no order) and flies a free camera that "
      "sees every unit, WASD Q/E Shift and the mouse; I again returns to the same tick and hash "
@@ -761,6 +762,16 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
     return 0;
 }
 
+/// The people the Enemy side is, humans first.
+std::size_t enemy_people(const Options& options) { return options.alien ? 0 : 1; }
+
+/// G176: whether `people` has a manager in this battle: a doctrine, and a commander to give plans
+/// to.
+bool has_manager(const Options& options, std::size_t people) {
+    return options.managed.doctrines.at(people).has_value()
+           && (options.watch || people == enemy_people(options));
+}
+
 int write_ppm(const std::string& path, const std::vector<std::uint8_t>& rgba,
               const game::Extent& extent) {
     std::ofstream out(path, std::ios::binary);
@@ -774,6 +785,60 @@ int write_ppm(const std::string& path, const std::vector<std::uint8_t>& rgba,
         out.put(static_cast<char>(rgba[i + 2]));
     }
     return out ? 0 : 1;
+}
+
+/// THE DUMP (G23): the battle as it stands, written to the next free name in `dump_dir`, and the
+/// path and a three-line summary said on `out`. Reads the sim and changes nothing in it, so a
+/// battle that is dumped plays on exactly as one that is not.
+void save_dump(const sim::Sim& sim, const DumpContext& context, const std::string& dump_dir,
+               std::ostream& out, std::ostream& err) {
+    // G54: the dump's own cost is said, so a stutter he presses P in is not blamed on it.
+    using Clock = std::chrono::steady_clock;
+    const auto since = [](Clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+    };
+    const Clock::time_point dump_start = Clock::now();
+    const std::string text = write_dump(sim, context);
+    const double build_ms = since(dump_start);
+    std::error_code ignored;
+    const std::filesystem::path dir
+        = std::filesystem::absolute(dump_dir, ignored).lexically_normal();
+    const std::filesystem::path path = next_dump_path(dir, sim.seed(), sim.tick());
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    file.close();
+    if (!file) {
+        err << "protekt-game: P, but the dump could not be written to " << path.string() << '\n';
+        return;
+    }
+    const double total_ms = since(dump_start);
+    const auto living = std::count_if(sim.units().begin(), sim.units().end(),
+                                      [](const sim::Unit& unit) { return unit.alive; });
+    out << "protekt-game: P, so the situation is dumped to " << path.string() << '\n';
+    out << "protekt-game:   tick " << sim.tick() << " seed " << sim.seed() << " hash "
+        << sim.state_hash() << ", frame " << context.frame << ", map "
+        << (context.map.path.empty() ? std::string("none (the seed's world)") : context.map.path)
+        << '\n';
+    std::string where = "gone";
+    if (const sim::Unit* unit = sim.find(context.driven); unit != nullptr) {
+        where = std::string(sim::to_string(unit->kind)) + " at ";
+        sim::append_tiles(where, unit->x.raw);
+        where += ' ';
+        sim::append_tiles(where, unit->y.raw);
+        where += unit->alive ? "" : ", destroyed";
+    }
+    out << "protekt-game:   "
+        << (context.watch
+                ? std::string("a watch, nobody driven")
+                : "driving unit " + std::to_string(context.driven.value) + " (" + where + ")")
+        << ", " << living << " units alive, " << sim.projectiles().size() << " shots in the air, "
+        << sim.command_log().size() << " commands from tick 0\n";
+    out << "protekt-game:   replay it: protekt-sim --dump " << path.string() << '\n';
+    std::ostringstream cost; // a local stream: `out`'s precision is nobody else's to change
+    cost << std::fixed << std::setprecision(1) << total_ms << " ms (" << build_ms
+         << " to build the text, " << total_ms - build_ms << " to write " << text.size()
+         << " bytes)";
+    out << "protekt-game:   the dump itself took " << cost.str() << '\n';
 }
 
 /// The player's side of a frame and the world it plays in, in the order a frame needs them. `app`
@@ -830,9 +895,23 @@ public:
         if (loaded.stats.has_value()) {
             stats_ = *loaded.stats;
         }
-        loaded_versions_ = dump.script_versions;
+        versions_ = dump.script_versions;
+        manager_ = std::move(loaded.managers.at(enemy_people(options_)));
         if (!loaded.notice.empty()) {
             hold_notice(loaded.notice, kLoadNoticeTicks);
+        }
+    }
+    /// G176: the enemy's manager, when its people has a doctrine: it gives the enemy commander its
+    /// plans from the first tick on. Nothing of it is shown: he is fighting it.
+    void manage(int width, int height, const sim::Bases& bases) {
+        const std::size_t people = enemy_people(options_);
+        if (options_.managed.doctrines.at(people).has_value()) {
+            manager_.emplace(options_.managed, people,
+                             BattleGround{.seed = options_.seed,
+                                          .width = width,
+                                          .height = height,
+                                          .layout = options_.layout,
+                                          .bases = bases});
         }
     }
     /// G81: watch the scenario file for a newer script, for a world of `width` x `height` tiles.
@@ -938,17 +1017,8 @@ public:
         });
     }
 
-    /// THE DUMP (G23): the battle as it stands at the start of `frame` (1-based), written to the
-    /// next free name in `--dump-dir`, and the path and a three-line summary said on `out`. Reads
-    /// the sim and changes nothing in it, so a battle that is dumped plays on exactly as one that
-    /// is not.
+    /// THE DUMP (G23): the battle as it stands at the start of `frame` (1-based). See `save_dump`.
     void dump(std::uint32_t frame, std::ostream& out, std::ostream& err) const {
-        // G54: the dump's own cost is said, so a stutter he presses P in is not blamed on it.
-        using Clock = std::chrono::steady_clock;
-        const auto since = [](Clock::time_point from) {
-            return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
-        };
-        const Clock::time_point dump_start = Clock::now();
         DumpContext context;
         context.frame = frame;
         context.driven = session_.driven();
@@ -957,54 +1027,13 @@ public:
         context.scenario = scenario_source_;
         context.layout = options_.layout;
         context.input = &input_track_;
-        if (script_watch_.has_value()) {
-            context.script_versions = &script_watch_->versions();
-        } else if (!loaded_versions_.empty()) {
-            context.script_versions = &loaded_versions_; // G149: a load's dump loads as it did
-        }
+        // G149: a load's dump loads as it did. G176: and the manager's changes are in the same
+        // list.
+        context.script_versions
+            = script_watch_.has_value() ? &script_watch_->versions() : &versions_;
+        context.managed = manager_.has_value() ? &options_.managed : nullptr;
         context.day_time = day_time_now();
-        const std::string text = write_dump(sim_, context);
-        const double build_ms = since(dump_start);
-        std::error_code ignored;
-        const std::filesystem::path dir
-            = std::filesystem::absolute(options_.dump_dir, ignored).lexically_normal();
-        const std::filesystem::path path = next_dump_path(dir, sim_.seed(), sim_.tick());
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        file << text;
-        file.close();
-        if (!file) {
-            err << "protekt-game: P, but the dump could not be written to " << path.string()
-                << '\n';
-            return;
-        }
-        const double total_ms = since(dump_start);
-        std::size_t living = 0;
-        for (const sim::Unit& unit : sim_.units()) {
-            living += unit.alive ? 1U : 0U;
-        }
-        out << "protekt-game: P, so the situation is dumped to " << path.string() << '\n';
-        out << "protekt-game:   tick " << sim_.tick() << " seed " << sim_.seed() << " hash "
-            << sim_.state_hash() << ", frame " << frame << ", map "
-            << (map_source_.path.empty() ? std::string("none (the seed's world)")
-                                         : map_source_.path)
-            << '\n';
-        std::string where = "gone";
-        if (const sim::Unit* unit = sim_.find(session_.driven()); unit != nullptr) {
-            where = std::string(sim::to_string(unit->kind)) + " at ";
-            sim::append_tiles(where, unit->x.raw);
-            where += ' ';
-            sim::append_tiles(where, unit->y.raw);
-            where += unit->alive ? "" : ", destroyed";
-        }
-        out << "protekt-game:   driving unit " << session_.driven().value << " (" << where << "), "
-            << living << " units alive, " << sim_.projectiles().size() << " shots in the air, "
-            << sim_.command_log().size() << " commands from tick 0\n";
-        out << "protekt-game:   replay it: protekt-sim --dump " << path.string() << '\n';
-        std::ostringstream cost; // a local stream: `out`'s precision is nobody else's to change
-        cost << std::fixed << std::setprecision(1) << total_ms << " ms (" << build_ms
-             << " to build the text, " << total_ms - build_ms << " to write " << text.size()
-             << " bytes)";
-        out << "protekt-game:   the dump itself took " << cost.str() << '\n';
+        save_dump(sim_, context, options_.dump_dir, out, err);
     }
 
     /// ESCAPE (AF). A paused game steps nothing, hears nothing and takes no orders; Escape toggles
@@ -1207,18 +1236,15 @@ public:
             afterlife_.update(false, living_eye_);
             session_.spectate(false);
         }
-        // G81: a newer script is applied HERE, between two ticks -- after the last step and before
-        // this tick's think -- and its tick and bytes are kept for the dump.
-        const sim::Observation enemy_view = sim::observe(sim_, sim::Side::Enemy);
-        if (script_watch_.has_value()) {
-            script_watch_->poll(enemy_view, enemy_, options_.seed, world_width_, world_height_, out,
-                                err, options_.layout);
-        }
-        const std::size_t hands_orders = orders.size();
-        enemy_.think(enemy_view, orders);
-        enemy_orders_.check(sim_, orders, hands_orders);
-        if (report_.has_value()) { // G83: after the think and before anything is enqueued
-            report_->update(enemy_view, enemy_);
+        if (!manager_.has_value()) { // a managed enemy is asked once a tick: `managed_enemy`
+            // G81: a newer script is applied HERE, between two ticks -- after the last step and
+            // before this tick's think -- and its tick and bytes are kept for the dump.
+            const sim::Observation enemy_view = sim::observe(sim_, sim::Side::Enemy);
+            if (script_watch_.has_value()) {
+                script_watch_->poll(enemy_view, enemy_, options_.seed, world_width_, world_height_,
+                                    out, err, options_.layout);
+            }
+            enemy_answers(enemy_view, orders);
         }
         for (const sim::Order& order : orders) {
             sim_.enqueue(order);
@@ -1253,6 +1279,39 @@ public:
         return scene_options;
     }
 
+    /// The enemy commander's think on `view`, its orders into `orders`.
+    void enemy_answers(const sim::Observation& view, std::vector<sim::Order>& orders) {
+        const std::size_t others = orders.size();
+        enemy_.think(view, orders);
+        enemy_orders_.check(sim_, orders, others);
+        if (report_.has_value()) { // G83: after the think and before anything is enqueued
+            report_->update(view, enemy_);
+        }
+    }
+
+    /// G176: THE MANAGED ENEMY, at the top of a tick: its manager, then its commander. Once a TICK,
+    /// where an unmanaged one is asked once a frame: a frame that runs two ticks may step over a
+    /// think, and one that runs none thinks twice, so what a manager saw would hang on how fast the
+    /// window draws, and a load, which asks at every tick, would not find it where it was.
+    void managed_enemy(SideManager& manager, std::ostream& err) {
+        if (!enemy_.thinks_at(sim_.tick())) {
+            return;
+        }
+        const sim::Observation view = sim::observe(sim_, sim::Side::Enemy);
+        SideManager::Turn turn = manager.turn(view, enemy_);
+        if (turn.version.has_value()) {
+            versions_.push_back(std::move(*turn.version));
+        } else if (!turn.said.empty()) {
+            err << "protekt-game: tick " << view.tick << ": the " << kPeoples.at(manager.people())
+                << " side " << turn.said << '\n';
+        }
+        std::vector<sim::Order> orders;
+        enemy_answers(view, orders);
+        for (const sim::Order& order : orders) {
+            sim_.enqueue(order);
+        }
+    }
+
     /// Keeps `text` on the notice line for `ticks`.
     void hold_notice(std::string text, sim::Tick ticks = kNoticeTicks) {
         notice_ = std::move(text);
@@ -1272,7 +1331,7 @@ public:
     /// drives at the speed the sim is designed for whatever the renderer manages. A scripted run
     /// advances exactly ticks_per_frame times and never reads a clock, so its capture stays
     /// reproducible.
-    void advance(const game::SceneOptions& scene_options) {
+    void advance(const game::SceneOptions& scene_options, std::ostream& err) {
         // The wall clock is read while paused too, and its ticks are thrown away by the pipeline:
         // the time spent in the menu must not come due as a burst of ticks on resume.
         const std::uint32_t steps = options_.frames == 0
@@ -1293,6 +1352,9 @@ public:
                                            player_alive_before_);
         audio.paused = frozen; // sound is derived from a stepped tick: none is, so none is heard
         audio.stats = &stats_;
+        if (manager_.has_value()) {
+            audio.before_step = [this, &err, &manager = *manager_] { managed_enemy(manager, err); };
+        }
         const AdvanceResult result
             = pipeline_.advance(sim_, steps, audio, hit_flash_, hit_mark_, radar_activity_);
         // The sim's own answer to the trigger: it launched nothing, so say why.
@@ -1529,9 +1591,10 @@ private:
     ai::ScriptedCommander enemy_;
     OrderGate enemy_orders_{sim::Side::Enemy}; ///< G152: and only its own side's units
     std::optional<ScriptWatch> script_watch_{};
-    std::vector<ScriptVersion> loaded_versions_{}; ///< G149: the loaded dump's
-    std::ofstream trace_file_{};                   ///< G90
-    std::ostream* trace_{nullptr}; ///< G150: where `--script-trace` goes, if it does
+    std::optional<SideManager> manager_{};  ///< G176: the enemy's
+    std::vector<ScriptVersion> versions_{}; ///< G149: the loaded dump's; G176: and the manager's
+    std::ofstream trace_file_{};            ///< G90
+    std::ostream* trace_{nullptr};          ///< G150: where `--script-trace` goes, if it does
     std::string afterlife_line_{}; ///< G150: this frame's trace, the flyer's half; empty: no line
     std::optional<SituationWriter> report_{}; ///< G83
     int world_width_{sim::kMapTiles};
@@ -1763,7 +1826,7 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
         game::SceneOptions scene_options = game.command(hands, extent, out, err);
         game.record_hands(hands, frame + 1);
         record.command_ms = clock.lap();
-        game.advance(scene_options);
+        game.advance(scene_options, err);
         record.step_ms = clock.lap();
         game.announce(out);
         clock.skip();
@@ -1812,7 +1875,8 @@ constexpr float kLongestEditSeconds = 0.1F;
 constexpr sim::Tick kWatchReportTicks = 900; ///< one progress line per 30 s of battle
 
 PhaseEnd watch_play(Watcher& watcher, GamePresenter& presenter, const Options& options,
-                    std::uint32_t& frame, std::ostream& out, std::ostream& err) {
+                    const DumpSource& map, const DumpSource& scenario, std::uint32_t& frame,
+                    std::ostream& out, std::ostream& err) {
     using Clock = std::chrono::steady_clock;
     TimeAccumulator play_clock(std::chrono::nanoseconds{1'000'000'000LL / 30},
                                std::chrono::nanoseconds{250'000'000LL},
@@ -1823,8 +1887,13 @@ PhaseEnd watch_play(Watcher& watcher, GamePresenter& presenter, const Options& o
            "from you; the camera starts at "
         << describe_eye(watcher.camera()) << '\n';
     out << "protekt-game: " << watcher.status_line() << '\n';
+    if (watcher.tick() != 0) { // G176: a loaded one: what its managers had come to
+        for (const std::string& line : watcher.standing()) {
+            out << "protekt-game: " << line << '\n';
+        }
+    }
     watcher.say_refusals(&out);
-    sim::Tick next_report = kWatchReportTicks;
+    sim::Tick next_report = ((watcher.tick() / kWatchReportTicks) + 1) * kWatchReportTicks;
     bool said_over = false;
     for (; options.frames == 0 || frame < options.frames; ++frame) {
         input::InputFrame hands{};
@@ -1841,6 +1910,19 @@ PhaseEnd watch_play(Watcher& watcher, GamePresenter& presenter, const Options& o
             seconds
                 = std::min(std::chrono::duration<float>(now - last).count(), kLongestEditSeconds);
             last = now;
+        }
+        if (take_dump_key(hands)) { // G176: before this frame steps anything, as in a battle
+            DumpContext context = watcher.dump_context();
+            context.frame = frame + 1;
+            context.map = map;
+            context.scenario = scenario;
+            context.layout = options.layout;
+            for (std::size_t people = 0; people < kPeoples.size(); ++people) {
+                if (has_manager(options, people)) {
+                    context.managed = &options.managed;
+                }
+            }
+            save_dump(watcher.world(), context, options.dump_dir, out, err);
         }
         if (!watcher.frame(hands, extent, seconds)) {
             out << "protekt-game: quitting the watch at frame " << frame << ", tick "
@@ -1973,16 +2055,43 @@ bool open_mission(Options& options, std::string& found, std::ostream& err) {
         return false;
     }
     options.thresholds = mission.thresholds;
+    options.managed = mission.managed;
+    std::string managers;
+    for (std::size_t people = 0; people < kPeoples.size(); ++people) {
+        const std::string table = "[doctrine." + std::string(kPeoples.at(people)) + "]";
+        if (has_manager(options, people)) {
+            if (options.watch_script) {
+                err << "protekt-game: --watch-script beside " << table << " of " << options.mission
+                    << "/mission.toml is two hands on one plan: that side's manager swaps it\n";
+                return false;
+            }
+            managers += "; " + table + " manages its side";
+        } else if (options.managed.doctrines.at(people).has_value()) {
+            managers += "; " + table + " is not used: you drive that side";
+        }
+    }
     options.mapfile = mission.map;
     options.scenario = mission.plan;
     found = "protekt-game: mission " + options.mission + ": the ground is " + mission.map
             + ", the plan is " + mission.plan + "\n";
     if (mission.has_settings) {
-        found
-            += "protekt-game: mission.toml reads: its [thresholds] are the situation report's, and "
-               "nothing else in it is applied yet: the light is the map's\n";
+        found += managers.empty()
+                     ? "protekt-game: mission.toml reads: its [thresholds] are the situation "
+                       "report's, and nothing else in it is applied yet: the light is the map's\n"
+                     : "protekt-game: mission.toml reads: its [thresholds] are applied" + managers
+                           + "; the light is the map's\n";
     }
     return true;
+}
+
+/// The flags a `--watch` does not take, each with why, and whether it was given.
+std::array<std::pair<bool, std::string_view>, 5> not_in_a_watch(const Options& options) {
+    return {{{options.edit, "--edit"},
+             {options.afterlife, "--afterlife (nobody is driven in a watch, so no seat can die)"},
+             {options.inspect, "--inspect (a watch already sees every unit, with no fog for you)"},
+             {options.alien, "--alien (nobody is driven in a watch: [script.human] is the player "
+                             "side's, [script.alien] the enemy's)"},
+             {!options.script_trace.empty(), "--script-trace"}}};
 }
 
 /// G149: the flag given beside `--load` that says what the dump says already, or empty.
@@ -2027,6 +2136,18 @@ std::optional<Dump> read_save(Options& options, std::ostream& err) {
     options.seed_given = true;
     options.alien = dump->alien;
     options.layout = dump->layout;
+    if (dump->watch) { // G176: a watch goes on as a watch
+        for (const auto& [given, flag] : not_in_a_watch(options)) {
+            if (given) {
+                err << "protekt-game: --load " << options.load
+                    << " is a watch's dump, and --watch takes no " << flag << '\n';
+                return std::nullopt;
+            }
+        }
+        options.watch = true;
+    }
+    options.managed = dump->managed;
+    options.thresholds = dump->managed.thresholds; // the defaults when it has no doctrine
     return dump;
 }
 
@@ -2094,7 +2215,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     }
     // G98: A WATCH IS TWO SCRIPTS. Refused before any window, naming what is missing: a watch with
     // one side scripted is a game, and a file with no script has nobody to watch.
-    if (options.watch) {
+    if (options.watch && !dump.has_value()) { // (a loaded watch passed when it was new)
         if (options.scenario.empty()) {
             err << "protekt-game: --watch plays the two scripts of a --scenario file, and none was "
                    "given\n";
@@ -2104,14 +2225,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
-        const std::array<std::pair<bool, std::string_view>, 5> unwatched = {
-            {{options.edit, "--edit"},
-             {options.afterlife, "--afterlife (nobody is driven in a watch, so no seat can die)"},
-             {options.inspect, "--inspect (a watch already sees every unit, with no fog for you)"},
-             {options.alien, "--alien (nobody is driven in a watch: [script.human] is the player "
-                             "side's, [script.alien] the enemy's)"},
-             {!options.script_trace.empty(), "--script-trace"}}};
-        for (const auto& [given, name] : unwatched) {
+        for (const auto& [given, name] : not_in_a_watch(options)) {
             if (given) {
                 err << "protekt-game: --watch takes no " << name
                     << ": a watch has no one to drive and two commanders to report on\n";
@@ -2476,6 +2590,11 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return code;
         }
 
+        const DumpSource battle_map
+            = map.has_value()
+                  ? DumpSource{std::filesystem::absolute(map_name).lexically_normal().string(),
+                               map_text}
+                  : DumpSource{};
         if (options.watch) {
             WatchSetup setup;
             setup.seed = options.seed;
@@ -2493,7 +2612,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                             std::move(setup)};
             // A run of N frames at P ticks a frame must total EXACTLY N*P ticks, whatever P is:
             // the end belongs to the battle, not to the pace (G98). `frames == 0` is unbounded.
-            watcher.run_to(options.frames == 0 ? 0 : options.frames * options.ticks_per_frame);
+            watcher.run_to(options.frames == 0
+                               ? 0
+                               : watcher.tick() + (options.frames * options.ticks_per_frame));
             if (options.watch_script) { // G158: one file, both commanders
                 watcher.watch_script(scenario_source.path, scenario_source.text, options.layout,
                                      out, err);
@@ -2501,7 +2622,13 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             if (!options.situation_report.empty()) {
                 watcher.report_to(options.situation_report, err);
             }
-            end = watch_play(watcher, *presenter, options, frame, out, err);
+            if (loaded.has_value()) {
+                watcher.resume(*loaded, dump->script_versions, out, err);
+            } else {
+                watcher.manage(options.managed, options.layout, out, err);
+            }
+            end = watch_play(watcher, *presenter, options, battle_map, scenario_source, frame, out,
+                             err);
             capture_note = ", tick " + std::to_string(watcher.tick()) + ", hash "
                            + std::to_string(watcher.state_hash());
             return end == PhaseEnd::Failed ? 1 : 0;
@@ -2539,9 +2666,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         }
         if (!loaded.has_value()) {
             game.script_enemy(scenario_data.script);
+            game.manage(world_width, world_height, battle_bases);
         }
         if (!options.situation_report.empty()) {
-            const std::size_t enemy = options.alien ? 0 : 1; // whose people are the enemy
+            const std::size_t enemy = enemy_people(options);
             game.report_to(options.situation_report, world_width, world_height,
                            SituationRules{options.thresholds.at(enemy), battle_bases.at(enemy)},
                            err);
@@ -2550,12 +2678,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             game.watch_script(scenario_source.path, scenario_source.text, world_width, world_height,
                               battle_bases);
         }
-        game.set_sources(
-            map.has_value()
-                ? DumpSource{std::filesystem::absolute(map_name).lexically_normal().string(),
-                             map_text}
-                : DumpSource{},
-            scenario_source);
+        game.set_sources(battle_map, scenario_source);
         end = play(game, *presenter, options, frame, extra, out, err);
         if (end == PhaseEnd::Edit) {
             // G73: the edit mode starts where he was, not over the south edge.

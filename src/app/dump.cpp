@@ -12,11 +12,11 @@
 #include <utility>
 #include <variant>
 
-#include "protekt/ai/scripted.hpp"
 #include "protekt/app/args.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/app/script_reload.hpp"
+#include "protekt/app/think_along.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/version.hpp"
@@ -403,6 +403,9 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
         out += "day-time " + std::string(buffer.data(), written.ptr) + '\n'; // G66: a look
     }
     out += "alien " + std::string(context.alien ? "1" : "0") + '\n';
+    if (context.watch) {
+        out += "watch 1\n"; // G176
+    }
     out += "fog " + std::string(sim.sight_enabled() ? "1" : "0") + '\n'; // G116: the mode played
     // G43: how big the world was, said rather than inferred -- the map's own size, read from the
     // very bytes the dump carries, or the whole world when there is no map.
@@ -445,18 +448,54 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
         std::string versions;
         for (const ScriptVersion& version : *context.script_versions) {
             versions += "version " + std::to_string(version.tick) + ' '
-                        + std::to_string(version.text.size()) + '\n' + version.text + '\n';
+                        + std::to_string(version.text.size());
+            if (version.people.has_value()) {
+                versions += ' ' + std::string(kPeoples.at(*version.people)) + ' ' + version.state;
+            }
+            versions += '\n' + version.text + '\n';
         }
         write_block(out, "script-versions", versions);
+    }
+    if (context.managed != nullptr) {
+        std::string managers = "mission " + std::to_string(context.managed->settings.size()) + '\n'
+                               + context.managed->settings + '\n';
+        for (const StatePlan& state : context.managed->states) {
+            managers += "state " + state.name + ' ' + std::to_string(state.text.size()) + '\n'
+                        + state.text + '\n';
+        }
+        write_block(out, "managers", managers);
     }
     write_block(out, "commands", sim::to_text(sim::Replay{sim.seed(), sim.command_log()}));
     return out;
 }
 
-/// The `script-versions` body: `version <tick> <bytes>`, a newline, exactly that many bytes, a
-/// newline -- repeated. Never reads out of bounds; ticks must not decrease and stay within
-/// `kMaxDumpTick`.
 namespace {
+
+/// Takes `bytes` bytes and the newline after them from `body` at `at`; false when they are not
+/// there.
+bool take_text(std::string_view body, std::size_t& at, std::size_t bytes, std::string& out) {
+    if (bytes >= body.size() - at || body[at + bytes] != '\n') {
+        return false;
+    }
+    out = std::string(body.substr(at, bytes));
+    at += bytes + 1;
+    return true;
+}
+
+/// The words of `line`, split at single spaces: an empty one is a word that is not there.
+std::vector<std::string_view> words_of(std::string_view line) {
+    std::vector<std::string_view> words;
+    for (std::size_t from = 0; from <= line.size();) {
+        const std::size_t to = std::min(line.find(' ', from), line.size());
+        words.push_back(line.substr(from, to - from));
+        from = to + 1;
+    }
+    return words;
+}
+
+/// The `script-versions` body: `version <tick> <bytes>`, and G176 for a manager's ` <side> <state>`
+/// after them, a newline, exactly that many bytes, a newline -- repeated. Never reads out of
+/// bounds; ticks must not decrease and stay within `kMaxDumpTick`.
 bool parse_script_versions(std::string_view body, std::vector<ScriptVersion>& out,
                            std::string& reason) {
     std::size_t at = 0;
@@ -467,31 +506,95 @@ bool parse_script_versions(std::string_view body, std::vector<ScriptVersion>& ou
             reason = "a version line has no end";
             return false;
         }
-        std::string_view rest;
         const std::string_view head = body.substr(at, nl - at);
-        if (!after(head, "version ", rest)) {
-            reason = "expected 'version <tick> <bytes>'";
+        const std::vector<std::string_view> words = words_of(head);
+        if (words.front() != "version" || (words.size() != 3 && words.size() != 5)) {
+            reason = "expected 'version <tick> <bytes>', and a side and a state or neither";
             return false;
         }
-        const std::size_t space = rest.find(' ');
-        sim::Tick tick = 0;
+        ScriptVersion version;
         std::size_t bytes = 0;
-        if (space == std::string_view::npos || !parse_number(rest.substr(0, space), tick)
-            || !parse_number(rest.substr(space + 1), bytes) || tick > kMaxDumpTick || tick < last) {
+        if (!parse_number(words.at(1), version.tick) || !parse_number(words.at(2), bytes)
+            || version.tick > kMaxDumpTick || version.tick < last) {
             reason = "bad tick or byte count in '" + std::string(head) + "'";
             return false;
         }
-        const std::size_t start = nl + 1;
-        if (bytes > body.size() - start || body.size() - start - bytes < 1
-            || body[start + bytes] != '\n') {
+        if (words.size() == 5) {
+            const auto* const people = std::find(kPeoples.begin(), kPeoples.end(), words.at(3));
+            if (people == kPeoples.end() || !is_state_name(words.at(4))) {
+                reason = "no side or no state's name in '" + std::string(head) + "'";
+                return false;
+            }
+            version.people = static_cast<std::size_t>(people - kPeoples.begin());
+            version.state = std::string(words.at(4));
+        }
+        at = nl + 1;
+        if (!take_text(body, at, bytes, version.text)) {
             reason = "a version's bytes run past the block";
             return false;
         }
-        out.push_back(ScriptVersion{tick, std::string(body.substr(start, bytes))});
-        last = tick;
-        at = start + bytes + 1;
+        last = version.tick;
+        out.push_back(std::move(version));
     }
     return true;
+}
+
+/// G176: the `managers` body: `mission <bytes>` and the settings, then `state <name> <bytes>` and
+/// its plan for each state, every text followed by a newline.
+bool parse_managers(std::string_view body, ManagedMission& out, std::string& reason) {
+    std::size_t at = 0;
+    while (at < body.size()) {
+        const std::size_t nl = body.find('\n', at);
+        const std::string_view head = body.substr(at, nl == std::string_view::npos ? nl : nl - at);
+        const std::vector<std::string_view> words = words_of(head);
+        const bool settings = at == 0;
+        std::size_t bytes = 0;
+        if (nl == std::string_view::npos || words.size() != (settings ? 2U : 3U)
+            || words.front() != (settings ? "mission" : "state")
+            || !parse_number(words.back(), bytes)) {
+            reason = std::string("expected ")
+                     + (settings ? "'mission <bytes>'" : "'state <name> <bytes>'") + ", got '"
+                     + std::string(head) + "'";
+            return false;
+        }
+        at = nl + 1;
+        std::string& text
+            = settings ? out.settings
+                       : out.states.emplace_back(StatePlan{std::string(words.at(1)), {}}).text;
+        if (!take_text(body, at, bytes, text)) {
+            reason = "the bytes of '" + std::string(head) + "' run past the block";
+            return false;
+        }
+    }
+    reason = read_managed(out);
+    return reason.empty();
+}
+
+/// G176: why the versions are not those of the sides' managers, or empty. A file's version and a
+/// manager's never stand in one battle: that is two hands on one plan.
+std::string versions_refusal(const Dump& dump) {
+    const bool managed = !dump.managed.settings.empty();
+    for (const ScriptVersion& version : dump.script_versions) {
+        const std::string tick = "the version at tick " + std::to_string(version.tick);
+        if (version.people.has_value() != managed) {
+            return tick
+                   + (managed ? " says no side, and there is a managers block"
+                              : " is a side's, and there is no managers block");
+        }
+        if (!managed) {
+            continue;
+        }
+        if (!dump.managed.doctrines.at(*version.people).has_value()
+            || dump.managed.state(version.state) == nullptr) {
+            return tick + " goes to " + version.state + ", which is no state of the "
+                   + std::string(kPeoples.at(*version.people)) + " side's";
+        }
+        if (!dump.watch && *version.people == (dump.alien ? 1U : 0U)) {
+            return tick + " is the " + std::string(kPeoples.at(*version.people))
+                   + " side's, which is driven: it has no manager";
+        }
+    }
+    return {};
 }
 } // namespace
 
@@ -576,6 +679,14 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
                 if (!parse_script_versions(body, dump.script_versions, reason)) {
                     return refuse(error, line_no, "the script-versions block: " + reason);
                 }
+            } else if (name == "managers") {
+                std::string reason;
+                if (!dump.managed.settings.empty()) {
+                    return refuse(error, line_no, "there are two managers blocks");
+                }
+                if (!parse_managers(body, dump.managed, reason)) {
+                    return refuse(error, line_no, "the managers block: " + reason);
+                }
             } else if (name == "commands") {
                 commands_text = body;
                 have_commands = true;
@@ -607,6 +718,9 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
         } else if (key == "alien") {
             ok = value == "0" || value == "1";
             dump.alien = value == "1";
+        } else if (key == "watch") {
+            ok = value == "0" || value == "1";
+            dump.watch = value == "1";
         } else if (key == "fog") {
             ok = value == "0" || value == "1";
             dump.fog = value == "1";
@@ -687,8 +801,30 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
                           + ", the dump " + std::to_string(dump.seed));
     }
     dump.commands = std::move(*commands);
+    if (dump.watch && dump.alien) {
+        return refuse(error, line_no, "a watch has no alien chair: nobody drives");
+    }
+    if (const std::string why = versions_refusal(dump); !why.empty()) {
+        return refuse(error, line_no, "the script-versions block: " + why);
+    }
     return dump;
 }
+
+namespace {
+/// Which script is live, as the battle chose it: G97 the driven side's opposite, and its wave units
+/// spawn from it; G121 `[script]`'s "enemy" resolves here; G176 a watch has both. The refusal, or
+/// empty.
+std::string choose_live(sim::ScenarioData& data, const Dump& dump) {
+    if (!dump.watch) {
+        return sim::choose_script(data, dump.alien);
+    }
+    std::string refusal = sim::watch_refusal(data);
+    if (refusal.empty()) {
+        sim::choose_watch_scripts(data);
+    }
+    return refusal;
+}
+} // namespace
 
 DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitId only,
                        sim::Tick from, sim::Tick extra_ticks, const ReplayWatch& watch) {
@@ -726,8 +862,7 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
-    // G97: its wave units spawn from the live script. G121: `[script]`'s "enemy" resolves here.
-    if (std::string refusal = sim::choose_script(data, dump.alien); !refusal.empty()) {
+    if (std::string refusal = choose_live(data, dump); !refusal.empty()) {
         result.error = "the dump's scenario: " + std::move(refusal);
         return result;
     }
@@ -784,50 +919,35 @@ DumpReplay rederive_dump(const Dump& dump) {
         data = std::move(parsed.data);
     }
     std::optional<world::ScopedGround> ground;
-    int width = sim::kMapTiles;
-    int height = sim::kMapTiles;
     if (!dump.map.path.empty()) {
         const MapParse map = parse_map(dump.map.text);
         if (!map.ok) {
             result.error = "the dump's map does not read: " + map.error;
             return result;
         }
-        width = map.map.width;
-        height = map.map.height;
         ground.emplace(map_ground(map.map));
         data = map_scenario_data(map.map, std::move(data));
     }
-    // G97: the driven side decides the live script. G121: and `[script]`'s "enemy".
-    if (std::string refusal = sim::choose_script(data, dump.alien); !refusal.empty()) {
+    if (std::string refusal = choose_live(data, dump); !refusal.empty()) {
         result.error = "the dump's scenario: " + std::move(refusal);
         return result;
     }
     data.sight = dump.fog.value_or(false); // G116: the mode it played; none said: before G116
-    const sim::Bases bases = sim::base_tiles(dump.seed, data);
-    // G93: relative points become tiles, here as in the battle (before the layout folds them in).
-    if (std::string refusal = sim::resolve_points(data.script, bases, width, height);
-        !refusal.empty()) {
-        result.error = "the dump's scenario: " + std::move(refusal);
-        return result;
-    }
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
-    ai::ScriptedCommander enemy;
-    // G85: the layout the battle played -- the seed's pick, or the one `--layout` forced.
-    sim::ResolvedScript resolved = sim::resolve_layout(data.script, dump.seed, dump.layout);
-    if (!resolved.error.empty()) {
-        result.error = "the dump's scenario: " + resolved.error;
+    ThinkingAlong sides(dump);
+    if (const std::string refusal = sides.open(data, battle); !refusal.empty()) {
+        result.error = "the dump's scenario: " + refusal;
         return result;
     }
-    enemy.set_script(resolved.script, sim::observe(battle, sim::Side::Enemy));
     const std::vector<sim::Command>& commands = dump.commands.commands;
     std::size_t next_command = 0;
-    std::size_t next_version = 0;
+    std::vector<sim::Order> orders;
     for (sim::Tick t = 0; t <= dump.tick; ++t) {
         while (next_command < commands.size() && commands[next_command].tick <= t) {
             const sim::UnitId unit = commands[next_command].order.unit;
             const auto found = std::find_if(battle.units().begin(), battle.units().end(),
                                             [&](const sim::Unit& u) { return u.id == unit; });
-            if (found == battle.units().end() || found->side != sim::Side::Enemy) {
+            if (found == battle.units().end() || !sides.scripted(found->side)) {
                 battle.enqueue(commands[next_command].order);
             }
             ++next_command;
@@ -835,22 +955,16 @@ DumpReplay rederive_dump(const Dump& dump) {
         if (t == dump.tick) {
             break;
         }
-        const sim::Observation view = sim::observe(battle, sim::Side::Enemy);
-        while (next_version < dump.script_versions.size()
-               && dump.script_versions[next_version].tick <= t) {
-            const ScriptApply applied
-                = apply_script_version(dump.script_versions[next_version].text, enemy, view,
-                                       dump.seed, width, height, dump.layout, &bases, dump.alien);
-            if (!applied.ok) {
-                result.error = "script version " + std::to_string(next_version + 2) + " at tick "
-                               + std::to_string(dump.script_versions[next_version].tick)
-                               + " does not apply: " + applied.error;
-                return result;
-            }
-            ++next_version;
+        orders.clear();
+        const std::vector<ThinkingAlong::Difference> differences = sides.think(battle, orders);
+        if (!differences.empty()) {
+            const ThinkingAlong::Difference& first = differences.front();
+            result.error = first.version == 0
+                               ? "at tick " + std::to_string(first.tick) + " " + first.why
+                               : "script version " + std::to_string(first.version) + " at tick "
+                                     + std::to_string(first.tick) + " does not apply: " + first.why;
+            return result;
         }
-        std::vector<sim::Order> orders;
-        enemy.think(view, orders);
         for (const sim::Order& order : orders) {
             battle.enqueue(order);
         }

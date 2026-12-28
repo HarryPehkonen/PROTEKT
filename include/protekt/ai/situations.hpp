@@ -58,7 +58,7 @@ struct Situations {
 [[nodiscard]] std::vector<sim::UnitView> seen_enemies(const sim::Observation& observation);
 
 /// G172: WHICH SITUATIONS ARE TRUE NOW for the side whose view and commander these are. A pure
-/// function: it changes nothing, and nothing acts on it yet.
+/// function: it changes nothing. A doctrine's rules act on them (`ai::Manager`).
 ///   - `economy_ready`: a recycler is deployed and `scavengers` scavengers are deployed on pools;
 ///   - `army_ready`: `army` armed vehicles (a gun, and it drives: a turret that is up does not) are
 ///     the reserve's, or in a task group that is not out;

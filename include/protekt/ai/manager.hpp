@@ -36,16 +36,16 @@ struct Doctrine {
 };
 
 /// What the manager says: stay, or go to a state, and the rule that chose it.
-struct Decision {
+struct ManagerDecision {
     std::string to{};                   ///< empty: stay
     std::optional<DoctrineRule> rule{}; ///< none for `start`, which no rule chooses
     [[nodiscard]] bool stay() const noexcept { return to.empty(); }
-    bool operator==(const Decision&) const = default;
+    bool operator==(const ManagerDecision&) const = default;
 };
 
 /// G175: THE MANAGER -- which state next, for one side. It reads no file, has no clock but the
-/// observation's tick and draws nothing: the same inputs give the same changes. Nothing in the game
-/// calls it yet. THE RULES, all of them:
+/// observation's tick and draws nothing: the same inputs give the same changes. The game's caller
+/// is `app::SideManager`. THE RULES, all of them:
 ///   - its first answer is `start`;
 ///   - for `dwell` ticks after a change it stays, and remembers what happens;
 ///   - then the FIRST rule in written order whose event has happened since the state was entered
@@ -55,7 +55,9 @@ struct Decision {
 ///     `alien_seen` is a hostile unit that comes into sight: one in view all along does not;
 ///   - a SITUATION has happened if it BECAME true since the state was entered and still is;
 ///   - entering `default` counts every situation true at that moment as having just become true;
-///   - a change forgets everything remembered.
+///   - a change forgets everything remembered;
+///   - G176: a state that could not be applied (`refused`) was never entered: it stays where it
+///     was, remembering what it did, and passes that rule over until another one has won.
 ///
 /// THE CALLER asks it once at each think of `commander`, before that think, and when it names a
 /// state has the commander `reload` that state's plan before the think: the wave events are read
@@ -67,30 +69,47 @@ public:
 
     /// At a tick `commander` does not think at it stays and looks at nothing. A change is one line
     /// of the commander's script trace.
-    [[nodiscard]] Decision decide(const sim::Observation& observation,
-                                  const ScriptedCommander& commander);
+    [[nodiscard]] ManagerDecision decide(const sim::Observation& observation,
+                                         const ScriptedCommander& commander);
 
-    /// The live state; empty before the first answer.
-    [[nodiscard]] const std::string& state() const noexcept { return state_; }
+    /// G176: the state the last `decide` named could not be applied. Not even `start`: then it is
+    /// in no state, the rules are asked from that tick on, and the plan it opened with stays live.
+    void refused();
+
+    /// G176: it is in `state` from now on, whatever it would have chosen: a recorded battle says
+    /// so.
+    void put_in(const std::string& state, const sim::Observation& observation,
+                const ScriptedCommander& commander);
+
+    /// The live state; empty before the first answer, and while none could be applied.
+    [[nodiscard]] const std::string& state() const noexcept { return now_.state; }
 
 private:
     /// Notes what has happened since the last look.
     void look(const sim::Observation& observation, const ScriptedCommander& commander,
               const Situations& now);
-    Decision enter(Decision decision, const sim::Observation& observation,
-                   const ScriptedCommander& commander, const Situations& now);
+    void enter(const std::string& state, const sim::Observation& observation,
+               const Situations& now);
 
     Doctrine doctrine_;
     Thresholds thresholds_;
     std::optional<sim::BaseTile> base_;
-    std::string state_{};
-    sim::Tick entered_{};
-    // One entry a row of `sim::kFacts`:
-    std::array<bool, sim::kFacts.size()> happened_{};       ///< since the state was entered
-    std::array<std::uint32_t, sim::kFacts.size()> marks_{}; ///< the counts when it was
-    // As of the last look:
-    Situations was_{};
-    std::vector<sim::UnitId> in_sight_{};
+    /// Everything it remembers, so that a change can be taken back.
+    struct Memory {
+        bool started{false};
+        std::string state{};
+        sim::Tick entered{};
+        // One entry a row of `sim::kFacts`:
+        std::array<bool, sim::kFacts.size()> happened{};       ///< since the state was entered
+        std::array<std::uint32_t, sim::kFacts.size()> marks{}; ///< the counts when it was
+        std::array<bool, sim::kFacts.size()> refused{}; ///< the rule of this event led nowhere
+        // As of the last look:
+        Situations was{};
+        std::vector<sim::UnitId> in_sight{};
+    };
+    Memory now_{};
+    Memory before_{};                         ///< as it was when it last named a state
+    std::optional<DoctrineRule> last_rule_{}; ///< the one that named it
 };
 
 } // namespace protekt::ai

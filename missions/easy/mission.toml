@@ -51,5 +51,5 @@ If any of that stalls, that is the finding -- not a reason to send tanks.
 # exactly one plan.
 #
 # A `[doctrine.alien]` table here (event -> plan rules, G175) is read and checked with the plans in
-# `states/`, and `protekt-map check missions/easy` says what it is.  NOT YET: a battle that acts on it,
-# and anything that writes `active.toml`.
+# `states/`, `protekt-map check missions/easy` says what it is, and a manager runs that side by it (G176).
+# This mission has none.  NOT YET: anything that writes `active.toml`.

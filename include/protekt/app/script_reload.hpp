@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
@@ -26,9 +27,14 @@ namespace protekt::app {
 /// A version's tick is the tick whose `think` it governs: it is applied before that think.
 /// Version 1 is the scenario the battle opened with (the dump's `scenario-text`); the ones here
 /// are 2, 3, ... in the order they went live.
+///
+/// G176: one a side's MANAGER swapped in is that side's alone, and says which people's it is and
+/// what state it is; a file's (`--watch-script`) says neither.
 struct ScriptVersion {
     sim::Tick tick{};
     std::string text{};
+    std::optional<std::size_t> people{}; ///< 0 human, 1 alien
+    std::string state{};
     bool operator==(const ScriptVersion&) const = default;
 };
 

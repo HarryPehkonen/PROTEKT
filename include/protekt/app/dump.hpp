@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "protekt/app/mission.hpp"
 #include "protekt/app/script_reload.hpp"
 #include "protekt/sim/replay.hpp"
 #include "protekt/sim/scenario.hpp"
@@ -39,7 +40,10 @@ namespace protekt::app {
 ///   - THE INPUT, the driver's hands per tick (`InputSample`): the keys held, the trigger, the
 ///     weapon up, the helm's heading and the view. A record of what he DID, for a reader; the
 ///     orders it produced are what replays;
-///   - THE COMMAND LOG from tick zero, in the replay file's own grammar (`sim::to_text`).
+///   - THE COMMAND LOG from tick zero, in the replay file's own grammar (`sim::to_text`);
+///   - G176, only when a side has a manager: THE MANAGERS, the mission's settings and its states'
+///     texts verbatim, and each change as a script version that says its side and its state. The
+///     replay needs neither; what is played on after a load does.
 ///
 /// The text form, version 1. Line 1 is exactly `# protekt dump v1`; other `#` lines before the
 /// first block are comments. Header lines are `<key> <value>`. A block is
@@ -106,6 +110,11 @@ struct DumpContext {
     /// as the `script-versions` block only when there is one, so a battle that never reloaded
     /// writes exactly the dump it wrote before.
     const std::vector<ScriptVersion>* script_versions{nullptr};
+    /// G176: a `--watch`: nobody drives, and both sides are scripted. Written (`watch 1`) only
+    /// then.
+    bool watch{false};
+    /// G176: what the managers run on (the `managers` block), or null when no side has one.
+    const ManagedMission* managed{nullptr};
     /// G66: the time on the day's clock when the dump was taken (0..1, `time_of_day.hpp`), so a
     /// dump taken at night says night. A LOOK: the replay never reads it. Negative: not said.
     float day_time{-1.0F};
@@ -133,6 +142,7 @@ struct Dump {
     std::uint32_t frame{};
     sim::UnitId driven{};
     bool alien{};
+    bool watch{}; ///< G176: both sides scripted, nobody driven
     std::string version{};
     /// G66: the day's clock when it was written; negative when the dump does not say (written
     /// before this key existed, or by a writer with no clock). Never replayed or checked.
@@ -158,11 +168,13 @@ struct Dump {
     /// G81: the `script-versions` block, parsed; empty for a dump written before it existed or for
     /// a battle that never reloaded. Ticks are non-decreasing.
     std::vector<ScriptVersion> script_versions{};
+    ManagedMission managed{}; ///< G176: the `managers` block, read; with no doctrine when none
 };
 
 /// Reads a dump. Returns nothing, and fills `error` with a one-line reason, on anything it does not
 /// understand -- a wrong header, a missing key, a tick past `kMaxDumpTick`, a block whose byte
 /// count runs past the end, a map or composition whose bytes do not hash to the header's value, a
+/// managers block that is no mission's or script versions that are not its own sides' (G176), a
 /// command log that is not a replay or names another seed. NEVER throws and never reads out of
 /// bounds: it is a fuzz entry point (`fuzz/dump_entry.cpp`).
 [[nodiscard]] std::optional<Dump> parse_dump(std::string_view text, std::string* error = nullptr);
@@ -204,7 +216,9 @@ struct ReplayWatch {
 /// G81: THE ENEMY RE-DERIVED. Rebuilds the battle as `replay_dump` does, but feeds in only the
 /// commands given to units that are NOT the enemy's; the enemy's orders come from a
 /// `ScriptedCommander` bound to the dump's scenario, thinking at the top of every tick, with each
-/// recorded script version applied at its recorded tick -- no model, no file, no clock. The hash
+/// recorded script version applied at its recorded tick -- no model, no file, no clock. G176: of a
+/// watch BOTH sides are, and the log feeds in nothing; a manager is run beside its commander and a
+/// change that is not the recorded one is refused, naming its tick. The hash
 /// equals `Dump::hash` for a battle whose enemy thought on every tick (a scripted run); a battle
 /// played at several ticks a frame lets the live commander skip ticks, and only the command log
 /// (`replay_dump`) is exact for it. Refuses a version that does not apply, naming its tick.

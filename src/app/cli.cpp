@@ -207,8 +207,10 @@ int replay_dump_file(const std::string& path, std::ostream& out, std::ostream& e
         << protekt::build_stamp() << '\n';
     out << "protekt-sim:   map "
         << (dump->map.path.empty() ? "none (the seed's world)" : dump->map.path) << ", seed "
-        << dump->seed << ", " << dump->commands.commands.size()
-        << " commands from tick 0, driving unit " << dump->driven.value << '\n';
+        << dump->seed << ", " << dump->commands.commands.size() << " commands from tick 0, "
+        << (dump->watch ? std::string("a watch, nobody driven")
+                        : "driving unit " + std::to_string(dump->driven.value))
+        << '\n';
     if (replay.hash != dump->hash) {
         err << "protekt-sim: tick " << replay.tick << " hash " << replay.hash
             << " does NOT match the dump's " << dump->hash << '\n';

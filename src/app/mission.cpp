@@ -8,6 +8,7 @@
 #include <set>
 #include <sstream>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "protekt/app/args.hpp"
@@ -184,11 +185,6 @@ void find_plan(const fs::path& dir, Mission& mission) {
     return table == "doctrine.alien" ? &settings.doctrines.at(1).emplace() : nullptr;
 }
 
-/// A state's name: a file's, without `.toml`, so no path.
-[[nodiscard]] bool is_state_name(std::string_view text) {
-    return is_name(text) && text.find('.') == std::string_view::npos;
-}
-
 /// Reads one `event -> state` into `rules`. Empty when it is one, else why not.
 [[nodiscard]] std::string rule_refusal(std::vector<ai::DoctrineRule>& rules,
                                        std::string_view text) {
@@ -315,11 +311,20 @@ constexpr std::array<std::string_view, 2> kDoctrineTables{"[doctrine.human]", "[
     return {};
 }
 
-/// Why the state in `path` cannot be played by the sides that name it, or empty. `[script]` is
-/// the side that is not driven, so the humans' is judged from the alien's chair.
+/// Every state `doctrine` names, once or more.
+[[nodiscard]] std::vector<std::string> named_by(const ai::Doctrine& doctrine) {
+    std::vector<std::string> named{doctrine.start, doctrine.fallback};
+    for (const ai::DoctrineRule& rule : doctrine.rules) {
+        named.push_back(rule.state);
+    }
+    return named;
+}
+
+/// Why the state in `path` cannot be played by the sides that name it, or empty; its bytes go to
+/// `text`. `[script]` is the side that is not driven, so the humans' is judged from the alien's
+/// chair.
 [[nodiscard]] std::string state_refusal(const fs::path& path, std::string_view state,
-                                        const Mission& mission) {
-    std::string text;
+                                        const Mission& mission, std::string& text) {
     if (!read_file(path, text)) {
         return "it cannot be read";
     }
@@ -348,22 +353,21 @@ void find_states(const fs::path& dir, const std::string& settings, Mission& miss
     const fs::path folder = dir / "states";
     for (const std::string& file : plans_in(folder)) {
         const std::string state = fs::path(file).stem().string();
-        if (const std::string why = state_refusal(folder / file, state, mission); !why.empty()) {
+        std::string text;
+        if (const std::string why = state_refusal(folder / file, state, mission, text);
+            !why.empty()) {
             mission.error = (folder / file).string() + ": " + why;
             return;
         }
         mission.states.push_back(state);
+        mission.managed.states.push_back(StatePlan{state, std::move(text)});
     }
     for (std::size_t side = 0; side < kDoctrineTables.size(); ++side) {
         const std::optional<ai::Doctrine>& doctrine = mission.doctrines.at(side);
         if (!doctrine.has_value()) {
             continue;
         }
-        std::vector<std::string> named{doctrine->start, doctrine->fallback};
-        for (const ai::DoctrineRule& rule : doctrine->rules) {
-            named.push_back(rule.state);
-        }
-        for (const std::string& state : named) {
+        for (const std::string& state : named_by(*doctrine)) {
             if (std::find(mission.states.begin(), mission.states.end(), state)
                 == mission.states.end()) {
                 const fs::path file = folder / fs::path(state).replace_extension(".toml");
@@ -382,6 +386,52 @@ void find_states(const fs::path& dir, const std::string& settings, Mission& miss
 }
 
 } // namespace
+
+bool is_state_name(std::string_view text) {
+    return is_name(text) && text.find('.') == std::string_view::npos;
+}
+
+const StatePlan* ManagedMission::state(std::string_view name) const {
+    const auto found = std::find_if(states.begin(), states.end(),
+                                    [name](const StatePlan& plan) { return plan.name == name; });
+    return found == states.end() ? nullptr : &*found;
+}
+
+std::string read_managed(ManagedMission& mission) {
+    MissionSettings read = read_mission_settings(mission.settings);
+    if (!read.error.empty()) {
+        return "the mission: " + read.error;
+    }
+    std::set<std::string_view> names;
+    for (const StatePlan& state : mission.states) {
+        if (!is_state_name(state.name)) {
+            return "'" + state.name + "' is no state's name";
+        }
+        if (!names.insert(state.name).second) {
+            return "the state '" + state.name + "' is there twice";
+        }
+    }
+    bool any = false;
+    for (std::size_t side = 0; side < kDoctrineTables.size(); ++side) {
+        const std::optional<ai::Doctrine>& doctrine = read.doctrines.at(side);
+        if (!doctrine.has_value()) {
+            continue;
+        }
+        any = true;
+        for (const std::string& state : named_by(*doctrine)) {
+            if (mission.state(state) == nullptr) {
+                return std::string(kDoctrineTables.at(side)) + " names the state '" + state
+                       + "', and it is not there";
+            }
+        }
+    }
+    if (!any) {
+        return "the mission has no doctrine";
+    }
+    mission.thresholds = read.thresholds;
+    mission.doctrines = std::move(read.doctrines);
+    return {};
+}
 
 MissionSettings read_mission_settings(std::string_view text) {
     MissionSettings read;
@@ -491,6 +541,9 @@ Mission find_mission(const fs::path& dir) {
             if (!mission.error.empty()) {
                 return mission;
             }
+            mission.managed.settings = std::move(text);
+            mission.managed.thresholds = read.thresholds;
+            mission.managed.doctrines = read.doctrines;
         }
     }
     find_plan(dir, mission);

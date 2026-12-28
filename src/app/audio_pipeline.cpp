@@ -64,6 +64,9 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
             before = sim.units();
             tick_number = sim.tick();
         }
+        if (frame.before_step) {
+            frame.before_step();
+        }
         sim.step();
         if (frame.stats != nullptr) {
             frame.stats->observe(sim);
