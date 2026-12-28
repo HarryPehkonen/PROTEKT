@@ -46,10 +46,6 @@ struct Options {
     bool list_gpus{false};
 };
 
-const char* kind_of(const render::DeviceInfo& d) {
-    return d.discrete ? "discrete" : d.integrated ? "integrated" : "cpu";
-}
-
 } // namespace
 
 int run_render_cli(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
@@ -105,22 +101,10 @@ int run_render_cli(std::span<const std::string_view> args, std::ostream& out, st
         }
     }
 
-    std::string error;
-    if (opt.gpu == "list") {
+    if (opt.list_gpus || opt.gpu == "list") {
         return render::list_gpus("protekt-render", "", out, err);
     }
-    if (opt.list_gpus) {
-        const auto list = render::devices(error);
-        if (list.empty()) {
-            err << "protekt-render: no Vulkan device: " << error << '\n';
-            return 4;
-        }
-        for (const auto& d : list) {
-            out << d.name << " (" << kind_of(d) << ")\n";
-        }
-        return 0;
-    }
-
+    std::string error;
     render::CreateOptions create_options;
     create_options.device_name = opt.gpu;
     create_options.extent = game::Extent{opt.width, opt.height};

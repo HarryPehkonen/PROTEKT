@@ -78,10 +78,23 @@ probe_icd_isolated(const std::string& manifest, std::span<const char* const> ins
 [[nodiscard]] bool select_icd(std::string_view name,
                               std::span<const char* const> instance_extensions, std::string& error);
 
-/// `--gpu list`: every device of every driver, one per line, the one that would be chosen marked
-/// with `*`. Needs no window and no surface. Returns the process exit code (0, or 4 with no
-/// readable device: it lists devices it could not read as UNREADABLE).
+/// `--gpu list` and `--list-gpus`: probes every driver, then `report_gpus`. Needs no window and no
+/// surface. Returns the process exit code (0, or 4 with no readable device).
 int list_gpus(std::string_view program, std::string_view name, std::ostream& out,
               std::ostream& err);
+
+/// The listing itself, over devices already probed (pure of Vulkan, so any machine's can be
+/// tested). Each device is one line, the one `name` (or no name) would choose marked with `*`;
+/// under each READABLE one, indented, is what to paste to get it (G179):
+///
+///     --gpu "NAME"                                    when that really picks THIS device
+///     VK_ICD_FILENAMES=FILE protekt-game --gpu "NAME" when it came from a manifest, `icd`
+///
+/// `--gpu` takes the FIRST device whose name contains NAME, so a device an earlier one hides gets a
+/// remark in place of a string that would pick the other. A device that could not be read is listed
+/// as UNREADABLE with the reason and gets no string. `environment`: the user's own VK_ICD_FILENAMES
+/// or VK_DRIVER_FILES is set. `why`: the reason given when there is nothing to list (exit 4).
+int report_gpus(std::string_view program, std::string_view name, std::span<const IcdDevice> devices,
+                bool environment, std::string_view why, std::ostream& out, std::ostream& err);
 
 } // namespace protekt::render

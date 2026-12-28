@@ -442,6 +442,78 @@ bool select_icd(std::string_view name, std::span<const char* const> instance_ext
     return false;
 }
 
+namespace {
+
+bool any_readable(std::span<const IcdDevice> devices) {
+    return std::any_of(devices.begin(), devices.end(),
+                       [](const IcdDevice& d) { return d.readable; });
+}
+
+/// `text` as one double-quoted shell word: the four characters that keep a meaning inside the
+/// quotes are escaped.
+std::string shell_quoted(std::string_view text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\' || c == '$' || c == '`') {
+            out += '\\';
+        }
+        out += c;
+    }
+    return out + "\"";
+}
+
+/// A path as a shell word, bare when it is an ordinary one.
+std::string shell_path(const std::string& path) {
+    const bool plain = std::all_of(path.begin(), path.end(), [](unsigned char c) {
+        return std::isalnum(c) != 0
+               || std::string_view{"/._-+"}.find(static_cast<char>(c)) != std::string_view::npos;
+    });
+    return plain ? path : shell_quoted(path);
+}
+
+/// Prints what to paste to get `devices[index]`, and nothing that would get another device. True
+/// when it printed an environment line.
+bool print_paste_lines(std::span<const IcdDevice> devices, std::size_t index, std::ostream& out) {
+    constexpr std::string_view kIndent = "      ";
+    const IcdDevice& d = devices[index];
+    const std::string argument = "--gpu " + shell_quoted(d.name);
+    const bool direct = match_device(devices, d.name) == static_cast<int>(index);
+
+    // With the driver pinned, the name chooses among that manifest's devices alone.
+    bool pinned = false;
+    if (!d.icd.empty()) {
+        std::vector<IcdDevice> of_driver;
+        std::size_t place = 0;
+        for (std::size_t i = 0; i < devices.size(); ++i) {
+            if (devices[i].icd == d.icd) {
+                if (i == index) {
+                    place = of_driver.size();
+                }
+                of_driver.push_back(devices[i]);
+            }
+        }
+        pinned = match_device(of_driver, d.name) == static_cast<int>(place);
+    }
+
+    if (direct) {
+        out << kIndent << argument << '\n';
+    } else if (pinned) {
+        out << kIndent
+            << "(--gpu alone picks an earlier device whose name matches too; use this:)\n";
+    } else {
+        out << kIndent
+            << "(nothing picks this one: an earlier device of its driver has a name that matches "
+               "too)\n";
+    }
+    if (pinned) {
+        out << kIndent << "VK_ICD_FILENAMES=" << shell_path(d.icd) << " protekt-game " << argument
+            << '\n';
+    }
+    return pinned;
+}
+
+} // namespace
+
 int list_gpus(std::string_view program, std::string_view name, std::ostream& out,
               std::ostream& err) {
     // No instance extensions: nothing here needs a window, which is the point.
@@ -452,15 +524,17 @@ int list_gpus(std::string_view program, std::string_view name, std::ostream& out
     for (const Probed& p : all) {
         flat.insert(flat.end(), p.devices.begin(), p.devices.end());
     }
-    const auto any_readable = [](const std::vector<IcdDevice>& v) {
-        return std::any_of(v.begin(), v.end(), [](const IcdDevice& d) { return d.readable; });
-    };
     std::string why;
     if (!any_readable(flat)) {
         // The loader may still know drivers the manifests did not (VK_ICD_FILENAMES, a static one).
         std::vector<IcdDevice> fallback = probe_icd_isolated(std::string{}, {}, why);
         flat.insert(flat.end(), fallback.begin(), fallback.end());
     }
+    return report_gpus(program, name, flat, environment, why, out, err);
+}
+
+int report_gpus(std::string_view program, std::string_view name, std::span<const IcdDevice> flat,
+                bool environment, std::string_view why, std::ostream& out, std::ostream& err) {
     if (!any_readable(flat)) {
         for (const IcdDevice& d : flat) {
             err << program << ": UNREADABLE "
@@ -470,7 +544,7 @@ int list_gpus(std::string_view program, std::string_view name, std::ostream& out
         err << program << ": no Vulkan device: " << why << " (" << vk_device_hint() << ")\n";
         return 4;
     }
-    int chosen = name.empty() ? default_device(flat) : match_device(flat, name);
+    const int chosen = name.empty() ? default_device(flat) : match_device(flat, name);
     if (!name.empty() && chosen < 0) {
         err << program << ": no Vulkan driver exposes a device matching '" << name
             << "'; available:";
@@ -480,6 +554,9 @@ int list_gpus(std::string_view program, std::string_view name, std::ostream& out
         err << '\n';
         return 4;
     }
+    out << "The Vulkan devices this machine's loader knows. The indented --gpu line under each is "
+           "the argument that picks it: paste it after protekt-game.\n";
+    bool pins = false;
     for (std::size_t i = 0; i < flat.size(); ++i) {
         const IcdDevice& d = flat[i];
         if (!d.readable) {
@@ -492,9 +569,15 @@ int list_gpus(std::string_view program, std::string_view name, std::ostream& out
             << (d.driver.empty() ? "?" : d.driver) << ", " << (d.discrete ? "discrete" : "other")
             << ", " << (d.icd.empty() ? "loader default" : fs::path(d.icd).filename().string())
             << "]\n";
+        pins = print_paste_lines(flat, i, out) || pins;
     }
-    out << "* = what " << (name.empty() ? "a run with no --gpu would pick" : "--gpu would pick")
-        << " (can it present? only a window says; none was made)\n";
+    out << "* = the device " << (name.empty() ? "a run with no --gpu" : "this --gpu")
+        << " picks; whether it can PRESENT is unknown until a window opens, and none was made "
+           "here\n";
+    if (pins) {
+        out << "A VK_ICD_FILENAMES=... line is a whole command: it pins the DRIVER and outranks "
+               "--gpu, whose name then chooses only among that driver's devices.\n";
+    }
     if (environment) {
         out << "note: VK_ICD_FILENAMES / VK_DRIVER_FILES is set and wins over --gpu's driver "
                "choice\n";
