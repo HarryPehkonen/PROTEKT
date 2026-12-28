@@ -60,16 +60,6 @@ constexpr float kReferenceHeight = 720.0F;
     return kPalette;
 }
 
-/// A FACTORY's blip is the larger square; everything else is a vehicle's dot, the same for an asset
-/// and for an enemy sighting of it. A turret is NOT a building here (a point defence, G53), and the
-/// unit the player DRIVES is drawn as him (`driven`), never as its kind -- see `kMapBuildingHalf`
-/// for what the big square is for. The radar does not use this: `radar.cpp` sizes its own marks as
-/// fractions of its panel, from no unit kind, so it never had this bug.
-[[nodiscard]] float blip_half(const sim::Unit& unit, float scale, bool driven = false) noexcept {
-    const bool building = !driven && unit.kind == sim::UnitKind::Factory;
-    return (building ? kMapBuildingHalf : kMapUnitHalf) * scale;
-}
-
 } // namespace
 
 WorldMapLayout world_map_layout(Extent extent) noexcept {
@@ -170,15 +160,15 @@ WorldMap world_map(const sim::Sim& sim, Extent extent, Eyes eyes, sim::UnitId dr
     WorldMap map;
     map.layout = world_map_layout(extent);
     const float scale = static_cast<float>(extent.height) / kReferenceHeight;
+    // Every unit's mark is one size, yours and theirs, whatever its kind (`kMapUnitHalf`).
+    const float dot = kMapUnitHalf * scale;
     // THE ONE LOOP from a unit to the map, and it keeps only the viewer's own living units.
     for (const sim::Unit& unit : sim.units()) {
         if (!unit.alive || unit.side != eyes.side) {
             continue;
         }
         const MapPoint at = map_point(map.layout, tiles(unit.x), tiles(unit.y));
-        map.assets.push_back(MapAsset{unit.id, unit.kind, at.x, at.y,
-                                      blip_half(unit, scale, unit.id == driven),
-                                      unit.id == driven});
+        map.assets.push_back(MapAsset{unit.id, unit.kind, at.x, at.y, dot, unit.id == driven});
     }
     // THE ENEMY, as the side's radars see it and no more (G115: RADARS ARE SHARED): what ANY of
     // `eyes.side`'s living units reaches -- a scavenger's sighting over the hill is on the map
@@ -194,8 +184,7 @@ WorldMap world_map(const sim::Sim& sim, Extent extent, Eyes eyes, sim::UnitId dr
             continue;
         }
         const MapPoint at = map_point(map.layout, tiles(enemy->x), tiles(enemy->y));
-        map.blips.push_back(
-            MapBlip{enemy->id, at.x, at.y, blip_half(*enemy, scale), detection.alpha});
+        map.blips.push_back(MapBlip{enemy->id, at.x, at.y, dot, detection.alpha});
     }
     // THE TARGET DIAMOND: a living hostile the side sees (the same test as the blips), so the two
     // views can never disagree about whether there is a target. It is NOT one of `blips`: those
@@ -204,7 +193,7 @@ WorldMap world_map(const sim::Sim& sim, Extent extent, Eyes eyes, sim::UnitId dr
     if (marked != nullptr && marked->alive && marked->side != eyes.side
         && marked->kind != sim::UnitKind::PowerLung && side_sees(sim, eyes, *marked)) {
         const MapPoint at = map_point(map.layout, tiles(marked->x), tiles(marked->y));
-        map.target = MapTarget{at.x, at.y, blip_half(*marked, scale) * kMapTargetFit};
+        map.target = MapTarget{at.x, at.y, dot * kMapTargetFit};
     }
     for (const sim::Pool& pool : sim.pools()) {
         const MapPoint at = map_point(map.layout, static_cast<float>(pool.tile_x) + 0.5F,

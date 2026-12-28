@@ -1966,14 +1966,15 @@ protekt::sim::Sim ring_of_units() {
     for (const auto& o : offsets) {
         scenario.spawns.push_back(Spawn{UnitKind::Tank, Side::Enemy, 60 + o.at(0), 60 + o.at(1)});
     }
-    // Your own base far out of range, so there is an arrow at the rim as well.
-    scenario.spawns.push_back(Spawn{UnitKind::Factory, Side::Player, 60 + 70, 60});
+    // Your own recycler far out of range, so there is an arrow at the rim as well (it was a
+    // factory until G181 gave the arrow to the recycler).
+    scenario.spawns.push_back(Spawn{UnitKind::Recycler, Side::Player, 60 + 70, 60});
     return protekt::sim::Sim::create(scenario);
 }
 
 TEST(Radar, EveryMarkLiesWithinTheOval) {
     // A mark at the maximum range is on the rim of the oval in the projection and is pulled in
-    // by its own size, so no centre is outside the face. (An out-of-range base's ARROW is drawn
+    // by its own size, so no centre is outside the face. (An out-of-range recycler's ARROW is drawn
     // at the rim by design and is held to the outer ellipse below instead.)
     const auto sim = ring_of_units();
     protekt::sim::UnitId viewer{};
@@ -1989,8 +1990,10 @@ TEST(Radar, EveryMarkLiesWithinTheOval) {
     float furthest = 0.0F;
     for (const float yaw : {0.0F, 0.7F, 2.0F, -1.3F, 3.1F}) {
         std::size_t in_range = 0;
+        std::size_t arrows = 0;
         for (const auto& mark : protekt::game::radar_marks(sim.units(), viewer, yaw, panel)) {
             if (mark.shape == protekt::game::RadarShape::Arrow) {
+                ++arrows;
                 continue;
             }
             ++in_range;
@@ -2001,6 +2004,7 @@ TEST(Radar, EveryMarkLiesWithinTheOval) {
             furthest = std::max(furthest, distance);
         }
         EXPECT_EQ(in_range, 17U) << "the viewer and sixteen hostiles, all in range";
+        EXPECT_EQ(arrows, 1U) << "the far recycler's";
     }
     EXPECT_GT(furthest, 0.6F) << "the units at the maximum range are out near the rim";
 }

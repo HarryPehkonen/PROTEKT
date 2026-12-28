@@ -237,9 +237,9 @@ TEST(WorldMap, AnAssetAndAMarkLandInTheCellOfTheirOwnTile) {
 TEST(WorldMap, TheDotsAreSlightlyLargerThanRound10LeftThem) {
     // Harri, round 11 (AE): "can they be slightly larger? I know I asked for them to be smaller,
     // but I think they are a bit too small now." Round 10 halved a vehicle's dot to 1.5 a side-half
-    // at 720 (it was 3.0) and a building's square to 5.0 (it was 10.0); a third of the way back
-    // is 2.0 and 6.5. Literals, so the test cannot follow the constant, and two frame heights so
-    // the scale is seen to apply.
+    // at 720 (it was 3.0); a third of the way back is 2.0. A factory had a 6.5 square until Harri
+    // asked for it to go (G181), and is a dot like the rest. Literals, so the test cannot follow
+    // the constant, and two frame heights so the scale is seen to apply.
     for (const std::uint32_t height : {720U, 1440U}) {
         Rig rig = make_rig();
         const float scale = static_cast<float>(height) / 720.0F;
@@ -250,14 +250,9 @@ TEST(WorldMap, TheDotsAreSlightlyLargerThanRound10LeftThem) {
         for (const MapAsset& asset : map.assets) {
             const sim::Unit* unit = rig.sim.find(asset.id);
             ASSERT_NE(unit, nullptr);
-            if (unit->kind == UnitKind::Factory) {
-                EXPECT_NEAR(asset.half, 6.5F * scale, 1.0e-4F) << "height " << height;
-                ++buildings;
-            } else {
-                EXPECT_NEAR(asset.half, 2.0F * scale, 1.0e-4F)
-                    << "a vehicle's own dot, height " << height;
-                ++vehicles;
-            }
+            EXPECT_NEAR(asset.half, 2.0F * scale, 1.0e-4F)
+                << "kind " << static_cast<int>(unit->kind) << ", height " << height;
+            ++(unit->kind == UnitKind::Factory ? buildings : vehicles);
         }
         EXPECT_GT(vehicles, 0U);
         EXPECT_GT(buildings, 0U);
@@ -288,6 +283,7 @@ TEST(WorldMap, AnEnemyBlipOnTheMapIsTheSameSizeDotAsYours) {
     // tank.
     ASSERT_EQ(map.blips.size(), 2U);
     EXPECT_NEAR(map.blips.front().half, 2.0F, 1.0e-4F) << "at 720, a literal";
+    EXPECT_NEAR(map.blips.back().half, 2.0F, 1.0e-4F) << "their factory too, as yours (G181)";
 }
 
 TEST(WorldMap, TheMapIsSquareWhateverTheAspectOfTheScreen) {
@@ -730,8 +726,7 @@ TEST(WorldMapPools, APoolsMarkIsJustABitBiggerThanAnAssetDotAndHasItsOwnSize) {
     // Harri, round 11 (AS): "They could be just a bit bigger than the dots that represent assets
     // like tanks." A vehicle's dot is `kMapUnitHalf` (2.0) a side-half. The ring's OUTER radius is
     // its own constant, 3.5 reference pixels (1.75 times the dot's half-size, 7 px across against
-    // the dot's 4), pinned as a literal so neither the dot's nor the building's constant can drag
-    // it along.
+    // the dot's 4), pinned as a literal so the dot's constant cannot drag it along.
     EXPECT_FLOAT_EQ(kMapPoolRingRadius, 3.5F);
     const Rig rig = make_pool_rig({sim::Pool{128, 128}});
     const WorldMap map = map_of(rig);
@@ -745,8 +740,6 @@ TEST(WorldMapPools, APoolsMarkIsJustABitBiggerThanAnAssetDotAndHasItsOwnSize) {
     EXPECT_GT(ratio, 1.2F) << "bigger than the dot, or it hides behind a unit on the pool";
     EXPECT_LE(ratio, 2.0F) << "but only a bit: not twice the dot";
     EXPECT_NEAR(ratio, 1.75F, 1.0e-4F);
-    EXPECT_LT(map.pools.front().radius, kMapBuildingHalf * map_furniture_scale(map.layout))
-        << "no longer building-sized: that was the square";
 }
 
 TEST(WorldMapPools, TheRingGeometryIsRoundAndNotASquare) {
@@ -1154,7 +1147,7 @@ TEST(TargetMark, DestroyingTheTargetClearsItEverywhere) {
 
 TEST(WorldMap, YouAreNotABuildingTheTurretYouDriveIsDrawnAsYou) {
     // G53, Harri: "Suddenly the map indicator of my location and direction is HUGE ... only when
-    // I'm in a turret." A turret was a building to `blip_half`, 6.5, so the unit he drives was
+    // I'm in a turret." A turret was drawn as a building, 6.5, so the unit he drives was
     // 3.25x a tank's dot. The driven unit is drawn as HIM (a vehicle's 2.0), whatever its kind.
     // Literals, so the test cannot follow the constant. Player turrets at 60,60 and 70,70.
     Rig rig = make_rig(
@@ -1172,11 +1165,9 @@ TEST(WorldMap, YouAreNotABuildingTheTurretYouDriveIsDrawnAsYou) {
     EXPECT_NEAR(find(mine)->half, 2.0F, 1.0e-4F) << "the turret he is sitting in";
     // And EVERY turret: a point defence is not a factory ("the turret's green dot is huge too").
     EXPECT_NEAR(find(other)->half, 2.0F, 1.0e-4F) << "a turret he is not in";
-    // A Factory is still the building's square.
+    // And a factory, since G181: no kind has a size of its own.
     for (const MapAsset& asset : map.assets) {
-        if (rig.sim.find(asset.id)->kind == UnitKind::Factory) {
-            EXPECT_NEAR(asset.half, 6.5F, 1.0e-4F);
-        }
+        EXPECT_NEAR(asset.half, 2.0F, 1.0e-4F);
     }
 }
 
@@ -1195,7 +1186,7 @@ TEST(WorldMap, TheNeedleIsCappedWhateverTheFrameOrBlipSize) {
     const float base_y = (needle.at(0).y + needle.at(1).y) * 0.5F;
     const float tip_y = (needle.at(2).y + needle.at(3).y) * 0.5F;
     EXPECT_NEAR(base_y - tip_y, 11.34F * 1.5F, 0.01F);
-    // A building-sized blip handed to the needle does not make a slab either.
+    // A blip far bigger than a dot, handed to the needle, does not make a slab either.
     MapAsset big{};
     big.half = 6.5F;
     const std::array<MapPoint, 4> slab = map_heading_needle(big, 0.0F);

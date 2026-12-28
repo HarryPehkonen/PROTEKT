@@ -1482,7 +1482,7 @@ public:
         } else if (sim_.tick() < notice_until_) {
             scene_options.notice = notice_;
         } else {
-            scene_options.notice = inspect_.notice(sim_.tick()); // G118: empty unless armed
+            scene_options.notice = inspect_.notice(sim_.tick()); // G118: empty unless frozen
         }
         scene_options.reticle_pulse = options_.pulse_percent >= 0
                                           ? static_cast<float>(options_.pulse_percent) / 100.0F

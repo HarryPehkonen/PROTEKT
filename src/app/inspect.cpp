@@ -49,10 +49,8 @@ void Inspector::look(game::SceneOptions& options) const {
 }
 
 std::string Inspector::notice(sim::Tick tick) const {
-    if (!armed_) {
-        return {};
-    }
-    return active_ ? "INSPECT  TICK " + std::to_string(tick) + "  FROZEN  I RETURNS" : "I INSPECTS";
+    return active_ ? "INSPECT  TICK " + std::to_string(tick) + "  FROZEN  I RETURNS"
+                   : std::string{};
 }
 
 } // namespace protekt::app

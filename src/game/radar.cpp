@@ -9,12 +9,11 @@ namespace protekt::game {
 
 namespace {
 
-/// An asset's blip, the green and red dots (half its side, of the panel's width): 0.007, so 2.3 px
-/// half and 4.6 px across at the 330 px panel of a 1280x720 frame. It was 0.022 until Harri asked
-/// for them smaller (2026-11-02), then 0.014 (4.6 px half), then half of that again, "half the
-/// width and height of the current size" (round 10, 2026-11-05).
+/// An asset's blip, the green and red dots, one size for every kind (half its side, of the panel's
+/// width): 0.007, so 2.3 px half and 4.6 px across at the 330 px panel of a 1280x720 frame. It was
+/// 0.022 until Harri asked for them smaller (2026-11-02), then 0.014 (4.6 px half), then half of
+/// that again, "half the width and height of the current size" (round 10, 2026-11-05).
 constexpr float kDotHalfFraction = 0.007F;
-constexpr float kBaseHalfFraction = 0.05F;
 /// A piece of litter: a little under a unit's dot (it was half of it), so scrap still reads as
 /// specks among the blips.
 constexpr float kLitterHalfFraction = 0.011F;
@@ -58,6 +57,27 @@ constexpr float kNavArrowHalfFraction = 0.022F;
     const float dx = tiles(other.x) - tiles(viewer.x);
     const float dz = tiles(other.y) - tiles(viewer.y);
     return std::hypot(dx, dz) <= static_cast<float>(radius_tiles);
+}
+
+/// THE ONE UNIT THE RADAR NEVER LOSES (G181): `side`'s own recycler, which gets the arrow at the
+/// rim when it is out of range. The deployed one if there is one, else one on wheels; the lowest id
+/// where that leaves a choice. Null when no recycler of the side is alive.
+[[nodiscard]] const sim::Unit* home_recycler(std::span<const sim::Unit> units,
+                                             sim::Side side) noexcept {
+    const sim::Unit* home = nullptr;
+    for (const sim::Unit& unit : units) {
+        const bool deployed = unit.kind == sim::UnitKind::DeployedRecycler;
+        if (!unit.alive || unit.side != side
+            || (!deployed && unit.kind != sim::UnitKind::Recycler)) {
+            continue;
+        }
+        const bool home_deployed = home != nullptr && home->kind == sim::UnitKind::DeployedRecycler;
+        if (home == nullptr || (deployed && !home_deployed)
+            || (deployed == home_deployed && unit.id < home->id)) {
+            home = &unit;
+        }
+    }
+    return home;
 }
 
 } // namespace
@@ -132,11 +152,12 @@ std::vector<RadarMark> side_radar_marks(const sim::Sim& sim, Eyes eyes, sim::Uni
     std::vector<RadarMark> stale;
     for (RadarMark& mark : radar_marks(placed, viewer, yaw_radians, panel, radius_tiles)) {
         const sim::Unit* unit = mark.tone == RadarTone::Hostile ? sim.find(mark.unit) : nullptr;
-        // Not a hostile (you, friends, base): as radar_marks has it. A hostile: only if seen.
+        // Not a hostile (you, friends, the arrow): as radar_marks has it. A hostile: only if seen.
         if (unit == nullptr || side_sees(sim, side, *unit)) {
             seen.push_back(mark);
         } else if (remembered(*unit) != nullptr) {
             mark.shape = RadarShape::Hollow;
+            mark.outline = kRadarStaleOutlineFraction;
             stale.push_back(mark);
         }
     }
@@ -489,6 +510,8 @@ std::vector<RadarMark> radar_marks(std::span<const sim::Unit> units, sim::UnitId
     marks.push_back(RadarMark{middle.px, middle.py, panel.width * kViewerHalfFraction, 0.0F,
                               RadarShape::Triangle, RadarTone::You, viewer->id});
 
+    // Chosen before the viewer is left out below, so a viewer that IS it has no arrow at all.
+    const sim::Unit* home = home_recycler(units, viewer->side);
     for (const sim::Unit& unit : units) {
         if (!unit.alive || unit.id == viewer->id || unit.kind == sim::UnitKind::PowerLung) {
             continue; // (a Lung is a part of a structure: no blip of its own, N3)
@@ -497,8 +520,7 @@ std::vector<RadarMark> radar_marks(std::span<const sim::Unit> units, sim::UnitId
         const float dz = tiles(unit.y) - tiles(viewer->y);
         const float distance = std::hypot(dx, dz);
         const bool in_range = within_radar(*viewer, unit, radius_tiles);
-        const bool base = unit.kind == sim::UnitKind::Factory && unit.side == viewer->side;
-        if (!in_range && !base) {
+        if (!in_range && &unit != home) {
             continue; // outside the radius the player knows nothing, and this is where that is kept
         }
         // The camera's own frame, from the same yaw the projection is built with: forward at yaw 0
@@ -508,24 +530,15 @@ std::vector<RadarMark> radar_marks(std::span<const sim::Unit> units, sim::UnitId
         if (in_range) {
             // Where the projection puts it, pulled in just far enough that its box stays on the
             // face: a mark at the radius is ON the rim, and half of it would be outside the oval.
-            const float half
-                = panel.width
-                  * (unit.kind == sim::UnitKind::Factory ? kBaseHalfFraction : kDotHalfFraction);
+            const float half = panel.width * kDotHalfFraction;
             const RadarPoint at
                 = fit_box(panel, radar_project(panel, right, forward, radius_tiles), half);
-            RadarMark mark{at.px,
-                           at.py,
-                           half,
-                           0.0F,
-                           unit.kind == sim::UnitKind::Factory ? RadarShape::Hollow
-                                                               : RadarShape::Square,
-                           unit.side == viewer->side ? RadarTone::Yours : RadarTone::Hostile,
-                           unit.id};
-            mark.outline = kRadarBaseOutlineFraction;
-            marks.push_back(mark);
+            marks.push_back(RadarMark{
+                at.px, at.py, half, 0.0F, RadarShape::Square,
+                unit.side == viewer->side ? RadarTone::Yours : RadarTone::Hostile, unit.id});
             continue;
         }
-        // Your own base, out of range: a mark at the rim, pointing the way to turn. The arrow
+        // Your own recycler, out of range: a mark at the rim, pointing the way to turn. The arrow
         // points along the GROUND bearing (the way to turn), though it sits where that bearing
         // meets the oval.
         const float length = std::max(distance, 1.0e-3F);

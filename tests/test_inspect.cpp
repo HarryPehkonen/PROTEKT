@@ -102,6 +102,8 @@ TEST(Inspect, ArmedButNeverPressedIsTheSameBattle) {
     const Ran armed = play(8, {"--inspect"});
     ASSERT_EQ(armed.code, 0) << armed.err;
     EXPECT_EQ(armed.tick_and_hash(), plain.tick_and_hash());
+    // Harri, 2026-12-28: 'Can you take the "I INSPECTS" away from the screen, please?'
+    EXPECT_TRUE(armed.ppm == plain.ppm) << "an armed game puts nothing on the screen";
 }
 
 // ----------------------------------------------------------------------------------- the freeze
@@ -153,8 +155,8 @@ TEST(Inspect, LeavingPutsHimBackExactlyWhereTheBattleStood) {
     // mouse looks around on frame 4, and it must not have turned the turret.
     const Ran paused = play(
         10, {"--inspect", "--key", "3", "i", "--look", "4", "400", "-120", "--key", "6", "i"});
-    // (Armed too, since an armed game says `I INSPECTS` in its HUD and the pixels must match.)
-    const Ran plain = play(7, {"--inspect"});
+    // (The control is an UNARMED game: armed and not frozen, the HUD says nothing about it.)
+    const Ran plain = play(7, {});
     ASSERT_EQ(paused.code, 0) << paused.err;
     EXPECT_EQ(paused.tick_and_hash(), plain.tick_and_hash())
         << "a pause must leave no trace but the ticks that were not stepped";
@@ -279,16 +281,18 @@ TEST(Inspector, UnarmedTheKeyStaysInTheFrameAndNothingChanges) {
 TEST(Inspector, ArmedTheKeyToggles_IsTakenOutOfTheFrame_AndEntersAtTheEyeHeHas) {
     app::Inspector inspector{true};
     EXPECT_FALSE(inspector.active());
-    EXPECT_NE(inspector.notice(0).find('I'), std::string::npos) << "the HUD names the key";
+    EXPECT_TRUE(inspector.notice(0).empty()) << "armed and not frozen: no hint that the key exists";
     input::InputFrame hands = pressing(input::kKeyI);
     EXPECT_TRUE(inspector.take_key(hands, some_eye()));
     EXPECT_TRUE(hands.keys.empty());
     EXPECT_TRUE(inspector.active());
+    EXPECT_EQ(inspector.notice(7), "INSPECT  TICK 7  FROZEN  I RETURNS") << "the banner stays";
     EXPECT_EQ(inspector.camera().x, some_eye().x);
     EXPECT_EQ(inspector.camera().yaw, some_eye().yaw);
     input::InputFrame again = pressing(input::kKeyI);
     EXPECT_TRUE(inspector.take_key(again, some_eye()));
     EXPECT_FALSE(inspector.active());
+    EXPECT_TRUE(inspector.notice(8).empty());
     // Ctrl+I is not the key.
     input::InputFrame ctrl = pressing(input::kKeyI, true);
     EXPECT_FALSE(inspector.take_key(ctrl, some_eye()));

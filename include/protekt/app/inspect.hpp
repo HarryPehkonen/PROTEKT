@@ -48,8 +48,9 @@ public:
     /// Tells `options` to draw what he is looking at: the free camera and every unit.
     void look(game::SceneOptions& options) const;
 
-    /// The line the HUD carries while armed: how it stands and which key. Words and digits the HUD
-    /// font has (no colon, no comma).
+    /// The line the HUD carries while the battle is FROZEN: that it is, and which key returns.
+    /// Empty otherwise, armed or not (Harri, 2026-12-28: 'Can you take the "I INSPECTS" away from
+    /// the screen, please?'). Words and digits the HUD font has (no colon, no comma).
     [[nodiscard]] std::string notice(sim::Tick tick) const;
 
 private:

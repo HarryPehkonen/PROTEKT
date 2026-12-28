@@ -75,18 +75,14 @@ inline constexpr float kMapMaxFurnitureScale = 1.6F;
 /// pixels and overwhelming a small minimap. A vehicle's dot is 1.5 a side-half, half of the 3.0 it
 /// was (Harri, round 10, 2026-11-05: "half the width and height of the current size", on the map as
 /// on the radar). The MAP's dots then went a third of the way back (round 11, AE: "slightly larger
-/// ... a bit too small now"): 3.0 -> 1.5 -> 2.0 for a vehicle, 10.0 -> 5.0 -> 6.5 for a building.
+/// ... a bit too small now"): 3.0 -> 1.5 -> 2.0. It is the size of EVERY unit's mark, yours and
+/// theirs, whatever its kind: a factory's larger square is gone (G181; Harri: "can we get rid of
+/// the square around a factory, please?"), and each larger mark before it he had found HUGE (the
+/// pool ring, a turret's dot, the turret he sits in: G53). Do not size one by its kind.
 /// The RADAR's sizes are its own fractions of its panel (`radar.cpp`) and did not move. The heading
 /// needle is scaled by the panel's furniture scale (`asset.half` over this), so resizing the dot
 /// leaves the needle its 3 mm.
 inline constexpr float kMapUnitHalf = 2.0F;
-/// WHAT A BUILDING-SIZED SQUARE (`kMapBuildingHalf`) IS FOR: a FACTORY, the one thing on the map
-/// that is a place and not a piece -- a footprint you plan round. It is NOT for a turret (a point
-/// defence, drawn as a vehicle's dot: 2.0), NOT for a pool's marker, and NOT for the unit the
-/// player is driving, which is drawn as HIM (`kMapUnitHalf`) whatever its kind. Each of those was
-/// once drawn this size and each time he found it HUGE (the pool ring, round 11; a turret's green
-/// dot and the turret he sits in, G53). Do not size a new marker from this without asking.
-inline constexpr float kMapBuildingHalf = 6.5F;
 /// The heading needle grows with the frame (`asset.half` over `kMapUnitHalf`) up to this factor and
 /// no further, so a big frame makes the MAP bigger without making his heading line a slab. It is 1
 /// at 720 high, where the needle is its 3 mm (11.34 px), and does not depend on the blip's size.

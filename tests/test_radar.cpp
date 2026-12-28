@@ -306,41 +306,140 @@ TEST(RadarRange, AHostileSittingOnTopOfYouIsMarkedAndDoesNotDivideByZero) {
     }
 }
 
-// ---------------------------------------------------------------- your base, always
+// ------------------------------------------ a factory is a dot, and the arrow is the recycler's
+//
+// G181 (2026-12-27). Harri: "can we get rid of the square around a factory, please?" and, of the
+// rim arrow a factory out of range used to get: "We should keep that, but it should point at the
+// recycler." The rules below are his ruling; the old marks were not a bug.
 
-TEST(RadarBase, YourBaseInRangeIsAHollowSquareAndNotAnArrow) {
-    const std::vector<Unit> units
-        = with_viewer({at_bearing(2, 10.0F, 45.0F, Side::Player, UnitKind::Factory)});
-    const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
-    ASSERT_EQ(marks.size(), 2U);
-    EXPECT_EQ(marks.at(1).shape, RadarShape::Hollow);
-    EXPECT_EQ(marks.at(1).tone, RadarTone::Yours);
+/// The one arrow among `marks`, or none; two is a failure whoever asks.
+const RadarMark* the_arrow(const std::vector<RadarMark>& marks) {
+    const RadarMark* found = nullptr;
+    for (const RadarMark& mark : marks) {
+        if (mark.shape == RadarShape::Arrow) {
+            EXPECT_EQ(found, nullptr) << "one arrow, never two";
+            found = &mark;
+        }
+    }
+    return found;
 }
 
-TEST(RadarBase, YourBaseOutOfRangeBecomesAnArrowAtTheRim) {
-    // The one thing the player is never lost about. A hundred and twenty tiles away: past the edge
-    // of the panel, so the mark is placed at the rim, still inside it, pointing the way to turn.
+TEST(RadarBase, YourFactoryInRangeIsADotLikeAnyOtherUnit) {
+    // It was a big hollow square until he asked for the square to go (G181).
+    const std::vector<Unit> units
+        = with_viewer({at_bearing(2, 10.0F, 45.0F, Side::Player, UnitKind::Factory),
+                       at_bearing(3, 10.0F, 200.0F, Side::Player)});
+    const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
+    ASSERT_EQ(marks.size(), 3U);
+    EXPECT_EQ(marks.at(1).shape, RadarShape::Square) << "filled: no outline";
+    EXPECT_EQ(marks.at(1).tone, RadarTone::Yours);
+    EXPECT_NEAR(marks.at(1).half, kPanel.width * 0.007F, 1.0e-4F) << "a dot, as a literal";
+    EXPECT_FLOAT_EQ(marks.at(1).half, marks.at(2).half) << "the tank's own size";
+}
+
+TEST(RadarBase, YourFactoryOutOfRangeIsNotDrawnAtAll) {
+    // The arrow is the recycler's now, so a far factory is dropped as any far unit of yours is.
     const std::vector<Unit> units
         = with_viewer({at_bearing(2, 120.0F, 0.0F, Side::Player, UnitKind::Factory)});
+    EXPECT_EQ(radar_marks(units, UnitId{1}, 0.0F, kPanel).size(), 1U) << "you, and nothing else";
+}
+
+TEST(RadarBase, YourRecyclerOutOfRangeBecomesAnArrowAtTheRim) {
+    // The one thing the player is never lost about. A hundred and twenty tiles away: past the edge
+    // of the panel, so the mark is placed at the rim, still inside it, pointing the way to turn.
+    // It was the factory's arrow until he said to point it at the recycler (G181).
+    for (const UnitKind kind : {UnitKind::Recycler, UnitKind::DeployedRecycler}) {
+        const std::vector<Unit> units
+            = with_viewer({at_bearing(2, 120.0F, 0.0F, Side::Player, kind)});
+        const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
+        ASSERT_EQ(marks.size(), 2U);
+        const RadarMark& arrow = marks.at(1);
+        EXPECT_EQ(arrow.shape, RadarShape::Arrow);
+        EXPECT_EQ(arrow.tone, RadarTone::Yours);
+        EXPECT_EQ(arrow.unit, UnitId{2});
+
+        const float middle = panel_middle(kPanel);
+        EXPECT_NEAR(arrow.px, middle, 1.0F);         // dead ahead
+        EXPECT_LT(arrow.py, panel_middle_y(kPanel)); // so the arrow is above the middle
+        EXPECT_GT(arrow.py - arrow.half, 0.0F);      // and wholly inside the panel
+        EXPECT_LT(arrow.py + arrow.half, kPanel.height);
+        EXPECT_FLOAT_EQ(arrow.angle, 0.0F); // pointing straight up: turn forwards
+    }
+}
+
+TEST(RadarBase, YourRecyclerInRangeIsADotAndThereIsNoArrow) {
+    const std::vector<Unit> units
+        = with_viewer({at_bearing(2, 10.0F, 0.0F, Side::Player, UnitKind::DeployedRecycler)});
     const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
     ASSERT_EQ(marks.size(), 2U);
-    const RadarMark& arrow = marks.at(1);
-    EXPECT_EQ(arrow.shape, RadarShape::Arrow);
-    EXPECT_EQ(arrow.tone, RadarTone::Yours);
+    EXPECT_EQ(marks.at(1).shape, RadarShape::Square);
+    EXPECT_NEAR(marks.at(1).half, kPanel.width * 0.007F, 1.0e-4F);
+}
 
-    const float middle = panel_middle(kPanel);
-    EXPECT_NEAR(arrow.px, middle, 1.0F);         // dead ahead
-    EXPECT_LT(arrow.py, panel_middle_y(kPanel)); // so the arrow is above the middle
-    EXPECT_GT(arrow.py - arrow.half, 0.0F);      // and wholly inside the panel
-    EXPECT_LT(arrow.py + arrow.half, kPanel.height);
-    EXPECT_FLOAT_EQ(arrow.angle, 0.0F); // pointing straight up: turn forwards
+TEST(RadarBase, TheArrowPicksTheDeployedRecyclerAndThenTheLowestId) {
+    const auto arrow_unit = [](std::vector<Unit> others) {
+        const std::vector<Unit> units = with_viewer(std::move(others));
+        const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
+        const RadarMark* arrow = the_arrow(marks);
+        return arrow != nullptr ? arrow->unit : UnitId{};
+    };
+    const auto far = [](std::uint32_t id, UnitKind kind, Side side = Side::Player) {
+        return at_bearing(id, 120.0F, 30.0F * static_cast<float>(id), side, kind);
+    };
+    EXPECT_EQ(arrow_unit({far(2, UnitKind::Recycler), far(3, UnitKind::DeployedRecycler)}),
+              UnitId{3})
+        << "the deployed one, though its id is higher";
+    EXPECT_EQ(arrow_unit({far(3, UnitKind::DeployedRecycler), far(2, UnitKind::Recycler)}),
+              UnitId{3})
+        << "in whichever order the table holds them";
+    EXPECT_EQ(arrow_unit({far(4, UnitKind::Recycler), far(3, UnitKind::Recycler)}), UnitId{3})
+        << "none deployed: the lowest id";
+    EXPECT_EQ(arrow_unit({far(5, UnitKind::DeployedRecycler), far(4, UnitKind::DeployedRecycler)}),
+              UnitId{4})
+        << "two deployed: the lowest id again";
+    Unit dead = far(2, UnitKind::DeployedRecycler);
+    dead.alive = false;
+    EXPECT_EQ(arrow_unit({dead, far(3, UnitKind::Recycler)}), UnitId{3}) << "the living only";
+    EXPECT_EQ(arrow_unit({dead}), UnitId{}) << "no recycler left: no arrow";
+    EXPECT_EQ(arrow_unit({far(2, UnitKind::DeployedRecycler, Side::Enemy)}), UnitId{})
+        << "never at the enemy's";
+}
+
+TEST(RadarBase, TheChosenRecyclerInRangeLeavesNoArrowForTheOther) {
+    // One recycler is chosen, then asked whether it is in range: a second one far off gets nothing.
+    const std::vector<Unit> units
+        = with_viewer({at_bearing(2, 10.0F, 0.0F, Side::Player, UnitKind::DeployedRecycler),
+                       at_bearing(3, 120.0F, 90.0F, Side::Player, UnitKind::Recycler)});
+    const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
+    ASSERT_EQ(marks.size(), 2U);
+    EXPECT_EQ(marks.at(1).unit, UnitId{2});
+    EXPECT_EQ(marks.at(1).shape, RadarShape::Square);
+}
+
+TEST(RadarBase, AViewerThatIsTheRecyclerGetsNoArrow) {
+    // It is the chosen one, and it must not point at itself -- nor at a second one on wheels.
+    for (const UnitKind kind : {UnitKind::Recycler, UnitKind::DeployedRecycler}) {
+        const std::vector<Unit> units
+            = with_viewer({at_bearing(2, 120.0F, 90.0F, Side::Player, UnitKind::Recycler)}, kind);
+        const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
+        ASSERT_EQ(marks.size(), 1U);
+        EXPECT_EQ(marks.front().shape, RadarShape::Triangle);
+    }
+    // On wheels while another stands deployed, the chosen one is the other: a real direction.
+    const std::vector<Unit> units
+        = with_viewer({at_bearing(2, 120.0F, 90.0F, Side::Player, UnitKind::DeployedRecycler)},
+                      UnitKind::Recycler);
+    const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
+    const RadarMark* arrow = the_arrow(marks);
+    ASSERT_NE(arrow, nullptr);
+    EXPECT_EQ(arrow->unit, UnitId{2});
 }
 
 TEST(RadarBase, AnArrowPointsTheWayToTurn) {
     // Ninety degrees clockwise from ahead: the arrow must sit on the panel's side, not above or
     // below, and it must still be inside the panel.
     const std::vector<Unit> units
-        = with_viewer({at_bearing(2, 200.0F, 90.0F, Side::Player, UnitKind::Factory)});
+        = with_viewer({at_bearing(2, 200.0F, 90.0F, Side::Player, UnitKind::Recycler)});
     const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
     ASSERT_EQ(marks.size(), 2U);
     const RadarMark& arrow = marks.at(1);
@@ -351,11 +450,11 @@ TEST(RadarBase, AnArrowPointsTheWayToTurn) {
     EXPECT_LE(arrow.px + arrow.half, kPanel.width);
 }
 
-TEST(RadarBase, AFarAwayBaseIsNotLostWhenYouTurn) {
+TEST(RadarBase, AFarAwayRecyclerIsNotLostWhenYouTurn) {
     // The arrow is a direction, so it must survive the panel turning: it stays at the same distance
     // from the middle, in a different place.
     const std::vector<Unit> units
-        = with_viewer({at_bearing(2, 120.0F, 0.0F, Side::Player, UnitKind::Factory)});
+        = with_viewer({at_bearing(2, 120.0F, 0.0F, Side::Player, UnitKind::Recycler)});
     const RadarMark ahead = radar_marks(units, UnitId{1}, 0.0F, kPanel).at(1);
     const RadarMark turned = radar_marks(units, UnitId{1}, 3.14159265F, kPanel).at(1);
     const float middle = panel_middle(kPanel);
@@ -371,25 +470,19 @@ TEST(RadarBase, AnEnemyBaseOutOfRangeIsNotMarkedJustBecauseItIsABase) {
     EXPECT_EQ(radar_marks(units, UnitId{1}, 0.0F, kPanel).size(), 1U);
 }
 
-TEST(RadarBase, AnEnemyBaseInRangeIsARedOutlineAndNotAFilledBlock) {
-    // AK: "An enemy factory in radar range is a filled red 33 px square, not an outline." Yours has
-    // been a thin hollow line since AD; theirs is the same square, the same size and the same thin
-    // bars, in the hostile red, so the two sides match and neither is a block that hides the map.
+TEST(RadarBase, AnEnemyFactoryInRangeIsARedDotLikeAnyEnemy) {
+    // AK made it a big red outline so that it matched yours. Yours is a dot since he asked for the
+    // square to go (G181), and theirs still matches it: a hostile dot like their tanks'.
     const std::vector<Unit> units = with_viewer({
         at_bearing(2, 10.0F, 45.0F, Side::Enemy, UnitKind::Factory),
-        at_bearing(3, 10.0F, 200.0F, Side::Player, UnitKind::Factory),
+        at_bearing(3, 10.0F, 200.0F, Side::Enemy),
     });
     const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
     ASSERT_EQ(marks.size(), 3U);
-    const RadarMark& theirs = marks.at(1);
-    const RadarMark& ours = marks.at(2);
-    EXPECT_EQ(theirs.shape, RadarShape::Hollow);
-    EXPECT_EQ(theirs.tone, RadarTone::Hostile);
-    EXPECT_NEAR(theirs.half, kPanel.width * 0.05F, 1.0e-4F) << "the size is not touched";
-    EXPECT_NEAR(radar_outline_bar(theirs), kPanel.width * 0.05F * 0.15F, 1.0e-4F);
-    EXPECT_FLOAT_EQ(theirs.half, ours.half);
-    EXPECT_FLOAT_EQ(radar_outline_bar(theirs), radar_outline_bar(ours));
-    EXPECT_LT(radar_outline_bar(theirs), 3.0F) << "a line a few pixels thick, not a slab";
+    EXPECT_EQ(marks.at(1).shape, RadarShape::Square);
+    EXPECT_EQ(marks.at(1).tone, RadarTone::Hostile);
+    EXPECT_NEAR(marks.at(1).half, kPanel.width * 0.007F, 1.0e-4F);
+    EXPECT_FLOAT_EQ(marks.at(1).half, marks.at(2).half);
 }
 
 // ---------------------------------------------------------------- the panel's own frame
@@ -400,7 +493,7 @@ TEST(RadarMarks, EveryMarkLiesInsideThePanel) {
     const std::vector<Unit> units = with_viewer({
         at_bearing(2, 5.0F, 10.0F, Side::Enemy),
         at_bearing(3, 39.0F, 200.0F, Side::Player),
-        at_bearing(4, 500.0F, 300.0F, Side::Player, UnitKind::Factory),
+        at_bearing(4, 500.0F, 300.0F, Side::Player, UnitKind::Recycler), // the rim arrow
         at_bearing(5, 1.0F, 355.0F, Side::Player, UnitKind::Turret),
     });
     const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.7F, kPanel);
@@ -416,13 +509,13 @@ TEST(RadarMarks, EveryMarkLiesInsideThePanel) {
 TEST(RadarMarks, EveryMarkBoxLiesInsideTheOvalAndItsBorder) {
     // The oval, not the rectangle, is the contract: the corners of a mark's box must be on the face
     // or on the border ring, whatever the heading and however far out the unit is.
+    // (The recycler is the rim arrow; the four headings below put it at four places on the rim.)
     const std::vector<Unit> units = with_viewer({
         at_bearing(2, 40.0F, 0.0F, Side::Enemy),
         at_bearing(3, 40.0F, 90.0F, Side::Enemy),
         at_bearing(4, 39.0F, 135.0F, Side::Enemy, UnitKind::Factory),
         at_bearing(5, 40.0F, 180.0F, Side::Player),
-        at_bearing(6, 500.0F, 300.0F, Side::Player, UnitKind::Factory),
-        at_bearing(7, 500.0F, 0.0F, Side::Player, UnitKind::Factory),
+        at_bearing(6, 500.0F, 300.0F, Side::Player, UnitKind::Recycler),
     });
     const float border = protekt::game::kRadarBorderPixels;
     for (const float yaw : {0.0F, 0.7F, 2.0F, -1.3F}) {
@@ -530,15 +623,15 @@ TEST(RadarMarks, AMarkAtTheRadiusIsPinnedJustInsideTheRimNotPastIt) {
     EXPECT_NEAR(m.py, panel_middle_y(kPanel), kTolerance);
 }
 
-TEST(RadarMarks, ABaseIsBiggerThanATankAndYouAreInBetween) {
+TEST(RadarMarks, YouReadBiggerThanATankAndAFactoryDoesNot) {
     const std::vector<Unit> units = with_viewer({
         at_bearing(2, 5.0F, 0.0F, Side::Player),
         at_bearing(3, 6.0F, 0.0F, Side::Player, UnitKind::Factory),
     });
     const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
     ASSERT_EQ(marks.size(), 3U);
-    EXPECT_GT(marks.at(2).half, marks.at(1).half); // the base reads bigger than a tank
-    EXPECT_GT(marks.at(0).half, marks.at(1).half); // and you read bigger than both
+    EXPECT_FLOAT_EQ(marks.at(2).half, marks.at(1).half); // a factory reads as a tank does (G181)
+    EXPECT_GT(marks.at(0).half, marks.at(1).half);       // and you read bigger than both
 }
 
 TEST(RadarMarks, AnAssetBlipIsAtMostTenPixelsAcrossOnTheReferenceFrame) {
@@ -563,25 +656,15 @@ TEST(RadarMarks, AnAssetBlipIsAtMostTenPixelsAcrossOnTheReferenceFrame) {
     // of the two. `TheLitterIsLeftAtItsOldSizeWhenTheDotsHalve` pins that, and it is reported.)
 }
 
-TEST(RadarBase, YourBaseOutlineIsAThinLineAndAPoolsIsLeftAsItWas) {
-    // Harri, round 11 (AD): "a large thick square around my base ... Can it be made with a thinner
-    // line? It obscures a lot." The base's hollow square (0.05 of the panel's width a side-half,
-    // 16.5 px) had bars HALF its half-size thick, 8.25 px at the 330 px panel; they are now 0.15 of
-    // it, 2.5 px. The square's SIZE is not touched. A pool's outline, drawn by the same code, keeps
-    // its 0.5. Literals, so the test cannot follow the constants.
-    const std::vector<Unit> units = with_viewer({
-        at_bearing(2, 10.0F, 45.0F, Side::Player, UnitKind::Factory),
-    });
-    const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
-    ASSERT_EQ(marks.size(), 2U);
-    ASSERT_EQ(marks.at(1).shape, RadarShape::Hollow);
-    EXPECT_NEAR(marks.at(1).half, kPanel.width * 0.05F, 1.0e-4F) << "the square is the same size";
-    EXPECT_NEAR(radar_outline_bar(marks.at(1)), kPanel.width * 0.05F * 0.15F, 1.0e-4F);
-    EXPECT_LT(radar_outline_bar(marks.at(1)), 3.0F) << "a line a few pixels thick, not a slab";
-    const protekt::sim::Pool pool{units.at(1).x.floor_int(), units.at(1).y.floor_int()};
+TEST(RadarPools, APoolsOutlineIsLeftAsItWas) {
+    // The factory's thin outline (round 11, AD) went with its square (G181). A pool's, drawn by the
+    // same code, keeps its 0.5 of a half-size. Literals, so the test cannot follow the constants.
+    const std::vector<Unit> units = with_viewer({});
+    const protekt::sim::Pool pool{units.front().x.floor_int() + 7, units.front().y.floor_int() + 7};
     const std::vector<RadarMark> pools
         = radar_pools(std::span{&pool, 1}, units, UnitId{1}, 0.0F, kPanel);
     ASSERT_EQ(pools.size(), 1U);
+    EXPECT_EQ(pools.front().shape, RadarShape::Hollow);
     EXPECT_NEAR(radar_outline_bar(pools.front()), kPanel.width * 0.011F * 2.0F * 0.5F, 1.0e-4F);
 }
 
@@ -589,11 +672,11 @@ TEST(RadarMarks, EverySizeOnTheRadarIsPinnedAndNoneFollowsTheMapsConstants) {
     // Harri, round 11 (AE): "The sizes on the radar view are perfect, so don't change those." The
     // map's dots were made larger in the same slice; this pins every size the radar draws, as a
     // fraction of the panel's width and as a literal, so an edit to a SHARED constant (the radar
-    // once scaled with the map's) cannot drag the radar along unseen. The dots, the base and the
-    // viewer are also pinned above; this adds the rim arrow, the pool and the nav plus.
+    // once scaled with the map's) cannot drag the radar along unseen. The dots and the viewer are
+    // also pinned above; this adds the rim arrow, the pool and the nav plus.
     const std::vector<Unit> units = with_viewer({
         at_bearing(2, 20.0F, 30.0F, Side::Enemy),
-        at_bearing(3, 120.0F, 0.0F, Side::Player, UnitKind::Factory),
+        at_bearing(3, 120.0F, 0.0F, Side::Player, UnitKind::Recycler),
     });
     const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
     ASSERT_EQ(marks.size(), 3U);
@@ -609,14 +692,13 @@ TEST(RadarMarks, EverySizeOnTheRadarIsPinnedAndNoneFollowsTheMapsConstants) {
     EXPECT_NEAR(radar_nav_half(kPanel), kPanel.width * 0.019F, 1.0e-4F) << "the nav plus";
     // The 330 px panel of a 1280x720 frame, in pixels, so the numbers Harri sees are the ones held.
     EXPECT_NEAR(kPanel.width * 0.007F * 2.0F, 4.62F, 0.01F) << "a dot, side to side";
-    EXPECT_NEAR(kPanel.width * 0.05F * 2.0F, 33.0F, 0.1F) << "a base, side to side";
 }
 
 TEST(RadarMarks, TheUnitDotsAreHalfTheWidthAndHeightTheyWere) {
     // Harri, round 10 (2026-11-05): "Maybe half the width and height of the current size." They
     // were 0.014 of the panel's width a side-half (4.6 px at the 330 px panel). Literals, not the
-    // constant, so a test that read it back could not fail when it changed; the base's own mark
-    // and the viewer's triangle are not dots and keep their size.
+    // constant, so a test that read it back could not fail when it changed; the viewer's
+    // triangle is not a dot and keeps its size. A factory IS one since G181.
     const std::vector<Unit> units = with_viewer({
         at_bearing(2, 20.0F, 30.0F, Side::Enemy),
         at_bearing(3, 25.0F, 200.0F, Side::Player),
@@ -624,12 +706,11 @@ TEST(RadarMarks, TheUnitDotsAreHalfTheWidthAndHeightTheyWere) {
     });
     const std::vector<RadarMark> marks = radar_marks(units, UnitId{1}, 0.0F, kPanel);
     ASSERT_EQ(marks.size(), 4U);
-    for (std::size_t i = 1; i < 3; ++i) {
+    for (std::size_t i = 1; i < 4; ++i) {
         EXPECT_NEAR(marks.at(i).half, kPanel.width * 0.007F, 1.0e-4F) << "mark " << i;
         EXPECT_NEAR(2.0F * marks.at(i).half, 4.62F, 0.01F) << "mark " << i << " side to side, px";
     }
-    EXPECT_NEAR(marks.at(3).half, kPanel.width * 0.05F, 1.0e-4F) << "the base is not a dot";
-    EXPECT_NEAR(marks.at(0).half, kPanel.width * 0.03F, 1.0e-4F) << "nor is you";
+    EXPECT_NEAR(marks.at(0).half, kPanel.width * 0.03F, 1.0e-4F) << "you are not a dot";
 }
 
 /// R3b2: a mortar bike and a rocket tank are units like any other -- the same square dot a tank

@@ -425,6 +425,14 @@ TEST(RadarKnowledge, ARememberedContactIsAHollowDotAtWhereItWasNeverASolidOne) {
     const std::vector<game::RadarMark> marks = panel_of(sim, seat);
     EXPECT_EQ(hostile_marks(marks), 0U) << "never a solid dot for what is not seen";
     EXPECT_EQ(hostile_marks(marks, true), 1U) << "a hollow one: remembered";
+    for (const game::RadarMark& mark : marks) {
+        if (mark.shape == game::RadarShape::Hollow) {
+            // G181 took the factory's thin outline away; the remembered dot, which had the same
+            // bars, keeps them (0.15 of its half-size) and its size.
+            EXPECT_NEAR(mark.half, kPanel134.width * 0.007F, 1.0e-4F);
+            EXPECT_NEAR(game::radar_outline_bar(mark), mark.half * 0.15F, 1.0e-5F);
+        }
+    }
     EXPECT_TRUE(game::hidden_by_reach(sim, viewer_of(sim, seat), sim.units()[1]))
         << "the world draws nothing for Stale, on purpose";
 }

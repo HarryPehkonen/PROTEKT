@@ -89,12 +89,12 @@ inline constexpr float kRadarBorderPixels = 3.0F;
 /// `Rest` (G122) is the yellow dot where one of your bouncers came to rest.
 enum class RadarTone : std::uint8_t { You = 0, Yours = 1, Hostile = 2, Litter = 3, Rest = 4 };
 
-/// A mark's shape. Shape carries meaning as well as colour, so your base is not just a bigger dot.
+/// A mark's shape. Shape carries meaning as well as colour.
 enum class RadarShape : std::uint8_t {
-    Square = 0,   ///< a unit
-    Hollow = 1,   ///< a base in range, either side's: an outline, which reads at a glance
+    Square = 0,   ///< a unit of any kind, a piece of litter, a bouncer at rest
+    Hollow = 1,   ///< a hostile only remembered, or a biometal pool: an outline
     Triangle = 2, ///< you, at the centre, always pointing up
-    Arrow = 3     ///< your base out of range: a mark at the rim pointing the way to turn
+    Arrow = 3     ///< your recycler out of range: a mark at the rim pointing the way to turn
 };
 
 /// One thing the radar draws, in PANEL pixels: from the panel's left, from its TOP, like the frame.
@@ -103,10 +103,8 @@ enum class RadarShape : std::uint8_t {
 /// How thick a hollow mark's bars are, of its half-size: a biometal pool's outline (a place, drawn
 /// bold).
 inline constexpr float kRadarOutlineFraction = 0.5F;
-/// ...and YOUR BASE's, which is a big square (0.05 of the panel's width a side-half) and was drawn
-/// with the pool's bars, 8 px thick, until Harri (round 11, AD) found "a large thick square around
-/// my base ... It obscures a lot": 0.15 of the half-size is 2.5 px at the 330 px panel.
-inline constexpr float kRadarBaseOutlineFraction = 0.15F;
+/// ...and a REMEMBERED hostile's (`side_radar_marks`): a dot's size, with thin bars.
+inline constexpr float kRadarStaleOutlineFraction = 0.15F;
 
 struct RadarMark {
     float px{};
@@ -273,7 +271,7 @@ private:
 /// `viewer`, reaching `radius_tiles`) put through `side_sees`, so a dot never means a live unit the
 /// side cannot see. A hostile the side sees is drawn as before (through the sweep, `radar_detect`);
 /// one it only REMEMBERS (`Sight::Stale`) is a steady hollow dot at the place it is remembered,
-/// never its true one; anything else is not drawn. Friends, the base, the seat and the arrow are as
+/// never its true one; anything else is not drawn. Friends, the seat and the arrow are as
 /// `radar_marks` has them. The world view draws nothing for Stale, on purpose: panel-only.
 /// An OBSERVER's panel (G157) is `radar_marks` as it is: everybody on its face, where they are, at
 /// full strength -- he has no radar, so there is no sweep to wait for and no memory to draw.
@@ -316,9 +314,12 @@ side_detections(const sim::Sim& sim, Eyes eyes, sim::Tick tick, const RadarActiv
 /// at all -- there is nothing to be the centre of, and a panel with no centre would be a lie about
 /// where the tank is. A DEAD viewer is still the centre: death leaves a spectator, not a blank.
 ///
-/// Everything alive inside `radius_tiles` is marked, yours and theirs. Everything outside it is
-/// dropped, EXCEPT your own factories, which become an arrow at the rim: you are never lost about
-/// your own base. A hostile outside the radius gets nothing.
+/// Everything alive inside `radius_tiles` is marked, yours and theirs, and every kind alike: a
+/// factory is a dot (G181; Harri: "can we get rid of the square around a factory, please?").
+/// Everything outside it is dropped, EXCEPT your own recycler, which becomes an arrow at the rim
+/// ("it should point at the recycler"): the deployed one if you have one, else the one on wheels,
+/// the lowest id of several. One arrow at most, and none when the viewer is that recycler. A
+/// hostile outside the radius gets nothing.
 [[nodiscard]] std::vector<RadarMark> radar_marks(std::span<const sim::Unit> units,
                                                  sim::UnitId viewer_unit, float yaw_radians,
                                                  const RadarPanel& panel,
@@ -336,7 +337,7 @@ struct RadarTarget {
 
 /// The diamond's half-diagonal as a multiple of the dot it surrounds. A square's corner is
 /// sqrt(2) times its half away from the centre, so 2 clears the dot with a gap. Its own constant:
-/// the dot sizes (`kDotHalfFraction`, `kBaseHalfFraction`) are pinned and are not touched.
+/// the dot size (`kDotHalfFraction`) is pinned and is not touched.
 inline constexpr float kTargetDiamondFit = 2.0F;
 /// The diamond's bar thickness as a fraction of its half-diagonal.
 inline constexpr float kTargetDiamondBar = 0.22F;

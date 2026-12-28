@@ -503,7 +503,7 @@ pixels at a 720-high frame, and a glyph is 5 cells tall.
 | Notice line | under the strip, yellow | the last refusal or confirmation, held for `kNoticeTicks` of sim time; the `go where? 0-9 for a mark.` prompt while `G` waits | [SHIPPED d81b8cf] |
 | Attack list | under the notice | after the menu's `3 ATTACK`: one row per nearest enemy within the radar, `key  kind  metres`, keys `1`–`9` then `0`; the row's meaning is fixed when the list was armed | [SHIPPED eff1299] |
 | Command menu | the left margin, in the attack list's slot | section 6 | [SHIPPED be3afb4] |
-| Radar | bottom left | a wide shallow oval, 40 tile radius, heading-up; the driven unit a triangle at the middle, yours squares, hostiles red squares, your base an outline, nav marks, a rim arrow to your base; terrain relief in a wireframe mesh | [SHIPPED f8e65de] |
+| Radar | bottom left | a wide shallow oval, 40 tile radius, heading-up; the driven unit a triangle at the middle, yours squares, hostiles red squares, nav marks, a rim arrow to your recycler; terrain relief in a wireframe mesh | [SHIPPED f8e65de] |
 | World map | bottom left, replaces the radar | section 3 | [SHIPPED 5458ec4] |
 | Scrap ledger | above whichever view holds the bottom-left corner | the word `SCRAP` and the viewer's own `Sim::ore` count, amber on an opaque black plate | [SHIPPED d0ffee1] |
 | Ship instrument | bottom right | a C-shaped ring of 12 + 12 segments: the upper arc is hull in green (the driven unit's hp over its spec's maximum), the lower arc is ammo in blue. The two readings sit in the opening. Beside it, the four carried weapons, the active one lit green | [SHIPPED 341fbb3] |

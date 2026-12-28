@@ -58,9 +58,9 @@ protected:
 
     /// The built-in composition written out, which is what a file that says what the default says
     /// must play. A hauler FETCHES from its first tick and the map now opens with a field (C0), so
-    /// `with_scavenger = false` is the built-in battle with nothing moving near the base -- the
+    /// `with_movers = false` is the built-in battle with nothing moving near the base -- the
     /// frame a stationary player sees is then a frame that should not change.
-    static void write_builtin_roster(const std::string& path, bool with_scavenger) {
+    static void write_builtin_roster(const std::string& path, bool with_movers) {
         struct Row {
             const char* kind;
             int dx;
@@ -79,7 +79,8 @@ protected:
                                         {"recycler", -3, -3}}};
         std::ofstream file(path);
         for (const Row& row : rows) {
-            if (!with_scavenger && std::string_view(row.kind) == "scavenger") {
+            const bool on_a_slope = row.dx == 8 && row.dy == 8; // seed 42: it slides, idle
+            if (!with_movers && (on_a_slope || std::string_view(row.kind) == "scavenger")) {
                 continue;
             }
             file << "[[group]]\nkind = \"" << row.kind << "\"\ncount = 1\ndx = " << row.dx
@@ -176,7 +177,9 @@ TEST_F(GameCliTest, TheWorldMovesBetweenFrames) {
     const std::string later = temp_path("later.ppm");
     // No hauler in this roster: the starting field is STATIC ground, so the only thing that could
     // move a pixel here is drift. With one, the pixels move for a good reason and this stops being
-    // evidence of anything.
+    // evidence of anything. Nor the tank at (8, 8), which stands on a slope and slides 1.7 tiles in
+    // these 150 ticks: its radar dot moves, and only the factory's big square, which was drawn
+    // around it at this size, kept that out of the picture until the square went (G181).
     const std::string roster = temp_path("still.toml");
     write_builtin_roster(roster, false);
     std::string early_err;

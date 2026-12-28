@@ -4342,8 +4342,8 @@ void append_target_diamond(std::vector<SceneVertex>& out, const SceneOptions& op
 /// The radar, drawn in PANEL PIXELS: every corner goes through `ray_point`, the same pixel-to-world
 /// function the picker uses, so the panel is exactly where its pixels are and a mark can never sit
 /// somewhere other than its own place on the panel. Three metres of nothing, a dark face so the
-/// marks read over any terrain, and then the marks: dots for units, an outline for your base, a
-/// triangle for you, an arrow at the rim for a base you cannot see.
+/// marks read over any terrain, and then the marks: dots for units, an outline for a place or a
+/// memory, a triangle for you, an arrow at the rim for a recycler of yours out of range.
 void append_radar(std::vector<SceneVertex>& out, const SceneOptions& options, const sim::Sim& sim) {
     if (!options.viewer_unit.valid()) {
         return;
