@@ -1,0 +1,44 @@
+# 50 LAST STAND (alien): a building has been hit. Everybody to the yard, and build turrets.
+# It ends when the turrets are up (plan_done), or the lost scavengers replaced (economy_ready).
+
+# Offsets from the alien base: move the base in the editor and the plan moves with it.
+[script.points.of.alien]
+yard  = [-6, -3]  # where the recycler stands, and has stood since the opening
+gate  = [-10, 11] # the turret: south-west of the base, across the road up from the land bridge
+post  = [-1, 10]  # the guard, beside the recycler
+keep  = [4, 9]    # the last turrets, round the back of the recycler
+
+# No `build` list, here or in any state: that list goes round for ever. [script.maintain] stops.
+[script.economy]
+deploy = "yard"
+mine = true
+
+# One scavenger, or there is soon no scrap to build a turret with. One tank LAST, or a side that has
+# lost them all never sends the wave below, its plan is never done, and it stays here for good.
+[script.maintain]
+scavenger = 1
+turret = 4
+tank = 1
+
+# The gate is named again so that the turrets still up there stay up: one whose hold is gone is
+# free to be taken by the next hold, which would dig it up in the middle of the fight.
+[[script.holds]]
+at = "gate"
+units = ["turret"]
+
+[[script.holds]]
+at = "keep"
+units = ["turret", "turret", "turret"]
+
+# Every tank there is.
+[script.groups.guard]
+units = ["tank", "tank", "tank", "tank", "tank", "tank", "tank"]
+home = "post"
+
+# The one wave.
+[[script.waves]]
+name = "all hands"
+delay = 0
+who = "guard"
+to = "keep"
+why = "they are among the buildings: everybody to the yard"

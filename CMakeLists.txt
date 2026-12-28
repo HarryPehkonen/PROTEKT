@@ -466,6 +466,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_situations.cpp
         tests/test_manager.cpp
         tests/test_managed_battle.cpp
+        tests/test_contest_mission.cpp
         tests/test_deploy_pairs.cpp
         tests/test_replay.cpp
         tests/test_observer.cpp

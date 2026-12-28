@@ -1,0 +1,30 @@
+# 30 DEFEND (alien): they are near the base. Everybody at home answers, and nothing new is sent.
+# The guard and the reserve go for what they see: [alien] `stance = "seek"` in the opening plan.
+#
+# There is no `strike` group here, ON PURPOSE. A new plan recalls only the groups it names, so an
+# assault already on the road goes on, and the tanks at home are in the reserve and fight.
+
+# Offsets from the alien base: move the base in the editor and the plan moves with it.
+[script.points.of.alien]
+yard  = [-6, -3]  # where the recycler stands, and has stood since the opening
+gate  = [-10, 11] # the turret: south-west of the base, across the road up from the land bridge
+post  = [-1, 10]  # the guard, beside the recycler
+
+# No `build` list, here or in any state: that list goes round for ever. [script.maintain] stops.
+[script.economy]
+deploy = "yard"
+mine = true
+
+# Tanks before turrets: a turret takes 27 s to build and then has to crawl to the gate.
+[script.maintain]
+scavenger = 3
+tank = 7
+turret = 1
+
+[[script.holds]]
+at = "gate"
+units = ["turret"]
+
+[script.groups.guard]
+units = ["tank", "tank"]
+home = "post"

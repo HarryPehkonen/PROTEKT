@@ -1,0 +1,32 @@
+# 20 FORTIFY (alien): the turrets up, and the army made up to strength behind them.
+# The state it comes home to (`default`). It ends when the army is whole (army_ready).
+
+# Offsets from the alien base: move the base in the editor and the plan moves with it.
+[script.points.of.alien]
+yard  = [-6, -3]  # where the recycler stands, and has stood since the opening
+gate  = [-10, 11] # the turret: south-west of the base, across the road up from the land bridge
+rally = [-6, 9]   # the strike group, behind the turret
+post  = [-1, 10]  # the guard, beside the recycler
+
+# No `build` list, here or in any state: that list goes round for ever. [script.maintain] stops.
+[script.economy]
+deploy = "yard"
+mine = true
+
+# In this order: income first, then the line, then the army.
+[script.maintain]
+scavenger = 3
+turret = 1
+tank = 7 # 5 to strike and 2 to guard; [thresholds] `army` must not be more than this
+
+[[script.holds]]
+at = "gate"
+units = ["turret"]
+
+[script.groups.strike]
+units = ["tank", "tank", "tank", "tank", "tank"]
+home = "rally"
+
+[script.groups.guard]
+units = ["tank", "tank"]
+home = "post"

@@ -1,0 +1,52 @@
+# PROTEKT mission "contest" -- two sides that change their minds.
+#
+# Each side's commander plays one plan of `states/` at a time, and its manager changes the plan by
+# the rules below. `protekt-map check missions/contest` says them back in words. The side you drive
+# has no manager.
+#
+# The armies are the same size. The bases are not: the humans have three turrets and sit tight until
+# four guns come (an attack, not a scout); the aliens have one turret and turn out for two guns.
+#
+# TWO SETS OF STATES, one a side, because a point is measured from a base by name (`of.human`,
+# `of.alien`): there is no "of my own".
+
+[mission]
+about = "Both sides build, attack, are beaten back, and come again."
+
+[thresholds.human]
+scavengers = 2      # dug in = the economy stands. Raise it: it fortifies later, on a deeper store
+army = 7            # tanks at home = go. Raise it, and `tank` in 20_fortify with it: rarer attacks
+base_threatened = 4 # hostile guns near = defend. Raise it: a raid is ignored, and an attack met late
+base_radius = 40    # "near", in tiles. Raise it: it turns to defend sooner. A radar sees 40
+
+[doctrine.human]
+start = "10_open_human"
+default = "20_fortify_human"
+dwell = 900 # ticks, 30 a second. Raise it: steadier, and slower to see it is under attack
+when = [
+  "base_hit -> 50_last_stand_human",
+  "base_threatened -> 30_defend_human",
+  "wave_lost -> 20_fortify_human",
+  "army_ready -> 40_assault_human",
+  "economy_ready -> 20_fortify_human",
+  "plan_done -> 20_fortify_human",
+]
+
+[thresholds.alien]
+scavengers = 2      # dug in = the economy stands. Raise it: it fortifies later, on a deeper store
+army = 7            # tanks at home = go. Raise it, and `tank` in 20_fortify with it: rarer attacks
+base_threatened = 2 # hostile guns near = defend. Raise it: a raid is ignored, and an attack met late
+base_radius = 40    # "near", in tiles. Raise it: it turns to defend sooner. A radar sees 40
+
+[doctrine.alien]
+start = "10_open_alien"
+default = "20_fortify_alien"
+dwell = 900 # ticks, 30 a second. Raise it: steadier, and slower to see it is under attack
+when = [
+  "base_hit -> 50_last_stand_alien",
+  "base_threatened -> 30_defend_alien",
+  "wave_lost -> 20_fortify_alien",
+  "army_ready -> 40_assault_alien",
+  "economy_ready -> 20_fortify_alien",
+  "plan_done -> 20_fortify_alien",
+]

@@ -1,0 +1,70 @@
+# 40 ASSAULT (alien): the strike group goes for the human base; the guard and the diggers stay.
+# It ends when the strike is dead (wave_lost), or back home (plan_done).
+
+# Offsets from the alien base: move the base in the editor and the plan moves with it.
+[script.points.of.alien]
+yard  = [-6, -3]  # where the recycler stands, and has stood since the opening
+gate  = [-10, 11] # the turret: south-west of the base, across the road up from the land bridge
+rally = [-6, 9]   # the strike group, behind the turret
+post  = [-1, 10]  # the guard, beside the recycler
+
+# And the way there, from the human base.
+[script.points.of.human]
+staging  = [35, 45]  # on the road north, short of the human guns
+approach = [18, 24]  # in sight of the base, where its turrets begin to reach
+
+# No `build` list, here or in any state: that list goes round for ever. [script.maintain] stops.
+[script.economy]
+deploy = "yard"
+mine = true
+
+[script.maintain]
+scavenger = 3
+tank = 7 # so the next army is being built while this one fights
+turret = 1
+
+[[script.holds]]
+at = "gate"
+units = ["turret"]
+
+[script.groups.strike]
+units = ["tank", "tank", "tank", "tank", "tank"]
+home = "rally"
+
+[script.groups.guard]
+units = ["tank", "tank"]
+home = "post"
+
+# FOUR LEGS, because `to = "enemy"` alone, from a side that has seen nobody yet, is a drive to the
+# middle of the map. And "the plan is done" as soon as every wave has gone and stands still, which
+# a tank that has stopped to shoot does: the recall below is what gives the assault its time.
+[[script.waves]]
+name = "the march"
+delay = 0
+who = "strike"
+to = "staging"
+why = "the army is whole: over the land bridge together"
+
+[[script.waves]]
+name = "the approach"
+after = "the march"
+delay = 1800 # 60 s, about what the road takes; less and they arrive strung out
+who = "strike"
+to = "approach"
+why = "close up where the human base can be seen"
+
+[[script.waves]]
+name = "the assault"
+after = "the approach"
+delay = 900
+who = "strike"
+to = "enemy"
+why = "go for the human base"
+
+[[script.waves]]
+name = "the recall"
+after = "the assault"
+delay = 3600 # two minutes at the human base; more is a longer siege and a longer wait for the next
+who = "strike"
+to = "rally"
+why = "they held: come home and make up the numbers"

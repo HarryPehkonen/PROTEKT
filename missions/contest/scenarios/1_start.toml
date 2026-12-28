@@ -1,0 +1,98 @@
+# PROTEKT mission "contest" -- how the battle opens. What each side then DOES is in `states/`, and
+# `mission.toml` says when it goes from one to the next.
+#
+# Each side has what it needs to grow and no more: a recycler, two scavengers, three tanks and a
+# standing FACTORY. A factory and not a Constructor, because the commander never orders a Constructor
+# to build: a side that opened with one would have no factory all battle, and one it loses is gone
+# (its recycler builds in its place). It stands ten tiles east of the base because the deployed
+# recycler and the factory are 8 x 8 tiles each and may not overlap.
+#
+# Offsets are tiles from the side's own base: human (25,45), alien (147,166).
+
+# The one you drive.
+[[human.group]]
+kind = "tank"
+player = true
+dx = 8
+dy = 2
+
+[[human.group]]
+kind = "tank"
+count = 2
+dx = 8
+dy = 5
+
+[[human.group]]
+kind = "scavenger"
+count = 2
+dx = 1
+dy = -3
+
+# It opens where it will deploy.
+[[human.group]]
+kind = "recycler"
+count = 1
+dx = -6
+dy = -3
+
+[[human.group]]
+kind = "factory"
+count = 1
+dx = 10
+dy = -6
+
+# The one you drive with --alien.
+[[alien.group]]
+kind = "tank"
+player = true
+dx = 8
+dy = 2
+
+[[alien.group]]
+kind = "tank"
+count = 2
+dx = 8
+dy = 5
+
+[[alien.group]]
+kind = "scavenger"
+count = 2
+dx = 1
+dy = -3
+
+# It opens where it will deploy.
+[[alien.group]]
+kind = "recycler"
+count = 1
+dx = -6
+dy = -3
+
+[[alien.group]]
+kind = "factory"
+count = 1
+dx = 10
+dy = -6
+
+# `seek`: a tank goes for what its own radar finds and comes back when it is clear. With "stand"
+# the same battle cost the humans twice the turrets, and their factory.
+[human]
+bank = 40 # the most a store holds at the start; less is a slower opening
+stance = "seek"
+
+[alien]
+bank = 40
+stance = "seek"
+
+# The scripts a battle must open with. The manager puts 10_open in their place at the first tick;
+# a side you drive has none.
+[script.human.points.of.human]
+yard = [-6, -3]
+[script.human.economy]
+deploy = "yard"
+mine = true
+
+[script.alien.points.of.alien]
+yard = [-6, -3]
+[script.alien.economy]
+deploy = "yard"
+mine = true

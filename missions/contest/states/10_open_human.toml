@@ -1,0 +1,20 @@
+# 10 OPEN (human): the recycler down, the scavengers on the nearest pools, and nothing else.
+# It ends when the economy stands (economy_ready).
+
+# Offsets from the human base: move the base in the editor and the plan moves with it.
+[script.points.of.human]
+yard  = [-6, -3]  # where the recycler stands, and has stood since the opening
+post  = [-1, 9]   # the guard, beside the recycler
+
+# No `build` list, here or in any state: that list goes round for ever. [script.maintain] stops.
+[script.economy]
+deploy = "yard"
+mine = true
+
+[script.maintain]
+scavenger = 3 # one more than it opens with; more is a deeper store, never a faster pool
+
+# Two of the three opening tanks. The third stays where it opened.
+[script.groups.guard]
+units = ["tank", "tank"]
+home = "post"
