@@ -12,6 +12,7 @@
 #include "protekt/app/fly_camera.hpp"
 #include "protekt/app/order_gate.hpp"
 #include "protekt/app/script_reload.hpp"
+#include "protekt/app/situation_report.hpp"
 #include "protekt/game/building_cache.hpp"
 #include "protekt/game/climate.hpp"
 #include "protekt/game/scene.hpp"
@@ -98,6 +99,11 @@ public:
     /// streams are told of each version and each refusal, and outlive the watcher.
     void watch_script(std::string path, std::string live_text, std::string layout,
                       std::ostream& out, std::ostream& err);
+    /// G171: from here on each side's situation report is kept in a file of its own, `path` +
+    /// `.human` (the Player side's) and `path` + `.alien`: what THAT side knows, never the
+    /// watcher's own view. `err` is told of a file that cannot be written, and outlives the
+    /// watcher.
+    void report_to(const std::string& path, std::ostream& err);
     /// G158: the scripts that went live after the opening one (none without `watch_script`).
     [[nodiscard]] std::size_t reloads() const noexcept {
         return script_watch_.has_value() ? script_watch_->versions().size() : 0;
@@ -138,7 +144,9 @@ private:
     ai::ScriptedCommander enemy_;
     OrderGate player_orders_{sim::Side::Player};
     OrderGate enemy_orders_{sim::Side::Enemy};
-    std::optional<ScriptWatch> script_watch_{}; ///< G158
+    std::optional<ScriptWatch> script_watch_{};      ///< G158
+    std::optional<SituationWriter> player_report_{}; ///< G171
+    std::optional<SituationWriter> enemy_report_{};
     std::string layout_{};
     std::ostream* out_{nullptr};
     std::ostream* err_{nullptr};

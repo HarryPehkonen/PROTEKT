@@ -121,6 +121,10 @@ std::uint32_t Watcher::advance(std::uint32_t ticks) {
         const std::size_t before_enemy = orders.size();
         enemy_.think(enemy_view, orders);
         enemy_orders_.check(sim_, orders, before_enemy);
+        if (player_report_.has_value() && enemy_report_.has_value()) { // G171: it only reads
+            player_report_->update(player_view, player_);
+            enemy_report_->update(enemy_view, enemy_);
+        }
         for (const sim::Order& order : orders) {
             sim_.enqueue(order);
         }
@@ -137,6 +141,14 @@ std::uint32_t Watcher::advance(std::uint32_t ticks) {
 void Watcher::say_refusals(std::ostream* to) noexcept {
     player_orders_.say(to, "human", "alien"); // a watch has no `--alien`
     enemy_orders_.say(to, "alien", "human");
+}
+
+void Watcher::report_to(const std::string& path, std::ostream& err) {
+    // A watch has no `--alien`: the Player side is the humans.
+    player_report_.emplace(path + ".human", sim::Side::Player, setup_.width_tiles,
+                           setup_.height_tiles, err);
+    enemy_report_.emplace(path + ".alien", sim::Side::Enemy, setup_.width_tiles,
+                          setup_.height_tiles, err);
 }
 
 void Watcher::watch_script(std::string path, std::string live_text, std::string layout,

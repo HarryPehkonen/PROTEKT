@@ -3,11 +3,14 @@
 #include <array>
 #include <cstddef>
 #include <fstream>
+#include <ostream>
 #include <string>
 #include <system_error>
+#include <utility>
 
 #include "protekt/game/cap_notice.hpp"
 #include "protekt/sim/observer.hpp"
+#include "protekt/sim/sight.hpp"
 #include "protekt/sim/units.hpp"
 
 namespace protekt::app {
@@ -23,27 +26,44 @@ std::string num(long long value) { return std::to_string(value); }
 
 const char* flag(bool value) { return value ? "1" : "0"; }
 
-void unit_line(std::string& out, const char* tag, const sim::UnitView& unit, bool own) {
-    std::string text = std::string(tag) + ' ' + num(unit.id.value) + ' ' + sim::to_string(unit.kind)
-                       + ' ' + num(unit.x) + ' ' + num(unit.y) + " hp " + num(unit.hp);
-    if (own) {
-        text += std::string(" idle ") + flag(unit.idle) + " queued " + num(unit.queued);
+std::string unit_text(const char* tag, const sim::UnitView& unit) {
+    return std::string(tag) + ' ' + num(unit.id.value) + ' ' + sim::to_string(unit.kind) + ' '
+           + num(unit.x) + ' ' + num(unit.y) + " hp " + num(unit.hp);
+}
+
+/// G171: the enemies this side KNOWS, as it knows them (`sim::known_enemies`, with the ticks).
+/// `enemy` is every living one, so a row is written only on the word of its sighting.
+void contact_lines(std::string& out, const sim::Observation& observation) {
+    for (std::size_t i = 0; i < observation.enemy.size(); ++i) {
+        sim::Sighting sighting{sim::Sight::Seen, observation.tick};
+        if (observation.fog) {
+            sighting = observation.sightings.at(i);
+        }
+        if (sighting.sight == sim::Sight::Unseen) {
+            continue;
+        }
+        const bool seen = sighting.sight == sim::Sight::Seen;
+        const sim::UnitView& unit = seen ? observation.enemy.at(i) : observation.remembered.at(i);
+        line(out, unit_text("contact", unit) + " seen " + num(sighting.last_seen) + " stale "
+                      + num(sighting.last_seen + sim::kSightMemoryTicks) + " state "
+                      + (seen ? "seen" : "stale"));
     }
-    line(out, text);
 }
 
 } // namespace
 
 std::string situation_report(const sim::Observation& observation,
-                             const ai::ScriptedCommander& commander, int width, int height) {
+                             const ai::ScriptedCommander& commander, int width, int height,
+                             sim::Side side) {
+    const std::string who = side == sim::Side::Enemy ? "enemy" : "player";
     const ai::ScriptedCommander::Plan plan = commander.plan(observation);
     std::string out;
     out.reserve(256 + 40 * (observation.own.size() + observation.enemy.size()));
-    line(out, "protekt-situation 1");
-    line(out,
-         "# what the enemy commander knows and plans. One fact per line; '#' lines are notes.");
+    line(out, "protekt-situation 2");
+    line(out, "# what the " + who
+                  + " commander knows and plans. One fact per line; '#' lines are notes.");
     line(out, "tick " + num(observation.tick));
-    line(out, "side enemy");
+    line(out, "side " + who);
     line(out, "map " + num(width) + ' ' + num(height));
     // G132: how full the side is against the one cap, so a manager sees the ceiling without
     // reading code. (Not `own units:` -- a line that opens `own` is a unit row to every reader.)
@@ -75,6 +95,10 @@ std::string situation_report(const sim::Observation& observation,
         line(out, "pool " + num(pool.tile_x) + ' ' + num(pool.tile_y));
     }
     line(out, "litter " + num(static_cast<long long>(observation.scrap.size())));
+    line(out, "event hits_taken " + num(observation.hits_taken));
+    line(out, "event built " + num(observation.tally.built));
+    line(out, "event destroyed " + num(observation.tally.destroyed));
+    line(out, "event base_hits " + num(observation.tally.base_hits));
 
     line(out, "economy deploy " + (plan.economy.deploy.empty() ? "none" : plan.economy.deploy));
     line(out, std::string("economy mine ") + flag(plan.economy.mine));
@@ -85,6 +109,10 @@ std::string situation_report(const sim::Observation& observation,
     line(out, plan.economy.build.empty() ? build + " none" : build);
     line(out, "economy deploy_tries " + num(plan.deploy_tries) + " gave_up "
                   + flag(plan.deploy_gave_up));
+    for (const auto& minimum : plan.maintain) {
+        line(out, std::string("maintain ") + sim::to_string(minimum.kind) + " have "
+                      + num(minimum.have) + " want " + num(minimum.want));
+    }
 
     for (std::size_t i = 0; i < plan.waves.size(); ++i) {
         const auto& wave = plan.waves[i];
@@ -106,6 +134,18 @@ std::string situation_report(const sim::Observation& observation,
                       + flag(hold.active) + " from " + (hold.from.empty() ? "-" : hold.from));
     }
 
+    for (const auto& group : plan.groups) {
+        std::string units;
+        for (const sim::UnitId id : group.units) {
+            units += ' ' + num(id.value);
+        }
+        line(out, "group slots " + num(static_cast<long long>(group.slots)) + " filled "
+                      + num(static_cast<long long>(group.units.size())) + " state "
+                      + (group.out ? "out" : "home") + " units" + (units.empty() ? " none" : units)
+                      + " name " + group.name);
+    }
+    line(out, "reserve " + num(static_cast<long long>(plan.reserve)));
+
     // G136: ONE NAME FOR ONE THING. An asset is counted under its plain kind (`asset_kind`, read
     // from the deploy table the sim's own transition reads), its deployed form beside it. Kinds in
     // enum order, none that the side lacks. The per-unit rows below are unchanged.
@@ -125,11 +165,10 @@ std::string situation_report(const sim::Observation& observation,
         }
     }
     for (const sim::UnitView& unit : observation.own) {
-        unit_line(out, "own", unit, true);
+        line(out,
+             unit_text("own", unit) + " idle " + flag(unit.idle) + " queued " + num(unit.queued));
     }
-    for (const sim::UnitView& unit : observation.enemy) {
-        unit_line(out, "enemy", unit, false);
-    }
+    contact_lines(out, observation);
     line(out, "# left out: the other side's bank and queues; every order, heading and speed; "
               "the seed; where each piece of litter lies.");
     line(out, "end");
@@ -149,6 +188,24 @@ bool write_situation_report(const std::filesystem::path& path, const std::string
     std::error_code error;
     std::filesystem::rename(partial, path, error);
     return !error;
+}
+
+SituationWriter::SituationWriter(std::filesystem::path path, sim::Side side, int width, int height,
+                                 std::ostream& err)
+    : path_(std::move(path)), side_(side), width_(width), height_(height), err_(&err) {}
+
+void SituationWriter::update(const sim::Observation& observation,
+                             const ai::ScriptedCommander& commander) {
+    if (observation.tick < next_) {
+        return;
+    }
+    next_ = observation.tick + kSituationPeriodTicks;
+    if (!write_situation_report(path_,
+                                situation_report(observation, commander, width_, height_, side_))
+        && !warned_) {
+        warned_ = true;
+        *err_ << "protekt-game: cannot write situation report '" << path_.string() << "'\n";
+    }
 }
 
 } // namespace protekt::app

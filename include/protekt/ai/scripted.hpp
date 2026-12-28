@@ -265,10 +265,21 @@ public:
         std::vector<sim::UnitId> units{}; ///< its living members, in slot order
         bool out{false};                  ///< a wave has sent it: it is not refilled
     };
+    /// G171: one minimum of `[script.maintain]`, and how many STAND, in either form (`asset_kind`);
+    /// what is queued is not one yet, as in the trace.
+    struct PlanMinimum {
+        sim::UnitKind kind{};
+        int have{};
+        int want{};
+    };
     struct Plan {
         bool scripted{false};
         std::vector<PlanHold> holds{};
         std::vector<PlanGroup> groups{};
+        std::vector<PlanMinimum> maintain{}; ///< G171: in written order
+        /// G171: the side's units that nothing owns (`owner_of`), counted as the cap counts
+        /// (`is_commandable`): a building is in no reserve.
+        std::size_t reserve{};
         std::vector<sim::ScriptPoint> points{};
         std::vector<PlanWave> waves{};
         sim::ScriptEconomy economy{};

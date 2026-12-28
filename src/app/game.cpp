@@ -188,7 +188,8 @@ struct Options {
     /// together with `--fog`.
     bool no_fog{false};
     /// G83 `--situation-report PATH`: every `kSituationPeriodTicks` ticks (and on the first),
-    /// write what the enemy commander knows and plans to PATH, replacing it. Empty is off, and
+    /// write what the enemy commander knows and plans to PATH, replacing it (G171: in a watch, each
+    /// side's to `PATH.human` and `PATH.alien`). Empty is off, and
     /// then nothing is written and nothing differs: a report only reads.
     std::string situation_report{};
     /// G90 `--script-trace FILE` (`-` is stderr): every think, one plain line per script thing
@@ -357,7 +358,8 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
      "G85: play this layout of the --scenario script's [script.layouts.NAME] (default: the "
      "seed's pick)"},
     {"--situation-report", "FILE",
-     "G83: every 300 ticks write what the enemy commander knows and plans to FILE (replaced)"},
+     "G83: every 300 ticks write what the enemy commander knows and plans to FILE (replaced); "
+     "G171: with --watch, one a side, FILE.human and FILE.alien"},
     {"--watch-script", "",
      "G81: while playing, apply the --scenario file's script when it changes (G158: with --watch, "
      "both sides' scripts, or neither if the file is refused)"},
@@ -892,8 +894,8 @@ public:
         world_height_ = height;
     }
     /// G83: write the enemy commander's situation report to `path` as the battle runs.
-    void report_to(std::string path, int width, int height) {
-        report_path_ = std::move(path);
+    void report_to(const std::string& path, int width, int height, std::ostream& err) {
+        report_.emplace(path, sim::Side::Enemy, width, height, err);
         world_width_ = width;
         world_height_ = height;
     }
@@ -1213,16 +1215,8 @@ public:
         const std::size_t hands_orders = orders.size();
         enemy_.think(enemy_view, orders);
         enemy_orders_.check(sim_, orders, hands_orders);
-        if (!report_path_.empty() && enemy_view.tick >= next_report_tick_) {
-            // G83: read-only, after the think and before anything is enqueued: it cannot touch the
-            // battle. Said once if the file cannot be written, then tried again next time.
-            next_report_tick_ = enemy_view.tick + kSituationPeriodTicks;
-            if (!write_situation_report(
-                    report_path_, situation_report(enemy_view, enemy_, world_width_, world_height_))
-                && !report_warned_) {
-                report_warned_ = true;
-                err << "protekt-game: cannot write situation report '" << report_path_ << "'\n";
-            }
+        if (report_.has_value()) { // G83: after the think and before anything is enqueued
+            report_->update(enemy_view, enemy_);
         }
         for (const sim::Order& order : orders) {
             sim_.enqueue(order);
@@ -1537,9 +1531,7 @@ private:
     std::ofstream trace_file_{};                   ///< G90
     std::ostream* trace_{nullptr}; ///< G150: where `--script-trace` goes, if it does
     std::string afterlife_line_{}; ///< G150: this frame's trace, the flyer's half; empty: no line
-    std::string report_path_{};    ///< G83
-    sim::Tick next_report_tick_{0};
-    bool report_warned_{false};
+    std::optional<SituationWriter> report_{}; ///< G83
     int world_width_{sim::kMapTiles};
     int world_height_{sim::kMapTiles};
     AudioPipeline pipeline_;
@@ -2108,14 +2100,13 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
-        const std::array<std::pair<bool, std::string_view>, 6> unwatched = {
+        const std::array<std::pair<bool, std::string_view>, 5> unwatched = {
             {{options.edit, "--edit"},
              {options.afterlife, "--afterlife (nobody is driven in a watch, so no seat can die)"},
              {options.inspect, "--inspect (a watch already sees every unit, with no fog for you)"},
              {options.alien, "--alien (nobody is driven in a watch: [script.human] is the player "
                              "side's, [script.alien] the enemy's)"},
-             {!options.script_trace.empty(), "--script-trace"},
-             {!options.situation_report.empty(), "--situation-report"}}};
+             {!options.script_trace.empty(), "--script-trace"}}};
         for (const auto& [given, name] : unwatched) {
             if (given) {
                 err << "protekt-game: --watch takes no " << name
@@ -2501,6 +2492,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                 watcher.watch_script(scenario_source.path, scenario_source.text, options.layout,
                                      out, err);
             }
+            if (!options.situation_report.empty()) {
+                watcher.report_to(options.situation_report, err);
+            }
             end = watch_play(watcher, *presenter, options, frame, out, err);
             capture_note = ", tick " + std::to_string(watcher.tick()) + ", hash "
                            + std::to_string(watcher.state_hash());
@@ -2541,7 +2535,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             game.script_enemy(scenario_data.script);
         }
         if (!options.situation_report.empty()) {
-            game.report_to(options.situation_report, world_width, world_height);
+            game.report_to(options.situation_report, world_width, world_height, err);
         }
         if (options.watch_script) {
             game.watch_script(scenario_source.path, scenario_source.text, world_width, world_height,

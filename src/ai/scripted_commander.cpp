@@ -2246,6 +2246,15 @@ ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observat
         }
         result.groups.push_back(std::move(out));
     }
+    const Stock stock = stock_of(observation);
+    for (const sim::ScriptMinimum& line : maintain_) {
+        result.maintain.push_back(
+            PlanMinimum{line.kind, stock.living.at(slot_of(line.kind)), line.count});
+    }
+    result.reserve = static_cast<std::size_t>(std::count_if(
+        observation.own.begin(), observation.own.end(), [&](const sim::UnitView& unit) {
+            return unit.hp != 0 && sim::is_commandable(unit.kind) && owner_of(unit.id).reserve();
+        }));
     for (const WaveState& wave : waves_) {
         PlanWave out;
         out.who = wave.who;

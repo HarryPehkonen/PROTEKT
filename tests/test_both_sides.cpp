@@ -105,14 +105,15 @@ protected:
         return code;
     }
 
-    /// Plays it and reads back where each unit began and where it stands at the last report.
+    /// Plays it and reads back where each unit began and where it stands at the last report. With
+    /// no fog, because the report (G171) lists only the enemies its side knows.
     std::map<int, Stand> stands(const std::string& text, std::vector<std::string> extra = {}) {
         const auto parse = app::load_scenario_data(text);
         EXPECT_TRUE(parse.ok) << parse.error;
         const sim::Bases bases = sim::base_tiles(kSeed, parse.data);
         const std::string report = (dir_ / "report.txt").string();
-        extra.insert(extra.end(), {"--log-spawns", "--situation-report", report, "--script-trace",
-                                   (dir_ / "trace.txt").string()});
+        extra.insert(extra.end(), {"--no-fog", "--log-spawns", "--situation-report", report,
+                                   "--script-trace", (dir_ / "trace.txt").string()});
         EXPECT_EQ(play(file("both.toml", text), extra), 0) << err_;
         std::map<int, Stand> units;
         std::istringstream spawns(out_);
@@ -142,9 +143,10 @@ protected:
         std::string now;
         EXPECT_TRUE(app::read_file(report, now));
         EXPECT_NE(now.find("\ntick 300\n"), std::string::npos) << now;
+        std::size_t placed = 0;
         std::istringstream rows(now);
         for (std::string line; std::getline(rows, line);) {
-            if (!line.starts_with("own ") && !line.starts_with("enemy ")) {
+            if (!line.starts_with("own ") && !line.starts_with("contact ")) {
                 continue;
             }
             std::istringstream words(line);
@@ -155,7 +157,9 @@ protected:
             words >> skip >> id >> skip >> x >> y;
             units.at(id).x = x;
             units.at(id).y = y;
+            ++placed;
         }
+        EXPECT_EQ(placed, units.size()) << "a unit the report left out was judged by its spawn";
         EXPECT_TRUE(app::read_file(dir_ / "trace.txt", trace_));
         return units;
     }
