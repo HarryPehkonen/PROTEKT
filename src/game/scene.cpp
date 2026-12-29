@@ -4851,6 +4851,8 @@ std::array<std::uint8_t, 5> mount_glyph(char glyph) {
         return {0b00000, 0b00000, 0b00000, 0b01100, 0b01100};
     case '+':
         return {0b00100, 0b00100, 0b11111, 0b00100, 0b00100};
+    case '/': // G183: the info panel's HULL 93/150 and M/S
+        return {0b00001, 0b00010, 0b00100, 0b01000, 0b10000};
     case '~': // the command menu's tilde key (RB0.5); no other drawn string carries one
         return {0b00000, 0b01000, 0b10101, 0b00010, 0b00000};
     case '%': // G126: the FLEE ON panel's per cents ("25%"); no other drawn string carries one
@@ -5712,7 +5714,8 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
     const bool wants_menu = options.show_menu && options.menu != nullptr && !options.menu->empty();
     // G158: a notice is enough on its own. A watch has no row and no menu, and its status line and
     // a refused script's reason were never drawn.
-    if (options.row == nullptr && !wants_menu && options.notice.empty()) {
+    if (options.row == nullptr && !wants_menu && options.notice.empty()
+        && options.info_lines.empty()) {
         return;
     }
     const float px = static_cast<float>(options.extent.height) * kHudPerFrameHeight;
@@ -6120,6 +6123,29 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
         for (std::size_t i = 0; i < rows.size(); ++i) {
             ink_text(rows.at(i), notice_left, notice_top + (static_cast<float>(i) * row_step), cell,
                      kStripSelected);
+        }
+    }
+    // THE INFO PANEL (G183), against the right edge and level with the notice: the notice's plate,
+    // type and row pitch, in the one part of the frame no other layer uses.
+    if (!options.info_lines.empty()) {
+        const float cell = kStripNoticeCell * px;
+        const std::span<const std::string> rows = options.info_lines;
+        const auto longest
+            = std::max_element(rows.begin(), rows.end(),
+                               [](const auto& a, const auto& b) { return a.size() < b.size(); });
+        const float row_step = 8.0F * cell;
+        const float rows_h = (static_cast<float>(rows.size() - 1) * row_step) + (5.0F * cell);
+        const float room = pad + (3.0F * cell); // the ink's distance from the plate's edge
+        const float right
+            = static_cast<float>(options.extent.width) - (kStripMarginPixels * px) - room;
+        const float left = right - word_width(*longest, cell);
+        const float top = notice_top - pad + room;
+        const std::array<float, 3>& side_rgb = options.info_own ? kReticleOwn : kReticleHostile;
+        plate(left - room, top - room, right + room, top + rows_h + room, side_rgb,
+              PlateStyle::Glass);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            ink_text(rows[i], left, top + (static_cast<float>(i) * row_step), cell,
+                     i < 2 ? side_rgb : kStripFrame);
         }
     }
     // THE COMMAND MENU, in the order it was handed: never sorted, never renumbered, and the key is

@@ -2854,6 +2854,7 @@ std::string preamble() {
            "# REFUSED, by name and line; nothing is skipped, guessed or defaulted. Only [[group]] "
            "is\n"
            "# required, once or more; every other table may be left out.\n#\n";
+    out += "# KEYS ON WHAT YOU SEE, WHILE PLAYING IT\n" + look_keys_help("#   ") + "#\n";
     out += "# TWO SCRIPTS IN ONE FILE (G97)\n";
     comment(out, "#   ",
             "A script tells the side you are not driving what to do. Write one for each side: "
@@ -2976,6 +2977,15 @@ std::string stance_help(std::string_view indent) {
                + std::string(indent) + std::string(width + 2, ' ') + std::string(row.what) + "\n";
     }
     return out;
+}
+
+std::string look_keys_help(std::string_view indent) {
+    return std::string(indent)
+           + "i       info     on the unit under the crosshair; i again, any other key, or five "
+             "seconds off it closes\n"
+           + std::string(indent)
+           + "ctrl-i  inspect  the battle frozen, from a free camera (only with --inspect); ctrl-i "
+             "again returns\n";
 }
 
 std::string scenario_template() {

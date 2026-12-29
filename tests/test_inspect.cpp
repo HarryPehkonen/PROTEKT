@@ -1,5 +1,5 @@
-// G118: `--inspect` -- FREEZE TIME AND LOOK AROUND. The flag arms a key (I); the key freezes the
-// battle and frees the camera (the edit mode's own `FlyCamera`), the picture is the observer's
+// G118: `--inspect` -- FREEZE TIME AND LOOK AROUND. The flag arms a key (Ctrl+I, G183); it freezes
+// the battle and frees the camera (the edit mode's own `FlyCamera`), the picture is the observer's
 // (every unit, whatever the knowledge model says), and leaving puts him back in the battle exactly
 // where it stood: the same state hash, the same picture, the battle going on at the next tick.
 #include <gtest/gtest.h>
@@ -87,7 +87,7 @@ TEST(Inspect, WithoutTheFlagTheKeyDoesNothingAtAll) {
         GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
     }
     const Ran plain = play(8, {});
-    const Ran pressed = play(8, {"--key", "3", "i"});
+    const Ran pressed = play(8, {"--key", "3", "ctrl+i"});
     ASSERT_EQ(plain.code, 0) << plain.err;
     ASSERT_EQ(pressed.code, 0) << pressed.err;
     EXPECT_EQ(pressed.tick_and_hash(), plain.tick_and_hash());
@@ -112,8 +112,8 @@ TEST(Inspect, ToggledOnTheClockStopsAndTheHashIsTheOneOfTheLastTickRun) {
     if (kUnderThreadSanitizer) {
         GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
     }
-    // Frames 1 and 2 step; frame 3 presses I and is frozen, and so is every frame after it.
-    const Ran frozen = play(10, {"--inspect", "--key", "3", "i"});
+    // Frames 1 and 2 step; frame 3 presses Ctrl+I and is frozen, and so is every frame after it.
+    const Ran frozen = play(10, {"--inspect", "--key", "3", "ctrl+i"});
     const Ran two = play(2, {});
     ASSERT_EQ(frozen.code, 0) << frozen.err;
     EXPECT_EQ(frozen.tick_and_hash(), two.tick_and_hash());
@@ -126,8 +126,9 @@ TEST(Inspect, NoOrderIsIssuedAndNothingIsSpentWhileFrozen) {
     }
     const Ran two = play(2, {});
     // The trigger, a selection, a menu key and a click, all on frozen frames.
-    const Ran poked = play(9, {"--inspect", "--key", "3", "i", "--fire", "4", "--key", "5", "f1",
-                               "--digit", "6", "1", "--targets", "7", "--click", "8", "left"});
+    const Ran poked
+        = play(9, {"--inspect", "--key", "3", "ctrl+i", "--fire", "4", "--key", "5", "f1",
+                   "--digit", "6", "1", "--targets", "7", "--click", "8", "left"});
     ASSERT_EQ(poked.code, 0) << poked.err;
     EXPECT_EQ(poked.tick_and_hash(), two.tick_and_hash())
         << "an order reached the sim (or the clock ran) while frozen";
@@ -137,8 +138,8 @@ TEST(Inspect, TheCameraMovesWhileFrozenButTheBattleDoesNot) {
     if (kUnderThreadSanitizer) {
         GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
     }
-    const Ran still = play(6, {"--inspect", "--key", "3", "i"});
-    const Ran turned = play(6, {"--inspect", "--key", "3", "i", "--look", "5", "300", "0"});
+    const Ran still = play(6, {"--inspect", "--key", "3", "ctrl+i"});
+    const Ran turned = play(6, {"--inspect", "--key", "3", "ctrl+i", "--look", "5", "300", "0"});
     ASSERT_EQ(turned.code, 0) << turned.err;
     EXPECT_EQ(turned.tick_and_hash(), still.tick_and_hash());
     EXPECT_TRUE(turned.ppm != still.ppm) << "the mouse turned nothing: the eye did not move";
@@ -150,11 +151,11 @@ TEST(Inspect, LeavingPutsHimBackExactlyWhereTheBattleStood) {
     if (kUnderThreadSanitizer) {
         GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
     }
-    // I on frame 3, I again on frame 6: frames 3, 4 and 5 are frozen, so ten frames are seven
-    // ticks of battle -- the same battle, and the same picture, as seven frames with no pause. The
-    // mouse looks around on frame 4, and it must not have turned the turret.
-    const Ran paused = play(
-        10, {"--inspect", "--key", "3", "i", "--look", "4", "400", "-120", "--key", "6", "i"});
+    // Ctrl+I on frame 3, and again on frame 6: frames 3, 4 and 5 are frozen, so ten frames are
+    // seven ticks of battle -- the same battle, and the same picture, as seven frames with no
+    // pause. The mouse looks around on frame 4, and it must not have turned the turret.
+    const Ran paused = play(10, {"--inspect", "--key", "3", "ctrl+i", "--look", "4", "400", "-120",
+                                 "--key", "6", "ctrl+i"});
     // (The control is an UNARMED game: armed and not frozen, the HUD says nothing about it.)
     const Ran plain = play(7, {});
     ASSERT_EQ(paused.code, 0) << paused.err;
@@ -167,8 +168,8 @@ TEST(Inspect, TheBattleGoesOnFromTheNextTickAfterLeaving) {
     if (kUnderThreadSanitizer) {
         GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
     }
-    const Ran paused = play(8, {"--inspect", "--key", "3", "i", "--key", "5", "i"});
-    const Ran frozen_only = play(8, {"--inspect", "--key", "3", "i"});
+    const Ran paused = play(8, {"--inspect", "--key", "3", "ctrl+i", "--key", "5", "ctrl+i"});
+    const Ran frozen_only = play(8, {"--inspect", "--key", "3", "ctrl+i"});
     EXPECT_NE(paused.tick_and_hash(), frozen_only.tick_and_hash());
     EXPECT_NE(paused.tick_and_hash().find("tick 6,"), std::string::npos) << paused.out;
 }
@@ -191,8 +192,9 @@ TEST(Inspect, ADumpOfAPausedBattleReplaysTheSameAsThatOfAnUnpausedOne) {
         }
         return std::pair{std::move(ran), text};
     };
-    const auto [paused_run, paused_dump] = dumped(
-        10, {"--inspect", "--key", "3", "i", "--look", "4", "400", "0", "--key", "6", "i"});
+    const auto [paused_run, paused_dump]
+        = dumped(10, {"--inspect", "--key", "3", "ctrl+i", "--look", "4", "400", "0", "--key", "6",
+                      "ctrl+i"});
     const auto [plain_run, plain_dump] = dumped(7, {});
     ASSERT_EQ(paused_run.code, 0) << paused_run.err;
     ASSERT_FALSE(paused_dump.empty());
@@ -268,9 +270,12 @@ input::InputFrame pressing(std::int32_t scancode, bool ctrl = false) {
     return hands;
 }
 
+/// The key since G183: Ctrl+I. Plain I is the info panel's (tests/test_info_panel.cpp).
+input::InputFrame pressing_ctrl_i() { return pressing(input::kKeyI, true); }
+
 TEST(Inspector, UnarmedTheKeyStaysInTheFrameAndNothingChanges) {
     app::Inspector inspector{false};
-    input::InputFrame hands = pressing(input::kKeyI);
+    input::InputFrame hands = pressing_ctrl_i();
     EXPECT_FALSE(inspector.take_key(hands, some_eye()));
     EXPECT_FALSE(inspector.active());
     EXPECT_EQ(hands.keys.size(), 1U)
@@ -282,21 +287,21 @@ TEST(Inspector, ArmedTheKeyToggles_IsTakenOutOfTheFrame_AndEntersAtTheEyeHeHas) 
     app::Inspector inspector{true};
     EXPECT_FALSE(inspector.active());
     EXPECT_TRUE(inspector.notice(0).empty()) << "armed and not frozen: no hint that the key exists";
-    input::InputFrame hands = pressing(input::kKeyI);
+    input::InputFrame hands = pressing_ctrl_i();
     EXPECT_TRUE(inspector.take_key(hands, some_eye()));
     EXPECT_TRUE(hands.keys.empty());
     EXPECT_TRUE(inspector.active());
-    EXPECT_EQ(inspector.notice(7), "INSPECT  TICK 7  FROZEN  I RETURNS") << "the banner stays";
+    EXPECT_EQ(inspector.notice(7), "INSPECT  TICK 7  FROZEN  CTRL I RETURNS") << "the banner stays";
     EXPECT_EQ(inspector.camera().x, some_eye().x);
     EXPECT_EQ(inspector.camera().yaw, some_eye().yaw);
-    input::InputFrame again = pressing(input::kKeyI);
+    input::InputFrame again = pressing_ctrl_i();
     EXPECT_TRUE(inspector.take_key(again, some_eye()));
     EXPECT_FALSE(inspector.active());
     EXPECT_TRUE(inspector.notice(8).empty());
-    // Ctrl+I is not the key.
-    input::InputFrame ctrl = pressing(input::kKeyI, true);
-    EXPECT_FALSE(inspector.take_key(ctrl, some_eye()));
-    EXPECT_EQ(ctrl.keys.size(), 1U);
+    // Plain I is not the key (G183): it is the info panel's.
+    input::InputFrame plain = pressing(input::kKeyI);
+    EXPECT_FALSE(inspector.take_key(plain, some_eye()));
+    EXPECT_EQ(plain.keys.size(), 1U);
 }
 
 /// An eye riding a hull on a hillside: the hull's up leans off world up.
@@ -308,7 +313,7 @@ game::Camera eye_on_a_slope() {
 
 TEST(Inspector, EnteringFromASlopeIsLevel_WithTheSamePlaceAndHeading) {
     app::Inspector inspector{true};
-    input::InputFrame hands = pressing(input::kKeyI);
+    input::InputFrame hands = pressing_ctrl_i();
     ASSERT_TRUE(inspector.take_key(hands, eye_on_a_slope()));
     const game::Camera& cam = inspector.camera();
     EXPECT_EQ(cam.up, (math::Vec3{0.0F, 1.0F, 0.0F})) << "the world is level: no roll";
@@ -326,15 +331,15 @@ TEST(Inspector, LeavingGivesTheSeatBackItsOwnFrameAndAngles) {
     // entry is the hull's again, and a flat-ground entry is unchanged.
     app::Inspector inspector{true};
     const game::Camera seat = eye_on_a_slope();
-    input::InputFrame on = pressing(input::kKeyI);
+    input::InputFrame on = pressing_ctrl_i();
     ASSERT_TRUE(inspector.take_key(on, seat));
-    input::InputFrame off = pressing(input::kKeyI);
+    input::InputFrame off = pressing_ctrl_i();
     ASSERT_TRUE(inspector.take_key(off, seat));
     EXPECT_FALSE(inspector.active());
     EXPECT_EQ(seat.up, eye_on_a_slope().up);
     EXPECT_EQ(seat.yaw, eye_on_a_slope().yaw);
     EXPECT_EQ(seat.pitch, eye_on_a_slope().pitch);
-    input::InputFrame flat = pressing(input::kKeyI);
+    input::InputFrame flat = pressing_ctrl_i();
     ASSERT_TRUE(inspector.take_key(flat, some_eye()));
     EXPECT_EQ(inspector.camera().up, some_eye().up) << "flat ground enters as it always did";
 }
@@ -346,15 +351,15 @@ TEST(Inspector, TheEditModesFlyerMovesIt_AndNothingMovesWhileInactive) {
     fly.mouse_dx = 20.0F;
     inspector.fly(fly, 0.5F, 42, 256, 256, 64);
     EXPECT_EQ(inspector.camera().x, 0.0F) << "an inactive inspector flies nothing";
-    input::InputFrame on = pressing(input::kKeyI);
+    input::InputFrame on = pressing_ctrl_i();
     (void)inspector.take_key(on, some_eye());
     inspector.fly(fly, 0.5F, 42, 256, 256, 64);
     EXPECT_NE(inspector.camera().x, some_eye().x);
     EXPECT_NE(inspector.camera().yaw, some_eye().yaw);
     // Leave and enter again: it starts from the eye he has THEN, with no key held over.
-    input::InputFrame off = pressing(input::kKeyI);
+    input::InputFrame off = pressing_ctrl_i();
     (void)inspector.take_key(off, some_eye());
-    input::InputFrame back = pressing(input::kKeyI);
+    input::InputFrame back = pressing_ctrl_i();
     (void)inspector.take_key(back, some_eye());
     EXPECT_EQ(inspector.camera().x, some_eye().x);
     inspector.fly(input::InputFrame{}, 0.5F, 42, 256, 256, 64);
@@ -388,14 +393,14 @@ TEST(Inspector, ItSeesAnEnemyTheKnowledgeModelHidesAndOnlyWhileInspecting) {
     as_played.viewer_side = sim::Side::Player;
     const std::size_t hidden = game::build_scene(sim, as_played, {}).vertices.size();
     app::Inspector inspector{true};
-    input::InputFrame on = pressing(input::kKeyI);
+    input::InputFrame on = pressing_ctrl_i();
     (void)inspector.take_key(on, over);
     game::SceneOptions inspecting = as_played;
     inspector.look(inspecting);
     const std::size_t shown = game::build_scene(sim, inspecting, {}).vertices.size();
     EXPECT_LT(hidden, shown) << "the fog hid nothing from this eye, so this proves nothing";
     // Back in the game the options are the ones he played with: hidden again.
-    input::InputFrame off = pressing(input::kKeyI);
+    input::InputFrame off = pressing_ctrl_i();
     (void)inspector.take_key(off, over);
     EXPECT_FALSE(inspector.active());
     EXPECT_EQ(game::build_scene(sim, as_played, {}).vertices.size(), hidden);
@@ -424,7 +429,7 @@ TEST(Inspector, ItsMapShowsTheEnemyAndThePlayersOwnDoesNot) {
         return count / 6U;
     };
     app::Inspector inspector{true};
-    input::InputFrame on = pressing(input::kKeyI);
+    input::InputFrame on = pressing_ctrl_i();
     (void)inspector.take_key(on, some_eye());
 
     game::SceneOptions map;

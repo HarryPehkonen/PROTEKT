@@ -9,7 +9,7 @@ bool Inspector::take_key(input::InputFrame& hands, const game::Camera& eye) {
         return false;
     }
     const auto is_key = [](const input::KeyEvent& key) {
-        return key.scancode == input::kKeyI && !key.ctrl && !key.alt;
+        return key.scancode == input::kKeyI && key.ctrl && !key.alt;
     };
     bool changed = false;
     for (const input::KeyEvent& key : hands.keys) {
@@ -49,7 +49,7 @@ void Inspector::look(game::SceneOptions& options) const {
 }
 
 std::string Inspector::notice(sim::Tick tick) const {
-    return active_ ? "INSPECT  TICK " + std::to_string(tick) + "  FROZEN  I RETURNS"
+    return active_ ? "INSPECT  TICK " + std::to_string(tick) + "  FROZEN  CTRL I RETURNS"
                    : std::string{};
 }
 

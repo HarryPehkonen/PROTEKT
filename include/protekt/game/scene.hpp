@@ -1739,6 +1739,12 @@ struct SceneOptions {
     /// default) locks nothing, so a frame that never heard of the field is byte-identical. Filled
     /// by the app from the session.
     sim::UnitId readout_lock{};
+    /// THE INFO PANEL (`I`, G183, see game/info_panel.hpp): its lines, one row each, drawn on a
+    /// plate at the right of the frame under the command row; the first two (the name, and whose it
+    /// is) in the side's colour, `info_own`. NOT owned. Empty (the default) draws none of it, so a
+    /// frame that never heard of the field is byte-identical.
+    std::span<const std::string> info_lines{};
+    bool info_own{false};
     /// The world map (N4), drawn last over everything: the whole world as a square, your own
     /// assets and your nav marks. Off by default, so a frame that never heard of it is unchanged.
     bool show_world_map{false};

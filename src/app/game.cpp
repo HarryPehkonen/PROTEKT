@@ -44,6 +44,7 @@
 #include "protekt/game/cap_notice.hpp"
 #include "protekt/game/deploy_aim.hpp"
 #include "protekt/game/flashes.hpp"
+#include "protekt/game/info_panel.hpp"
 #include "protekt/game/kick.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/nav_marks.hpp"
@@ -154,6 +155,7 @@ struct Options {
     struct KeyPress {
         std::uint32_t frame{};
         std::int32_t scancode{};
+        bool ctrl{};
     };
     std::vector<KeyPress> key_presses{};
     bool press_ctrl{false};
@@ -234,8 +236,8 @@ struct Options {
     /// `--watch` (G98): BOTH sides run their script (`[script.alien]` and `[script.human]`), no
     /// orders are taken from anyone, and the hands only fly the camera (`Watcher`).
     bool watch{false};
-    /// `--inspect` (G118): ARMS the inspect key (I): freeze the battle, fly the camera, see every
-    /// unit, and come back to the same tick and hash. Without the flag the key is nobody's.
+    /// `--inspect` (G118): ARMS the inspect key (Ctrl+I): freeze the battle, fly the camera, see
+    /// every unit, and come back to the same tick and hash. Without the flag the key is nobody's.
     bool inspect{false};
     /// `--afterlife` (G135): when the seat he drives dies the camera is a free flyer (WASD, Q/E,
     /// Shift, the mouse) and X still hops into another of his vehicles. Off by default: THE ONE
@@ -276,9 +278,9 @@ struct Options {
     std::optional<std::uint32_t> slow_frame_ms{};
 };
 
-/// The scancode `--key` names: `space`, `tab`, `tilde`, `t`, `v`, `l`, `f1` to `f10`, in lower case
-/// and nothing else.
-bool parse_key_name(std::string_view name, std::int32_t& scancode) {
+/// The key `--key` names: `space`, `tab`, `tilde`, `t`, `v`, `l`, `f1` to `f10`, `ctrl+i`..., in
+/// lower case and nothing else.
+bool parse_key_name(std::string_view name, std::int32_t& scancode, bool& ctrl) {
     if (name == "space") {
         scancode = input::kKeySpace;
         return true;
@@ -311,8 +313,9 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode) {
         scancode = input::kKeyP; // the dump (G23)
         return true;
     }
-    if (name == "i") {
-        scancode = input::kKeyI; // the inspect key (G118); dead unless `--inspect` armed it
+    if (name == "i" || name == "ctrl+i") {
+        scancode = input::kKeyI; // the info panel (G183); with Ctrl, the inspect key (G118)
+        ctrl = name == "ctrl+i";
         return true;
     }
     if (name == "m") {
@@ -383,8 +386,9 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
      "G98: watch --scenario's [script.alien] and [script.human] fight each other: no orders, no "
      "fog for you, a free camera (WASD, Q/E, Shift, mouse; Esc leaves); G176: P writes a dump"},
     {"--inspect", "",
-     "G118: arm the I key: it freezes the battle (no tick, no order) and flies a free camera that "
-     "sees every unit, WASD Q/E Shift and the mouse; I again returns to the same tick and hash "
+     "G118: arm Ctrl+I: it freezes the battle (no tick, no order) and flies a free camera that "
+     "sees every unit, WASD Q/E Shift and the mouse; Ctrl+I again returns to the same tick and "
+     "hash "
      "(a development switch: it changes no rule)"},
     {"--afterlife", "",
      "G135: when the unit you drive dies the camera is yours: WASD Q/E Shift and the mouse fly it "
@@ -411,8 +415,7 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
     {"--press", "f11|ctrl+q|alt+enter", "press this key (on every frame, not only the first)"},
     {"--key", "FRAME NAME",
      "press a key on that frame: space, tab, tilde, f1-f10, t, v, escape, f12, minus, equals, p, "
-     "m, i "
-     "(repeatable)"},
+     "m, i, ctrl+i (repeatable)"},
     {"--digit", "FRAME N", "press number key 0-9 on that frame (repeatable)"},
     {"--nav", "FRAME", "press N on that frame, arming a nav mark (repeatable)"},
     {"--go", "FRAME", "press G on that frame (repeatable)"},
@@ -554,10 +557,10 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             std::string_view name;
             Options::KeyPress press;
             if (!next(value) || !next(name) || !parse_number(value, press.frame) || press.frame == 0
-                || !parse_key_name(name, press.scancode)) {
+                || !parse_key_name(name, press.scancode, press.ctrl)) {
                 err << "protekt-game: --key wants a frame number (1-based) and one of space, tab, "
                        "tilde, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, t, v, escape, f12, minus, "
-                       "equals, p, m, i\n";
+                       "equals, p, m, i, ctrl+i\n";
                 return 2;
             }
             options.key_presses.push_back(press);
@@ -1085,7 +1088,7 @@ public:
                             ? "the battle is frozen at tick " + std::to_string(sim_.tick())
                                   + ", hash " + std::to_string(sim_.state_hash())
                                   + "; fly with WASD Q/E Shift and the mouse, every unit is shown, "
-                                    "I returns"
+                                    "Ctrl+I returns"
                             : "back in the battle at tick " + std::to_string(sim_.tick())
                                   + ", hash " + std::to_string(sim_.state_hash()))
                     << '\n';
@@ -1099,6 +1102,13 @@ public:
         }
     }
     [[nodiscard]] bool inspecting() const noexcept { return inspect_.active(); }
+
+    /// G183 THE INFO PANEL'S KEYS: every key of the frame, before any reader takes one out.
+    void hear_info_keys(input::InputFrame& hands, std::ostream& out) {
+        const bool was = info_.open();
+        info_.hear(hands);
+        say_info_closed(was, out);
+    }
 
     /// THE SECONDS A FREE CAMERA FLIES THIS FRAME: a scripted frame is one tick's worth, a played
     /// one the wall clock since the last, capped. Read ONCE a frame, by the loop, for both free
@@ -1219,6 +1229,13 @@ public:
         const bool top_menu
             = !session_.go_armed() && !session_.attack_armed() && !session_.tilde_steps()
               && menu_for(sim_, session_, scene_options, session_.attack_armed()).empty();
+        if (info_.answer(sim_, scene_options)) { // G183: `I`, on what the crosshair is on
+            out << "protekt-game: info: ";
+            for (std::size_t i = 0; i < info_.lines().size(); ++i) {
+                out << (i == 0 ? "" : ", ") << info_.lines()[i];
+            }
+            out << '\n';
+        }
         input::InputFrame rest = hands;
         if (!afterlife_.active()) { // a dead seat opens no menu: the session reads only its X
             rest.keys = nav_menu_.handle(hands.keys, nav_marks_, game::nav_aim(sim_, scene_options),
@@ -1395,7 +1412,7 @@ public:
     /// The frame, as of now. The hover advances once per tick the sim has run, off the sim's own
     /// counter, from the ground under the tank where it now stands. A dead player has no hull to
     /// float.
-    game::Scene scene(game::SceneOptions scene_options) {
+    game::Scene scene(game::SceneOptions scene_options, std::ostream& out) {
         if (inspect_.active()) {
             return inspect_scene(scene_options.extent);
         }
@@ -1448,6 +1465,12 @@ public:
         scene_options.weapon = session_.weapon();
         scene_options.assist_target = session_.assist_target();
         scene_options.readout_lock = session_.readout_lock();
+        // G183: the panel's clock and its lines, on the picture about to be drawn.
+        const bool reading = info_.open();
+        info_.look(sim_, scene_options);
+        say_info_closed(reading, out);
+        scene_options.info_lines = info_.lines();
+        scene_options.info_own = info_.own();
         // Spent while a trigger would launch nothing: reloading, or a turret not yet mounted.
         scene_options.reloading = game::trigger_spent(sim_, driven);
         scene_options.shell_bursts = &shell_bursts_;
@@ -1593,6 +1616,7 @@ private:
     game::BattleStats stats_;
     /// G118: the inspect key's state and the free camera. A view: never in the sim or its hash.
     Inspector inspect_;
+    game::InfoPanel info_; ///< G183: `I`'s panel. A view, like the readout.
     /// G135: `--afterlife`'s free camera, and the eye the battle had while the seat still lived.
     Afterlife afterlife_;
     game::Camera living_eye_{};
@@ -1626,6 +1650,12 @@ private:
     InputTrack input_track_;
     DumpSource map_source_;
     DumpSource scenario_source_;
+
+    void say_info_closed(bool was_open, std::ostream& out) const {
+        if (was_open && !info_.open()) {
+            out << "protekt-game: info closed at tick " << sim_.tick() << '\n';
+        }
+    }
 
     void refresh_row() {
         row_.update(sim_, sim::Side::Player, nav_marks_.marks().size(), session_.driven(),
@@ -1663,7 +1693,7 @@ void script_hands(const Options& options, std::uint32_t frame, input::InputFrame
     }
     for (const Options::KeyPress& press : options.key_presses) {
         if (press.frame == frame + 1) {
-            hands.keys.push_back(input::KeyEvent{press.scancode, true, false});
+            hands.keys.push_back(input::KeyEvent{press.scancode, true, false, press.ctrl});
         }
     }
     // The doc promises one key on the FIRST frame, and the flag's purpose is a single scripted
@@ -1801,6 +1831,7 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
             extra(frame, hands);
         }
         game.read_fly_clock();
+        game.hear_info_keys(hands, out);   // G183: any key closes the panel, so before all of them
         game.take_inspect_key(hands, out); // G118: before every other key reads the frame
         game.take_afterlife(hands);        // G135: a dead seat's eye; the flag off reads nothing
         if (!game.inspecting() && edit_door(hands)) { // no editing under a frozen eye
@@ -1842,7 +1873,7 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
         record.step_ms = clock.lap();
         game.announce(out);
         clock.skip();
-        const game::Scene scene = game.scene(scene_options);
+        const game::Scene scene = game.scene(scene_options, out);
         record.prep_ms = clock.lap();
         ask_for_the_capture(presenter, options, frame);
         const bool drawn = presenter.present(scene, options.seed, game.tick());
@@ -2177,6 +2208,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     }
     if (options.help) {
         print_help(out, kGameHelp);
+        out << "\nKeys on what you see (README.md has them all):\n" << look_keys_help("  ");
         // G124: THE STANCE TABLE, from the one table the parser reads (`sim::kPostures`).
         out << "\nStances (a --scenario file's `stance` key, in [human] / [alien] or a group; "
                "a group's\noutranks its side's; none anywhere is its kind's own:\na service pod "

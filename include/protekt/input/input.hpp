@@ -22,9 +22,9 @@ enum class MouseButton : std::uint8_t { Left, Right, Middle };
 inline constexpr std::int32_t kKey1 = 30; ///< "1"; "2".."9" follow, 31-38
 inline constexpr std::int32_t kKey0 = 39; ///< "0"; it follows "9" in the HID table
 inline constexpr std::int32_t kKeyG = 10;
-/// I: THE INSPECT KEY (G118) -- freezes the battle and frees the camera, but only when `--inspect`
-/// armed it. Chosen because nothing else has it: not a movement key (WASD, Q, E), not a command
-/// letter (G N P R T V L M), and not near W A S D E, so it is not pressed by accident in a fight.
+/// I: THE INFO PANEL (G183) on the unit under the crosshair; with Ctrl, THE INSPECT KEY (G118),
+/// which freezes the battle and frees the camera, but only when `--inspect` armed it. Not near
+/// W A S D E, so it is not pressed by accident in a fight.
 inline constexpr std::int32_t kKeyI = 12;
 /// L: THE HEADLIGHTS' SWITCH (G68). His own lamps with nothing selected, the selection's with one.
 inline constexpr std::int32_t kKeyL = 15;
@@ -82,7 +82,7 @@ struct KeyEvent {
     std::int32_t scancode{};
     bool pressed{};
     bool shift{}; ///< Shift was held: Shift-Tab cycles the other way
-    bool ctrl{};  ///< Ctrl was held: Ctrl+Q quits, and nothing else uses it yet
+    bool ctrl{};  ///< Ctrl was held: Ctrl+Q quits, Ctrl+I inspects (G183)
     bool alt{};   ///< Alt was held, for Alt+Enter as a second way to ask for full screen
     /// The keyboard's own auto-repeat of a key still held down, not a new press (G159). Everything
     /// may ignore this but what must not take ONE long press for two: the edit mode's way out.

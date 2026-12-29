@@ -148,6 +148,7 @@ add_library(protekt_game STATIC
     src/game/stats.cpp
     src/game/nav_marks.cpp
     src/game/cap_notice.cpp
+    src/game/info_panel.cpp
     src/game/site_sweep.cpp
     src/game/row.cpp
     src/game/kind_icon.cpp
@@ -462,6 +463,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_both_sides.cpp
         tests/test_mission.cpp
         tests/test_inspect.cpp
+        tests/test_info_panel.cpp
         tests/test_afterlife.cpp
         tests/test_situation_report.cpp
         tests/test_situations.cpp

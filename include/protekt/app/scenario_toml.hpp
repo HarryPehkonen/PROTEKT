@@ -216,6 +216,9 @@ struct TableSpec {
 /// what it does -- from `sim::kPostures`, for the `--help` pages.
 [[nodiscard]] std::string stance_help(std::string_view indent);
 
+/// G183: the two keys on `I`, a line each, for `--help` and the template: one text, one place.
+[[nodiscard]] std::string look_keys_help(std::string_view indent);
+
 /// load_scenario_data over the contents of the file at `path`. A file that cannot be read is an
 /// error like any other.
 [[nodiscard]] ScenarioParse load_scenario_file(const std::string& path);

@@ -16,9 +16,9 @@ namespace protekt::app {
 /// everything, suspended in time. No editing, no movement, just looking around."
 ///
 /// IT IS NOT A CHEAT: it changes no rule and grants no resource, it freezes the clock and moves
-/// the eye -- hence the name. `--inspect` ARMS it; the key (`input::kKeyI`) TOGGLES it, and with
-/// the flag absent the key is nobody's: it stays in the frame, untouched, for whatever read it
-/// before.
+/// the eye -- hence the name. `--inspect` ARMS it; the key (Ctrl+I since G183: plain I is the info
+/// panel's) TOGGLES it, and with the flag absent the key is nobody's: it stays in the frame,
+/// untouched, for whatever read it before.
 ///
 /// While `active()` the owner steps no tick, takes no order and records no hands; the camera is a
 /// `FlyCamera` (the edit mode's and the watch's own), and the picture is told to be THE OBSERVER's
