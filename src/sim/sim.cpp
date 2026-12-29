@@ -817,8 +817,11 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         if (const auto* o = std::get_if<orders::SetPosture>(&order.payload)) {
             // G126: the stance menu's choice, through the setter the file's `stance` uses -- and
             // WRITTEN for this unit, as a group's stance is, so a posted scavenger's default is
-            // off once he has said what it does.
-            take_posture(unit, o->posture, true);
+            // off once he has said what it does. G187: a turret's menu has no such row, so only an
+            // older save's log says this to one; it is no word of the file's for the trace.
+            if (!is_turret(unit.kind)) {
+                take_posture(unit, o->posture, true);
+            }
         }
         break;
     case OrderKind::SetFleeOn:
@@ -4901,6 +4904,10 @@ Posture acting_posture(const Unit& unit) noexcept {
 }
 
 void take_posture(Unit& unit, Posture posture, bool written) noexcept {
+    if (is_turret(unit.kind)) { // G187: it has no stance: it stands and shoots
+        unit.posture_ignored = posture;
+        posture = Posture::Stand;
+    }
     const bool has_it = works_on(unit.kind, posture) || shields(unit.kind, posture);
     // A unit on its posture's OWN errand (a walk to a sighting, the return leg, a flight) stops
     // it: that walk was the old posture's. An errand an ORDER gave it is its order's and runs on.
@@ -6689,6 +6696,7 @@ void Sim::step(StepTimings* timings) {
         units_[i].target_choice = scenario_.target_choices.at(side); // G163
         count_one(tally_.at(side).built); // G162: for a plan's `when = "unit_built"`
     }
+    note_ignored_stances();
     // G125: the hits this step's damage made, for the postures that answer them (`posture_hits`).
     posture_hits(units_, impacts_, scenario_.seed);
     // G127: and for a side's plan that waits on being hit (`when = "attacked"`).
@@ -6777,6 +6785,18 @@ WarOutcome Sim::war_outcome() const noexcept {
 }
 
 std::uint64_t Sim::seed() const noexcept { return scenario_.seed; }
+
+void Sim::note_ignored_stances() {
+    if (!stance_sink_) {
+        return;
+    }
+    for (Unit& unit : units_) {
+        if (unit.posture_ignored != Posture::Stand) {
+            stance_sink_(StanceNote{tick_, unit.id, unit.posture_ignored, unit.posture_written});
+            unit.posture_ignored = Posture::Stand; // said once
+        }
+    }
+}
 
 bool posture_governs(UnitKind kind, Posture posture) noexcept {
     const PostureRow& row = posture_row(posture);

@@ -976,6 +976,10 @@ public:
         sim_.build_notes([out](const sim::BuildNote& note) {
             *out << '[' << note.tick << "] " << sim::build_note_line(note) << '\n';
         });
+        // G187: and a turret its file gave a stance, which it has not got.
+        sim_.stance_notes([out](const sim::StanceNote& note) {
+            *out << '[' << note.tick << "] " << sim::stance_note_line(note) << '\n';
+        });
     }
     /// G118: how big the world is, for the free camera's limits (the report and the script watch
     /// are told the same by their own calls).

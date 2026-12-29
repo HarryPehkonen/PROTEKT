@@ -290,4 +290,10 @@ std::string build_note_line(const BuildNote& note) {
     return line;
 }
 
+std::string stance_note_line(const StanceNote& note) {
+    return "stance: turret " + std::to_string(note.unit.value) + " ignores "
+           + (note.group ? "its group's" : "the side's") + " \""
+           + std::string(posture_row(note.asked).name) + "\": a turret stands";
+}
+
 } // namespace protekt::sim

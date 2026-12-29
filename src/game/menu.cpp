@@ -449,16 +449,17 @@ constexpr std::array<std::string_view, 9> kPanelKeys{"1", "2", "3", "4", "5", "6
     return row;
 }
 
-/// Whether `subject`'s menu carries `8 Stance`: every subject that is a hull which can drive.
+/// Whether `subject`'s menu carries `8 Stance`: every subject that is a hull which can drive, but
+/// not the turret's, which has no stance (G187).
 [[nodiscard]] bool subject_takes_stance(MenuSubject subject) noexcept {
     switch (subject) {
     case MenuSubject::Recycler:
     case MenuSubject::Harvester:
-    case MenuSubject::Turret:
     case MenuSubject::Vehicle:
     case MenuSubject::ServiceTruck:
     case MenuSubject::Constructor:
         return true;
+    case MenuSubject::Turret: // G187: it stands, and there is nothing to choose
     case MenuSubject::None:
     case MenuSubject::Deployment:
     case MenuSubject::Factory:
@@ -856,12 +857,16 @@ std::string flee_on_text(int per_cent) {
 bool takes_stance(sim::UnitKind kind) noexcept {
     // A stance moves a hull or nothing (`posture_governs` asks the same two facts per row): a kind
     // that cannot drive is never offered one, and a deployed scavenger takes no order at all.
-    return kind != sim::UnitKind::DeployedScavenger && sim::profile(kind).mobile
-           && sim::spec_of(kind).max_speed.raw > 0;
+    // G187: nor has a turret one, up or on its wheels.
+    return kind != sim::UnitKind::DeployedScavenger && !sim::is_turret(kind)
+           && sim::profile(kind).mobile && sim::spec_of(kind).max_speed.raw > 0;
 }
 
 bool offers_stance(sim::UnitKind kind, sim::Posture posture) noexcept {
     switch (kind) {
+    case sim::UnitKind::Turret: // G187: it has no stance
+    case sim::UnitKind::DeployedTurret:
+        return false;
     case sim::UnitKind::Constructor:
     case sim::UnitKind::Recycler:
         return posture == sim::Posture::Stand || posture == sim::Posture::Withdraw;

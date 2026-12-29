@@ -75,4 +75,10 @@ namespace protekt::sim {
 ///   3 replans spent, no nearer for 300 ticks: the order ends, the site stays to be cancelled
 [[nodiscard]] std::string build_note_line(const BuildNote& note);
 
+/// G187: ONE LINE for a `StanceNote`, the form `--script-trace` carries (the caller prefixes
+/// `[tick] `):
+///   stance: turret 12 ignores the side's "seek": a turret stands
+///   stance: turret 12 ignores its group's "seek": a turret stands
+[[nodiscard]] std::string stance_note_line(const StanceNote& note);
+
 } // namespace protekt::sim

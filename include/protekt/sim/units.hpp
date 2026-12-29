@@ -570,6 +570,10 @@ struct Unit {
     /// hash: it is a function of the scenario text and the command log, both of which a dump
     /// carries. `Stand` (zero) for every unit of every battle before G124.
     Posture posture{};
+    /// G187: the stance the FILE asked of a turret, which has none (`take_posture`); `Stand` when
+    /// it asked for nothing else, and once `Sim::stance_notes` has said so. For the trace alone: no
+    /// rule reads it, and it is neither hashed nor dumped.
+    Posture posture_ignored{};
     /// G124: where the posture's errand stands (`PostureLeg`). Hashed, and written by the dump,
     /// only for a unit whose posture is not `Stand`, so a battle with no stance in it hashes and
     /// dumps exactly as it did before there was one.
@@ -729,7 +733,8 @@ inline constexpr int kSafetyTiles = 20;
 /// G165/G166: what a SIDE's `stance` (none: the side wrote none) makes of a unit whose group wrote
 /// none. THE SIDE'S STANCE IS FOR ITS GUNS: no word of it reaches a worker, which takes its group's
 /// stance, the menu's, or its kind's default. "The tanks stand" (`[alien] stance = "stand"`) must
-/// not idle that side's economy by accident.
+/// not idle that side's economy by accident. A turret is ASKED here like any gun; that it has no
+/// stance (G187) is `take_posture`'s rule, which every path goes through.
 [[nodiscard]] constexpr Posture posture_under_side(UnitKind kind,
                                                    std::optional<Posture> side) noexcept {
     return side.has_value() && !is_worker(kind) ? *side : default_posture(kind);

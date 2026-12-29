@@ -709,13 +709,18 @@ moves neither.
 - It does not flee. When its own radar is clear it goes back to its post, whether or not the friend is mended, and **a
   move order moves the post**. At its post it stands by: a scavenger on `defend` fetches no scrap and takes no pool.
 
-**WHAT A UNIT DOES WHEN NOBODY SAID (G165).** With no `stance` for its group, a unit that carries a gun takes its
+**WHAT A UNIT DOES WHEN NOBODY SAID (G165).** With no `stance` for its group, a unit that carries a gun (but a turret, G187) takes its
 side's, and with none there it stands, at `flee_on` 25. **A side's `stance` is for its guns (G166)**: no unarmed vehicle
 takes it, so `[alien] stance = "stand"` does not idle that side's economy. Those take their KIND's: a
 **service pod is on `bolt`**; a **scavenger, service truck, recycler, Constructor and tug are on `withdraw`**, and
 all six run at the first scratch (`flee_on` 100). An order suspends such a
 default and does not end it: the worker obeys while the order lasts, and from then on it is posted where the
 order left it. Write `stance = "stand"` for its group (or `8 1 STAND`) for one that must stay put under fire.
+
+**A TURRET HAS NO STANCE (G187).** On its wheels or deployed it stands where it was put and shoots what comes into its
+reach. A side's or a group's `stance` is for the units beside it: a group of tanks and turrets on `seek` sends the
+tanks and leaves the turrets. That is no error; `--script-trace` says it once a turret (`stance: turret 12 ignores
+the side's "seek": a turret stands`). Its menu has no `8 Stance`. An order still moves it: a deployed one comes down first.
 
 **THE POST AND THE RETURN LEG (G125).** Every stance but `stand` and `hunt` has a POST: where the unit stood
 when the battle began (or where its factory made it), moved by a guard order -- a `[[script.holds]]` entry is
@@ -742,8 +747,8 @@ reach: no unit goes anywhere for it, and a target that is NAMED (an attack order
 side's `target` is also its wave units' and what its factory makes. The scripted commander, which names a
 target for every unit it sends, names it by the unit's own `target`. There is no menu row for it.
 
-**SETTING A STANCE IN PLAY (G126).** Select any unit of yours that can drive (a tank, a turret, a
-scavenger, a truck, a Constructor, an undeployed recycler) and its menu has **`8 Stance`**, its right
+**SETTING A STANCE IN PLAY (G126).** Select any unit of yours that can drive (a tank, a
+scavenger, a truck, a Constructor, an undeployed recycler; not a turret, G187) and its menu has **`8 Stance`**, its right
 column naming the stance it is on now (`STAND`, `HUNT`, ...) or **`MIXED`** when the selected units are not
 all on one. `8` opens the STANCE panel, numbered **1 STAND, 2 SEEK, 3 HUNT, 4 LEASH, 5 RETALIATE, 6 DEFEND,
 7 WITHDRAW, 9 BOLT**, less the rows that mean nothing to the kind (G165): an armed unit has no BOLT, a Constructor

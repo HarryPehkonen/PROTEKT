@@ -295,7 +295,8 @@ static_assert(ladder_covers_the_table(), "every posture has a key of its own");
 /// kind is hidden, not drawn inert: an armed unit has no `bolt` (it has a gun to answer with); a
 /// Constructor and a wheeled recycler have `stand` and `withdraw` only; a service pod and a tug,
 /// which have no work to go after (G166), those and `bolt`; the scavenger and the service truck
-/// have every row. It is the MENU's question: a scenario file may name any row for any unit.
+/// have every row. G187: a turret has none: it stands. It is the MENU's question: a scenario file
+/// may name any row for any unit.
 [[nodiscard]] bool offers_stance(sim::UnitKind kind, sim::Posture posture) noexcept;
 /// The `flee_on` choices, per cent of the hull, in key order: 1 is 10, 5 is 100 (the coward), and
 /// 6 is NEVER (G148) -- last, so the five he knew kept their keys.
@@ -334,7 +335,8 @@ struct StanceSummary {
 stance_summary(const sim::Sim& sim, std::span<const sim::UnitId> selected, sim::UnitId driven);
 
 /// Whether a unit of `kind` is offered a stance: anything that can drive (a stance moves a hull or
-/// nothing). Buildings, sites and a deployed scavenger (which takes no order at all) are not.
+/// nothing) but a turret, which has none (G187). Buildings, sites and a deployed scavenger (which
+/// takes no order at all) are not.
 [[nodiscard]] bool takes_stance(sim::UnitKind kind) noexcept;
 
 /// A posture as the menu and the HUD write it: the file's word in capitals, "LEASH".

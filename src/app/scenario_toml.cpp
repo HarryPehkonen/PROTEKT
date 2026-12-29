@@ -120,7 +120,8 @@ constexpr std::array<KeySpec, 9> kGroupKeys{{
      Shape::Stance,
      "G124: what the group's units do with what they KNOW; outranks the side's [human]/[alien] "
      "stance (left out: the side's, and with none there either 'stand'; an unarmed vehicle never "
-     "takes the side's: a service_pod bolts, the others withdraw). 'seek', 'hunt' and 'leash' send "
+     "takes the side's: a service_pod bolts, the others withdraw). A turret has no stance: it "
+     "stands and shoots, whatever is written. 'seek', 'hunt' and 'leash' send "
      "a scavenger to scrap and pools and a service_truck to hurt friends",
      {"", "\"stand\"", ""}},
     {"leash",
@@ -215,7 +216,8 @@ constexpr std::array<KeySpec, 6> kSideKeys{{
      "for its GUNS: every armed unit of the side whose group names no stance of its own, its wave "
      "units and what its factory makes (left out: they stand). No unarmed vehicle takes it, so "
      "'stand' here never idles the side's economy: each keeps its kind's own (a service_pod bolts, "
-     "the others withdraw) unless its group names one. An order (a wave, a hold, a click) outranks "
+     "the others withdraw) unless its group names one. A turret has no stance: it stands and "
+     "shoots, whatever is written. An order (a wave, a hold, a click) outranks "
      "a written stance for good",
      {"\"stand\"", "", ""}},
     {"target",

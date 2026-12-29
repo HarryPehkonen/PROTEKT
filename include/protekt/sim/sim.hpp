@@ -157,6 +157,11 @@ protected:
 /// and a posture with a post (`posture_has_post`) is posted here. `written` is whether it was said
 /// for THIS unit (its group's stance, or his menu), which is what turns a posted scavenger's
 /// `withdraw` default off. For a fresh unit it is exactly what the spawn path always did.
+///
+/// G187: A TURRET HAS NO STANCE (Harri: "default to "stand" when built"). Plain or deployed, it is
+/// on `Stand` whatever `posture` says, so no side, group, save or order can send one looking for
+/// the enemy; it shoots what comes into its reach. What it was asked is kept for the trace
+/// (`Unit::posture_ignored`).
 void take_posture(Unit& unit, Posture posture, bool written) noexcept;
 
 /// G126: THE ONE `flee_on` SETTER, for the file's `flee_on` and the menu's `orders::SetFleeOn`:
@@ -521,6 +526,17 @@ struct BuildNote {
 };
 using BuildSink = std::function<void(const BuildNote&)>;
 
+/// G187: A TURRET THAT WAS ASKED TO TAKE A STANCE, and stands (`take_posture`): `asked` is what its
+/// group's `stance` said (`group`), or its side's. Told ONCE a turret, at the end of the first tick
+/// it is on the board with a sink set. An observer's: never hashed, never replayed.
+struct StanceNote {
+    std::uint32_t tick{};
+    UnitId unit{};
+    Posture asked{};
+    bool group{false};
+};
+using StanceSink = std::function<void(const StanceNote&)>;
+
 class Sim final : public OrderSink {
 public:
     [[nodiscard]] static Sim create(const Scenario& scenario);
@@ -656,6 +672,10 @@ public:
     /// Writes nothing to the state. An empty `sink` turns it off.
     void build_notes(BuildSink sink) { build_sink_ = std::move(sink); }
 
+    /// G187: from now on `sink` is handed each `StanceNote`. Writes nothing a rule reads. An empty
+    /// `sink` turns it off.
+    void stance_notes(StanceSink sink) { stance_sink_ = std::move(sink); }
+
     /// A hash of the ENTIRE simulation state that can be replayed (units, projectiles and tick).
     /// The determinism oracle: a replay must reproduce it exactly, on any machine.
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
@@ -718,6 +738,8 @@ private:
     ScavengeSink scavenge_sink_{}; ///< G133: an observer's, as the trace is
     DeploySink deploy_sink_{};     ///< G137: likewise
     BuildSink build_sink_{};       ///< G142: likewise
+    StanceSink stance_sink_{};     ///< G187: likewise
+    void note_ignored_stances();
     UnitId trace_only_{};
     std::uint32_t trace_from_{};
     /// `collected`'s tally, per `Side`. Not hashed.

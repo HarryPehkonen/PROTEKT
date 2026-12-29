@@ -473,8 +473,8 @@ constexpr std::string_view kIdlers{"1 STAND, 7 WITHDRAW, 8 Flee On, 9 BOLT"};
 [[nodiscard]] std::string eight() { return std::string{kSeven} + ", 9 BOLT"; }
 
 TEST(UnarmedMenu, EachKindIsOfferedExactlyItsRows) {
-    for (const UnitKind kind : {UnitKind::Tank, UnitKind::Turret, UnitKind::Scout,
-                                UnitKind::MortarBike, UnitKind::Bomber}) {
+    for (const UnitKind kind :
+         {UnitKind::Tank, UnitKind::Scout, UnitKind::MortarBike, UnitKind::Bomber}) {
         EXPECT_EQ(panel_of(rig_of({kind})), kSeven) << sim::spec_of(kind).name;
     }
     for (const UnitKind kind : {UnitKind::Scavenger, UnitKind::ServiceTruck}) {

@@ -697,8 +697,9 @@ TEST(Menu, ATurretOwnsTheVehiclesRowsAndTwoOfItsOwn) {
     in.group = true;
     in.deployed = true;
     const std::vector<MenuRow> rows = menu_rows(in);
-    const std::vector<std::string> want{"SPACE", "TAB", "~", "1", "2", "3", "4",
-                                        "5",     "6",   "7", "8", "9", "0"}; // 8: G126's Stance
+    // No 8: a turret has no stance (G187).
+    const std::vector<std::string> want{"SPACE", "TAB", "~", "1", "2", "3",
+                                        "4",     "5",   "6", "7", "9", "0"};
     ASSERT_EQ(keys_of(rows), want);
     EXPECT_EQ(row_for(rows, "1")->verb, "Follow Me");
     EXPECT_EQ(row_for(rows, "2")->verb, "Go to Nav");
@@ -707,13 +708,17 @@ TEST(Menu, ATurretOwnsTheVehiclesRowsAndTwoOfItsOwn) {
     EXPECT_EQ(row_for(rows, "6")->verb, "Defend");
     EXPECT_EQ(row_for(rows, "7")->verb, "Undeploy");
     EXPECT_EQ(row_for(rows, "0")->verb, "Recycle");
-    // Every row a vehicle has is there, key for key and verb for verb: no new vocabulary.
+    // Every row a vehicle has but `8 Stance` is there, key for key and verb for verb: no new
+    // vocabulary.
     const std::vector<MenuRow> vehicle = menu_rows([] {
         MenuInput v = query(MenuSubject::Vehicle);
         v.group = true;
         return v;
     }());
     for (const MenuRow& row : vehicle) {
+        if (row.verb == kVerbStance) {
+            continue;
+        }
         ASSERT_NE(row_for(rows, row.key), nullptr) << row.key;
         EXPECT_EQ(row_for(rows, row.key)->verb, row.verb) << row.key;
     }
