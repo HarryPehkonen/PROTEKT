@@ -1751,9 +1751,11 @@ bool edit_door(const input::InputFrame& hands) {
     });
 }
 
-/// G58: a capture is the LAST frame, so only that frame's pixels are copied out of the GPU.
+/// G58: a capture is the LAST frame, so only that frame's pixels are copied out of the GPU. With no
+/// `--frames` the player ends the run and any frame may prove to be the last, so (G182, when the
+/// window stopped reading every frame back) each one is asked for: that is what `--capture` costs.
 void ask_for_the_capture(GamePresenter& presenter, const Options& options, std::uint32_t frame) {
-    if (!options.capture.empty() && options.frames != 0 && frame + 1 == options.frames) {
+    if (!options.capture.empty() && (options.frames == 0 || frame + 1 == options.frames)) {
         presenter.request_pixels();
     }
 }
@@ -1766,7 +1768,7 @@ PhaseEnd play(Game& game, GamePresenter& presenter, const Options& options, std:
     // G64: a headless run is read by eye through this log, so it is on there by default too -- a
     // scripted WINDOWED run (--frames N, a capture) stays quiet unless asked, as before. In
     // headless `present` is the offscreen render (record, submit, wait, readback if asked) and
-    // there is no swapchain: its blit/resize columns are honestly zero, and `present` is NOT a
+    // there is no swapchain: its resize/acq/show columns are honestly zero, and `present` is NOT a
     // presentation.
     const bool logs_by_default = options.frames == 0 || options.headless;
     const SlowFrameLog slow_log(

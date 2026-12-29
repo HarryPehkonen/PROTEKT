@@ -1,16 +1,27 @@
-// The only translation unit in the project that includes <vulkan/...>.
+// Everything PROTEKT draws, it draws here: one Vulkan device, a scene colour image and a depth
+// image, and three render passes.
 //
-// Headless: a scene colour image and a depth image, three render passes, and a copy of the result
-// into a host-visible buffer. No window, no surface, no swapchain.
+// TWO WAYS OUT, chosen once, when the renderer is made (G182). HEADLESS (`create`): the frame ends
+// in an image of the renderer's own, and a caller that asks gets it copied into host memory. No
+// window, no surface, no swapchain. ON A SURFACE (`create_on_surface`, for the window): the last
+// two passes draw into the SWAPCHAIN'S image and it is presented from there -- the frame never
+// leaves the device. A frame somebody asked the pixels of is also copied out of that same image, so
+// a capture is what was shown. The device, the pipelines, the passes and `render_frame` are the
+// same code in both; the seam to the window is surface.hpp.
 //
 // THE THREE PASSES. (1) The WORLD is drawn into an offscreen colour image with the depth buffer.
-// (2) One fullscreen pass reads that image and writes an FXAA-smoothed copy (post.frag). (3) The
+// (2) One fullscreen pass reads that image and writes an FXAA-smoothed copy (post.frag) into the
+// headless image or the swapchain's. (3) The
 // HUD is drawn on top of the smoothed copy, against the world's depth buffer reloaded, so a panel,
 // glyph, dot or reticle is never softened and depth between the HUD and the world behaves exactly
 // as it did when both were one draw. The boundary is `Scene::world_vertex_count`.
 #include "protekt/render/renderer.hpp"
 #include "protekt/render/icd.hpp"
+#include "protekt/render/pixels.hpp"
 #include "protekt/render/vulkan_report.hpp"
+
+#include "surface.hpp"
+#include "swapchain.hpp"
 
 #include "protekt/game/lamps.hpp"
 #include "protekt/game/scene.hpp"
@@ -31,6 +42,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -216,7 +228,12 @@ struct Candidate {
 };
 
 /// Every device with a graphics queue, discrete first, then integrated, then everything else.
-std::vector<Candidate> enumerate_candidates(VkInstance instance, std::string& error) {
+///
+/// With a `surface`, only the devices one of whose graphics queues can also PRESENT to it, on that
+/// queue; discrete first and then by name, so the choice does not depend on enumeration order (on
+/// an Optimus laptop the discrete GPU is NOT device 0).
+std::vector<Candidate> enumerate_candidates(VkInstance instance, VkSurfaceKHR surface,
+                                            std::string& error) {
     std::uint32_t count = 0;
     VkResult r = vkEnumeratePhysicalDevices(instance, &count, nullptr);
     if (r != VK_SUCCESS) {
@@ -244,7 +261,16 @@ std::vector<Candidate> enumerate_candidates(VkInstance instance, std::string& er
         vkGetPhysicalDeviceQueueFamilyProperties(handle, &family_count, families.data());
         std::uint32_t family = family_count;
         for (std::uint32_t i = 0; i < family_count; ++i) {
-            if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0U) {
+            if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0U) {
+                continue;
+            }
+            VkBool32 presents = VK_TRUE;
+            if (surface != VK_NULL_HANDLE
+                && vkGetPhysicalDeviceSurfaceSupportKHR(handle, i, surface, &presents)
+                       != VK_SUCCESS) {
+                presents = VK_FALSE;
+            }
+            if (presents == VK_TRUE) {
                 family = i;
                 break;
             }
@@ -268,10 +294,18 @@ std::vector<Candidate> enumerate_candidates(VkInstance instance, std::string& er
     const auto rank = [](const Candidate& c) {
         return c.info.discrete ? 0 : c.info.integrated ? 1 : 2;
     };
-    std::stable_sort(found.begin(), found.end(),
-                     [&rank](const Candidate& a, const Candidate& b) { return rank(a) < rank(b); });
+    std::stable_sort(found.begin(), found.end(), [&](const Candidate& a, const Candidate& b) {
+        if (surface != VK_NULL_HANDLE) {
+            return a.info.discrete != b.info.discrete ? a.info.discrete : a.info.name < b.info.name;
+        }
+        return rank(a) < rank(b);
+    });
     if (found.empty()) {
-        error = "no Vulkan device with a graphics queue (" + std::string(vk_device_hint()) + ")";
+        error = surface != VK_NULL_HANDLE
+                    ? "no Vulkan device can present to this window (none has a graphics queue with "
+                      "surface support; "
+                    : "no Vulkan device with a graphics queue (";
+        error += std::string(vk_device_hint()) + ")";
     }
     return found;
 }
@@ -378,7 +412,11 @@ public:
     VulkanRenderer(VulkanRenderer&&) = delete;
     VulkanRenderer& operator=(VulkanRenderer&&) = delete;
 
-    bool init(const CreateOptions& options, std::string& error) {
+    /// `source` is the window's half of the seam, or null for a headless renderer.
+    bool init(const CreateOptions& options, SurfaceSource* source, std::string& error) {
+        if (source != nullptr) {
+            source_ = std::make_unique<SurfaceSource>(std::move(*source));
+        }
         extent_ = options.extent;
         atlas_rgba_ = options.atlas_rgba;
         atlas_side_ = options.atlas_side;
@@ -390,14 +428,28 @@ public:
             return false;
         }
         // G72: the name chooses the driver first, then (below) the device among its devices.
-        if (!select_icd(options.device_name, {}, error)) {
+        // The window's extensions go with it: a driver that cannot present is not the one.
+        const std::span<const char* const> extensions
+            = source_ != nullptr ? std::span<const char* const>{source_->instance_extensions}
+                                 : std::span<const char* const>{};
+        if (!select_icd(options.device_name, extensions, error)) {
             return false;
         }
-        if (!create_instance(options.validation, error)) {
+        StartupCrashReport::stage("vkCreateInstance");
+        if (!create_instance(options.validation, extensions, error)) {
             return false;
         }
+        if (source_ != nullptr) {
+            StartupCrashReport::stage("SDL_Vulkan_CreateSurface");
+            surface_ = source_->create(instance_, error);
+            if (surface_ == VK_NULL_HANDLE) {
+                return false;
+            }
+        }
+        StartupCrashReport::stage("vkEnumeratePhysicalDevices/vkCreateDevice");
         std::string enumerate_error;
-        const std::vector<Candidate> candidates = enumerate_candidates(instance_, enumerate_error);
+        const std::vector<Candidate> candidates
+            = enumerate_candidates(instance_, surface_, enumerate_error);
         if (candidates.empty()) {
             error = enumerate_error;
             return false;
@@ -413,7 +465,9 @@ public:
                 }
             }
             if (chosen == nullptr) {
-                error = "no Vulkan device matches '" + options.device_name + "'; available:";
+                error = std::string("no Vulkan device ")
+                        + (surface_ != VK_NULL_HANDLE ? "that can present to this window " : "")
+                        + "matches '" + options.device_name + "'; available:";
                 for (const Candidate& c : candidates) {
                     error += " '" + c.info.name + "'";
                 }
@@ -434,9 +488,27 @@ public:
             error = "extent exceeds the device limit of " + std::to_string(max_dimension_);
             return false;
         }
-        return create_device(error) && create_render_passes(error) && create_pipeline(error)
-               && create_post_pipeline(error) && create_frame_objects(error)
-               && create_texture(error) && create_target(options.extent, error);
+        if (!create_device(error)) {
+            return false;
+        }
+        StartupCrashReport::stage("the renderer's pipelines and first upload");
+        if (surface_ != VK_NULL_HANDLE) {
+            swapchain_ = std::make_unique<Swapchain>(physical_, device_, surface_);
+            if (!swapchain_->choose_format(error)) {
+                return false;
+            }
+            // The passes draw in the surface's own byte order, so nothing converts a pixel later.
+            colour_format_ = swapchain_->format();
+        }
+        if (!create_render_passes(error) || !create_pipeline(error) || !create_post_pipeline(error)
+            || !create_frame_objects(error) || !create_texture(error)) {
+            return false;
+        }
+        if (swapchain_ != nullptr) {
+            StartupCrashReport::stage("vkCreateSwapchainKHR");
+            return rebuild_swapchain(error);
+        }
+        return create_target(options.extent, error);
     }
 
     [[nodiscard]] game::Extent extent() const noexcept override { return extent_; }
@@ -459,13 +531,16 @@ public:
     }
 
 private:
+    /// What a frame is drawn into, at one extent. On a surface the last two passes draw into the
+    /// swapchain's images, so `colour` is null and there is one framebuffer an image; headless
+    /// there is one of each.
     struct Target {
         game::Extent extent{};
         /// Where the world is drawn, and what the FXAA pass samples.
         VkImage scene{};
         VkDeviceMemory scene_memory{};
         VkImageView scene_view{};
-        /// The smoothed copy the HUD is drawn onto, and what is read back.
+        /// Headless: the smoothed copy the HUD is drawn onto, and what is read back.
         VkImage colour{};
         VkDeviceMemory colour_memory{};
         VkImageView colour_view{};
@@ -473,14 +548,13 @@ private:
         VkDeviceMemory depth_memory{};
         VkImageView depth_view{};
         VkFramebuffer scene_framebuffer{};
-        VkFramebuffer post_framebuffer{};
-        VkFramebuffer hud_framebuffer{};
+        std::vector<VkFramebuffer> post_framebuffers;
+        std::vector<VkFramebuffer> hud_framebuffers;
+        /// Made by the first frame at this extent that asks for its pixels (`ensure_readback`).
         VkBuffer readback{};
         VkDeviceMemory readback_memory{};
         void* mapped{};
     };
-
-    static constexpr VkFormat kColourFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
     /// post.frag's push constants, in its order. `enabled` is 0 for an exact copy.
     struct PostPush {
@@ -492,7 +566,8 @@ private:
 
     // ---- setup
 
-    bool create_instance(bool want_validation, std::string& error) {
+    bool create_instance(bool want_validation, std::span<const char* const> window_extensions,
+                         std::string& error) {
         std::uint32_t layer_count = 0;
         vkEnumerateInstanceLayerProperties(&layer_count, nullptr);
         std::vector<VkLayerProperties> layers(layer_count);
@@ -531,14 +606,15 @@ private:
         VkInstanceCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         info.pApplicationInfo = &app;
-        const char* const extension = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+        std::vector<const char*> extensions(window_extensions.begin(), window_extensions.end());
         if (validate) {
             info.enabledLayerCount = 1;
             info.ppEnabledLayerNames = &validation_layer;
-            info.enabledExtensionCount = 1;
-            info.ppEnabledExtensionNames = &extension;
+            extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             info.pNext = &messenger;
         }
+        info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
+        info.ppEnabledExtensionNames = extensions.data();
         const VkResult r = vkCreateInstance(&info, nullptr, &instance_);
         if (r != VK_SUCCESS) {
             instance_ = VK_NULL_HANDLE;
@@ -573,6 +649,11 @@ private:
         info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         info.queueCreateInfoCount = 1;
         info.pQueueCreateInfos = &queue;
+        const char* const swapchain_extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        if (surface_ != VK_NULL_HANDLE) {
+            info.enabledExtensionCount = 1;
+            info.ppEnabledExtensionNames = &swapchain_extension;
+        }
         if (const VkResult r = vkCreateDevice(physical_, &info, nullptr, &device_);
             r != VK_SUCCESS) {
             device_ = VK_NULL_HANDLE;
@@ -603,7 +684,7 @@ private:
     /// so the one scene pipeline draws in both.
     bool create_render_passes(std::string& error) {
         VkAttachmentDescription colour{};
-        colour.format = kColourFormat;
+        colour.format = colour_format_;
         colour.samples = VK_SAMPLE_COUNT_1_BIT;
         colour.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         colour.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -699,19 +780,23 @@ private:
         post[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         post[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         const std::array<VkSubpassDependency, 2> post_deps{
-            // Before: the previous frame's readback of this image must be finished.
-            dependency(VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, kColourOut,
-                       kColourWrite),
+            // Before: the previous frame's readback of this image must be finished. On a surface,
+            // also the display's use of it: the submit waits for `image_ready` at the colour
+            // output stage, so the layout transition this pass begins with must come after that.
+            dependency(VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_TRANSFER_BIT | kColourOut, 0,
+                       kColourOut, kColourWrite),
             // After: the HUD blends over these pixels, so it reads them as well as writes.
             dependency(0, VK_SUBPASS_EXTERNAL, kColourOut, kColourWrite, kColourOut,
                        kColourReadWrite),
         };
-        // 3. The HUD, over the filter's output and against the world's depth. Ends TRANSFER_SRC.
+        // 3. The HUD, over the filter's output and against the world's depth. Ends ready for what
+        // comes next: the display on a surface, the copy to the host headless.
         std::array<VkAttachmentDescription, 2> hud{colour, depth};
         hud[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         hud[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         hud[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        hud[0].finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        hud[0].finalLayout = surface_ != VK_NULL_HANDLE ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+                                                        : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         hud[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         hud[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         if (!make(world, with_depth, scene_deps, render_pass_)
@@ -1502,8 +1587,12 @@ private:
             vkUnmapMemory(device_, target_.readback_memory);
         }
         vkDestroyFramebuffer(device_, target_.scene_framebuffer, nullptr);
-        vkDestroyFramebuffer(device_, target_.post_framebuffer, nullptr);
-        vkDestroyFramebuffer(device_, target_.hud_framebuffer, nullptr);
+        for (VkFramebuffer framebuffer : target_.post_framebuffers) {
+            vkDestroyFramebuffer(device_, framebuffer, nullptr);
+        }
+        for (VkFramebuffer framebuffer : target_.hud_framebuffers) {
+            vkDestroyFramebuffer(device_, framebuffer, nullptr);
+        }
         vkDestroyImageView(device_, target_.scene_view, nullptr);
         vkDestroyImageView(device_, target_.colour_view, nullptr);
         vkDestroyImageView(device_, target_.depth_view, nullptr);
@@ -1526,19 +1615,18 @@ private:
         if (has_stencil) {
             depth_aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
         }
-        const VkDeviceSize bytes = static_cast<VkDeviceSize>(extent.width) * extent.height * 4U;
-        if (!make_image(extent, kColourFormat,
+        if (!make_image(extent, colour_format_,
                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                         VK_IMAGE_ASPECT_COLOR_BIT, target_.scene, target_.scene_memory,
                         target_.scene_view)
-            || !make_image(extent, kColourFormat,
-                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                           VK_IMAGE_ASPECT_COLOR_BIT, target_.colour, target_.colour_memory,
-                           target_.colour_view)
+            || (swapchain_ == nullptr
+                && !make_image(extent, colour_format_,
+                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                                   | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                               VK_IMAGE_ASPECT_COLOR_BIT, target_.colour, target_.colour_memory,
+                               target_.colour_view))
             || !make_image(extent, depth_format_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                           depth_aspect, target_.depth, target_.depth_memory, target_.depth_view)
-            || !make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, target_.readback,
-                            target_.readback_memory, target_.mapped)) {
+                           depth_aspect, target_.depth, target_.depth_memory, target_.depth_view)) {
             error = "could not allocate a " + std::to_string(extent.width) + "x"
                     + std::to_string(extent.height) + " render target on " + device_name_;
             destroy_target();
@@ -1561,11 +1649,18 @@ private:
                   return true;
               };
         const std::array<VkImageView, 2> world_views{target_.scene_view, target_.depth_view};
-        const std::array<VkImageView, 1> post_views{target_.colour_view};
-        const std::array<VkImageView, 2> hud_views{target_.colour_view, target_.depth_view};
-        if (!framebuffer(render_pass_, world_views, target_.scene_framebuffer)
-            || !framebuffer(post_pass_, post_views, target_.post_framebuffer)
-            || !framebuffer(hud_pass_, hud_views, target_.hud_framebuffer)) {
+        bool made = framebuffer(render_pass_, world_views, target_.scene_framebuffer);
+        const std::span<const VkImageView> finished
+            = swapchain_ != nullptr ? swapchain_->views()
+                                    : std::span<const VkImageView>{&target_.colour_view, 1};
+        for (const VkImageView view : finished) {
+            const std::array<VkImageView, 1> post_views{view};
+            const std::array<VkImageView, 2> hud_views{view, target_.depth_view};
+            made = framebuffer(post_pass_, post_views, target_.post_framebuffers.emplace_back())
+                   && framebuffer(hud_pass_, hud_views, target_.hud_framebuffers.emplace_back())
+                   && made;
+        }
+        if (!made) {
             error = "vkCreateFramebuffer failed";
             destroy_target();
             return false;
@@ -1585,10 +1680,105 @@ private:
         return true;
     }
 
+    /// The host's copy of a frame, for a frame somebody asked the pixels of.
+    bool ensure_readback() {
+        if (target_.mapped != nullptr) {
+            return true;
+        }
+        const VkDeviceSize bytes
+            = static_cast<VkDeviceSize>(target_.extent.width) * target_.extent.height * 4U;
+        if (make_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, target_.readback,
+                        target_.readback_memory, target_.mapped)) {
+            return true;
+        }
+        vkDestroyBuffer(device_, target_.readback, nullptr);
+        vkFreeMemory(device_, target_.readback_memory, nullptr);
+        target_.readback = VK_NULL_HANDLE;
+        target_.readback_memory = VK_NULL_HANDLE;
+        return false;
+    }
+
+    // ---- the swapchain (only on a surface)
+
+    /// Makes the swapchain and everything sized by it at the window's size now.
+    bool rebuild_swapchain(std::string& error) {
+        destroy_target(); // its framebuffers refer to the old images; this also waits for the queue
+        if (!swapchain_->build(source_->pixel_size(), error)
+            || !create_target(swapchain_->extent(), error)) {
+            return false;
+        }
+        extent_ = swapchain_->extent();
+        swapchain_stale_ = false;
+        return true;
+    }
+
+    /// `rebuild_swapchain` inside a frame: the time goes to `resize_ms`, a refusal to stderr.
+    bool rebuild_in_frame(FrameStats& stats) {
+        const auto start = std::chrono::steady_clock::now();
+        std::string error;
+        const bool built = rebuild_swapchain(error);
+        stats.times.resize_ms
+            += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                   .count();
+        if (!built) {
+            swapchain_stale_ = true;
+            std::cerr << "protekt: resize failed: " << error << '\n';
+        }
+        return built;
+    }
+
+    /// Waits for a swapchain image to draw into. A swapchain that no longer fits its window is
+    /// rebuilt and asked once more; false drops the frame.
+    bool acquire_image(std::uint32_t& image, FrameStats& stats) {
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const auto start = std::chrono::steady_clock::now();
+            const VkResult r = swapchain_->acquire(image);
+            stats.times.acquire_ms += std::chrono::duration<double, std::milli>(
+                                          std::chrono::steady_clock::now() - start)
+                                          .count();
+            if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
+                // Until this image has been presented the swapchain owes one and `image_ready` may
+                // be left signalled. Any way out of the frame before then must start afresh.
+                swapchain_stale_ = true;
+                return true;
+            }
+            if (r != VK_ERROR_OUT_OF_DATE_KHR) {
+                std::cerr << "protekt: present failed: vkAcquireNextImageKHR: " << vk_result_name(r)
+                          << '\n';
+                swapchain_stale_ = true;
+                return false;
+            }
+            if (!rebuild_in_frame(stats)) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /// Hands the drawn image to the display. A swapchain that no longer fits is rebuilt HERE, at
+    /// the end of the frame, so the next scene is built for the extent it will be shown at.
+    bool present_image(std::uint32_t image, FrameStats& stats) {
+        const auto start = std::chrono::steady_clock::now();
+        const VkResult r = swapchain_->present(queue_, image);
+        stats.times.show_ms
+            = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                  .count();
+        if (r == VK_SUCCESS) {
+            swapchain_stale_ = false;
+            return true;
+        }
+        if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
+            (void)rebuild_in_frame(stats);
+            return true;
+        }
+        std::cerr << "protekt: present failed: vkQueuePresentKHR: " << vk_result_name(r) << '\n';
+        return false;
+    }
+
     // ---- per frame
 
     std::vector<std::uint8_t> render_frame(const FrameRequest& request, FrameStats& stats) {
-        const game::Extent extent = request.extent;
+        game::Extent extent = request.extent;
         if (extent.width == 0 || extent.height == 0 || extent.width > max_dimension_
             || extent.height > max_dimension_) {
             std::cerr << "protekt render: unusable extent " << extent.width << "x" << extent.height
@@ -1596,8 +1786,14 @@ private:
             return {};
         }
         double setup_ms = 0.0; // G54: the render target's (re)build, which only some frames do
-        if (target_.scene_framebuffer == VK_NULL_HANDLE || target_.extent.width != extent.width
-            || target_.extent.height != extent.height) {
+        const bool misfit = target_.scene_framebuffer == VK_NULL_HANDLE
+                            || target_.extent.width != extent.width
+                            || target_.extent.height != extent.height;
+        if (swapchain_ != nullptr) {
+            if ((misfit || swapchain_stale_) && !rebuild_in_frame(stats)) {
+                return {};
+            }
+        } else if (misfit) {
             const auto setup_start = std::chrono::steady_clock::now();
             std::string error;
             if (!create_target(extent, error)) {
@@ -1680,8 +1876,30 @@ private:
                 return {};
             }
         }
+        stats.times.upload_ms = since(upload_start, Clock::now());
+
+        // On a surface: which image this frame is. Taken as late as it can be, so an image is not
+        // held through the upload and nothing above can fail while one is owed.
+        std::uint32_t image = 0;
+        if (swapchain_ != nullptr) {
+            if (!acquire_image(image, stats)) {
+                return {};
+            }
+            extent = swapchain_->extent();
+        }
+        bool copy_out = request.readback;
+        if (copy_out && swapchain_ != nullptr && !swapchain_->can_be_read()) {
+            std::cerr << "protekt render: this window's surface does not let a shown frame be "
+                         "copied, so there are no pixels to capture\n";
+            copy_out = false;
+        }
+        if (copy_out && !ensure_readback()) {
+            std::cerr << "protekt render: could not allocate a " << extent.width << "x"
+                      << extent.height << " readback buffer on " << device_name_ << '\n';
+            return {};
+        }
+        const VkImage finished = swapchain_ != nullptr ? swapchain_->image(image) : target_.colour;
         const Clock::time_point record_start = Clock::now();
-        stats.times.upload_ms = since(upload_start, record_start);
 
         vkResetCommandBuffer(cmd_, 0);
         VkCommandBufferBeginInfo begin{};
@@ -1782,7 +2000,7 @@ private:
         stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 
         // 2. The filter: one fullscreen triangle that reads the scene image and writes the frame.
-        begin_pass(post_pass_, target_.post_framebuffer, {});
+        begin_pass(post_pass_, target_.post_framebuffers.at(image), {});
         vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, post_pipeline_);
         vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, post_layout_, 0, 1,
                                 &post_set_, 0, nullptr);
@@ -1796,22 +2014,45 @@ private:
         stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 
         // 3. The HUD, over the filtered frame and against the world's depth.
-        begin_pass(hud_pass_, target_.hud_framebuffer, {});
+        begin_pass(hud_pass_, target_.hud_framebuffers.at(image), {});
         if (vertex_count > world_count) {
             draw_scene(world_count, vertex_count - world_count);
         }
         vkCmdEndRenderPass(cmd_);
         stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 
-        // The HUD pass leaves the colour image in TRANSFER_SRC_OPTIMAL (its finalLayout). When a
-        // readback was asked for that is exactly what the copy reads. When it was not, the image
-        // simply stays there: a layout left unread is valid, and the next frame's filter pass
-        // declares initialLayout UNDEFINED on this image, so it never depends on what was left.
-        if (request.readback) {
+        // Headless, the HUD pass leaves the colour image in TRANSFER_SRC_OPTIMAL (its
+        // finalLayout). When a readback was asked for that is exactly what the copy reads. When it
+        // was not, the image simply stays there: a layout left unread is valid, and the next
+        // frame's filter pass declares initialLayout UNDEFINED on this image, so it never depends
+        // on what was left. On a surface it leaves the image in PRESENT_SRC, ready to be shown, and
+        // only a frame that is read makes the round trip to TRANSFER_SRC and back.
+        const auto relayout
+            = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags written, VkAccessFlags read,
+                  VkPipelineStageFlags before, VkPipelineStageFlags after) {
+                  VkImageMemoryBarrier barrier{};
+                  barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                  barrier.srcAccessMask = written;
+                  barrier.dstAccessMask = read;
+                  barrier.oldLayout = from;
+                  barrier.newLayout = to;
+                  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                  barrier.image = finished;
+                  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                  vkCmdPipelineBarrier(cmd_, before, after, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+              };
+        if (copy_out) {
+            if (swapchain_ != nullptr) {
+                relayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT);
+            }
             VkBufferImageCopy copy{};
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             copy.imageExtent = {extent.width, extent.height, 1};
-            vkCmdCopyImageToBuffer(cmd_, target_.colour, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            vkCmdCopyImageToBuffer(cmd_, finished, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                    target_.readback, 1, &copy);
             VkBufferMemoryBarrier to_host{};
             to_host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
@@ -1823,6 +2064,10 @@ private:
             to_host.size = VK_WHOLE_SIZE;
             vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                                  0, 0, nullptr, 1, &to_host, 0, nullptr);
+            if (swapchain_ != nullptr) {
+                relayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0,
+                         0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+            }
             stats.readback_copies = 1;
         }
         // The fifth stamp is always written (after the copy when there is one, else it equals the
@@ -1836,6 +2081,22 @@ private:
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &cmd_;
+        // On a surface: the image may not be written before the display lets go of it, nor shown
+        // before it is drawn. The world's pass draws elsewhere, but it is colour output too, so it
+        // waits with the rest.
+        const std::array<VkPipelineStageFlags, 1> wait_stages{
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+        std::array<VkSemaphore, 1> image_ready{};
+        std::array<VkSemaphore, 1> drawn{};
+        if (swapchain_ != nullptr) {
+            image_ready[0] = swapchain_->image_ready();
+            drawn[0] = swapchain_->drawn(image);
+            submit.waitSemaphoreCount = 1;
+            submit.pWaitSemaphores = image_ready.data();
+            submit.pWaitDstStageMask = wait_stages.data();
+            submit.signalSemaphoreCount = 1;
+            submit.pSignalSemaphores = drawn.data();
+        }
         const Clock::time_point submit_start = Clock::now();
         stats.times.record_ms = since(record_start, submit_start);
         vkResetFences(device_, 1, &fence_);
@@ -1867,15 +2128,17 @@ private:
             }
         }
         stats.triangles = kVertexCount / 3U;
-        stats.completed = true;
-        if (!request.readback) {
-            return {};
-        }
 
-        const std::size_t size = static_cast<std::size_t>(extent.width) * extent.height * 4U;
-        std::vector<std::uint8_t> pixels(size);
-        std::memcpy(pixels.data(), target_.mapped, size);
-        stats.times.readback_ms = since(readback_start, Clock::now());
+        std::vector<std::uint8_t> pixels;
+        if (copy_out) {
+            // The caller is promised R, G, B, A. A surface that wanted B, G, R, A was drawn in that
+            // order, so THIS copy, which nobody but a capture makes, is where the bytes turn round.
+            pixels.resize(static_cast<std::size_t>(extent.width) * extent.height * 4U);
+            copy_pixels({static_cast<const std::uint8_t*>(target_.mapped), pixels.size()}, pixels,
+                        colour_format_ == VK_FORMAT_B8G8R8A8_UNORM);
+            stats.times.readback_ms = since(readback_start, Clock::now());
+        }
+        stats.completed = swapchain_ == nullptr || present_image(image, stats);
         return pixels;
     }
 
@@ -1883,6 +2146,7 @@ private:
         if (device_ != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(device_);
             destroy_target();
+            swapchain_.reset();
             if (vertex_mapped_ != nullptr) {
                 vkUnmapMemory(device_, vertex_memory_);
             }
@@ -1922,6 +2186,10 @@ private:
             vkDestroyDevice(device_, nullptr);
             device_ = VK_NULL_HANDLE;
         }
+        if (surface_ != VK_NULL_HANDLE) {
+            source_->destroy(instance_, surface_);
+            surface_ = VK_NULL_HANDLE;
+        }
         if (messenger_ != VK_NULL_HANDLE) {
             destroy_messenger_(instance_, messenger_, nullptr);
             messenger_ = VK_NULL_HANDLE;
@@ -1946,6 +2214,12 @@ private:
     VkDevice device_{};
     VkQueue queue_{};
     VkFormat depth_format_{VK_FORMAT_UNDEFINED};
+    VkFormat colour_format_{VK_FORMAT_R8G8B8A8_UNORM}; ///< the surface's own, when there is one
+
+    std::unique_ptr<SurfaceSource> source_; ///< null headless, and then so are the next two
+    VkSurfaceKHR surface_{};
+    std::unique_ptr<Swapchain> swapchain_;
+    bool swapchain_stale_{false}; ///< must be rebuilt before it is used again
 
     bool fxaa_{true};
     VkRenderPass render_pass_{}; ///< the world
@@ -2006,7 +2280,7 @@ std::vector<DeviceInfo> devices(std::string& error) {
             return {};
         }
         std::vector<DeviceInfo> list;
-        for (const Candidate& c : enumerate_candidates(instance, error)) {
+        for (const Candidate& c : enumerate_candidates(instance, VK_NULL_HANDLE, error)) {
             list.push_back(c.info);
         }
         vkDestroyInstance(instance, nullptr);
@@ -2019,11 +2293,14 @@ std::vector<DeviceInfo> devices(std::string& error) {
     return {};
 }
 
-std::unique_ptr<Renderer> create(const CreateOptions& options, std::string& error) {
+namespace {
+
+std::unique_ptr<Renderer> make_renderer(const CreateOptions& options, SurfaceSource* source,
+                                        std::string& error) {
     const StartupCrashReport crash_report("creating the Vulkan renderer");
     try {
         auto renderer = std::make_unique<VulkanRenderer>();
-        if (!renderer->init(options, error)) {
+        if (!renderer->init(options, source, error)) {
             return nullptr;
         }
         return renderer;
@@ -2033,6 +2310,17 @@ std::unique_ptr<Renderer> create(const CreateOptions& options, std::string& erro
         error = "unknown exception while creating the Vulkan renderer";
     }
     return nullptr;
+}
+
+} // namespace
+
+std::unique_ptr<Renderer> create(const CreateOptions& options, std::string& error) {
+    return make_renderer(options, nullptr, error);
+}
+
+std::unique_ptr<Renderer> create_on_surface(const CreateOptions& options, SurfaceSource source,
+                                            std::string& error) {
+    return make_renderer(options, &source, error);
 }
 
 } // namespace protekt::render

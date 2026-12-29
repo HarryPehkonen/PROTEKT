@@ -263,18 +263,21 @@ gate. SDL3 for the window and the keyboard, nothing else.
 are turned into a waypoint ahead of the tank, and the simulation moves it. Shooting stays the
 simulation's automatic business until M4.
 
-**How the window presents, and why.** The window renders through `render::create()` — the same
-offscreen renderer the suite tests — and copies the result into the swapchain image. That costs a
-readback and a re-upload per frame and buys three things: what is on screen is provably what the
-tests check (a captured window frame and a captured headless frame are the same bytes by
-construction), there is exactly one place in the project that draws geometry, and every failure path
-is on the window's side of the seam. Rendering straight into the swapchain images with their own
-pipeline is a later optimisation, not a correctness fix.
+**How the window presents, and why (since G182).** ONE Vulkan device, the renderer's. The window owns
+the SDL window and hands the renderer a surface (`src/render/surface.hpp`); the renderer makes the
+swapchain on its own device and its last two passes draw straight into the swapchain image. Nothing
+of a presented frame reaches the host. There are two ways out of the one `render_frame`, chosen when
+the renderer is made: headless (`render::create`: an image of its own, copied to the host when asked)
+and on a surface (`render::create_on_surface`). A captured window frame is copied out of the image
+that was shown, and `tests/test_window.cpp` compares it byte for byte with the headless frame, over
+SDL's "offscreen" driver, which gives a real swapchain with no display. (Until G182 the window had a
+second device of its own and every frame went through the CPU to reach it: `docs/FRAMECOST.md`.)
 
 Verified on the play machine (GTX 1060 Max-Q, driver 580.178.04): the window opens, 300 frames
 present at 1280x720, the capture is **byte-identical** to the headless capture of the same seed and
 tick count, the sky is at the top, and SIGTERM closes it cleanly. The gate box has no display, so
-the window itself is verified by hand there and the loop is verified by tests here.
+what a compositor does with the frame is verified by hand there; the swapchain and the loop are
+verified by tests here.
 
 **Two machine facts that cost real time**, both worth knowing before the next Vulkan machine:
 

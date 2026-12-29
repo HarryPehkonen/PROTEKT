@@ -10,9 +10,8 @@
 
 /// The window, and the swapchain behind it.
 ///
-/// Deliberately NOT unit-testable: it needs a display, and the gate box has none. Its tests are
-/// the shrinking handful that can run headless (a missing display must be a clean refusal, not a
-/// crash); its real verification is a frame the game captures of what it presented.
+/// Tested with a real swapchain and no display, over SDL's "offscreen" driver (test_window.cpp).
+/// What no test here can show is a compositor putting the frame in front of a person.
 ///
 /// The game loop does not know which presenter it has. That is the point: the same loop runs
 /// against `Renderer` (offscreen, on the gate box, in the suite) and against this (on a GPU,
@@ -61,11 +60,12 @@ public:
     [[nodiscard]] virtual game::Extent extent() const noexcept = 0;
     [[nodiscard]] virtual std::string_view device_name() const noexcept = 0;
 
-    /// Draw one scene and present it. A window whose extent changed is resized here.
-    virtual void present(const game::Scene& scene) = 0;
+    /// Draw one scene into the swapchain and present it. A window whose extent changed is resized
+    /// here. The frame stays on the GPU; `readback` also copies it out, for `capture`.
+    virtual void present(const game::Scene& scene, bool readback = false) = 0;
 
-    /// G54: what the last `present` measured (`FrameStats::times`, with the window's own
-    /// `resize_ms` and `blit_ms`). A measurement only; nothing reads it to decide anything.
+    /// G54: what the last `present` measured (`FrameStats::times`, with `resize_ms`, `acquire_ms`
+    /// and `show_ms`). A measurement only; nothing reads it to decide anything.
     [[nodiscard]] virtual const FrameStats& last_stats() const noexcept = 0;
 
     /// Ask for full screen, or leave it, and report the pixel extent the window has afterwards.
@@ -77,8 +77,9 @@ public:
     /// 1280x720.
     [[nodiscard]] virtual game::Extent toggle_fullscreen() = 0;
 
-    /// The frame that was last presented: RGBA8, row-major, top-left first. What the game writes
-    /// when it is asked to capture, so that what you see is what is proved.
+    /// The frame that was last presented, if it was presented with `readback`, else empty: RGBA8,
+    /// row-major, top-left first. It is copied out of the image that was shown, so what you see is
+    /// what is proved.
     [[nodiscard]] virtual std::vector<std::uint8_t> capture() const = 0;
 
     [[nodiscard]] virtual std::uint32_t validation_errors() const noexcept = 0;

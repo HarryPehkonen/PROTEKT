@@ -23,7 +23,7 @@ struct PresenterOptions {
     bool fullscreen{false};
     /// The renderer's FXAA edge smoothing; `--no-fxaa` clears it.
     bool fxaa{true};
-    /// N12: keep the pixels of EVERY headless frame (a test that reads each one). G58: the default
+    /// N12: keep the pixels of EVERY frame (a test that reads each one). G58: the default
     /// is false, because a copy of the whole frame from the GPU's memory to the CPU's is for
     /// someone who looks at it. The usual ask is `GamePresenter::request_pixels`, for one frame.
     bool readback{false};
@@ -62,16 +62,16 @@ public:
     [[nodiscard]] bool present(const game::Scene& scene, std::uint64_t seed, sim::Tick tick);
 
     /// G58: the NEXT `present` copies its frame out of the GPU and `finish` can return it; the
-    /// one after that does not. One-shot: a capture asks on its last frame. A WINDOWED presenter
-    /// ignores it -- the window always reads its frame back to blit it (see window.cpp).
+    /// one after that does not. One-shot: a capture asks on its last frame. The same in a window
+    /// (G182): a frame nobody asked for goes from the GPU to the screen and nowhere else.
     void request_pixels() noexcept { want_pixels_ = true; }
 
-    /// G54: what the last `present` measured (the renderer's phases; the window adds its resize and
-    /// blit). Zeroes before the first.
+    /// G54: what the last `present` measured (the renderer's phases; a window's has its resize,
+    /// acquire and show). Zeroes before the first.
     [[nodiscard]] const render::FrameStats& last_stats() const noexcept { return last_stats_; }
 
     /// The last frame as RGBA, for a capture: the window's own if there is one. Empty if nothing
-    /// was presented.
+    /// was presented, or if nobody asked for that frame's pixels.
     [[nodiscard]] std::vector<std::uint8_t> finish();
 
 private:

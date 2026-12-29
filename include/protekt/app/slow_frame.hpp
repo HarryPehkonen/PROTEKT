@@ -32,7 +32,7 @@ struct FrameRecord {
     double prep_ms{}; ///< `Game::scene` less the build: the menus, the aim, the camera
     /// The whole `present` call. HEADLESS (G64): there is no swapchain, so this is the OFFSCREEN
     /// RESOLVE -- `Renderer::render` (record, submit, wait, and the readback when asked) -- not a
-    /// presentation; `blit` and `resize` stay 0 because that work does not exist there.
+    /// presentation; `resize`, `acq` and `show` stay 0 because that work does not exist there.
     double present_ms{};
     /// What `build_scene` measured, which has to be asked for: `SceneOptions::timings`.
     game::FrameTimings build{};

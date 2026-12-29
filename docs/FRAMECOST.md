@@ -890,3 +890,48 @@ lamps 14.9 / 35.8; full 28.3 / 48.8. The FXAA, HUD and copy passes do not move.
   one in `scene.frag`); (2) the headlight radius 26 m to ~16 m (fewer pixels do the full sum); (3) light the
   terrain per vertex, not per pixel (the terrain's triangles are 2 m: coarse for a cone's edge, and it is a larger
   change than this slice); (4) a screen-space pass that lights only the pixels a lamp reaches. Not done.
+
+# G182: the frame stops crossing the CPU
+
+Recorded 2026-12-28. The window and the renderer were two Vulkan devices, so every presented frame was copied to the
+host (`rb`), had red and blue exchanged a pixel at a time, and was uploaded to the second device (`blit`). Now there is
+one device: the renderer owns the swapchain and its FXAA and HUD passes draw into the swapchain image, in the
+surface's own byte order. A frame nobody asked the pixels of does no readback, no swap and no upload.
+
+**BEFORE, on the play machine** (his, GTX 1060, Release, 1280x720, his mission, `--slow-frame-ms 80`):
+
+```
+build 3.4 [terr 0.4 sky 0.0 unit 0.4 fx 0.0 smooth 0.7 fog 0.2 scen 0.2 hud 1.5] |
+present 97.1 [setup 0.0 up 0.2 rec 0.2 sub 0.0 wait 18.3 rb 31.4 resize 0.0 blit 47.0]
+```
+
+**AFTER, on the play machine: NOT MEASURED.** This slice was written on the gate box, which has no such card. What is
+known without it: `rb` (31.4) and `blit` (47.0) are work that is no longer done, so those 78 ms go. How far `wait`
+(18.3) falls, and so whether `present` is well under 20, has to be read off his own log.
+
+**BEFORE and AFTER on the gate box** (llvmpipe, Release, 1280x720, `--scenario missions/contest --frames 150
+--slow-frame-ms 1 --no-sound`; the median of frames 20 to 149, in ms; two runs of each binary, alternated, on a quiet
+machine). "X11" is a window on Xvfb, "offscreen" is `SDL_VIDEO_DRIVER=offscreen`:
+
+| run | frame | build | present | up | rec | wait | rb | blit | acq | show |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| X11, before | 86.2 / 87.5 | 5.3 / 5.4 | 79.2 / 80.9 | 0.7 / 0.6 | 0.3 / 0.4 | 75.2 / 76.4 | 0.6 / 0.6 | 2.4 / 2.4 | - | - |
+| X11, **after** | 71.5 / 72.1 | 5.2 / 5.3 | **65.5 / 65.3** | 0.6 / 0.7 | 0.3 / 0.3 | 64.3 / 64.1 | **0.0** | **0.0** | 0.0 | 0.1 |
+| offscreen, before | 83.7 / 82.5 | 5.1 / 5.1 | 77.6 / 76.7 | 0.7 / 0.6 | 0.3 / 0.3 | 74.7 / 73.8 | 0.6 / 0.6 | 1.3 / 1.2 | - | - |
+| offscreen, **after** | 71.3 / 70.2 | 5.0 / 5.0 | **66.2 / 65.2** | 0.7 / 0.6 | 0.3 / 0.3 | 65.2 / 64.1 | **0.0** | **0.0** | 0.0 | 0.1 |
+
+- **This machine cannot show the win he asked for.** Its "GPU" is the CPU, so `wait` is llvmpipe rasterising and host
+  memory is the only memory there is: the transport that cost him 78 ms cost 3 ms here. What it does show is that the
+  transport is gone (0.0, and `readback_copies` 0 in `tests/test_window.cpp`).
+- `wait` fell by about 10 ms as well. The image-to-buffer copy is under 0.5 ms of that; the rest was not traced (two
+  llvmpipe devices, each with its own worker threads, is the likely reason).
+- `protekt-framecost fixed`, the quiet pair of runs, before / after: bare ground 41.4 / 41.3 ms a frame, base C
+  57.8 / 59.6; every phase within the tool's 5-8% drift.
+
+**Reading the line now.** `blit` stays in its column and is always 0. `acq` is the wait for the display to give an
+image back and `show` is `vkQueuePresentKHR`. The swapchain is FIFO, as it was: once a frame is ready sooner than the
+screen's refresh it WAITS for the refresh, and that wait lands in `acq`, `wait` or `show` as the driver chooses. So on
+a 60 Hz screen the frame period settles at 16.7 ms and `present` holds whatever the build left of it. That is the
+display's pace and not a cost; the frame's own work is `up` + `rec` + `sub` + the GPU.
+
+`--capture` without `--frames` reads every frame back (`rb` is then not 0), because any frame may be the last.

@@ -90,6 +90,8 @@ TEST(SlowFrame, TheLineCarriesTheTickTheTotalThePhasesAndWhatTheBakeDid) {
     r.build.hud_ms = 0.7;
     r.build.fog_ms = 0.3;
     r.render.wait_ms = 33.3;
+    r.render.acquire_ms = 2.2;
+    r.render.show_ms = 4.4;
     r.present_ms = 40.0;
     r.tiles_built = 400;
     r.overlay_changes = 3;
@@ -97,7 +99,8 @@ TEST(SlowFrame, TheLineCarriesTheTickTheTotalThePhasesAndWhatTheBakeDid) {
     const std::string line = SlowFrameLog(50, 20).format(r);
     for (const char* part : {"slow frame 7 tick 8 123.4 ms (dt 130.0)", "step 11.1", "build 70.0",
                              "terr 61.5", "unit 5.5", "smooth 1.5", "fog 0.3", "hud 0.7",
-                             "wait 33.3", "present 40.0", "bake 400 tiles 3 ovl", "dump 9.9"}) {
+                             "wait 33.3", "rb 0.0 resize 0.0 blit 0.0 acq 2.2 show 4.4]",
+                             "present 40.0", "bake 400 tiles 3 ovl", "dump 9.9"}) {
         EXPECT_NE(line.find(part), std::string::npos) << part << " in: " << line;
     }
     EXPECT_EQ(line.find('\n'), std::string::npos);

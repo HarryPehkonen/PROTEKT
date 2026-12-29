@@ -17,6 +17,7 @@ std::unique_ptr<GamePresenter> GamePresenter::create(const PresenterOptions& opt
                                                      std::ostream& out, std::ostream& err) {
     std::unique_ptr<GamePresenter> presenter{new GamePresenter};
     presenter->extent_ = options.extent;
+    presenter->readback_ = options.readback;
     std::string error;
 #ifdef PROTEKT_HAVE_WINDOW
     if (!options.headless) {
@@ -51,7 +52,6 @@ std::unique_ptr<GamePresenter> GamePresenter::create(const PresenterOptions& opt
         create_options.device_name = options.gpu;
         create_options.validation = true;
         create_options.fxaa = options.fxaa;
-        presenter->readback_ = options.readback;
         create_options.extent = options.extent;
         create_options.atlas_rgba = game::load_game_atlas(err).pixels;
         create_options.atlas_side = game::kAtlasSide;
@@ -107,9 +107,11 @@ game::Extent GamePresenter::follow(const input::InputFrame& hands) {
 }
 
 bool GamePresenter::present(const game::Scene& scene, std::uint64_t seed, sim::Tick tick) {
+    const bool readback = readback_ || want_pixels_;
+    want_pixels_ = false;
 #ifdef PROTEKT_HAVE_WINDOW
     if (window_ != nullptr) {
-        window_->present(scene);
+        window_->present(scene, readback);
         last_stats_ = window_->last_stats();
         return true;
     }
@@ -120,8 +122,7 @@ bool GamePresenter::present(const game::Scene& scene, std::uint64_t seed, sim::T
     request.seed = seed;
     request.tick = tick;
     request.scene = &scene;
-    request.readback = readback_ || want_pixels_;
-    want_pixels_ = false;
+    request.readback = readback;
     last_frame_ = offscreen_->render(request, stats);
     last_stats_ = stats;
     return stats.completed;

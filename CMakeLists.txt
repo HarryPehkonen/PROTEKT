@@ -247,6 +247,7 @@ if(PROTEKT_RENDER)
 
     set(PROTEKT_RENDER_SOURCES
         src/render/renderer.cpp
+        src/render/swapchain.cpp
         src/render/vulkan_report.cpp
         src/render/icd.cpp
     )
@@ -512,6 +513,10 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         target_link_libraries(protekt_tests PRIVATE protekt_render)
         target_compile_definitions(protekt_tests PRIVATE PROTEKT_HAVE_VULKAN=1)
         add_dependencies(protekt_tests protekt_shaders)
+    endif()
+    if(PROTEKT_WINDOW)
+        # G182: the window over SDL's offscreen driver -- a real swapchain with no display.
+        target_sources(protekt_tests PRIVATE tests/test_window.cpp)
     endif()
 
     # G41: ONE gtest binary is one process, so a 4-core machine ran the ~3 300-test suite on one

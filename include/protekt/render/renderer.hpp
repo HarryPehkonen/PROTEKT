@@ -15,7 +15,7 @@
 /// This header is the WHOLE contract between the game and the GPU. Nothing below it may leak a
 /// Vulkan type: the sim must stay buildable, testable and reviewable on a machine with no Vulkan
 /// driver at all, and another backend must be addable later without touching a caller.
-/// `src/render/*.cpp` is the only place in this project that includes <vulkan/...>.
+/// `src/render/` is the only place in this project that includes <vulkan/...>.
 namespace protekt::render {
 
 /// One physical device, described in terms a game cares about rather than Vulkan enums.
@@ -40,7 +40,8 @@ struct FrameRequest {
     /// N12: whether anyone will LOOK at the frame. True (the default) copies the finished image
     /// into host memory and returns it, exactly as before; false records no copy, waits on none,
     /// and returns an empty vector -- `FrameStats::completed` then says the frame still rendered.
-    /// Set false only by a caller that discards the pixels: the headless game without `--capture`.
+    /// Set false only by a caller that discards the pixels: the game without `--capture`, headless
+    /// or (G182) in a window, whose frame reaches the screen without leaving the GPU.
     bool readback{true};
     /// G47a: ask the GPU to time its own passes (`FrameTimes::gpu_*`). A measurement only: it adds
     /// five timestamp writes and one query read-back to the frame, so a caller that is not
@@ -56,8 +57,8 @@ struct FrameRequest {
 ///   wait      `vkWaitForFences`: the GPU executing the frame (both passes, the filter, the copy of
 ///             the image into the readback buffer) plus whatever latency the driver adds
 ///   readback  allocating the result vector and copying the frame out of the mapped buffer
-/// There is no present here: this is the headless renderer. The window blits `render`'s result to
-/// its swapchain AFTER `render` returns, outside these numbers.
+/// A window's renderer (G182) also waits for a swapchain image before `record` (`acquire_ms`) and
+/// presents it after `readback` (`show_ms`). Headless there is no swapchain and both are 0.
 struct FrameTimes {
     double upload_ms{};
     double record_ms{};
@@ -74,12 +75,20 @@ struct FrameTimes {
     /// are different spans on different clocks and neither bounds the other (G48).
     /// G54: what the frame did that later frames do not -- `setup_ms` is the (re)build of the
     /// render target (the first frame, and any frame at a new extent), inside `render` but before
-    /// `upload_ms`; `resize_ms` and `blit_ms` are the WINDOW's, filled by `Window::present` only:
-    /// the swapchain rebuilt after a resize, and the acquire + copy + queue-present (the vsync
-    /// wait is in `blit_ms`). All three are 0 on a frame that did none of it.
+    /// `upload_ms`; `resize_ms` is a window's: the swapchain and its target rebuilt after a
+    /// resize. Both are 0 on a frame that did none of it.
     double setup_ms{};
     double resize_ms{};
+    /// The upload of the finished frame to a SECOND device, and its copy to the swapchain. G182
+    /// removed both, so nothing writes this and it is always 0; it is kept so that the slow-frame
+    /// line says so in the same column that used to say 47.
     double blit_ms{};
+    /// G182, a window only. `acquire_ms`: waiting for the display to give an image back.
+    /// `show_ms`: `vkQueuePresentKHR`. The swapchain is FIFO, so a frame ready early waits for the
+    /// screen's refresh, and that wait is in `acquire_ms`, or in `wait_ms` when the driver hands
+    /// the image out before it is free, or in `show_ms`: which one is the driver's choice.
+    double acquire_ms{};
+    double show_ms{};
     bool gpu_valid{};
     double gpu_world_ms{};
     double gpu_filter_ms{};
@@ -93,8 +102,9 @@ struct FrameStats {
     /// N12: how many `vkCmdCopyImageToBuffer` this call recorded (0 or 1). Zero when the request
     /// asked for no readback.
     std::uint32_t readback_copies{};
-    /// N12: the frame was rendered to completion. With `readback` false the returned vector is
-    /// empty and this is the only way to tell that from a failure.
+    /// N12: the frame was rendered to completion (and, in a window, handed to the display). With
+    /// `readback` false the returned vector is empty and this is the only way to tell that from a
+    /// failure.
     bool completed{};
     /// G52a: how many lamps the shader was given (the nearest `kMaxSceneLights` of the scene's).
     std::uint32_t lamps_lit{};

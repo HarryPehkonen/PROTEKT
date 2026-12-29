@@ -22,8 +22,9 @@ std::string SlowFrameLog::format(const FrameRecord& r) const {
          << b.fog_ms << " scen " << b.scenery_ms << " hud " << b.hud_ms << "] | present "
          << r.present_ms << " [setup " << t.setup_ms << " up " << t.upload_ms << " rec "
          << t.record_ms << " sub " << t.submit_ms << " wait " << t.wait_ms << " rb "
-         << t.readback_ms << " resize " << t.resize_ms << " blit " << t.blit_ms << "] | bake "
-         << r.tiles_built << " tiles " << r.overlay_changes << " ovl | dump " << r.dump_ms;
+         << t.readback_ms << " resize " << t.resize_ms << " blit " << t.blit_ms << " acq "
+         << t.acquire_ms << " show " << t.show_ms << "] | bake " << r.tiles_built << " tiles "
+         << r.overlay_changes << " ovl | dump " << r.dump_ms;
     return line.str();
 }
 
