@@ -1002,6 +1002,7 @@ MenuSubject menu_subject_of_kind(sim::UnitKind kind) noexcept {
 
 MenuSubject menu_subject_of(const sim::Sim& sim, std::span<const sim::UnitId> selected) noexcept {
     bool any = false;
+    bool mixed = false;
     MenuSubject subject = MenuSubject::None;
     for (const sim::UnitId id : selected) {
         const sim::Unit* unit = sim.find(id);
@@ -1012,13 +1013,16 @@ MenuSubject menu_subject_of(const sim::Sim& sim, std::span<const sim::UnitId> se
         // some are deployed is still a group of turrets and owns the turret menu.
         const MenuSubject mine
             = sim::under_construction(*unit) ? MenuSubject::Site : menu_subject_of_kind(unit->kind);
-        if (any && mine != subject) {
-            return MenuSubject::None;
+        // G184: a site among other things is still a site to cancel, and `1 Cancel Site` names what
+        // it acts on: the sites alone (`Interaction::cancel_selected_sites`).
+        if (mine == MenuSubject::Site) {
+            return MenuSubject::Site;
         }
+        mixed = mixed || (any && mine != subject);
         subject = mine;
         any = true;
     }
-    return subject;
+    return mixed ? MenuSubject::None : subject;
 }
 
 std::vector<MenuRow> menu_rows(const MenuInput& in) {
@@ -1059,13 +1063,6 @@ std::vector<MenuRow> menu_rows(const MenuInput& in) {
     // ... and so is the Constructor's CONSTRUCT panel (round 17, J1): `3 Construct`.
     if (in.construct_panel && in.subject == MenuSubject::Constructor) {
         append_construct_panel(rows, in);
-        return rows;
-    }
-    // G141: nothing selected, the mark on his own site: the one row, offered by the crosshair.
-    if (in.subject == MenuSubject::None && in.site_mark && !in.attack && !in.repair && !in.go_here
-        && !in.follow) {
-        rows.push_back(state_row(in));
-        append_fixed(rows, kSiteRows);
         return rows;
     }
     // Nothing selected: no menu, so nothing is drawn and a frame without a menu stays

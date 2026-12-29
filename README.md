@@ -784,6 +784,8 @@ its price goes back into your store -- as far as the store holds it **at that mo
 deployed scavenger); what does not fit is lost, not scattered. Room for 40, holding 20, a refund of 60:
 you hold 40 and 40 are gone. A destroyed site still loses its scrap, and a *finished* building is not
 cancelled -- `Recycle` is a different row and refunds half. Replays carry it as `cancelsite <site>`.
+**Only a selected site can be cancelled** (G184): with nothing selected `1` brings up the recycler,
+whatever the crosshair is on, a site included.
 
 ### Friendly fire
 

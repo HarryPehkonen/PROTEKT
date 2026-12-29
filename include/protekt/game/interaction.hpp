@@ -140,8 +140,9 @@ public:
     ///    nothing, selects nothing, arms nothing and says nothing: the shot is the barrel's. (T
     ///    used to open the attack list, which is now the menu's `3 ATTACK` alone.)
     ///  * a digit with NOTHING selected (the top menu): `1` selects the player's recycler and `2`
-    ///    the factory, wherever they are (`building_key_holder`); a building that is not alive is
-    ///    refused aloud. With a selection the digit is the open menu's, below.
+    ///    the factory, wherever they are (`building_key_holder`) and whatever the crosshair is on;
+    ///    a building that is not alive is refused aloud. With a selection the digit is the open
+    ///    menu's, below.
     ///  * a digit with NO prompt open (RB-DIGITS): the row of the selected subject's command menu
     ///    that key names, but only the rows that can act yet, and only when `menu_rows` says the
     ///    row is enabled. `FOLLOW ME` orders the selection to follow the craft being driven;
@@ -421,7 +422,8 @@ private:
     /// `0 RECYCLE`: order every orderable selected unit to the side's own recycler. Refused when
     /// the side has no living recycler, or when nothing but the driven craft is selected.
     void recycle_selection(const sim::Sim& sim);
-    /// `1 Cancel Site` on a selected site (G114): a `CancelSite` order for each own site selected.
+    /// `1 Cancel Site` on a selected site (G114): a `CancelSite` order for each own site selected,
+    /// and none for anything else selected with it. The only way a key cancels a site (G184).
     void cancel_selected_sites(const sim::Sim& sim);
     /// A key pressed while the deploy is armed. True when the deployment menu took it and nothing
     /// else may act on it; false lets it through to its usual meaning.

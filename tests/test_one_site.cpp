@@ -14,10 +14,10 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 #include "protekt/app/player_view.hpp"
-#include "protekt/game/go_here_aim.hpp"
 #include "protekt/game/interaction.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/row.hpp"
@@ -404,13 +404,14 @@ TEST(OneSite, ASelectedSiteOffersCancelSiteOnKeyOneAndNotRecycle) {
     EXPECT_TRUE(player.selection().empty()) << "a completed command closes the menu";
 }
 
-// ------------------------------------------------- G141: the crosshair offers it, not the
-// selection
+// ------------------------------------------------- G184: the SELECTION offers it, never the
+// crosshair (G141 offered it from the crosshair, and he cancelled two builds by accident)
 
 namespace {
 
 /// A world with one Power SITE (or, `finished`, one standing Power) 40 m ahead of the camera, and
-/// the camera aimed at it. `enemy_site` puts an ENEMY Constructor's site there instead.
+/// the camera aimed at it. `enemy_site` puts an ENEMY Constructor's site there instead; `kind` is
+/// the building; `base` gives him a deployed recycler, out of the picture, for `1` to bring up.
 struct MarkRig {
     sim::Sim sim;
     game::SceneOptions options;
@@ -418,31 +419,43 @@ struct MarkRig {
     sim::UnitId subject; // the site (or the finished building) under the mark
 };
 
-[[nodiscard]] std::unique_ptr<MarkRig> mark_rig(bool finished, bool enemy_site = false) {
+[[nodiscard]] std::unique_ptr<MarkRig> mark_rig(bool finished, bool enemy_site = false,
+                                                UnitKind kind = UnitKind::Power,
+                                                bool base = false) {
     auto r = std::make_unique<MarkRig>();
     const Side owner = enemy_site ? Side::Enemy : Side::Player;
     sim::Scenario scenario{kSeed,
                            {{UnitKind::Tank, Side::Player, 36, 44},
                             {UnitKind::Constructor, owner, 36, 58},
                             {UnitKind::Factory, Side::Enemy, 150, 150}}};
+    if (base) {
+        scenario.spawns.push_back(sim::Spawn{UnitKind::DeployedRecycler, Side::Player, 36, 90});
+    }
+    if (kind == UnitKind::Factory) { // it draws a unit of power
+        scenario.spawns.push_back(sim::Spawn{UnitKind::Power, Side::Player, 60, 90});
+    }
     if (finished) {
-        scenario.spawns.push_back(sim::Spawn{UnitKind::Power, Side::Player, 38, 58});
+        scenario.spawns.push_back(sim::Spawn{kind, Side::Player, 38, 58});
     }
     scenario.start_ore = 40;
     scenario.start_ore_enemy = 40; // an enemy Constructor can pay for its own site
+    if (kind == UnitKind::Factory) {
+        scenario.store_capacity = 100; // it costs more than the plain store holds
+        scenario.start_ore = 100;
+    }
     r->sim = sim::Sim::create(scenario);
     if (!finished) {
-        r->sim.enqueue(sim::Order{r->sim.units().at(1).id,
-                                  sim::orders::Place{UnitKind::Power, 38, 58, false}});
+        r->sim.enqueue(
+            sim::Order{r->sim.units().at(1).id, sim::orders::Place{kind, 38, 58, false}});
         r->sim.enqueue(sim::Order{r->sim.units().at(1).id, sim::orders::Stop{}});
         r->sim.step();
     }
     for (const sim::Unit& u : r->sim.units()) {
-        if (u.alive && u.kind == UnitKind::Power) {
+        if (u.alive && u.kind == kind && u.side == owner) {
             r->subject = u.id;
         }
     }
-    EXPECT_TRUE(r->subject.valid()) << "the rig raised no Power";
+    EXPECT_TRUE(r->subject.valid()) << "the rig raised no building";
     const sim::Unit* s = r->sim.find(r->subject);
     if (s == nullptr) {
         return r;
@@ -480,28 +493,94 @@ struct MarkRig {
     return out;
 }
 
+/// Any key, and EVERY order it made.
+[[nodiscard]] std::vector<sim::Order> handle(game::Interaction& player, const MarkRig& r,
+                                             std::int32_t scancode) {
+    player.handle(key_frame(scancode), r.sim, r.options);
+    return player.take_orders();
+}
+
+[[nodiscard]] std::vector<game::MenuRow> rows_of(const MarkRig& r,
+                                                 const game::Interaction& player) {
+    game::MenuInput in;
+    in.subject = game::menu_subject_of(r.sim, player.selection().units());
+    in.ore = 999;
+    return game::menu_rows(in);
+}
+
+constexpr std::string_view kCancelledNotice
+    = "site cancelled: its scrap is back, as far as the store holds it.";
+
 } // namespace
 
-TEST(OneSite, ASiteUnderTheMarkOffersCancelSiteWithNothingSelected) {
-    auto r = mark_rig(false);
+TEST(OneSite, WithNothingSelectedOneOverHisSiteBringsUpTheRecyclerAndTheSiteStands) {
+    // HIS ACCIDENT, twice: he goes to build with the recycler, the mark rests on a site, `1`.
+    auto r = mark_rig(false, false, UnitKind::Power, /*base=*/true);
     ASSERT_TRUE(sim::under_construction(*r->sim.find(r->subject)));
     game::Session session{r->sim.units().at(0).id};
     ASSERT_TRUE(session.selection().empty());
-    EXPECT_EQ(cancel_rows(*r, session), 1) << "the mark is on his own site: the row is offered";
-    EXPECT_EQ(game::site_under_mark(r->sim, r->options), r->subject);
+
+    const std::vector<sim::Order> orders = press(session, *r, input::kKey1);
+    EXPECT_TRUE(orders.empty()) << "`1` is the building key, whatever the mark is on";
+    EXPECT_NE(session.message(), kCancelledNotice);
+    ASSERT_EQ(session.selection().size(), 1U);
+    EXPECT_EQ(r->sim.find(session.selection().units().front())->kind, UnitKind::DeployedRecycler);
+    EXPECT_EQ(game::menu_subject_of(r->sim, session.selection().units()),
+              game::MenuSubject::Deployment)
+        << "the build list is up";
+
+    // ... and the second `1`, a building's row, is still no cancel with the mark still on the site.
+    for (const sim::Order& o : press(session, *r, input::kKey1)) {
+        r->sim.enqueue(o);
+    }
+    r->sim.step();
+    EXPECT_TRUE(r->sim.find(r->subject)->alive);
+}
+
+TEST(OneSite, WithNothingSelectedASiteUnderTheMarkDrawsNoMenu) {
+    auto r = mark_rig(false);
+    const game::Session session{r->sim.units().at(0).id};
+    EXPECT_TRUE(app::menu_for(r->sim, session, r->options, false).empty())
+        << "nothing selected, nothing offered";
+    r->options.aim.reset(); // the frame with no mark at all: the same, no rows
+    EXPECT_TRUE(app::menu_for(r->sim, session, r->options, false).empty());
+}
+
+TEST(OneSite, SpaceSelectsASiteAndOnlyThenDoesOneCancelIt) {
+    auto r = mark_rig(false, false, UnitKind::Power, /*base=*/true);
+    game::Session session{r->sim.units().at(0).id};
+    EXPECT_TRUE(press(session, *r, input::kKeySpace).empty()) << "selecting cancels nothing";
+    EXPECT_NE(session.message(), kCancelledNotice);
+    ASSERT_EQ(session.selection().size(), 1U);
+    ASSERT_EQ(session.selection().units().front(), r->subject);
+    EXPECT_EQ(cancel_rows(*r, session), 1);
 
     const unsigned bank = r->sim.ore(Side::Player);
     const std::vector<sim::Order> orders = press(session, *r, input::kKey1);
     ASSERT_EQ(orders.size(), 1U);
     EXPECT_EQ(orders.front().unit, r->subject);
-    EXPECT_EQ(orders.front().kind(), sim::OrderKind::CancelSite);
-    for (const sim::Order& o : orders) {
-        r->sim.enqueue(o);
-    }
+    EXPECT_EQ(session.message(), kCancelledNotice);
+    EXPECT_TRUE(session.selection().empty()) << "a completed command closes the menu";
+    r->sim.enqueue(orders.front());
     r->sim.step();
     EXPECT_FALSE(r->sim.find(r->subject)->alive);
     EXPECT_EQ(r->sim.ore(Side::Player), bank + kPowerCost) << "the existing refund";
     EXPECT_FALSE(sim::building_blocks(r->sim.units(), 38, 58)) << "the ground is free again";
+}
+
+TEST(OneSite, ALeftClickOnASiteIsTheTriggerAndSelectsNothingAsOnAnyUnitOfHis) {
+    // The left button FIRES (README, "How to play"); SPACE is the selector, for every kind.
+    for (const bool finished : {false, true}) {
+        auto r = mark_rig(finished);
+        game::Interaction player{r->sim.units().at(0).id};
+        input::InputFrame frame{};
+        frame.clicks.push_back(input::Click{640, 360, input::MouseButton::Left, true});
+        player.handle(frame, r->sim, r->options);
+        const std::vector<sim::Order> orders = player.take_orders();
+        ASSERT_EQ(orders.size(), 1U);
+        EXPECT_EQ(orders.front().kind(), sim::OrderKind::FireTowards);
+        EXPECT_TRUE(player.selection().empty());
+    }
 }
 
 TEST(OneSite, AFinishedBuildingUnderTheMarkDoesNotOfferCancelSite) {
@@ -509,50 +588,84 @@ TEST(OneSite, AFinishedBuildingUnderTheMarkDoesNotOfferCancelSite) {
     ASSERT_FALSE(sim::under_construction(*r->sim.find(r->subject)));
     game::Session session{r->sim.units().at(0).id};
     EXPECT_EQ(cancel_rows(*r, session), 0) << "a finished building is recycled, not cancelled";
-    EXPECT_FALSE(game::site_under_mark(r->sim, r->options).valid());
+    EXPECT_TRUE(press(session, *r, input::kKeySpace).empty());
+    EXPECT_EQ(cancel_rows(*r, session), 0) << "selected or not";
     EXPECT_TRUE(press(session, *r, input::kKey1).empty()) << "and the key does not cancel it";
 }
 
-TEST(OneSite, AnEnemySiteUnderTheMarkDoesNotOfferCancelSite) {
+TEST(OneSite, AnEnemySiteIsNeitherSelectedNorCancelled) {
     auto r = mark_rig(false, /*enemy_site=*/true);
     ASSERT_TRUE(r->sim.find(r->subject) != nullptr);
     ASSERT_EQ(r->sim.find(r->subject)->side, Side::Enemy);
     ASSERT_TRUE(sim::under_construction(*r->sim.find(r->subject)));
     game::Session session{r->sim.units().at(0).id};
+    EXPECT_TRUE(press(session, *r, input::kKeySpace).empty());
+    EXPECT_TRUE(session.selection().empty());
     EXPECT_EQ(cancel_rows(*r, session), 0);
-    EXPECT_FALSE(game::site_under_mark(r->sim, r->options).valid());
     EXPECT_TRUE(press(session, *r, input::kKey1).empty()) << "and the key does not cancel it";
 }
 
-TEST(OneSite, ASiteThatIsAlsoSelectedOffersTheRowOnceAndTheSelectedPathStillCancels) {
+TEST(OneSite, ASelectedFactorySiteOffersItsCancelAndNoneOfTheFactorysBuildRows) {
+    auto r = mark_rig(false, false, UnitKind::Factory);
+    ASSERT_TRUE(sim::under_construction(*r->sim.find(r->subject)));
+    game::Interaction player{r->sim.units().at(0).id};
+    EXPECT_TRUE(handle(player, *r, input::kKeySpace).empty());
+    ASSERT_EQ(player.selection().size(), 1U);
+    ASSERT_EQ(player.selection().units().front(), r->subject);
+
+    int digits = 0;
+    for (const game::MenuRow& row : rows_of(*r, player)) {
+        if (row.key.size() == 1 && row.key.front() >= '0' && row.key.front() <= '9') {
+            ++digits;
+            EXPECT_EQ(row.key, "1");
+            EXPECT_EQ(row.verb, game::kVerbCancelSite);
+        }
+    }
+    EXPECT_EQ(digits, 1) << "one command, and no build list";
+    EXPECT_TRUE(handle(player, *r, input::kKey1 + 1).empty()) << "a build row's key builds nothing";
+    const std::vector<sim::Order> orders = handle(player, *r, input::kKey1);
+    ASSERT_EQ(orders.size(), 1U);
+    EXPECT_EQ(orders.front().kind(), sim::OrderKind::CancelSite);
+}
+
+TEST(OneSite, AMixedSelectionOfASiteAndATankCancelsTheSiteOnly) {
+    // No key of his makes this selection today (SPACE takes one unit, a function key seats no
+    // site), so the row is seated by hand: whatever comes to make one must not lose him a tank.
     auto r = mark_rig(false);
-    game::Session session{r->sim.units().at(0).id};
-    ASSERT_TRUE(press(session, *r, input::kKeySpace).empty());
-    ASSERT_EQ(session.selection().size(), 1U);
-    ASSERT_EQ(session.selection().units().front(), r->subject);
-    EXPECT_EQ(cancel_rows(*r, session), 1) << "selected AND under the mark: one row, not two";
-    const std::vector<sim::Order> orders = press(session, *r, input::kKey1);
-    ASSERT_EQ(orders.size(), 1U) << "one cancel, not one per path";
+    const sim::UnitId tank = r->sim.units().at(0).id;
+    r->row.slots.at(game::group_slot(1)).units = {tank, r->subject};
+    game::Interaction player{r->sim.units().at(1).id}; // he sits in the Constructor
+    EXPECT_TRUE(handle(player, *r, input::kKeyF1).empty());
+    ASSERT_EQ(player.selection().size(), 2U);
+
+    int cancels = 0;
+    for (const game::MenuRow& row : rows_of(*r, player)) {
+        cancels += row.verb == game::kVerbCancelSite && row.enabled ? 1 : 0;
+        EXPECT_NE(row.verb, game::kVerbRecycle) << "no row here ends the tank";
+    }
+    EXPECT_EQ(cancels, 1) << "the row says SITE";
+    const std::vector<sim::Order> orders = handle(player, *r, input::kKey1);
+    ASSERT_EQ(orders.size(), 1U) << "the site's cancel, and nothing for the tank";
     EXPECT_EQ(orders.front().unit, r->subject);
     EXPECT_EQ(orders.front().kind(), sim::OrderKind::CancelSite);
-    EXPECT_TRUE(session.selection().empty());
+    EXPECT_EQ(player.message(), kCancelledNotice);
+    r->sim.enqueue(orders.front());
+    r->sim.step();
+    EXPECT_FALSE(r->sim.find(r->subject)->alive);
+    EXPECT_TRUE(r->sim.find(tank)->alive);
 }
 
 TEST(OneSite, ASelectionThatOwnsKeyOneKeepsItWhileTheMarkIsOnASite) {
-    // A tank selected: its `1` is Follow Me, and the site's row is not offered over it.
+    // A vehicle selected: its `1` is Follow Me, whatever the mark is on.
     auto r = mark_rig(false);
-    game::Session session{r->sim.units().at(0).id};
-    // Select the Constructor (a vehicle: `1 Follow Me`) with SPACE over it is not aimable here, so
-    // the model is asked directly: a Vehicle subject draws one `1`, and it is not the cancel.
-    game::MenuInput in;
-    in.subject = game::MenuSubject::Vehicle;
-    in.site_mark = true;
-    int ones = 0;
-    for (const game::MenuRow& row : game::menu_rows(in)) {
-        EXPECT_NE(row.verb, game::kVerbCancelSite);
-        ones += row.key == "1" ? 1 : 0;
-    }
-    EXPECT_EQ(ones, 1);
+    const sim::UnitId builder = r->sim.units().at(1).id;
+    r->row.slots.at(game::group_slot(1)).units = {builder};
+    game::Interaction player{r->sim.units().at(0).id};
+    EXPECT_TRUE(handle(player, *r, input::kKeyF1).empty());
+    const std::vector<sim::Order> orders = handle(player, *r, input::kKey1);
+    ASSERT_EQ(orders.size(), 1U);
+    EXPECT_EQ(orders.front().unit, builder);
+    EXPECT_EQ(orders.front().kind(), sim::OrderKind::Follow);
 }
 
 } // namespace protekt

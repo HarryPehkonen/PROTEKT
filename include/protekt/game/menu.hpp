@@ -88,7 +88,8 @@ enum class MenuSubject : std::uint8_t {
     /// SPACE like any own unit. It takes one command, `1 Cancel Site`, which removes it and returns
     /// what it cost. It is chosen from the unit's STATE (`under_construction`), not its kind, so a
     /// Factory site gets this menu and not the Factory's build list; the finished building is
-    /// whatever its kind says. Not `Recycle`, which is a unit's `0` and refunds half.
+    /// whatever its kind says. Not `Recycle`, which is a unit's `0` and refunds half. Only a
+    /// SELECTED site has it (G184): the crosshair resting on one offers nothing.
     Site,
 };
 
@@ -394,11 +395,6 @@ struct MenuInput {
     /// reads `SPACE Follow`. The last contextual prompt, after go here -- ignored wherever any of
     /// the offers before it, or an armed command, owns SPACE.
     bool follow{false};
-    /// G141: NOTHING IS SELECTED and the crosshair is on one of the player's own sites under
-    /// construction (`site_under_mark`): the menu offers `1 Cancel Site` for THAT site. Honoured
-    /// only for an empty selection (`MenuSubject::None`): a selection that owns a menu owns its `1`
-    /// (Follow Me, ...), and a selected site already has the row -- so it is never offered twice.
-    bool site_mark{false};
     /// A selected turret is DEPLOYED: `7 Undeploy` applies. False draws the row dimmed
     /// (`DoesNotApply`), like `5 Pick Me Up` when you are not outside a vehicle.
     bool deployed{false};
@@ -659,7 +655,9 @@ inline constexpr std::string_view kVerbCloseMenu{"Close Menu"};
 /// the sim, or not alive, are ignored: a selection is the living ones. Every living selected unit
 /// must be the SAME kind and that kind must have a captured menu (a Factory, a Recycler, a
 /// Scavenger or a Turret); a mixed selection, an empty one and every other kind get
-/// `MenuSubject::None`, because a menu is never invented.
+/// `MenuSubject::None`, because a menu is never invented. The one exception is a mixed selection
+/// that holds a SITE (G184): it gets the site's menu, whose one row cancels the sites and touches
+/// nothing else.
 [[nodiscard]] MenuSubject menu_subject_of(const sim::Sim& sim,
                                           std::span<const sim::UnitId> selected) noexcept;
 
