@@ -232,12 +232,12 @@ Derived and exact values behind the table:
 - [BUILT, ROW-SLOTS] A key that holds nothing is not drawn, and the row does not close up: a wiped-out
   group leaves a blank space for the next vehicles built. No dim ink, no placeholder, no zero.
 - [BUILT, ROW-SLOTS] Buildings are only on the numbered keys; `F1`..`F10` hold groups of VEHICLES, not
-  kinds. One kind may hold several keys; one key may hold a single vehicle. Today only `2` (the
+  kinds. One kind may hold several keys; a key holds one kind and at most ten vehicles (G186). Today only `2` (the
   factory) has a kind; `1` and `3` are empty and so not drawn. `~` is drawn when a nav mark exists.
-- [BUILT, ROW-SLOTS] A vehicle not seen before takes the first empty `F` slot, lowest first, filling a
-  gap in the middle before anything after it. A unit keeps its slot until its whole group is gone.
-  Every vehicle is its own group for now; a shift-built batch will share one key while a lone build takes
-  its own (Harri 2026-10-24), and needs a batch id the sim does not yet record.
+- [BUILT, G186] A vehicle not seen before joins the OLDEST key that holds its kind and has room, else the
+  first empty `F` slot, lowest first, filling a gap in the middle before anything after it, else it is
+  unseen until there is room. A batch goes under one key whole. (Before G186 every lone build took a key of
+  its own, Harri 2026-10-24; his ten-to-a-key ruling replaces that.) A loaded battle starts with no keys.
 - [BUILT, ROW-SLOTS] An undeployed recycler may sit under any `F` key. Until deploying exists (RB3) it
   stays a vehicle in the F-row; on deploy it will move to `1`.
 - [BUILT, ROW-SLOTS] A drawn key shows the kind's name, how many vehicles the group holds, and a health
@@ -960,7 +960,7 @@ All of those keys are always in the same spot on the screen!"* [SHIPPED a15a059]
   vehicle-type icon (a later slice). A panel down the left that covers a tick's place hides that tick. The
   first reading, a column of wide bars, was a misreading and is gone. Vehicles also LEAN to the ground under
   them, clamped at `kMaxTiltSlope` (provisional, his to set); structures stay upright.
-- [DECIDED — not built] SHIFT-MOVE BETWEEN KEYS (ROW-MOVE). HIS RULING, 2026-10-24: with a selection in hand,
+- [BUILT; the ten-vehicle limit G186] SHIFT-MOVE BETWEEN KEYS (ROW-MOVE). HIS RULING, 2026-10-24: with a selection in hand,
   shift and a function key MOVES the selected vehicles into that key — the target keeps its units and gains
   them, the source key goes blank if it is emptied, and nothing else in the row moves. A target already
   holding a DIFFERENT kind is REFUSED: *"Yes, refuse if not the same type of vehicle."* The refusal belongs on
@@ -1314,7 +1314,7 @@ at a time, gated by build time and scrap. [DECIDED — not built]
   when a batch is ordered. (This corrects the earlier wording, which said the deduction happened as each
   unit completed.)
 - [DECIDED — not built] A shift-built batch that finishes shares ONE function key, and each finished vehicle
-  joins its batch's group; a lone build takes its own key (B.1). Each vehicle in a key draws its own health
+  joins its batch's group; since G186 a lone build joins its own kind's key (B.1 gave it its own). Each vehicle in a key draws its own health
   bar, in colour and not length, and a destroyed one's bar is removed (B.1, BAR-LOOK).
 - [REMOVED 2026-10-28] The sim's automatic tank production (the C4 PRODUCTION BEAT, shipped in `e653f16`) is
   gone. It replaced a lost gun with a free `Tank` at a living factory on a global 150-tick beat; once the

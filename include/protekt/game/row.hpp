@@ -11,6 +11,7 @@
 #include "protekt/game/faction.hpp"
 #include "protekt/game/targets.hpp"
 #include "protekt/sim/sim.hpp"
+#include "protekt/sim/units.hpp"
 
 /// THE COMMAND ROW (ROW-SLOTS): `~`, `1`, `2`, `3`, then `F1`..`F10`, fourteen keys that each sit
 /// in the same spot on the screen for the whole game.
@@ -23,21 +24,26 @@
 ///    place, and appears on `1`.
 ///  * Buildings sit on the numbered keys only. F1..F10 hold GROUPS OF VEHICLES, not kinds: one
 ///    kind may hold several keys, and a key may hold a single vehicle.
-///  * A unit not seen before takes the FIRST EMPTY group slot, lowest index first. A slot whose
-///    units are all gone is empty but keeps its place, so the next new unit fills the gap rather
-///    than the row re-packing.
+///  * G186, THE ROSTER (Harri): A KEY HOLDS ONE KIND, AND AT MOST TEN VEHICLES (`kRowKeyCapacity`).
+///    A turret is one kind whether it stands or rides. One rule seats everything that appears: the
+///    OLDEST key that already holds its kind and has room, else the first empty key (lowest index),
+///    else it stays unseen, and is offered a key as one frees up.
+///  * A slot whose units are all gone is empty but keeps its place, so the next thing that opens a
+///    key fills the gap rather than the row re-packing.
 ///
 /// This replaces K1's pool, which was a pure function of the living units and so could not
 /// remember a key. The row remembers, and the memory lives here in the game layer: the sim is
 /// untouched, and no tick or hash depends on it. Whoever owns the row calls `update` once per
 /// frame, after the sim has stepped.
 ///
-/// A vehicle arrives carrying the batch its build order named: a lone build is a batch of one, and
-/// every unit built from one shift gesture carries that gesture's token. `update` gives a batch the
-/// slot its FIRST member takes, so a shift-built batch shares one F key (the ruling) while two lone
-/// builds take one key each. Scenario-placed units belong to no batch and are placed one per key --
-/// except at the START: `seed_from_start` seats the opening force one key per KIND (his ruling,
-/// 2026-10-29), so every key is one kind from tick 0 and a shift-move can be refused by kind.
+/// A BATCH GOES UNDER ONE KEY WHOLE. A vehicle arrives carrying the batch its build order named: a
+/// lone build is a batch of one, and every unit built from one shift gesture carries that gesture's
+/// token. The key is chosen when the batch is queued, by the rule above, except that a key has
+/// "room" only when ALL of the batch fits beside what it holds and has promised; the batch keeps
+/// that key until its last unit is built, wherever the player moves the units already built.
+///
+/// A battle that opens fresh is seated by `seed_from_start`; a LOADED one starts with no unit under
+/// any key (`start_unkeyed`), because a save carries no keys and the row must not invent them.
 namespace protekt::game {
 
 /// What a position in the row IS. Fixed by the index; see `row_slot_kind`.
@@ -46,6 +52,8 @@ enum class RowSlotKind : std::uint8_t { Navs, RecyclerKey, FactoryKey, ArmoryKey
 inline constexpr std::size_t kRowSlots = 14;     ///< ~ 1 2 3 F1 F2 F3 F4 F5 F6 F7 F8 F9 F10
 inline constexpr std::size_t kRowFirstGroup = 4; ///< the index of F1
 inline constexpr int kRowGroups = static_cast<int>(kRowSlots - kRowFirstGroup); ///< F1..F10
+/// How many vehicles an F key holds (G186), the ones promised to a batch still being built counted.
+inline constexpr std::size_t kRowKeyCapacity = 10;
 
 [[nodiscard]] constexpr RowSlotKind row_slot_kind(std::size_t index) noexcept {
     constexpr std::array<RowSlotKind, kRowFirstGroup> kFixed{
@@ -62,17 +70,26 @@ inline constexpr int kRowGroups = static_cast<int>(kRowSlots - kRowFirstGroup); 
     return kRowFirstGroup + static_cast<std::size_t>(n - 1);
 }
 
-struct RowSlot {
-    /// The living units held here, in spawn order. Empty means the key is not drawn -- unless
-    /// `batch` holds it.
-    std::vector<sim::UnitId> units{};
-    /// THE BATCH THIS KEY IS HELD FOR (BATCH-PLATE): the batch id of the build that is
-    /// still under way, or 0: a SHIFT run's token, or a LONE build's own id (a lone build is a
-    /// batch of one). The key is taken the moment the first entry is queued,
-    /// before any unit exists, so the plate can show the count as blank ticks and the icon filling;
-    /// the units land on it as they are built. It is let go the frame the queue holds no more of
-    /// the batch.
+/// A batch that is not all built yet: what the row needs to know of it to keep it a key.
+struct ComingBatch {
+    /// A SHIFT run's token, or a LONE build's own id (`sim::kFirstLoneBatch` and up). 0: no batch.
     std::uint32_t batch{0};
+    sim::UnitKind kind{}; ///< a batch is one kind
+    std::size_t count{0}; ///< the units still to come
+
+    [[nodiscard]] bool operator==(const ComingBatch&) const = default;
+};
+
+struct RowSlot {
+    /// The living units held here, in spawn order (until a move appends to the key). Empty means
+    /// the key is not drawn -- unless `held_for` holds it.
+    std::vector<sim::UnitId> units{};
+    /// THE BATCHES THIS KEY IS HELD FOR (BATCH-PLATE): the builds still under way whose units will
+    /// land here, all of the key's kind. The key is taken the moment the first entry is queued,
+    /// before any unit exists, so the plate can show the count as blank ticks and the icon filling.
+    /// A batch leaves the frame the queue holds no more of it. More than one only when two
+    /// producers build the same kind at once.
+    std::vector<ComingBatch> held_for{};
 
     [[nodiscard]] bool operator==(const RowSlot&) const = default;
 };
@@ -83,6 +100,7 @@ enum class RowMove : std::uint8_t {
     NothingToMove, ///< the selection is empty, or none of it is a living unit the row holds
     MixedKinds,    ///< the selection spans more than one kind, and a key holds one
     DifferentKind, ///< the target key holds a different kind from the moved units
+    KeyFull,       ///< the target key would hold more than `kRowKeyCapacity`
     NoSuchKey,     ///< not F1..F10
 };
 
@@ -90,21 +108,28 @@ struct RowState {
     std::array<RowSlot, kRowSlots> slots{}; ///< ~ 1 2 3 F1..F10, in that fixed order
     std::size_t nav_marks{0};               ///< `~` is on the screen when this is above zero
     /// THE START RULE, once, at tick 0, on a row that has seen nothing: seat `side`'s opening force
-    /// ONE GROUP KEY PER KIND. All the tanks share F1, and each other kind of vehicle takes the
-    /// next empty key, in the order its first unit spawns -- the turrets too, which always sit
-    /// under a key (2026-11-02); the factory and the deployed recycler never did. The undeployed
-    /// recycler moves and deploys from its F key, so it is a kind like any. `driven` is the
-    /// vehicle the player starts in, and it is seated nowhere (see `update`). Then it fills the
-    /// building keys and `~` as `update` does. This is the ONLY place units are grouped by kind:
-    /// every unit that appears afterwards goes through `update`'s per-unit rules (a lone build
-    /// takes the first empty key, a shift-built batch shares its first member's, a wiped-out key is
-    /// reused first).
+    /// ONE GROUP KEY PER KIND, ten to a key (G186: the eleventh of a kind opens another). All the
+    /// tanks share F1, and each other kind of vehicle takes the next empty key, in the order its
+    /// first unit spawns -- the turrets too, which always sit under a key (2026-11-02); the factory
+    /// and the deployed recycler never did. The undeployed recycler moves and deploys from its F
+    /// key, so it is a kind like any. `driven` is the vehicle the player starts in, and it is
+    /// seated nowhere (see `update`). Then it fills the building keys and `~` as `update` does.
     void seed_from_start(const sim::Sim& sim, sim::Side side, std::size_t marks,
                          sim::UnitId driven = {});
 
-    /// Fold in this frame's world: prune the dead, hand every vehicle `side` has not had before the
-    /// first empty group slot, and refill the building keys. `nav_marks` is how many marks the
-    /// player has set; `~` is on the screen when there is at least one.
+    /// THE START OF A LOADED BATTLE (G186): every F key empty. Every vehicle `side` has standing
+    /// now is remembered as UNKEYED, and `update` never seats one: a save does not say where he had
+    /// put them, and a key he never made is worse than none. One takes a key when he puts it there
+    /// (`move_into`), and from then on it is a unit like any. What appears after the load is seated
+    /// as ever, so a batch that was being built when he saved holds a key for what is still to
+    /// come. The building keys and `~` are filled as `update` fills them.
+    void start_unkeyed(const sim::Sim& sim, sim::Side side, std::size_t marks,
+                       sim::UnitId driven = {});
+
+    /// Fold in this frame's world: prune the dead, seat every vehicle `side` has not had before
+    /// (its batch's key, else the rule at the top of this file), and refill the building keys.
+    /// `nav_marks` is how many marks the player has set; `~` is on the screen when there is at
+    /// least one.
     ///
     /// `driven` is THE VEHICLE THE PLAYER IS IN, and it is never under a key (Harri, 2026-11-02):
     /// the keys are for assets he commands, he already controls that one, and a key for it could
@@ -114,23 +139,26 @@ struct RowState {
     /// The group keys are therefore not a function of the sim alone: they remember where the
     /// player put things (`move_into`), and `update` keeps those places -- it only prunes the dead
     /// and seats newcomers in the gaps. A build (a shift run, or a lone one) still in a producer's
-    /// queue is held a key too
-    /// (`RowSlot::batch`): the one a member already sits on, else the first empty group key, taken
-    /// the frame its first entry is queued and kept until the queue holds no more of it.
+    /// queue is held a key too (`RowSlot::held_for`), taken the frame its first entry is queued and
+    /// kept until the queue holds no more of it. A batch no key has whole room for takes an empty
+    /// one; one larger than ten (only a queue refilled as it drains can make it) fills its key to
+    /// ten, and what is left of it is then seated as a new batch is.
     ///
     /// `reserved` is a batch the player has SAID but the sim has not heard (a shift run still
     /// being typed, `Interaction::held_batch`): it takes its key on the press, like a queued batch,
     /// and lets it go the frame it is no longer asked for -- a Tab calls it off, and nothing was
-    /// built. 0 reserves nothing. When shift goes up the run is queued under the same token, so the
-    /// reservation becomes the batch's key without moving.
+    /// built. The default reserves nothing. When shift goes up the run is queued under the same
+    /// token, so the reservation becomes the batch's key without moving. A run that GROWS past the
+    /// room of the key it was offered moves to one that takes it whole, while nothing is built.
     void update(const sim::Sim& sim, sim::Side side, std::size_t marks, sim::UnitId driven = {},
-                std::uint32_t reserved = 0);
+                const ComingBatch& reserved = {});
 
     /// THE SWAP (X): the player leaves `vacated` for `entered`. The row is re-derived the way he
-    /// ruled: `entered` loses its key, and `vacated` takes the first empty one. DISALLOWED when
-    /// there is none for it -- a false return, and then nothing has changed. A key `entered` held
-    /// alone is empty the moment it is entered, so it counts as the free one. A `vacated` that is
-    /// dead, unknown, or already on a key needs none.
+    /// ruled: `entered` loses its key, and `vacated` is seated as a newcomer is (its own kind's key
+    /// with room, else the first empty one). DISALLOWED when there is none for it -- a false
+    /// return, and then nothing has changed. A key `entered` held alone is empty the moment it is
+    /// entered, so it counts as the free one. A `vacated` that is dead, unknown, already on a key,
+    /// or unkeyed since a load needs none.
     [[nodiscard]] bool swap_driven(const sim::Sim& sim, sim::UnitId vacated, sim::UnitId entered);
 
     /// Whether the key at `index` is on the screen: it holds something, or is held for a batch.
@@ -140,14 +168,26 @@ struct RowState {
     /// target keeps its units and gains the moved ones AFTER them, in the order given (a
     /// selection's is spawn order); every group slot that held a moved unit loses it, and one
     /// emptied goes blank where it stands. Nothing else in the row moves, and the target may be
-    /// empty. A unit moves only if it is alive and a group slot holds it, so an enemy, a building
-    /// key's occupant, an id the row has never seen and a corpse are all skipped. A unit already
-    /// in the target stays where it is rather than going to the back.
+    /// empty. A unit moves only if it is alive and a group slot holds it or it is unkeyed since a
+    /// load, so an enemy, a building key's occupant, an id the row has never seen and a corpse are
+    /// all skipped. A unit already in the target stays where it is rather than going to the back.
+    ///
+    /// ONLY WHAT IS BUILT MOVES (Harri): a batch still being built keeps its key, and the rest of
+    /// it arrives there.
     ///
     /// Refused, and then NOTHING changes: no unit to move; the units are of more than one kind (a
     /// key holds one); the target holds a different kind, or is held for a batch of another
-    /// kind. `Moved` otherwise.
+    /// kind; the target would hold more than ten, the units it is promised counted. `Moved`
+    /// otherwise.
     RowMove move_into(const sim::Sim& sim, std::span<const sim::UnitId> units, int group_key);
+
+    /// The units that stood when the battle was LOADED and that he has put under no key since
+    /// (`start_unkeyed`). Empty in a battle that opened fresh.
+    std::vector<sim::UnitId> unkeyed{};
+    /// WHEN each F key was opened, as a serial number: what "the oldest key" means, as a gap left
+    /// low in the row is filled by a younger key. 0: the key is empty.
+    std::array<std::uint32_t, kRowSlots> opened{};
+    std::uint32_t openings{0}; ///< the last serial given out
 };
 
 /// What a drawn unit-holding slot reads, at this tick: its living units and their hit points.
@@ -206,8 +246,8 @@ struct BatchReading {
 };
 
 /// The batch being built for `slot` by a producer of `side`, or nullopt when none is: a queue
-/// whose front entry carries a batch id that the slot holds (`RowSlot::batch`) or that one of the
-/// slot's units was built under -- a shift token, or a lone build's own id.
+/// whose front entry carries a batch id the slot is held for (`RowSlot::held_for`). A key that
+/// merely holds units of the batch, moved there, is not the batch's key and shows none of it.
 [[nodiscard]] std::optional<BatchReading> read_batch(const sim::Sim& sim, sim::Side side,
                                                      const RowSlot& slot);
 

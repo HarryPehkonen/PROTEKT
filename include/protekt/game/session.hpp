@@ -104,8 +104,8 @@ public:
     /// G126: the STANCE panel / the FLEE ON panel is open (see `Interaction::stance_armed`).
     [[nodiscard]] bool stance_armed() const noexcept;
     [[nodiscard]] bool flee_armed() const noexcept;
-    /// A shift run still being typed (see `Interaction::held_batch`): its token, or 0.
-    [[nodiscard]] std::uint32_t held_batch() const noexcept;
+    /// A shift run still being typed (see `Interaction::held_batch`), or no batch.
+    [[nodiscard]] ComingBatch held_batch() const;
     [[nodiscard]] const std::vector<TargetRow>& repair_targets() const noexcept;
     /// `2 Go to Nav` (AX): the list of the nav points is open, and its rows.
     [[nodiscard]] bool nav_list_armed() const noexcept;

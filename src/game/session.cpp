@@ -189,7 +189,7 @@ bool Session::construct_armed() const noexcept { return interaction_.construct_a
 bool Session::stance_armed() const noexcept { return interaction_.stance_armed(); }
 bool Session::flee_armed() const noexcept { return interaction_.flee_armed(); }
 
-std::uint32_t Session::held_batch() const noexcept { return interaction_.held_batch(); }
+ComingBatch Session::held_batch() const { return interaction_.held_batch(); }
 
 bool Session::repair_armed() const noexcept { return interaction_.repair_armed(); }
 

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/game/row.hpp"
 #include "protekt/input/bindings.hpp"
 #include "protekt/input/input.hpp"
@@ -54,7 +55,7 @@ struct Rig {
     rig.mortar_bike = units.at(3).id;
     rig.turret = units.at(4).id;
     rig.enemy = units.at(5).id;
-    rig.row.update(rig.sim, Side::Player, 0);
+    lay_out_one_per_key(rig.row, rig.sim, Side::Player);
     return rig;
 }
 
@@ -160,7 +161,7 @@ TEST(RowMove, RefusesAnEmptySelection) {
     rig.tank0 = rig.sim.units().at(0).id; // the doomed turret
     rig.tank1 = rig.sim.units().at(1).id;
     rig.tank2 = rig.sim.units().at(2).id;
-    rig.row.update(rig.sim, Side::Player, 0);
+    lay_out_one_per_key(rig.row, rig.sim, Side::Player);
     // Deliberately NOT updated again: the row still holds the corpse, as a frame drawn between the
     // death and the next update would.
     for (int tick = 0; tick < 8000 && rig.sim.find(rig.tank0)->alive; ++tick) {
@@ -211,7 +212,7 @@ TEST(RowMove, SurvivesUpdate) {
 
     // A unit seen for the first time fills the gap the move left: the FIRST EMPTY group slot.
     std::vector<Spawn> more = rig_spawns();
-    more.push_back({UnitKind::MortarBike, Side::Player, 30, 10});
+    more.push_back({UnitKind::RocketTank, Side::Player, 30, 10}); // (of a kind no key holds)
     const sim::Sim later = sim::Sim::create(sim::Scenario{kSeed, more});
     rig.row.update(later, Side::Player, 0);
 

@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/cmd/command.hpp"
 #include "protekt/game/attack_aim.hpp"
@@ -76,7 +77,7 @@ struct Field {
     f.options.camera
         = Camera{80.0F, ground_metres(kSeed, target->x, target->y) + 0.9F, 80.0F, 0.0F, 0.0F};
     f.options.aim = Aim{640.0F, 360.0F};
-    f.row.update(f.sim, Side::Player, 0);
+    lay_out_one_per_key(f.row, f.sim, Side::Player);
     return f;
 }
 

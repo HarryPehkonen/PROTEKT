@@ -83,8 +83,13 @@ namespace {
 /// The first group slot holding nothing, or `end` when all ten keys are taken.
 [[nodiscard]] std::array<RowSlot, kRowSlots>::iterator
 first_empty_group(std::array<RowSlot, kRowSlots>& slots) {
-    return std::find_if(slots.begin() + kRowFirstGroup, slots.end(),
-                        [](const RowSlot& slot) { return slot.units.empty() && slot.batch == 0; });
+    return std::find_if(slots.begin() + kRowFirstGroup, slots.end(), [](const RowSlot& slot) {
+        return slot.units.empty() && slot.held_for.empty();
+    });
+}
+
+[[nodiscard]] bool holds(const std::vector<sim::UnitId>& units, sim::UnitId id) {
+    return std::find(units.begin(), units.end(), id) != units.end();
 }
 
 /// Whether any slot already holds `id`.
@@ -110,49 +115,157 @@ bool is_held_in_group(const std::array<RowSlot, kRowSlots>& slots, sim::UnitId i
     return unit.queue.count == 0 ? 0U : unit.queue.entries.at(0).batch;
 }
 
-/// Whether `slot` is the key of `token`: held for it, or holding a unit built under it.
-[[nodiscard]] bool is_key_of(const sim::Sim& sim, const RowSlot& slot, std::uint32_t token) {
-    return slot.batch == token
-           || std::any_of(slot.units.begin(), slot.units.end(), [&sim, token](sim::UnitId id) {
-                  const sim::Unit* unit = sim.find(id);
-                  return unit != nullptr && unit->batch == token;
-              });
+/// The kind a key is OF: a turret is one machine, on its wheels or standing.
+[[nodiscard]] sim::UnitKind key_kind(sim::UnitKind kind) noexcept {
+    return kind == sim::UnitKind::DeployedTurret ? sim::UnitKind::Turret : kind;
 }
 
-/// THE BATCH KEY (BATCH-PLATE), after the frame's units are seated: let go every hold whose batch
-/// is no longer in a producer's queue, then give each batch that is a key -- the one a member
-/// already sits on, else the first empty group key, which is how any new thing takes one. With
-/// every group key taken a batch has none and its units are seated as they arrive, as before.
-void hold_keys_for_batches(const sim::Sim& sim, sim::Side side,
-                           std::array<RowSlot, kRowSlots>& slots, std::uint32_t reserved) {
-    std::vector<std::uint32_t> building;
-    if (reserved != 0) {
-        building.push_back(reserved); // said, not yet heard by the sim: held a key all the same
+/// Whether `slot` can hold `kind`: every unit in it, and every batch it is held for, is of it. An
+/// empty key takes any.
+[[nodiscard]] bool takes_kind(const sim::Sim& sim, const RowSlot& slot, sim::UnitKind kind) {
+    const sim::UnitKind wanted = key_kind(kind);
+    return std::all_of(slot.units.begin(), slot.units.end(),
+                       [&sim, wanted](sim::UnitId id) {
+                           const sim::Unit* unit = sim.find(id);
+                           return unit == nullptr || !unit->alive || key_kind(unit->kind) == wanted;
+                       })
+           && std::all_of(
+               slot.held_for.begin(), slot.held_for.end(),
+               [wanted](const ComingBatch& coming) { return key_kind(coming.kind) == wanted; });
+}
+
+/// The units `slot` is promised: those still to come of every batch it is held for.
+[[nodiscard]] std::size_t promised(const RowSlot& slot) {
+    std::size_t units = 0;
+    for (const ComingBatch& coming : slot.held_for) {
+        units += coming.count;
     }
+    return units;
+}
+
+[[nodiscard]] bool is_empty(const RowSlot& slot) {
+    return slot.units.empty() && slot.held_for.empty();
+}
+
+/// Number the keys that have been opened since the last call, and forget the ones that are empty.
+void number_openings(RowState& row) {
+    for (std::size_t index = kRowFirstGroup; index < kRowSlots; ++index) {
+        std::uint32_t& serial = row.opened.at(index);
+        if (is_empty(row.slots.at(index))) {
+            serial = 0;
+        } else if (serial == 0) {
+            serial = ++row.openings;
+        }
+    }
+}
+
+/// THE SEAT RULE (G186), for `count` vehicles of `kind` that go under one key: the OLDEST key that
+/// is already of the kind and has room for all of them, else the first empty key, else null.
+[[nodiscard]] RowSlot* seat_for(const sim::Sim& sim, RowState& row, sim::UnitKind kind,
+                                std::size_t count) {
+    number_openings(row);
+    RowSlot* oldest = nullptr;
+    std::uint32_t oldest_serial = 0;
+    for (std::size_t index = kRowFirstGroup; index < kRowSlots; ++index) {
+        RowSlot& slot = row.slots.at(index);
+        const std::uint32_t serial = row.opened.at(index);
+        if (serial != 0 && takes_kind(sim, slot, kind)
+            && slot.units.size() + promised(slot) + count <= kRowKeyCapacity
+            && (oldest == nullptr || serial < oldest_serial)) {
+            oldest = &slot;
+            oldest_serial = serial;
+        }
+    }
+    if (oldest != nullptr) {
+        return oldest;
+    }
+    const auto free_slot = first_empty_group(row.slots);
+    return free_slot == row.slots.end() ? nullptr : &*free_slot;
+}
+
+/// The batches of `side` still being built, off its producers' queues, and last the one he is still
+/// typing. (The sim numbers a lone build and a shift gesture its token, so no two producers share
+/// one; were they to, it is one batch.)
+[[nodiscard]] std::vector<ComingBatch> coming_batches(const sim::Sim& sim, sim::Side side,
+                                                      const ComingBatch& reserved) {
+    std::vector<ComingBatch> coming;
+    const auto add = [&coming](const ComingBatch& more) {
+        const auto same = std::find_if(coming.begin(), coming.end(), [&](const ComingBatch& other) {
+            return other.batch == more.batch;
+        });
+        if (same == coming.end()) {
+            coming.push_back(more);
+        } else {
+            same->count += more.count;
+        }
+    };
     for (const sim::Unit& unit : sim.units()) {
         if (unit.side == side && unit.alive) {
             if (const std::uint32_t token = building_token(unit); token != 0) {
-                building.push_back(token);
+                add({token, unit.queue.entries.at(0).kind, unit.queue.count});
             }
         }
     }
-    for (std::size_t index = kRowFirstGroup; index < kRowSlots; ++index) {
-        RowSlot& slot = slots.at(index);
-        if (slot.batch != 0
-            && std::find(building.begin(), building.end(), slot.batch) == building.end()) {
-            slot.batch = 0;
+    if (reserved.batch != 0) {
+        add(reserved);
+    }
+    return coming;
+}
+
+/// The key held for `batch`, or null.
+[[nodiscard]] RowSlot* key_held_for(std::array<RowSlot, kRowSlots>& slots, std::uint32_t batch) {
+    const auto held
+        = std::find_if(slots.begin() + kRowFirstGroup, slots.end(), [batch](const RowSlot& slot) {
+              return std::any_of(slot.held_for.begin(), slot.held_for.end(),
+                                 [batch](const ComingBatch& own) { return own.batch == batch; });
+          });
+    return held == slots.end() ? nullptr : &*held;
+}
+
+/// THE BATCH KEY (BATCH-PLATE), after the frame's units are seated: every batch still being built
+/// keeps the key it has, and one that has none is given one by the seat rule, whole. A batch leaves
+/// its key only for a key that takes ALL of it, and only while none of it stands there; or when its
+/// key is full of built units, as a batch of more than ten makes it. With no key to give, its units
+/// are seated as they arrive.
+void hold_keys_for_batches(const sim::Sim& sim, RowState& row,
+                           const std::vector<ComingBatch>& coming) {
+    // Who was where, then every hold let go: what is given back below is this frame's.
+    std::vector<RowSlot*> had;
+    had.reserve(coming.size());
+    for (const ComingBatch& batch : coming) {
+        had.push_back(key_held_for(row.slots, batch.batch));
+    }
+    for (RowSlot& slot : row.slots) {
+        slot.held_for.clear();
+    }
+    std::vector<ComingBatch> unplaced;
+    for (std::size_t i = 0; i < coming.size(); ++i) {
+        const ComingBatch& batch = coming.at(i);
+        RowSlot* key = had.at(i);
+        if (key != nullptr && key->units.size() < kRowKeyCapacity) {
+            const bool started
+                = std::any_of(key->units.begin(), key->units.end(), [&sim, &batch](sim::UnitId id) {
+                      const sim::Unit* unit = sim.find(id);
+                      return unit != nullptr && unit->batch == batch.batch;
+                  });
+            if (started || is_empty(*key)
+                || key->units.size() + promised(*key) + batch.count <= kRowKeyCapacity) {
+                key->held_for.push_back(batch);
+                continue;
+            }
+        }
+        unplaced.push_back(batch);
+    }
+    for (const ComingBatch& batch : unplaced) {
+        RowSlot* key = seat_for(sim, row, batch.kind, batch.count);
+        if (key == nullptr) { // no key takes it whole: the one with any room for its first
+            key = seat_for(sim, row, batch.kind, 1);
+        }
+        if (key != nullptr) {
+            key->held_for.push_back(batch);
         }
     }
-    for (const std::uint32_t token : building) {
-        const auto key = std::find_if(
-            slots.begin() + kRowFirstGroup, slots.end(),
-            [&sim, token](const RowSlot& slot) { return is_key_of(sim, slot, token); });
-        if (key != slots.end()) {
-            key->batch = token;
-        } else if (const auto free_slot = first_empty_group(slots); free_slot != slots.end()) {
-            free_slot->batch = token;
-        }
-    }
+    number_openings(row);
 }
 
 } // namespace
@@ -160,26 +273,28 @@ void hold_keys_for_batches(const sim::Sim& sim, sim::Side side,
 bool RowState::swap_driven(const sim::Sim& sim, sim::UnitId vacated, sim::UnitId entered) {
     const sim::Unit* left = sim.find(vacated);
     const bool needs_key = left != nullptr && left->alive && !keyless(left->kind)
-                           && !building_slot(left->kind).has_value() && !is_held(slots, vacated);
+                           && !building_slot(left->kind).has_value() && !is_held(slots, vacated)
+                           && !holds(unkeyed, vacated);
     // The entered vehicle's key is given up first: when it was alone on that key, the key is the
     // free one the vehicle being left takes. All of it is undone if there is still none.
-    const std::array<RowSlot, kRowSlots> before = slots;
+    const RowState before = *this;
     for (RowSlot& slot : slots) {
         std::erase(slot.units, entered);
     }
-    const auto free_slot = first_empty_group(slots);
-    if (needs_key && free_slot == slots.end()) {
-        slots = before;
-        return false;
-    }
     if (needs_key) {
-        free_slot->units.push_back(vacated);
+        RowSlot* seat = seat_for(sim, *this, left->kind, 1);
+        if (seat == nullptr) {
+            *this = before;
+            return false;
+        }
+        seat->units.push_back(vacated);
     }
+    number_openings(*this);
     return true;
 }
 
 void RowState::update(const sim::Sim& sim, sim::Side side, std::size_t marks, sim::UnitId driven,
-                      std::uint32_t reserved) {
+                      const ComingBatch& reserved) {
     nav_marks = marks;
     // A group key loses its dead, the vehicle the player sits in (he commands the rest, not that
     // one), and a vehicle that has become a building (a recycler that has deployed): its F key
@@ -195,6 +310,18 @@ void RowState::update(const sim::Sim& sim, sim::Side side, std::size_t marks, si
     for (std::size_t index = 0; index < kRowFirstGroup; ++index) {
         slots.at(index).units.clear();
     }
+    // What each hold is still promised, now that the sim has stepped. A batch whose last unit has
+    // just been built has nothing more to come, and keeps its key until that unit is on it.
+    const std::vector<ComingBatch> coming = coming_batches(sim, side, reserved);
+    for (RowSlot& slot : slots) {
+        for (ComingBatch& own : slot.held_for) {
+            const auto still
+                = std::find_if(coming.begin(), coming.end(), [&own](const ComingBatch& other) {
+                      return other.batch == own.batch;
+                  });
+            own.count = still == coming.end() ? 0 : still->count;
+        }
+    }
     for (const sim::Unit& unit : sim.units()) {
         if (unit.side != side || !unit.alive || keyless(unit.kind) || unit.id == driven) {
             continue;
@@ -203,43 +330,39 @@ void RowState::update(const sim::Sim& sim, sim::Side side, std::size_t marks, si
             slots.at(*key).units.push_back(unit.id);
             continue;
         }
-        // Units come in id order, so a slot's occupants stay in spawn order. A unit that finds
-        // every group slot full is simply unseen: it is offered the next slot to free up.
-        if (is_held(slots, unit.id)) {
+        // Units come in id order, so a slot's occupants stay in spawn order. A unit that finds no
+        // seat is simply unseen: it is offered one again every frame.
+        if (is_held(slots, unit.id) || holds(unkeyed, unit.id)) {
             continue;
         }
-        // A shift-built batch shares ONE key. A unit whose batch is already seated joins its own
-        // batch's seat, which is what groups a batch and nothing else: not the kind, and not
-        // "arrived at the same time", which two lone builds also do.
-        if (unit.batch != 0) {
-            const auto seat = std::find_if(
-                slots.begin() + kRowFirstGroup, slots.end(),
-                [&sim, batch = unit.batch](const RowSlot& slot) {
-                    return slot.batch == batch
-                           || std::any_of(slot.units.begin(), slot.units.end(),
-                                          [&sim, batch](sim::UnitId id) {
-                                              const sim::Unit* held = sim.find(id);
-                                              return held != nullptr && held->batch == batch;
-                                          });
-                });
-            if (seat != slots.end()) {
-                seat->units.push_back(unit.id);
-                continue;
-            }
+        // A shift-built batch shares ONE key: the one held for it, wherever the units of it that
+        // are already built have been moved. Full (a batch of more than ten), or none: the rule.
+        RowSlot* seat = unit.batch == 0 ? nullptr : key_held_for(slots, unit.batch);
+        if (seat == nullptr || seat->units.size() >= kRowKeyCapacity
+            || !takes_kind(sim, *seat, unit.kind)) {
+            seat = seat_for(sim, *this, unit.kind, 1);
         }
-        const auto free_slot = first_empty_group(slots);
-        if (free_slot != slots.end()) {
-            free_slot->units.push_back(unit.id);
+        if (seat != nullptr) {
+            seat->units.push_back(unit.id);
         }
     }
-    hold_keys_for_batches(sim, side, slots, reserved);
+    hold_keys_for_batches(sim, *this, coming);
+}
+
+void RowState::start_unkeyed(const sim::Sim& sim, sim::Side side, std::size_t marks,
+                             sim::UnitId driven) {
+    *this = RowState{};
+    for (const sim::Unit& unit : sim.units()) {
+        if (unit.side == side && unit.alive) {
+            unkeyed.push_back(unit.id);
+        }
+    }
+    update(sim, side, marks, driven);
 }
 
 void RowState::seed_from_start(const sim::Sim& sim, sim::Side side, std::size_t marks,
                                sim::UnitId driven) {
-    for (RowSlot& slot : slots) {
-        slot = RowSlot{};
-    }
+    *this = RowState{};
     for (const sim::Unit& unit : sim.units()) {
         if (unit.side != side || !unit.alive || unit.id == driven
             || unit.kind == sim::UnitKind::PowerLung) { // a component is never seated (N3)
@@ -248,27 +371,16 @@ void RowState::seed_from_start(const sim::Sim& sim, sim::Side side, std::size_t 
         if (off_the_f_row_at_start(unit.kind)) {
             continue; // the building keys are refilled by `update`
         }
-        // One key per kind: join the group that already holds this kind, else open the next key.
-        const auto same_kind = std::find_if(
-            slots.begin() + kRowFirstGroup, slots.end(),
-            [&sim, kind = unit.kind](const RowSlot& slot) {
-                return !slot.units.empty() && sim.find(slot.units.front())->kind == kind;
-            });
-        if (same_kind != slots.end()) {
-            same_kind->units.push_back(unit.id);
-            continue;
-        }
-        const auto free_slot = first_empty_group(slots);
-        if (free_slot != slots.end()) {
-            free_slot->units.push_back(unit.id);
+        // One key per kind, ten to a key, as everything that appears later is seated.
+        if (RowSlot* seat = seat_for(sim, *this, unit.kind, 1); seat != nullptr) {
+            seat->units.push_back(unit.id);
         }
     }
     update(sim, side, marks, driven);
 }
 
 bool RowState::occupied(std::size_t index) const {
-    return index == 0 ? nav_marks > 0
-                      : !slots.at(index).units.empty() || slots.at(index).batch != 0;
+    return index == 0 ? nav_marks > 0 : !is_empty(slots.at(index));
 }
 
 RowMove RowState::move_into(const sim::Sim& sim, std::span<const sim::UnitId> units,
@@ -282,8 +394,9 @@ RowMove RowState::move_into(const sim::Sim& sim, std::span<const sim::UnitId> un
     std::vector<sim::UnitId> moving;
     for (const sim::UnitId id : units) {
         const sim::Unit* unit = sim.find(id);
-        if (unit != nullptr && unit->alive && is_held_in_group(slots, id)
-            && std::find(moving.begin(), moving.end(), id) == moving.end()) {
+        const bool seatable = unit != nullptr && unit->alive && !keyless(unit->kind)
+                              && !building_slot(unit->kind).has_value();
+        if (seatable && (is_held_in_group(slots, id) || holds(unkeyed, id)) && !holds(moving, id)) {
             moving.push_back(id);
         }
     }
@@ -292,36 +405,41 @@ RowMove RowState::move_into(const sim::Sim& sim, std::span<const sim::UnitId> un
     }
     const sim::UnitKind kind = sim.find(moving.front())->kind;
     const bool one_kind = std::all_of(moving.begin(), moving.end(), [&sim, kind](sim::UnitId id) {
-        return sim.find(id)->kind == kind;
+        return key_kind(sim.find(id)->kind) == key_kind(kind);
     });
     if (!one_kind) {
         return RowMove::MixedKinds;
     }
-    const std::optional<SlotReading> held = read_slot(sim, slots.at(target));
-    if (held.has_value() && held->kind != kind) {
+    std::vector<sim::UnitId>& into = slots.at(target).units;
+    // (A key held for a batch will hold that batch's kind, though nothing of it is built yet.)
+    if (!takes_kind(sim, slots.at(target), kind)) {
         return RowMove::DifferentKind;
     }
-    // A key held for a batch will hold that batch's kind, though nothing of it has been built yet.
-    const std::optional<BatchReading> coming
-        = read_batch(sim, sim.find(moving.front())->side, slots.at(target));
-    if (coming.has_value() && coming->kind != kind) {
-        return RowMove::DifferentKind;
+    const auto living
+        = static_cast<std::size_t>(std::count_if(into.begin(), into.end(), [&sim](sim::UnitId id) {
+              const sim::Unit* unit = sim.find(id);
+              return unit != nullptr && unit->alive;
+          }));
+    const auto arriving = static_cast<std::size_t>(std::count_if(
+        moving.begin(), moving.end(), [&into](sim::UnitId id) { return !holds(into, id); }));
+    if (arriving != 0 && living + promised(slots.at(target)) + arriving > kRowKeyCapacity) {
+        return RowMove::KeyFull;
     }
 
     for (std::size_t index = kRowFirstGroup; index < kRowSlots; ++index) {
         if (index == target) {
             continue;
         }
-        std::erase_if(slots.at(index).units, [&moving](sim::UnitId id) {
-            return std::find(moving.begin(), moving.end(), id) != moving.end();
-        });
+        std::erase_if(slots.at(index).units,
+                      [&moving](sim::UnitId id) { return holds(moving, id); });
     }
-    std::vector<sim::UnitId>& into = slots.at(target).units;
+    std::erase_if(unkeyed, [&moving](sim::UnitId id) { return holds(moving, id); });
     for (const sim::UnitId id : moving) {
-        if (std::find(into.begin(), into.end(), id) == into.end()) {
+        if (!holds(into, id)) {
             into.push_back(id);
         }
     }
+    number_openings(*this);
     return RowMove::Moved;
 }
 
@@ -333,6 +451,8 @@ std::string_view move_refusal_message(RowMove outcome) noexcept {
         return "A key holds one kind; select one kind to move.";
     case RowMove::DifferentKind:
         return "That key holds a different kind.";
+    case RowMove::KeyFull:
+        return "That key would hold more than ten.";
     case RowMove::Moved:
     case RowMove::NoSuchKey:
         break;
@@ -398,7 +518,9 @@ std::optional<BatchReading> read_batch(const sim::Sim& sim, sim::Side side, cons
     for (const sim::Unit& producer : sim.units()) {
         const std::uint32_t token
             = producer.side == side && producer.alive ? building_token(producer) : 0U;
-        if (token == 0 || !is_key_of(sim, slot, token)) {
+        if (token == 0
+            || std::none_of(slot.held_for.begin(), slot.held_for.end(),
+                            [token](const ComingBatch& own) { return own.batch == token; })) {
             continue;
         }
         const sim::BuildEntry& front = producer.queue.entries.at(0);

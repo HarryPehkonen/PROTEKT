@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/game/deploy_aim.hpp"
 #include "protekt/game/interaction.hpp"
 #include "protekt/game/row.hpp"
@@ -275,7 +276,7 @@ void seat(Seat& s) {
     s.options.viewer_unit = s.tank;
     s.options.aim = game::Aim{640.0F, 360.0F};
     s.look_at(8, 6);
-    s.row.update(s.yard.sim, Side::Player, 0);
+    lay_out_one_per_key(s.row, s.yard.sim, Side::Player);
     s.options.row = &s.row;
 }
 

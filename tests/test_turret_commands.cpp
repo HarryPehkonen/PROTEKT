@@ -18,6 +18,7 @@
 #include <variant>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/cmd/command.hpp"
 #include "protekt/game/assist.hpp"
@@ -99,7 +100,7 @@ struct Field {
         (static_cast<float>(kPoolY) + 0.5F - 20.0F) * kMetresPerTile, 0.0F, 0.0F};
     f.options.aim = Aim{640.0F, 360.0F};
     f.options.row = &f.row;
-    f.row.update(f.sim, Side::Player, 0);
+    lay_out_one_per_key(f.row, f.sim, Side::Player);
     return f;
 }
 

@@ -856,7 +856,14 @@ public:
           // 12 m/s hover tank in docs/PLAN.md. A stall is capped at 250 ms of catch-up.
           play_clock_(std::chrono::nanoseconds{1'000'000'000LL / 30},
                       std::chrono::nanoseconds{250'000'000LL}, TimeAccumulator::Clock::now()) {
-        row_.seed_from_start(sim_, sim::Side::Player, nav_marks_.marks().size(), session_.driven());
+        // G186: a save carries no function keys, so a loaded battle has none until he makes them.
+        if (options_.load.empty()) {
+            row_.seed_from_start(sim_, sim::Side::Player, nav_marks_.marks().size(),
+                                 session_.driven());
+        } else {
+            row_.start_unkeyed(sim_, sim::Side::Player, nav_marks_.marks().size(),
+                               session_.driven());
+        }
     }
 
     [[nodiscard]] sim::Tick tick() const { return sim_.tick(); }
@@ -2692,7 +2699,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                 out << ": the save was driving unit " << dump->driven.value
                     << ", which cannot be driven here";
             }
-            out << '\n' << std::flush;
+            out << "\nprotekt-game: the function keys are empty in a loaded battle: select a unit, "
+                   "then shift and a function key puts it there\n"
+                << std::flush;
         }
         Game game{options, std::move(sim), session,
                   AudioPipeline{audio_sink ? &*audio_sink : nullptr}};

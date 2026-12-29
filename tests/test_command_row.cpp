@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -206,20 +207,26 @@ struct SwapRig {
     RowState row;
     UnitId driven{};
     UnitId entered{};
-    std::vector<UnitId> baits; ///< tanks far from the camera's line, one key each
+    std::vector<UnitId>
+        baits; ///< far from the camera's line, each of a kind of its own: a key each
 };
 
-/// Camera at tile (40,30) looking down +Z. The driven tank is at (40,40); `baits` tanks spread
-/// along y=50, then the ENTERED tank at (46,38) -- spawned last, so with ten baits it finds every
-/// function key taken and has none of its own.
+/// Camera at tile (40,30) looking down +Z. The driven tank is at (40,40); `baits` vehicles
+/// spread along y=50, no two of a kind and none a tank (a key holds one kind, G186), then the
+/// ENTERED tank at (46,38) -- spawned last, so with ten baits it finds every function key taken and
+/// has none of its own.
 [[nodiscard]] SwapRig make_swap_rig(int baits, bool entered_last = true) {
     SwapRig rig{};
+    constexpr std::array<UnitKind, kRowGroups> kBaits{
+        UnitKind::HoverTank,   UnitKind::MortarBike,  UnitKind::RocketTank, UnitKind::Scout,
+        UnitKind::Walker,      UnitKind::AssaultTank, UnitKind::Apc,        UnitKind::Tug,
+        UnitKind::Constructor, UnitKind::Turret};
     std::vector<sim::Spawn> spawns{{UnitKind::Tank, Side::Player, 40, 40}};
     if (!entered_last) {
         spawns.push_back({UnitKind::Tank, Side::Player, 46, 38});
     }
     for (int i = 0; i < baits; ++i) {
-        spawns.push_back({UnitKind::Tank, Side::Player, 29 + (2 * i), 50});
+        spawns.push_back({kBaits.at(static_cast<std::size_t>(i)), Side::Player, 29 + (2 * i), 50});
     }
     if (entered_last) {
         spawns.push_back({UnitKind::Tank, Side::Player, 46, 38});

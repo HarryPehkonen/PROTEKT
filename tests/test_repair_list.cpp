@@ -17,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/row.hpp"
@@ -64,7 +65,7 @@ struct Yard {
     y.options.extent = Extent{1280, 720};
     y.options.camera = Camera{120.0F, 20.0F, 120.0F, 0.0F, 0.0F};
     y.options.viewer_unit = y.driven;
-    y.row.update(y.sim, Side::Player, 0);
+    lay_out_one_per_key(y.row, y.sim, Side::Player);
     y.options.row = &y.row;
     return y;
 }

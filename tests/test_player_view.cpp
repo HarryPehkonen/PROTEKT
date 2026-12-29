@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/nav_marks.hpp"
 #include "protekt/game/pick.hpp"
@@ -296,7 +297,7 @@ TEST(PlayerView, ASelectedRecyclerAsksForTheRecyclerMenu) {
 TEST(PlayerView, TheSkirmishRecyclerIsLabelledRecyclerAndAsksForTheSixRowMenu) {
     const sim::Sim sim = sim::Sim::create(sim::skirmish(kSeed));
     game::RowState row;
-    row.update(sim, Side::Player, 0);
+    game::lay_out_one_per_key(row, sim, Side::Player);
     // Ten vehicles in id order (the factory sits on `2`, not under an F key): F10 is the last --
     // HAULER put the scavenger on F9.
     const game::RowSlot& group = row.slots.at(game::group_slot(10));
@@ -518,7 +519,7 @@ TEST(PlayerView, ADeadUnitsIdIsNotWhatTheMenuIsAbout) {
 TEST(PlayerView, TheSkirmishScavengerIsLabelledScavengerAndAsksForTheHarvesterMenu) {
     const sim::Sim sim = sim::Sim::create(sim::skirmish(kSeed));
     game::RowState row;
-    row.update(sim, Side::Player, 0);
+    game::lay_out_one_per_key(row, sim, Side::Player);
     const game::RowSlot& group = row.slots.at(game::group_slot(9));
     ASSERT_EQ(group.units.size(), 1U) << "F9 holds the skirmish's scavenger";
     const std::optional<game::SlotReading> reading = game::read_slot(sim, group);

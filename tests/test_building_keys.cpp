@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/game/interaction.hpp"
 #include "protekt/game/row.hpp"
 #include "protekt/game/scene.hpp"
@@ -64,7 +65,7 @@ struct Base {
     }
     base.options.seed = kSeed;
     base.options.extent = Extent{1280, 720};
-    base.row.update(base.sim, Side::Player, 0);
+    lay_out_one_per_key(base.row, base.sim, Side::Player);
     return base;
 }
 

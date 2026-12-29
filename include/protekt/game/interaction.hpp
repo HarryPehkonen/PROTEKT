@@ -13,6 +13,7 @@
 #include "protekt/audio/mixer.hpp"
 #include "protekt/cmd/selection.hpp"
 #include "protekt/game/menu.hpp"
+#include "protekt/game/row.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/game/site_sweep.hpp"
 #include "protekt/game/targets.hpp"
@@ -280,10 +281,11 @@ public:
     /// G126: the FLEE ON panel is open: a digit 1-6 sets `kFleeOnChoices` through
     /// `orders::SetFleeOn` for the same units, and closes it. Settled as the stance panel is.
     [[nodiscard]] bool flee_armed() const noexcept;
-    /// The batch token of a shift run still being typed -- pressed, held back, not yet ordered --
-    /// or 0 when none is. The command row reserves its function key on the press with this; shift
-    /// going up queues the run under the same token, and a Tab drops it.
-    [[nodiscard]] std::uint32_t held_batch() const noexcept;
+    /// The shift run still being typed -- pressed, held back, not yet ordered: its token, its kind
+    /// and how many presses -- or no batch when none is. The command row reserves its function key
+    /// on the press with this; shift going up queues the run under the same token, and a Tab drops
+    /// it.
+    [[nodiscard]] ComingBatch held_batch() const;
     /// The rows the open repair list offers, nearest first, captured when `3 Repair` opened it so
     /// the numbers cannot shift under the player's finger. Empty whenever the list is not open.
     [[nodiscard]] const std::vector<TargetRow>& repair_targets() const noexcept;

@@ -20,6 +20,7 @@
 #include <variant>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/game/faction.hpp"
 #include "protekt/game/interaction.hpp"
 #include "protekt/game/kind_icon.hpp"
@@ -90,7 +91,7 @@ struct Rig {
     rig.options.camera = Camera{80.0F, height_metres(kSeed, 40, 40) + 3.0F, 60.0F, 0.0F, -0.12F};
     rig.options.viewer_unit = rig.own.at(0);
     rig.options.aim = Aim{640.0F, 360.0F};
-    rig.row.update(rig.sim, Side::Player, 0);
+    lay_out_one_per_key(rig.row, rig.sim, Side::Player);
     rig.options.row = &rig.row;
     return rig;
 }
@@ -131,7 +132,7 @@ void aim_at_unit(Rig& rig, UnitId unit) {
 }
 
 /// A layout where the MIDDLE group dies: a tank far off in the corner (F1), a turret at (44,41)
-/// in front of three enemy tanks (F2), a mortar bike far off (F3). With `late`, one more tank
+/// in front of three enemy tanks (F2), a mortar bike far off (F3). With `late`, a rocket tank
 /// (spawned last, so with the highest id) is in the sim too: the unit that arrives after the death.
 [[nodiscard]] std::vector<Spawn> middle_dies(bool late) {
     std::vector<Spawn> spawns{
@@ -139,7 +140,7 @@ void aim_at_unit(Rig& rig, UnitId unit) {
         {UnitKind::MortarBike, Side::Player, 8, 4}, {UnitKind::Tank, Side::Enemy, 45, 41},
         {UnitKind::Tank, Side::Enemy, 46, 42},      {UnitKind::Tank, Side::Enemy, 45, 40}};
     if (late) {
-        spawns.push_back({UnitKind::Tank, Side::Player, 12, 4});
+        spawns.push_back({UnitKind::RocketTank, Side::Player, 12, 4});
     }
     return spawns;
 }
@@ -256,10 +257,15 @@ TEST(RowSlots, TheNextNewUnitFillsTheMiddleGapBeforeAnythingAfterIt) {
 }
 
 TEST(RowSlots, AnUnseenUnitWithEveryGroupSlotFullIsLeftOutNotLost) {
+    // Eleven kinds: one a key, since a key holds one kind (G186), so the eleventh has none.
+    constexpr std::array<UnitKind, 11> kKinds{
+        UnitKind::Tank,   UnitKind::HoverTank,   UnitKind::MortarBike, UnitKind::RocketTank,
+        UnitKind::Scout,  UnitKind::Walker,      UnitKind::Apc,        UnitKind::Tug,
+        UnitKind::Turret, UnitKind::Constructor, UnitKind::AssaultTank};
     std::vector<Spawn> spawns;
-    spawns.reserve(11); // eleven spawning units, one per slot: what the loop below makes
-    for (int i = 0; i < 11; ++i) {
-        spawns.push_back({UnitKind::Tank, Side::Player, 10 + (3 * i), 10});
+    spawns.reserve(kKinds.size());
+    for (std::size_t i = 0; i < kKinds.size(); ++i) {
+        spawns.push_back({kKinds.at(i), Side::Player, 10 + (5 * static_cast<int>(i)), 10});
     }
     const sim::Sim sim = sim::Sim::create(sim::Scenario{kSeed, spawns});
     RowState row;
@@ -271,7 +277,7 @@ TEST(RowSlots, AnUnseenUnitWithEveryGroupSlotFullIsLeftOutNotLost) {
     for (const RowSlot& slot : row.slots) {
         held += slot.units.size();
     }
-    EXPECT_EQ(held, 10U) << "the eleventh tank has no key to sit under yet";
+    EXPECT_EQ(held, 10U) << "the eleventh has no key to sit under yet";
 }
 
 TEST(RowSlots, UpdatingTwiceChangesNothing) {
@@ -325,7 +331,7 @@ TEST(RowSlots, TheRecyclerIsAVehicleOnItsFKeyUntilItDeploysThenItsKeyGoesBlankAn
     // scavenger took the ninth).
     sim::Sim sim = sim::Sim::create(sim::skirmish(kSeed));
     RowState row;
-    row.update(sim, Side::Player, 0);
+    lay_out_one_per_key(row, sim, Side::Player);
     EXPECT_FALSE(row.occupied(1)) << "key 1 is for the DEPLOYED recycler";
     ASSERT_TRUE(row.occupied(2)) << "the skirmish has a factory";
     EXPECT_EQ(sim.find(row.slots.at(2).units.front())->kind, UnitKind::Factory);
@@ -1269,23 +1275,22 @@ TEST(RowDrawing, TheRowTouchesNoSimAndTwoSameSeedFramesAreByteIdentical) {
 
 // ------------------------------------------------------- a batch of built units on one key
 
-/// A player's factory with scrap on the ground and haulers to work it. This is the only way a test
-/// can put scrap in the bank, and so the only way it can make a BATCH: units the sim BUILT, which
-/// arrive carrying the batch their order named, rather than units the scenario placed, which
-/// belong to no batch.
-[[nodiscard]] sim::Scenario batch_battle(int pieces) {
+constexpr std::uint16_t kPlenty = 1000; ///< scrap for any batch below
+
+/// A player's factory with `ore` in the bank, and three mortar bikes standing by: a kind the
+/// factory is not asked for here, so what it builds never joins their keys (G186). It makes a
+/// BATCH: units the sim BUILT, which arrive carrying the batch their order named, rather than units
+/// the scenario placed, which belong to no batch.
+[[nodiscard]] sim::Scenario batch_battle(std::uint16_t ore) {
     sim::Scenario s;
     s.seed = kSeed;
     s.objectives = {};
+    s.store_capacity = 1000;
+    s.start_ore = ore;
     s.spawns = {sim::Spawn{UnitKind::Factory, Side::Player, 52, 45},
-                sim::Spawn{UnitKind::Scavenger, Side::Player, 48, 47},
-                sim::Spawn{UnitKind::Scavenger, Side::Player, 48, 48},
-                sim::Spawn{UnitKind::Scavenger, Side::Player, 48, 49}};
-    const sim::Fixed half = sim::Fixed::from_raw(sim::Fixed::kOne / 2);
-    for (int i = 0; i < pieces; ++i) {
-        s.scrap.push_back(sim::Scrap{sim::fixed_add(sim::Fixed::from_int(42 + (i % 10)), half),
-                                     sim::fixed_add(sim::Fixed::from_int(36 + (i / 10)), half)});
-    }
+                sim::Spawn{UnitKind::MortarBike, Side::Player, 48, 47},
+                sim::Spawn{UnitKind::MortarBike, Side::Player, 48, 51},
+                sim::Spawn{UnitKind::MortarBike, Side::Player, 48, 55}};
     return s;
 }
 
@@ -1335,7 +1340,7 @@ TEST(RowBatch, TheUnitsOfOneBatchShareTheKeyTheFirstOfThemTook) {
     // THE RULING: a shift-built batch occupies ONE function key. The row cannot see the gesture --
     // it sees the batch the units arrived with, and gives a batch the slot its first member takes.
     // Two haulers built under one token must therefore sit together under a single key.
-    sim::Sim sim = sim::Sim::create(batch_battle(90));
+    sim::Sim sim = sim::Sim::create(batch_battle(kPlenty));
     const UnitId factory = the_factory(sim);
     const UnitId first = sim.units().back().id;
     sim.enqueue(queue_one(factory, 9));
@@ -1353,11 +1358,11 @@ TEST(RowBatch, TheUnitsOfOneBatchShareTheKeyTheFirstOfThemTook) {
     EXPECT_EQ(group_of(row, key_a).size(), 2U) << "and that key holds the batch, no one else";
 }
 
-TEST(RowBatch, TwoLoneBuildsTakeTwoKeysAndNeverShareOne) {
-    // The other half of the ruling: a lone build is a batch of one and takes its own key. Only a
-    // shared shift token may put two units together -- nothing else about two new units groups
-    // them.
-    sim::Sim sim = sim::Sim::create(batch_battle(90));
+TEST(RowBatch, TwoLoneBuildsOfOneKindShareTheKeyOfTheirKind) {
+    // G186 (Harri: "a function key can only hold up to ten vehicles", and a key is one kind): the
+    // second lone build joins the first's key while there is room. Until then a lone build always
+    // opened a key of its own.
+    sim::Sim sim = sim::Sim::create(batch_battle(kPlenty));
     const UnitId factory = the_factory(sim);
     const UnitId first = sim.units().back().id;
     sim.enqueue(queue_one(factory, 0));
@@ -1375,13 +1380,15 @@ TEST(RowBatch, TwoLoneBuildsTakeTwoKeysAndNeverShareOne) {
     const int key_a = key_holding(row, made.at(0));
     const int key_b = key_holding(row, made.at(1));
     EXPECT_LT(key_b, kRowGroups + 1) << "both have to be on the row";
-    EXPECT_NE(key_a, key_b) << "two lone builds must not be grouped onto one key";
+    EXPECT_EQ(key_a, key_b) << "a half-empty key of its own kind comes before a fresh one";
+    EXPECT_EQ(group_of(row, key_a).size(), 2U) << "and it is no other kind's";
 }
 
-TEST(RowBatch, TwoBatchesSitOnTwoKeysAndNeitherKeyMixesThem) {
-    // Batch IDENTITY, not "any new unit joins any new key": token 9's pair and token 4's pair each
-    // get a key of their own, and neither key holds a member of the other batch.
-    sim::Sim sim = sim::Sim::create(batch_battle(90));
+TEST(RowBatch, TwoBatchesOfOneKindShareAKeyWhileBothFitWhole) {
+    // G186: token 9's pair and token 4's pair are one kind and four in all, so one key holds both.
+    // (Until then each batch had a key of its own. Two that do NOT fit together still do: see
+    // RowRoster.ABatchThatDoesNotFitWholeTakesAKeyOfItsOwn.)
+    sim::Sim sim = sim::Sim::create(batch_battle(kPlenty));
     const UnitId factory = the_factory(sim);
     const UnitId first = sim.units().back().id;
     sim.enqueue(queue_one(factory, 9));
@@ -1402,9 +1409,8 @@ TEST(RowBatch, TwoBatchesSitOnTwoKeysAndNeitherKeyMixesThem) {
     EXPECT_LT(b, kRowGroups + 1);
     EXPECT_EQ(key_holding(row, made.at(1)), a) << "token 9's second member joins token 9's key";
     EXPECT_EQ(key_holding(row, made.at(3)), b) << "token 4's second member joins token 4's key";
-    EXPECT_NE(a, b) << "two different batches do not share a key";
-    EXPECT_EQ(group_of(row, a).size(), 2U);
-    EXPECT_EQ(group_of(row, b).size(), 2U);
+    EXPECT_EQ(a, b) << "four of one kind are one key";
+    EXPECT_EQ(group_of(row, a).size(), 4U);
 }
 
 // ------------------------------------------------------------------ the vehicle-type icon
@@ -2110,10 +2116,10 @@ struct BatchRig {
     UnitId factory;
 };
 
-/// A factory, three scavengers (F1, F2, F3 -- one key each, as `update` seats units it has not
-/// seen) and `pieces` of scrap to pay for the build; none means the queue never starts.
-[[nodiscard]] BatchRig make_batch_rig(int pieces, std::vector<Spawn> extra = {}) {
-    sim::Scenario scenario = batch_battle(pieces);
+/// A factory, three mortar bikes (F1, F2, F3: laid out one a key) and `ore` in the bank to pay for
+/// the build; none means the queue never starts.
+[[nodiscard]] BatchRig make_batch_rig(std::uint16_t ore, std::vector<Spawn> extra = {}) {
+    sim::Scenario scenario = batch_battle(ore);
     scenario.spawns.insert(scenario.spawns.end(), extra.begin(), extra.end());
     BatchRig rig{sim::Sim::create(scenario), SceneOptions{}, RowState{}, UnitId{}};
     rig.factory = the_factory(rig.sim);
@@ -2121,7 +2127,7 @@ struct BatchRig {
     rig.options.extent = kExtent;
     rig.options.camera = Camera{80.0F, height_metres(kSeed, 40, 40) + 3.0F, 60.0F, 0.0F, -0.12F};
     rig.options.aim = Aim{640.0F, 360.0F};
-    rig.row.update(rig.sim, Side::Player, 0);
+    lay_out_one_per_key(rig.row, rig.sim, Side::Player);
     rig.options.row = &rig.row;
     return rig;
 }
@@ -2142,7 +2148,9 @@ void queue_batch(BatchRig& rig, int n, std::uint32_t token = kToken) {
 /// The slot reserved for `token`, or kRowSlots when none is.
 [[nodiscard]] std::size_t reserved_slot(const RowState& row, std::uint32_t token = kToken) {
     for (std::size_t slot = kRowFirstGroup; slot < kRowSlots; ++slot) {
-        if (row.slots.at(slot).batch == token) {
+        const std::vector<ComingBatch>& held = row.slots.at(slot).held_for;
+        if (std::any_of(held.begin(), held.end(),
+                        [token](const ComingBatch& own) { return own.batch == token; })) {
             return slot;
         }
     }
@@ -2170,7 +2178,7 @@ template <typename Done> [[nodiscard]] bool tick_until(BatchRig& rig, Done done)
 
 TEST(BatchPlate, AShiftBatchTakesAKeyOfItsOwnBeforeAnyUnitHasArrived) {
     BatchRig rig = make_batch_rig(0);
-    ASSERT_EQ(batch_keys_in_use(rig.row), 3U) << "the three scavengers: F1, F2, F3";
+    ASSERT_EQ(batch_keys_in_use(rig.row), 3U) << "the three mortar bikes: F1, F2, F3";
     queue_batch(rig, 5);
     const std::size_t slot = reserved_slot(rig.row);
     EXPECT_EQ(slot, group_slot(4)) << "the first EMPTY group key, as any new thing takes";
@@ -2193,7 +2201,7 @@ TEST(BatchPlate, ItReadsTheQueuedCountTheKindAndNoFillWhileItWaitsForScrap) {
 }
 
 TEST(BatchPlate, TheUnitsLandOnTheReservedKeyAndTheQueuedCountFallsAsTheyDo) {
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     queue_batch(rig, 3);
     const std::size_t slot = reserved_slot(rig.row);
     ASSERT_EQ(slot, group_slot(4));
@@ -2206,13 +2214,14 @@ TEST(BatchPlate, TheUnitsLandOnTheReservedKeyAndTheQueuedCountFallsAsTheyDo) {
 
     ASSERT_TRUE(tick_until(rig, [&] { return scavengers_made(rig) == 3; })) << "never built";
     EXPECT_EQ(rig.row.slots.at(slot).units.size(), 3U) << "the whole batch shares the key";
-    EXPECT_EQ(rig.row.slots.at(slot).batch, 0U) << "and the queue is done: the hold is let go";
+    EXPECT_TRUE(rig.row.slots.at(slot).held_for.empty())
+        << "and the queue is done: the hold is let go";
     EXPECT_FALSE(read_batch(rig.sim, Side::Player, rig.row.slots.at(slot)).has_value());
     EXPECT_EQ(batch_keys_in_use(rig.row), 4U) << "no key was taken twice";
 }
 
 TEST(BatchPlate, TheFillIsTheCountdownRunAsAShareOfTheBuildTime) {
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     queue_batch(rig, 2);
     ASSERT_TRUE(tick_until(rig, [&] { return rig.sim.find(rig.factory)->queue.left > 0; }));
     const float total = static_cast<float>(sim::spec_of(UnitKind::Scavenger).build_ticks);
@@ -2287,7 +2296,7 @@ TEST(BatchPlateDrawing, ABatchOfFiveShowsFiveBlankTicksAndNoHealthTick) {
 }
 
 TEST(BatchPlateDrawing, EachBlankFillsWithAHealthTickAsItsUnitCompletes) {
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     queue_batch(rig, 5);
     const int slot = static_cast<int>(reserved_slot(rig.row));
     ASSERT_TRUE(tick_until(rig, [&] { return scavengers_made(rig) == 2; })) << "never built";
@@ -2300,7 +2309,7 @@ TEST(BatchPlateDrawing, TheIconFillsFromTheBottomAsTheBuildRuns) {
     // Sampled a third of the way in: the fill line then cuts through the silhouette, and the fill
     // and its complement (0.7) draw visibly different ink.
     constexpr float kBuilt = 0.3F;
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     queue_batch(rig, 2);
     const std::size_t slot = reserved_slot(rig.row);
     const float total = static_cast<float>(sim::spec_of(UnitKind::Scavenger).build_ticks);
@@ -2380,7 +2389,7 @@ TEST(BatchPlateDrawing, AReservedKeyIsStillJustThreeThingsAndTheRowDoesNotCloseU
 }
 
 TEST(BatchPlateLone, ALonePressTakesItsKeyAndShowsTheIconFillingOnceItsEntryStarts) {
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     rig.sim.enqueue(queue_one(rig.factory, 0));
     tick(rig);
     ASSERT_GT(rig.sim.find(rig.factory)->queue.count, 0U) << "it is queued";
@@ -2457,14 +2466,14 @@ TEST(BatchPlateLone, ThePlateIsReadFromTheProducersQueueSoTakingItAwayRemovesThe
 }
 
 TEST(BatchPlateLone, AFinishedLoneBuildLandsOnTheKeyItWasHeld) {
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     rig.sim.enqueue(queue_one(rig.factory, 0));
     tick(rig);
     const std::size_t slot = reserved_slot(rig.row, front_token(rig));
     ASSERT_EQ(slot, group_slot(4));
     ASSERT_TRUE(tick_until(rig, [&] { return rig.sim.find(rig.factory)->queue.count == 0; }));
     EXPECT_EQ(rig.row.slots.at(slot).units.size(), 1U) << "the unit landed on its key";
-    EXPECT_EQ(rig.row.slots.at(slot).batch, 0U) << "and the hold is let go";
+    EXPECT_TRUE(rig.row.slots.at(slot).held_for.empty()) << "and the hold is let go";
     EXPECT_FALSE(read_batch(rig.sim, Side::Player, rig.row.slots.at(slot)).has_value());
     EXPECT_EQ(batch_keys_in_use(rig.row), 4U) << "no key was taken twice";
 }
@@ -2510,7 +2519,7 @@ constexpr float kAnyY = 1.0e9F;
 
 TEST(TickOutline, EveryTickIsRingedInDarkGreyOnePixelOutsideItsBoxAndBehindIt) {
     // Two units built and three blanks to come: five ticks of both kinds.
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     queue_batch(rig, 5);
     const int slot = static_cast<int>(reserved_slot(rig.row));
     ASSERT_TRUE(tick_until(rig, [&] { return scavengers_made(rig) == 2; })) << "never built";
@@ -2583,7 +2592,7 @@ TEST(BuildGauge, TheFillRisesAcrossTheWholeSquareAndNotOnlyWhereTheGlyphIs) {
     // Harri: "It only affects the part of the icon that is visible. Some icons are not that tall,
     // and you can't tell how close to the end the build is."
     constexpr float kBuilt = 0.3F;
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     queue_batch(rig, 2);
     const std::size_t slot = reserved_slot(rig.row);
     const float total = static_cast<float>(sim::spec_of(UnitKind::Scavenger).build_ticks);
@@ -2627,7 +2636,7 @@ TEST(BuildGauge, TheWholeSquareIsTheTrackSoTheRemainingBuildCanBeRead) {
 }
 
 TEST(BuildGauge, ItLiesUnderTheGlyphAndTheFillLiesOverTheTrack) {
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     queue_batch(rig, 2);
     const std::size_t slot = reserved_slot(rig.row);
     const float total = static_cast<float>(sim::spec_of(UnitKind::Scavenger).build_ticks);
@@ -2670,7 +2679,7 @@ TEST(BuildGauge, AnOrdinaryKeyAndAFinishedBatchDrawNeitherTrackNorFill) {
         EXPECT_NE(p.colour, kStripBuildTrack);
     }
     // "The visual effect can then go away once the build is complete."
-    BatchRig rig = make_batch_rig(90);
+    BatchRig rig = make_batch_rig(kPlenty);
     queue_batch(rig, 2);
     const std::size_t slot = reserved_slot(rig.row);
     ASSERT_TRUE(tick_until(rig, [&] { return scavengers_made(rig) == 2; })) << "never built";

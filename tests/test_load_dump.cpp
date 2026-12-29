@@ -310,6 +310,29 @@ TEST(LoadDump, AnOrderGivenAfterTheLoadTakesEffect) {
     EXPECT_EQ(replay.hash, driven.hash);
 }
 
+/// G186: A SAVE HAS NO FUNCTION KEYS IN IT, so a loaded battle has none, and says so once. (It used
+/// to deal every living unit a key by kind, as a battle's opening force is.)
+TEST(LoadDump, TheFunctionKeysAreEmptyAndTheTerminalSaysSoOnce) {
+    if (kUnderThreadSanitizer) {
+        GTEST_SKIP() << "the Vulkan driver races inside itself under ThreadSanitizer";
+    }
+    constexpr std::string_view kNoGroup = "You have no group F1.";
+    constexpr std::string_view kEmptyKeys = "the function keys are empty in a loaded battle";
+    const fs::path save = written(saved_battle(30));
+    // On the first frame, and after frames in which the row was brought up to date.
+    for (const std::string frame : {"1", "9"}) {
+        const Ran ran = game(10, {"--load", save.string(), "--key", frame, "f1"});
+        EXPECT_EQ(ran.code, 0) << ran.err;
+        EXPECT_TRUE(ran.said(kNoGroup)) << "frame " << frame << ": " << ran.out;
+        const std::size_t at = ran.out.find(kEmptyKeys);
+        ASSERT_NE(at, std::string::npos) << ran.out;
+        EXPECT_EQ(ran.out.find(kEmptyKeys, at + 1), std::string::npos) << ran.out;
+    }
+    const Ran fresh = game(10, {"--key", "9", "f1"});
+    EXPECT_FALSE(fresh.said(kNoGroup)) << "a fresh battle still seeds by kind: " << fresh.out;
+    EXPECT_FALSE(fresh.said(kEmptyKeys)) << fresh.out;
+}
+
 /// The enemy's plan is not in a dump. The commander THINKS ALONG with the replay, so its waves,
 /// posts and build list are where the battle left them; one bound afresh would start its script
 /// again. So a battle saved and loaded goes on as the one never saved did.

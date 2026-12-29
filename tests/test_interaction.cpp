@@ -11,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include "one_per_key.hpp"
 #include "protekt/game/menu.hpp"
 #include "protekt/game/pick.hpp"
 #include "protekt/game/row.hpp"
@@ -85,7 +86,7 @@ struct Rig {
     rig.options.seed = kSeed;
     rig.options.extent = kExtent;
     rig.options.camera = Camera{80.0F, ground + 3.0F, 60.0F, 0.0F, -0.12F};
-    rig.row.update(rig.sim, Side::Player, 0);
+    lay_out_one_per_key(rig.row, rig.sim, Side::Player);
     rig.options.row = &rig.row;
     return rig;
 }

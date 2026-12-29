@@ -644,12 +644,20 @@ bool Interaction::construct_armed() const noexcept { return construct_armed_; }
 bool Interaction::stance_armed() const noexcept { return stance_armed_; }
 bool Interaction::flee_armed() const noexcept { return flee_armed_; }
 
-std::uint32_t Interaction::held_batch() const noexcept {
+ComingBatch Interaction::held_batch() const {
     if (held_.empty()) {
-        return 0;
+        return {};
     }
-    const auto* build = std::get_if<sim::orders::Build>(&held_.front().payload);
-    return build != nullptr ? build->batch : 0U;
+    const auto* front = std::get_if<sim::orders::Build>(&held_.front().payload);
+    if (front == nullptr) {
+        return {};
+    }
+    const auto presses
+        = std::count_if(held_.begin(), held_.end(), [front](const sim::Order& order) {
+              const auto* build = std::get_if<sim::orders::Build>(&order.payload);
+              return build != nullptr && build->batch == front->batch;
+          });
+    return {front->batch, front->kind, static_cast<std::size_t>(presses)};
 }
 
 bool Interaction::repair_armed() const noexcept { return repair_armed_; }
