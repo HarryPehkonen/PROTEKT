@@ -202,6 +202,20 @@ template <class Attempt> [[nodiscard]] DetourClimb climb_detour_tiers(const Atte
     return climb;
 }
 
+/// G185: WHAT A UNIT HEMMED IN BY ITS OWN SIDE DOES ABOUT IT, one step further each time the last
+/// was not enough (`plan_out_of_friends`, sim.cpp).
+///   - No: nothing is wrong. A plan goes round the friends within three tiles, as ever.
+///   - Knows: its plans go round EVERY standing friend on the map. Three tiles is what sent his
+///     walker 165 to and fro: at each end of a pocket the far end looked open.
+///   - Pushes: there is no way round them all, or it stalled again on the one there was. It drives
+///     the plain route over the ground and SHOVES the friend in its way (`shove_step`).
+enum class Hemmed : std::uint8_t { No = 0, Knows, Pushes };
+/// A unit that pushes has pushed itself free when it has driven this many ticks touching nobody.
+inline constexpr std::uint8_t kPushClearTicks = 30;
+/// Routes laid round a friend in the way, with the goal no nearer by a tile between them, after
+/// which the unit is going to and fro, and counts as hemmed in though it never stands still.
+inline constexpr std::uint8_t kTurnedBackLimit = 4;
+
 /// The unit's planned route: tile-center waypoints and the goal tile they serve. State, not a
 /// decision -- it lives on the unit and in `state_hash()`, because it decides every step.
 struct Route {
@@ -249,6 +263,13 @@ struct Route {
     /// licenses a shove of a friend it was not asked about.
     /// Not hashed, as no part of a route is: what it changes (a shove) moves units, which are.
     bool no_way_round{false};
+    /// G185: see `Hemmed`; a new order starts at `No`. Hashed, with `push_clear`, only while it is
+    /// not `No`, so a battle in which nobody is hemmed in hashes as before.
+    Hemmed hemmed{};
+    std::uint8_t push_clear{}; ///< Pushes: ticks of driving clear still to go (`kPushClearTicks`)
+    /// Routes laid round a friend since the goal was last a tile nearer (`kTurnedBackLimit`). Not
+    /// hashed: what it changes (`hemmed`) is.
+    std::uint8_t turned_back{};
 
     [[nodiscard]] constexpr bool following() const noexcept { return next < count; }
 };
@@ -1010,6 +1031,7 @@ inline void note_progress(Route& route, std::int64_t dist_raw) noexcept {
     } else if (here + kStallProgressRaw <= route.closest_raw) {
         route.closest_raw = here;
         route.stall_replans = 0;
+        route.turned_back = 0;
     }
 }
 

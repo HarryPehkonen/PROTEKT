@@ -40,6 +40,7 @@ namespace protekt::sim {
 /// engine; its four corner heights follow as `h=a,b/c,d`, the wall being a rise of more than
 /// `steepest_drivable_rise()` a tile straight on, less across) -- the tile whose ground said no and
 /// the heading asked, in tiles per tick. A friend in the way is `friend:<id>:round|waited|shoved`.
+/// An order that ends undone says so once: `gave_up:blocked_by:<id>`, or `gave_up:ground` (G185).
 [[nodiscard]] std::string trace_line(const UnitTick& tick, std::uint64_t seed);
 
 /// The mover's words, for a reader and for a test.

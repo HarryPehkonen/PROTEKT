@@ -202,6 +202,12 @@ std::string trace_line(const UnitTick& tick, std::uint64_t seed) {
         out += "goal:" + std::to_string(tick.refusals.goal_friend) + ':'
                + to_string(tick.refusals.goal_shove);
     }
+    if (tick.refusals.gave_up) {
+        out += first ? "" : "; ";
+        out += "gave_up:";
+        out += tick.refusals.blocker != 0 ? "blocked_by:" + std::to_string(tick.refusals.blocker)
+                                          : std::string("ground");
+    }
     out += ']';
     return out;
 }

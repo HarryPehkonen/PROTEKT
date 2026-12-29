@@ -246,16 +246,17 @@ TEST(Kick, TheHeavyKickFollowsTheLineOfFireWhateverItIs) {
 }
 
 TEST(Kick, AKickIsStoppedByAVehicleBehindAndShovesNobody) {
-    // The kick is not a drive: it never carries another vehicle. A tank stands a tile behind the
-    // walker (spawns are a whole tile apart). The first kick carries the walker a quarter tile
-    // back, to three quarters of a tile from the tank -- touching, `kBodyRadiusRaw`, not inside.
-    // The second would take it inside the tank's body, so the walker takes it into its tracks and
-    // stands; the tank is not touched by either.
+    // The kick is not a drive: it never carries another vehicle. A tank stands two tiles behind the
+    // walker. Each of four kicks carries the walker a quarter tile back, to one tile from the tank.
+    // The fifth would take it inside the tank's body (`clearance`, 15/16 of a tile), so the walker
+    // takes it into its tracks and stands; the tank is not touched by any.
+    // RESTATED, G185: the walker's radius is 9/16 of a tile, not 3/8, so a tank one tile behind it
+    // stopped the first kick already. It was one kick and a stop at three quarters of a tile.
     world::ScopedGround level(testing::level_ground());
     Scenario scenario{};
     scenario.seed = 42;
     scenario.spawns.push_back(spawn(Side::Player, UnitKind::Walker, kTile, kTile));
-    scenario.spawns.push_back(spawn(Side::Player, UnitKind::Tank, kTile - 1, kTile));
+    scenario.spawns.push_back(spawn(Side::Player, UnitKind::Tank, kTile - 2, kTile));
     scenario.spawns.push_back(spawn(Side::Enemy, UnitKind::Factory, 200, 200));
     Sim sim = Sim::create(scenario);
     const UnitId walker = sim.units().at(0).id;
@@ -270,19 +271,24 @@ TEST(Kick, AKickIsStoppedByAVehicleBehindAndShovesNobody) {
     reload();
     const Unit walker_start = *sim.find(walker);
     const Unit tank_start = *sim.find(tank);
-    sim.enqueue(Order{walker, east()});
-    sim.step();
-    (void)only_shot(sim, walker);
-    EXPECT_EQ(sim.find(walker)->x.raw, walker_start.x.raw - (Fixed::kOne / 4)) << "first: back";
-    EXPECT_EQ(sim.find(walker)->x.raw - sim.find(tank)->x.raw, kBodyRadiusRaw) << "touching";
-    reload();
+    for (int kick = 1; kick <= 4; ++kick) {
+        sim.enqueue(Order{walker, east()});
+        sim.step();
+        (void)only_shot(sim, walker);
+        EXPECT_EQ(sim.find(walker)->x.raw, walker_start.x.raw - (kick * Fixed::kOne / 4))
+            << "kick " << kick << ": back";
+        reload();
+    }
+    EXPECT_GE(sim.find(walker)->x.raw - sim.find(tank)->x.raw,
+              clearance(UnitKind::Walker, UnitKind::Tank))
+        << "never inside it";
     const Unit touching = *sim.find(walker);
     sim.enqueue(Order{walker, east()});
     sim.step();
     (void)only_shot(sim, walker);
-    EXPECT_EQ(sim.find(walker)->x.raw, touching.x.raw) << "second: stopped by the tank behind";
+    EXPECT_EQ(sim.find(walker)->x.raw, touching.x.raw) << "fifth: stopped by the tank behind";
     EXPECT_EQ(sim.find(walker)->y.raw, touching.y.raw);
-    EXPECT_EQ(sim.find(tank)->x.raw, tank_start.x.raw) << "and the tank was shoved by neither";
+    EXPECT_EQ(sim.find(tank)->x.raw, tank_start.x.raw) << "and the tank was shoved by none";
     EXPECT_EQ(sim.find(tank)->y.raw, tank_start.y.raw);
 }
 

@@ -213,6 +213,10 @@ void describe_unit(std::string& out, const sim::Unit& u) {
     field(out, "anchor_y", r.anchor_y);
     // Not hashed (see `Route::no_way_round`), and written anyway: it licenses the next shove.
     field(out, "no_way_round", r.no_way_round);
+    if (r.hemmed != sim::Hemmed::No) { // G185: only while it is, so older dumps compare as before
+        field(out, "hemmed", static_cast<unsigned>(r.hemmed));
+        field(out, "push_clear", static_cast<unsigned>(r.push_clear));
+    }
     out += " points";
     for (std::size_t i = 0; i < r.count && i < r.points.size(); ++i) {
         out += ' ';

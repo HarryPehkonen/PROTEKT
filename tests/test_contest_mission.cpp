@@ -93,7 +93,9 @@ constexpr std::size_t kRaidTanks = 3;
 constexpr sim::Tick kRaidQuiet = 1500;
 
 /// Both sides have raided, and one has come again, by here. A tick is about 3 ms in Debug.
-constexpr sim::Tick kLongEnough = 19800;
+/// (G185: was 19800. The aliens came again at 19740 then; since a unit no longer rolls into another
+/// the fights go otherwise, it is the humans who come again, at 23730, and they win at 24231.)
+constexpr sim::Tick kLongEnough = 24000;
 
 /// The raids of one side, told every second who of it is alive.
 class Raids {
@@ -247,7 +249,8 @@ TEST_F(ContestMission, BothSidesAttackOneComesAgainAndNeitherBreedsScavengers) {
     const Battle seen = battle();
     EXPECT_EQ(seen.complaints, "");
     EXPECT_GE(seen.raids.at(0), 1) << seen.said;
-    EXPECT_GE(seen.raids.at(1), 2) << seen.said;
+    EXPECT_GE(seen.raids.at(1), 1) << seen.said;
+    EXPECT_GE(std::max(seen.raids.at(0), seen.raids.at(1)), 2) << seen.said;
     EXPECT_NE(seen.said.find("HUMAN goes to 30_defend"), std::string::npos) << seen.said;
 
     const app::Mission mission = app::find_mission(kContest);

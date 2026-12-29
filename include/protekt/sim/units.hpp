@@ -926,8 +926,9 @@ inline constexpr std::uint16_t kRecycleOre = 2;
 /// in `spec.hpp` as `recycle_refund`; this line says WHY half, and the one place to change it is
 /// `kRecycleRefundDivisor`.
 inline constexpr int kRecycleRefundDivisor = 2;
-/// How far from a producer's centre a built unit may be put: the half of the 8 x 8 footprint every
-/// producer stands on (4 tiles, round 19, L2) and the three tiles of yard it had beyond a point.
+/// How far from a producer's centre a built unit may be put, `clearance` kept from every other: the
+/// half of the 8 x 8 footprint every producer stands on (4 tiles, round 19, L2) and the three tiles
+/// of yard it had beyond a point.
 inline constexpr int kBuildSpawnRadiusTiles = 7;
 inline constexpr std::uint16_t kTankDamage = 8;
 inline constexpr std::uint16_t kTurretDamage = 12;
@@ -969,14 +970,30 @@ inline constexpr std::int32_t kBodyRadiusRaw = (3 << 16) / 4;
 /// a radius of 0.375. The turret's is the barrel's tip, `game::kTurretBarrelTip` = 2.0 m = 1.0
 /// tile, so a radius of 0.5. The scavenger's is the scoop's corner, sqrt(1.88^2 + 0.62^2) = 1.98 m
 /// = 0.99 tile, so 1.0 tile and a radius of 0.5.
-/// Every other kind is as it was: the tank's. (Each is drawn to a reach of its own -- the walker's
-/// 1.0 m, the apc's 1.5 m; reported in G117, not changed.)
+///
+/// G185: EVERY MOBILE KIND, by the same rule, none of them under the tank's (a kind drawn smaller
+/// -- the bike, the pod -- stands no closer than it did). The hover tank, the APC and the service
+/// truck reach 1.616 m, the tug 1.569 m: 0.875 tile, a radius of 7/16. The bomber's wing corner
+/// is 1.806 m: 1.0 tile, a radius of a half. The wheeled recycler is not an authored shape: it is a
+/// solid body in the ground (`kRecyclerBodyRadiusTiles`), and this number is not asked for its
+/// size. THE WALKER'S IS ITS WHOLE REACH, NOT HALF. It reaches 1.093 m, so half of it is less than
+/// the tank's radius it already had -- and he still saw his walkers inside each other: half a reach
+/// keeps two of a kind apart side by side, not nose to nose. 9/16 of a tile keeps two walkers 2.25
+/// m apart, past both reaches (2.19 m) whichever way each faces, and past the gun arm (1.8 m).
 [[nodiscard]] constexpr std::int32_t body_radius(UnitKind kind) noexcept {
     switch (kind) {
     case UnitKind::Turret:
     case UnitKind::DeployedTurret:
     case UnitKind::Scavenger:
+    case UnitKind::Bomber:
         return 1 << 15; // half a tile
+    case UnitKind::HoverTank:
+    case UnitKind::Apc:
+    case UnitKind::Tug:
+    case UnitKind::ServiceTruck:
+        return (7 << 16) / 16;
+    case UnitKind::Walker:
+        return (9 << 16) / 16;
     default:
         return kBodyRadiusRaw / 2; // three eighths of a tile
     }

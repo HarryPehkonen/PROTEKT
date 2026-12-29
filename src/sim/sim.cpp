@@ -1078,6 +1078,10 @@ struct AroundFriends {
 /// How far (Chebyshev, tiles) round the mover a STANDING friend is planned around, besides the one
 /// in the way: a crowd at a choke point is planned round as a crowd, not one body at a time.
 inline constexpr int kFriendPlanTiles = 3;
+/// G185: ... unless the unit is hemmed in: then every standing friend is.
+[[nodiscard]] constexpr int friend_plan_reach(const Route& route) noexcept {
+    return route.hemmed == Hemmed::No ? kFriendPlanTiles : kMapTiles;
+}
 /// Whether a unit is STANDING: no velocity of its own this tick (a unit later in the id order has
 /// last tick's). The friends a route is planned round are the standing ones; a moving one will be
 /// gone by the time the route gets there.
@@ -1086,7 +1090,7 @@ inline constexpr int kFriendPlanTiles = 3;
 }
 
 /// The tiles a route planned for `unit` goes round because a FRIEND's body is on them (G13): for
-/// every living mobile STANDING friend within `kFriendPlanTiles` of `unit` (and `also`, the friend
+/// every living mobile STANDING friend within `friend_plan_reach` of `unit` (and `also`, the friend
 /// in its way, wherever it is), every tile whose CENTRE is inside the friend's body
 /// (`clearance(unit.kind, friend.kind)`, G117). A route is followed through tile centres, and a
 /// unit spawns on a tile's corner, where its body covers the four tiles round it -- the one tile
@@ -1107,7 +1111,7 @@ inline constexpr int kFriendPlanTiles = 3;
         const TileXY at = tile_of(other.x, other.y);
         const int reach = std::max(std::abs(static_cast<int>(at.x) - start.x),
                                    std::abs(static_cast<int>(at.y) - start.y));
-        if (reach > kFriendPlanTiles && (also == nullptr || other.id != also->id)) {
+        if (reach > friend_plan_reach(unit.route) && (also == nullptr || other.id != also->id)) {
             continue;
         }
         for (int ty = at.y - 1; ty <= at.y + 1; ++ty) {
@@ -1270,6 +1274,10 @@ inline constexpr int kFriendPlanTiles = 3;
 void plan_drive(const WorldGround& ground, const Unit& unit, TileXY goal, Route& route,
                 DetourTally& tally, std::uint32_t now) {
     route.no_way_round = false; // a new plan: whether a friend can be gone round is asked afresh
+    if (route.hemmed == Hemmed::Pushes) { // G185: through them, by the ground's own shortest way
+        (void)plan_route(ground, tile_of(unit.x, unit.y), goal, route);
+        return;
+    }
     std::vector<TileXY> friends = friend_tiles(ground.units, unit, nullptr);
     const TileXY here = tile_of(unit.x, unit.y);
     const std::vector<TileXY> shunned = live_shuns(unit.shuns, here, goal, now);
@@ -1278,6 +1286,81 @@ void plan_drive(const WorldGround& ground, const Unit& unit, TileXY goal, Route&
         return;
     }
     (void)plan_route(ground, here, goal, route);
+}
+
+/// G185: how much further than touching a friend may stand and still be what holds a unit.
+constexpr std::int64_t kHeldGapRaw = Fixed::kOne / 2;
+
+/// The nearest standing friend a unit that is getting nowhere is up against (within `kHeldGapRaw`
+/// of touching), or null. Ties go to the lower id.
+[[nodiscard]] const Unit* friend_against(std::span<const Unit> units, const Unit& unit) noexcept {
+    const Unit* nearest = nullptr;
+    std::int64_t least = 0;
+    for (const Unit& other : units) {
+        if (!other.alive || other.id == unit.id || other.side != unit.side
+            || other.deploy_ticks != 0 || !profile(other.kind).mobile || airborne(other)
+            || !standing(other)) {
+            continue;
+        }
+        const std::int64_t reach = clearance(unit.kind, other.kind) + kHeldGapRaw;
+        const std::int64_t d2 = dist2(unit.x, unit.y, other.x, other.y);
+        if (d2 < reach * reach && (nearest == nullptr || d2 < least)) {
+            nearest = &other;
+            least = d2;
+        }
+    }
+    return nearest;
+}
+
+/// Whether `unit` has come to THE CROWD AT ITS OWN GOAL: it stands inside the disc that every
+/// friend bound for (or at rest from an order to) the same tile will fill there, by the measure
+/// `crowd_is_there` settles a move with. That is no pocket. Pushed into, a crowd ends with one unit
+/// inside another; at its edge the drive is over, or the order ends and says who was in the way.
+[[nodiscard]] bool in_goal_crowd(std::span<const Unit> units, const Unit& unit, Fixed goal_x,
+                                 Fixed goal_y) noexcept {
+    const TileXY goal = tile_of(goal_x, goal_y);
+    std::int64_t disc = std::int64_t{kArriveRadiusRaw} * kArriveRadiusRaw;
+    bool shared = false;
+    for (const Unit& other : units) {
+        if (!other.alive || other.id == unit.id || other.side != unit.side
+            || !profile(other.kind).mobile
+            || (other.stance != Stance::Idle && other.stance != Stance::MoveTo
+                && other.stance != Stance::GuardAt)
+            || !(tile_of(other.guard_x, other.guard_y) == goal)) {
+            continue;
+        }
+        const std::int64_t gap = clearance(unit.kind, other.kind);
+        disc += gap * gap;
+        shared = true;
+    }
+    return shared && dist2(unit.x, unit.y, goal_x, goal_y) < disc;
+}
+
+/// G185: THE WAY OUT OF A POCKET. Called for a unit held against a friend, on the beat its stall is
+/// already measured on (`kStallReplanTicks`), or when it keeps being sent to and fro
+/// (`kTurnedBackLimit`): one step up `Hemmed`. First a route round EVERY standing friend, searched
+/// within the detour's own budget; when there is none, or it has stalled on that one too, it PUSHES
+/// its way out along the plain route ("If there is no way around, pushing is completely
+/// acceptable"). The leg is not shunned: it is the friend that holds it, not the ground.
+///
+/// COST: at most one bounded climb (`climb_detour_tiers`) and one plain plan, and no more often
+/// than a stall is granted a replan or four routes round a friend have been laid.
+void plan_out_of_friends(const WorldGround& ground, Unit& unit, TileXY goal,
+                         PlanMeter& meter) noexcept {
+    Route& route = unit.route;
+    ++meter.plans;
+    route.turned_back = 0;
+    if (route.hemmed == Hemmed::No) {
+        route.hemmed = Hemmed::Knows;
+        route.no_way_round = false;
+        const std::vector<TileXY> friends = friend_tiles(ground.units, unit, nullptr);
+        if (plan_round_friends(ground, unit, friends, goal, route, meter.detours)) {
+            return;
+        }
+    }
+    route.hemmed = Hemmed::Pushes;
+    route.push_clear = kPushClearTicks;
+    plan_drive(ground, unit, goal, route, meter.detours, meter.tick);
 }
 
 /// Keeps `unit.route` serving `goal`: plans when the goal tile has drifted more than
@@ -1305,6 +1388,9 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
         route.build_replans = 0;
         route.no_progress_ticks = 0;
         route.blocked_known = false;
+        route.hemmed = Hemmed::No; // G185: whether its friends still hem it in is asked afresh
+        route.push_clear = 0;
+        route.turned_back = 0;
         replan = route.failure != RouteFailure::None;
     } else if (route.age < kRouteAgeFresh - 1) {
         ++route.age; // never reaches the order marker by counting
@@ -1356,8 +1442,27 @@ void update_route(Unit& unit, Fixed goal_x, Fixed goal_y, const WorldGround& gro
         // really getting there is never ended by a budget that an earlier snag spent.
         note_progress(route, isqrt(dist2(unit.x, unit.y, goal_x, goal_y)));
     }
+    if (route.hemmed == Hemmed::Pushes) {
+        if (route.push_clear == 0) {
+            route.hemmed = Hemmed::Knows; // G185: out, and it goes round the rest of them
+            replan = true;
+        } else if (in_goal_crowd(ground.units, unit, goal_x, goal_y)) {
+            route.hemmed = Hemmed::No; // it is where it was going: no pushing here
+            replan = true;
+        }
+    }
     if (!replan && route.has_goal && route.failure == RouteFailure::None) {
+        if (route.turned_back >= kTurnedBackLimit
+            && !in_goal_crowd(ground.units, unit, goal_x, goal_y)) {
+            plan_out_of_friends(ground, unit, goal, meter);
+            return;
+        }
         if (stall_wants_replan(route)) {
+            if (friend_against(ground.units, unit) != nullptr
+                && !in_goal_crowd(ground.units, unit, goal_x, goal_y)) {
+                plan_out_of_friends(ground, unit, goal, meter);
+                return;
+            }
             if (route.following()) {
                 shun_leg(unit.shuns, route.from, route.points.at(route.next),
                          tile_of(unit.x, unit.y), goal, meter.tick);
@@ -1387,25 +1492,56 @@ void refuse_order(Unit& unit) noexcept {
     unit.stance = Stance::Idle;
     unit.target = UnitId{};
     unit.deploy_ticks = 0;
+    // G185: and it keeps no route it is not going to drive: only `failure`, which says why.
+    unit.route.count = 0;
+    unit.route.next = 0;
+    unit.route.partial = false;
+    unit.route.stall_ticks = 0;
 }
 
-/// Where a factory's new tank appears: the factory's own tile when nothing is standing on it,
-/// otherwise the first free passable tile on growing square rings, to `kBuildSpawnRadiusTiles`.
-/// `{-1, -1}` means the yard is full: no build, and no ore spent.
-Coord builder_spot(std::uint64_t seed, const std::vector<Unit>& units, Fixed fx,
+/// G185: WHO STANDS IN THE WAY of a unit whose order has just ended undone, for the trace: the
+/// friend it is up against (`friend_against`), else the nearest body solid in the ground
+/// (`building_blocker`: a building, a wheeled recycler) on the tiles round it, ring by ring; none
+/// when it is the ground alone. Asked once an order, and only while the unit is traced.
+[[nodiscard]] UnitId blocker_of(const WorldGround& ground, const Unit& unit) noexcept {
+    if (const Unit* held = friend_against(ground.units, unit); held != nullptr) {
+        return held->id;
+    }
+    const TileXY at = tile_of(unit.x, unit.y);
+    for (int r = 1; r <= kFriendPlanTiles; ++r) {
+        for (int ty = at.y - r; ty <= at.y + r; ++ty) {
+            for (int tx = at.x - r; tx <= at.x + r; ++tx) {
+                if (std::max(std::abs(tx - at.x), std::abs(ty - at.y)) != r) {
+                    continue;
+                }
+                if (const Unit* solid = building_blocker(ground.units, tx, ty, ground.lift,
+                                                         ground.body, ground.floor, ground.asker);
+                    solid != nullptr) {
+                    return solid->id;
+                }
+            }
+        }
+    }
+    return UnitId{};
+}
+
+/// Where a producer's new unit of `kind` appears: the producer's own tile when it is free,
+/// otherwise the first free tile on growing square rings, to `kBuildSpawnRadiusTiles`. G185: FREE
+/// is ground a unit may stand on (`standable`) with the two kinds' `clearance` kept from every
+/// living unit -- where each really stands, not the tile it is on. `{-1, -1}` means the yard is
+/// full: no build, and no ore spent.
+Coord builder_spot(std::uint64_t seed, const std::vector<Unit>& units, UnitKind kind, Fixed fx,
                    Fixed fy) noexcept {
     const TileXY home = tile_of(fx, fy);
-    const auto free_tile = [seed, &units](int tx, int ty) {
+    const auto free_tile = [seed, &units, kind](int tx, int ty) {
         if (!standable(seed, units, tx, ty)) {
             return false;
         }
-        for (const Unit& unit : units) {
-            const TileXY at = tile_of(unit.x, unit.y);
-            if (unit.alive && at.x == tx && at.y == ty) {
-                return false;
-            }
-        }
-        return true;
+        return std::none_of(units.begin(), units.end(), [&](const Unit& unit) {
+            const std::int64_t keep = clearance(kind, unit.kind);
+            return unit.alive
+                   && dist2(Fixed::from_int(tx), Fixed::from_int(ty), unit.x, unit.y) < keep * keep;
+        });
     };
     if (free_tile(home.x, home.y)) {
         return Coord{home.x, home.y};
@@ -1531,7 +1667,7 @@ void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore
     if (--queue.left > 0) {
         return;
     }
-    const Coord spot = builder_spot(seed, units, units.at(index).x, units.at(index).y);
+    const Coord spot = builder_spot(seed, units, front.kind, units.at(index).x, units.at(index).y);
     if (spot.x < 0 || at_unit_cap(side_unit_count(units, side))) {
         queue.left = 1; // no room to put it: it is finished, and arrives the first tick there is
         return;
@@ -3498,6 +3634,10 @@ void steer(std::vector<Unit>& units, Unit& unit, const UnitProfile& prof, const 
                 }
                 return;
             }
+            if (meter.refusals != nullptr) { // G185: and by whom
+                meter.refusals->gave_up = true;
+                meter.refusals->blocker = blocker_of(ground, unit).value;
+            }
             refuse_order(unit); // no route, or no headway: say so, and stop pushing
             return;
         }
@@ -3771,6 +3911,9 @@ void plan_around_friends(const WorldGround& ground, Unit& unit, const Unit& in_t
         return;
     }
     around.no_way_round = false;
+    if (around.turned_back < kTurnedBackLimit) {
+        ++around.turned_back; // G185: `update_route` reads it, and `note_progress` clears it
+    }
     around.anchor_x = route.anchor_x;
     around.anchor_y = route.anchor_y;
     around.stall_ticks = route.stall_ticks;
@@ -3895,7 +4038,12 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
             settle_move(unit, true); // G145: at the edge of the crowd sent where it was sent
             return;
         }
-        plan_around_friends(ground, unit, *ahead, meter);
+        const bool pushes = unit.route.hemmed == Hemmed::Pushes; // G185: no way round: it knows
+        if (pushes) {
+            unit.route.push_clear = kPushClearTicks;
+        } else {
+            plan_around_friends(ground, unit, *ahead, meter);
+        }
         if (meter.refusals != nullptr) {
             meter.refusals->friend_id = ahead->id.value;
         }
@@ -3905,7 +4053,7 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
             }
         };
         const bool routed = unit.route.has_goal && !airborne(unit);
-        if (routed && unit.route.no_way_round) {
+        if (pushes || (routed && unit.route.no_way_round)) {
             shoved = Whose::Any; // 3: the planner found no way round -- push, the guarantee
             way(FriendWay::Shoved);
         } else {
@@ -3936,6 +4084,9 @@ void move(std::vector<Unit>& units, const WorldGround& ground, const UnitProfile
         // Clear of every friend: the verdict was about THAT contact. The next friend met is asked
         // about afresh, so a "no way round" never licenses shoving a friend it was not about.
         unit.route.no_way_round = false;
+        if (unit.route.hemmed == Hemmed::Pushes && unit.route.push_clear != 0) {
+            --unit.route.push_clear;
+        }
     }
     unit.detour = plan.detour;
     Step step = plan.step;
@@ -4276,9 +4427,10 @@ void kick_step(std::vector<Unit>& units, const WorldGround& ground, Unit& unit,
 
 /// Moves `unit` by `push` where it can go: all of it, else each axis of it alone, as the mover
 /// tries a step; else nothing. The velocity carrying it (`vel_x`, `vel_y`: the roll, or in the air
-/// the flight) is lost on an axis it is stopped on.
-void slide_by(const WorldGround& ground, Unit& unit, Step push, Fixed& vel_x,
-              Fixed& vel_y) noexcept {
+/// the flight) is lost on an axis it is stopped on. G185: `bodies`, when it is given, stop it as
+/// the ground does (`vehicle_in_the_way`): a step that brings it nearer one than `clearance`.
+void slide_by(const WorldGround& ground, Unit& unit, Step push, Fixed& vel_x, Fixed& vel_y,
+              std::vector<Unit>* bodies = nullptr) noexcept {
     const int here_x = unit.x.floor_int();
     const int here_y = unit.y.floor_int();
     const auto height = [&](int tx, int ty) { return ground.height(tx, ty); };
@@ -4288,7 +4440,9 @@ void slide_by(const WorldGround& ground, Unit& unit, Step push, Fixed& vel_x,
         }
         const std::int64_t to_x = unit.x.raw + tried.dx;
         const std::int64_t to_y = unit.y.raw + tried.dy;
-        if (!can_stand(ground, to_x, to_y)) {
+        if (!can_stand(ground, to_x, to_y)
+            || (bodies != nullptr
+                && vehicle_in_the_way(*bodies, unit, tried.dx, tried.dy) != nullptr)) {
             continue;
         }
         const Fixed nx = Fixed::from_raw(static_cast<std::int32_t>(to_x));
@@ -4436,7 +4590,10 @@ void take_off(const WorldGround& ground, Unit& unit, Fixed from_x, Fixed from_y)
 /// friction's grip, and it moves by it; on ground friction holds it does not move at all. A unit
 /// that drives has the engine's say instead, and its roll is spent (the engine holds the speed it
 /// is commanded). Where the roll is stopped -- ground it cannot stand on, a wall -- the speed into
-/// it is lost.
+/// it is lost. G185: ANOTHER VEHICLE STOPS IT TOO. A roll asked about nobody, so every unit his
+/// factory built on a hillside came to rest on one and the same point of the hollow below it, nine
+/// walkers in one ("I built ten ... I only saw two"). Now the second comes to rest against the
+/// first. The roll only: what a driven unit's press does is as it was.
 ///
 /// THE GRIP RELEASED (G10, `Unit::grip_released`: the driver holds E). The ground holds nothing:
 /// the roll is gravity's with NO friction (`kNoFriction`), so a unit parked on a ramp friction
@@ -4447,8 +4604,8 @@ void take_off(const WorldGround& ground, Unit& unit, Fixed from_x, Fixed from_y)
 /// speed from its first tick, and faster every tick after, by gravity's whole pull. One act, two
 /// effects, both the ground letting go: no friction for the parked, and no friction for the
 /// driven.
-void press(const WorldGround& ground, Unit& unit, std::int64_t thrust, Fixed from_x, Fixed from_y,
-           std::int64_t drove_dx, std::int64_t drove_dy) noexcept {
+void press(std::vector<Unit>& units, const WorldGround& ground, Unit& unit, std::int64_t thrust,
+           Fixed from_x, Fixed from_y, std::int64_t drove_dx, std::int64_t drove_dy) noexcept {
     const bool driving = drove_dx != 0 || drove_dy != 0;
     if (!driving || unit.grip_released) {
         const Step v = slide_tick(gradient_under(ground, from_x, from_y),
@@ -4460,7 +4617,7 @@ void press(const WorldGround& ground, Unit& unit, std::int64_t thrust, Fixed fro
             = driving ? plan_press(ground, from_x, from_y, thrust, drove_dx, drove_dy) : Step{};
         const Step moved{v.dx + push.dx, v.dy + push.dy};
         if (moved.dx != 0 || moved.dy != 0) {
-            slide_by(ground, unit, moved);
+            slide_by(ground, unit, moved, unit.roll_vx, unit.roll_vy, driving ? nullptr : &units);
         }
         return;
     }
@@ -6257,7 +6414,7 @@ void Sim::step(StepTimings* timings) {
             const std::int64_t thrust = prof.max_speed.raw * ahead >> Fixed::kShift;
             climb_takes_way(ground, unit, thrust, prof.max_speed.raw, from_x, from_y,
                             Step{drove_dx - strafe.dx, drove_dy - strafe.dy});
-            press(ground, unit, thrust, from_x, from_y, drove_dx, drove_dy);
+            press(units_, ground, unit, thrust, from_x, from_y, drove_dx, drove_dy);
             take_off(ground, unit, from_x, from_y);
         } else {
             unit.roll_vx = Fixed::zero(); // planted: nothing rolls it
@@ -7090,6 +7247,10 @@ std::uint64_t Sim::state_hash() const noexcept {
         }
         if (u.route.stall_replans != 0) {
             h.u64(static_cast<std::uint32_t>(u.route.closest_raw)); // G113: what refills them
+        }
+        if (u.route.hemmed != Hemmed::No) { // G185: only a unit its friends hem in
+            h.u64(static_cast<std::uint64_t>(u.route.hemmed));
+            h.u64(u.route.push_clear);
         }
         if (u.route.stall_ticks != 0) {
             h.u64(static_cast<std::uint32_t>(u.route.anchor_x));

@@ -4,6 +4,7 @@
 #include "protekt/sim/orders.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
+#include "protekt/sim/spec.hpp"
 #include "protekt/sim/units.hpp"
 #include "protekt/world/ground.hpp"
 
@@ -247,6 +248,48 @@ TEST(BodyRadius, EveryRadiusCoversItsDrawing) {
     EXPECT_LT(2.0 * body_radius(UnitKind::Turret) / Fixed::kOne * kTileM
                   - static_cast<double>(game::kTurretBarrelTip),
               0.25 + 1e-4);
+}
+
+/// G185: EVERY MOBILE KIND, by a loop over the table, so a kind added later cannot be forgotten.
+/// The rule is the one above: two of a kind keep at least the farthest it is drawn to reach. A kind
+/// with no authored shape must be a solid body in the ground instead, whose size test_scene.cpp
+/// measures against its mesh (the wheeled recycler, the only one).
+TEST(BodyRadius, EveryMobileKindsRadiusCoversItsDrawing) {
+    int measured = 0;
+    for (std::size_t k = 0; k < kUnitSpecs.size(); ++k) {
+        const auto kind = static_cast<UnitKind>(k);
+        if (!profile(kind).mobile) {
+            continue;
+        }
+        const game::ShapeExtent e = game::shape_extent(kind);
+        const double reach
+            = std::hypot(std::max(std::fabs(e.along_min), std::fabs(e.along_max)), e.across_max);
+        const double radius = static_cast<double>(body_radius(kind)) / Fixed::kOne;
+        std::cout << "  " << kUnitSpecs.at(k).name << ": reach " << reach
+                  << " m = " << reach / kTileMetres << " tiles, radius " << radius << ", two keep "
+                  << 2.0 * radius << " tiles\n";
+        if (reach == 0.0) {
+            EXPECT_TRUE(has_solid_body(kind)) << kUnitSpecs.at(k).name << " has no drawn size";
+            continue;
+        }
+        ++measured;
+        EXPECT_GE((2.0 * radius * kTileMetres) + 1e-4, reach) << kUnitSpecs.at(k).name;
+        EXPECT_GE(body_radius(kind), body_radius(UnitKind::Tank))
+            << kUnitSpecs.at(k).name << " is packed closer than two tanks were";
+    }
+    EXPECT_GE(measured, 14);
+}
+
+/// G185: THE WALKER'S IS ITS WHOLE REACH, not half: two of them never touch, whichever way each
+/// faces ("I built ten ... I only saw two"). It clears the gun arm too, which no extent counts.
+TEST(BodyRadius, TwoWalkersNeverTouchWhicheverWayTheyFace) {
+    const game::ShapeExtent e = game::shape_extent(UnitKind::Walker);
+    const double reach
+        = std::hypot(std::max(std::fabs(e.along_min), std::fabs(e.along_max)), e.across_max);
+    const double pair
+        = static_cast<double>(clearance(UnitKind::Walker, UnitKind::Walker)) / Fixed::kOne;
+    EXPECT_GE(pair * kTileMetres, 2.0 * reach);
+    EXPECT_GE(pair * kTileMetres, static_cast<double>(game::kWalkerGunTip));
 }
 
 } // namespace protekt::sim

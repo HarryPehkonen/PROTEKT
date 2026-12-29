@@ -76,6 +76,10 @@ struct StepRefusals {
     /// G119: the friend on the goal, and what was done about it.
     std::uint32_t goal_friend{};
     GoalShove goal_shove{};
+    /// G185: the unit's order ended this tick with no way to carry it out, and the unit whose body
+    /// stands in its way (zero: none near it, the ground alone). Said on that one tick.
+    bool gave_up{false};
+    std::uint32_t blocker{};
     void add(const StepRefusal& refusal) noexcept {
         if (count < kMax) {
             list.at(count) = refusal;

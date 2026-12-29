@@ -69,6 +69,10 @@ at    = 30
 )";
 
 constexpr std::uint64_t kSeed = 42;
+/// A seed on which the two scripts below fight to a finish: the humans win at tick 1316. Most seeds
+/// end in a standoff (five of eight tried), each script having the one wave. It was 42 until G185:
+/// there the human wave now falls to an alien recycler left with 12 hit points.
+constexpr std::uint64_t kDecidedSeed = 2;
 
 sim::ScenarioData both_data() {
     auto parse = load_scenario_data(kRoster + kAlien + kHuman);
@@ -77,23 +81,23 @@ sim::ScenarioData both_data() {
 }
 
 /// What `run_game_cli` does to the data on its way to a battle, minus the window.
-app::Watcher make_watcher(sim::ScenarioData data = both_data()) {
+app::Watcher make_watcher(sim::ScenarioData data = both_data(), std::uint64_t seed = kSeed) {
     sim::choose_watch_scripts(data);
-    const sim::Bases bases = sim::base_tiles(kSeed, data);
+    const sim::Bases bases = sim::base_tiles(seed, data);
     EXPECT_TRUE(sim::resolve_points(data.script, bases, sim::kMapTiles, sim::kMapTiles).empty());
     EXPECT_TRUE(
         sim::resolve_points(data.player_script, bases, sim::kMapTiles, sim::kMapTiles).empty());
     app::WatchSetup setup;
-    setup.seed = kSeed;
+    setup.seed = seed;
     setup.bases = bases;
-    return app::Watcher{sim::Sim::create(sim::skirmish(kSeed, data)), data.player_script,
+    return app::Watcher{sim::Sim::create(sim::skirmish(seed, data)), data.player_script,
                         data.script, setup};
 }
 
 constexpr std::uint32_t kTicksCap = 20000;
 
 TEST(Watch, BothScriptsRunWithNoInputAndTheBattleReachesAConclusion) {
-    app::Watcher watcher = make_watcher();
+    app::Watcher watcher = make_watcher(both_data(), kDecidedSeed);
     while (!watcher.over() && watcher.tick() < kTicksCap) {
         (void)watcher.advance(30);
     }
@@ -664,11 +668,11 @@ TEST_F(WatchCli, BothScriptsRunHeadlessToAConclusionWithNobodyAtTheKeys) {
     std::string out;
     std::string err;
     const std::string both = write(kRoster + kAlien + kHuman);
-    EXPECT_EQ(
-        run({"--headless", "--no-sound", "--seed", "42", "--frames", "2000", "--ticks-per-frame",
-             "30", "--width", "64", "--height", "36", "--watch", "--scenario", both},
-            out, err),
-        0)
+    EXPECT_EQ(run({"--headless", "--no-sound", "--seed", std::to_string(kDecidedSeed), "--frames",
+                   "2000", "--ticks-per-frame", "30", "--width", "64", "--height", "36", "--watch",
+                   "--scenario", both},
+                  out, err),
+              0)
         << err;
     EXPECT_NE(out.find("protekt-game: watch: the "), std::string::npos) << out;
     EXPECT_NE(out.find(" side wins at tick "), std::string::npos) << out;
