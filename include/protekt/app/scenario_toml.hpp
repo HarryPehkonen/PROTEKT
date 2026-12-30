@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -207,6 +208,12 @@ struct TableSpec {
 /// a function of the tables and nothing else -- no clock, no path -- so it is the same bytes every
 /// time.
 [[nodiscard]] std::string scenario_template();
+
+/// The kind a file names `name` (`tank`, `hover_tank`, ...), or none; the name a file has for a
+/// kind; and every such name, for a refusal.
+[[nodiscard]] std::optional<sim::UnitKind> unit_kind_named(std::string_view name) noexcept;
+[[nodiscard]] std::string_view unit_kind_name(sim::UnitKind kind) noexcept;
+[[nodiscard]] std::string unit_kind_names();
 
 /// G124: THE STANCES A FILE MAY NAME, read off `sim::kPostures` (the one table): "stand, hunt and
 /// seek". The parser's refusal, the template and `--help` all say this, so none can drift.

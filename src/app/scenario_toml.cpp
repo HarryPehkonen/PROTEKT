@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "protekt/app/args.hpp"
+#include "protekt/sim/observer.hpp"
 
 namespace protekt::app {
 
@@ -2957,6 +2958,26 @@ constexpr std::string_view kHumanSectionExample = "[script.human]\n"
 } // namespace
 
 std::span<const TableSpec> scenario_tables() { return kTables; }
+
+std::optional<sim::UnitKind> unit_kind_named(std::string_view name) noexcept {
+    for (const KindName& entry : kKindNames) {
+        if (entry.name == name) {
+            return entry.kind;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view unit_kind_name(sim::UnitKind kind) noexcept {
+    for (const KindName& entry : kKindNames) {
+        if (entry.kind == kind) {
+            return entry.name;
+        }
+    }
+    return sim::to_string(kind); // a form no file names
+}
+
+std::string unit_kind_names() { return kind_names(); }
 
 std::string stance_names() {
     std::string out;

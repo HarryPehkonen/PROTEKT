@@ -14,6 +14,7 @@
 
 #include "protekt/app/args.hpp"
 #include "protekt/app/map_file.hpp"
+#include "protekt/app/objectives.hpp"
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/app/script_reload.hpp"
 #include "protekt/app/think_along.hpp"
@@ -385,6 +386,15 @@ std::string describe_state(const sim::Sim& sim) {
         field(out, "turned", volume.turned);
         out += '\n';
     }
+    if (sim.has_mission_objectives()) { // G189: the hash's own condition
+        out += "objectives";
+        for (std::size_t i = 0; i < sim.objectives().size(); ++i) {
+            out += ' ' + std::to_string(sim.objective_ticks(i));
+        }
+        const std::optional<std::size_t> decided = sim.decided_by();
+        out += " decided " + (decided.has_value() ? std::to_string(*decided) : std::string("no"));
+        out += '\n';
+    }
     // The orders accepted and not yet applied: every command stamped with the current tick, since
     // a step applies everything pending and the tick then moves on.
     for (const sim::Command& command : sim.command_log()) {
@@ -448,6 +458,9 @@ std::string write_dump(const sim::Sim& sim, const DumpContext& context) {
     }
     if (!context.scenario.path.empty()) {
         write_block(out, "scenario-text", context.scenario.text);
+    }
+    if (const std::string objectives = write_objectives(sim); !objectives.empty()) {
+        write_block(out, "objectives", objectives); // G189
     }
     write_block(out, "state", describe_state(sim));
     std::string input;
@@ -700,6 +713,14 @@ std::optional<Dump> parse_dump(std::string_view text, std::string* error) {
                 if (!parse_managers(body, dump.managed, reason)) {
                     return refuse(error, line_no, "the managers block: " + reason);
                 }
+            } else if (name == "objectives") {
+                if (!dump.objectives.empty()) {
+                    return refuse(error, line_no, "there are two objectives blocks");
+                }
+                if (const std::string reason = parse_objectives(body, dump.objectives);
+                    !reason.empty()) {
+                    return refuse(error, line_no, "the objectives block: " + reason);
+                }
             } else if (name == "commands") {
                 commands_text = body;
                 have_commands = true;
@@ -880,6 +901,9 @@ DumpReplay replay_dump(const Dump& dump, const sim::TraceSink& trace, sim::UnitI
         return result;
     }
     data.sight = dump.fog.value_or(false); // G116: the mode it played; none said: before G116
+    if (!dump.objectives.empty()) {
+        data.objectives = sim::with_built_in(dump.objectives); // G189
+    }
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
     if (trace) {
         battle.trace(trace, only, from);
@@ -946,6 +970,9 @@ DumpReplay rederive_dump(const Dump& dump) {
         return result;
     }
     data.sight = dump.fog.value_or(false); // G116: the mode it played; none said: before G116
+    if (!dump.objectives.empty()) {
+        data.objectives = sim::with_built_in(dump.objectives); // G189
+    }
     sim::Sim battle = sim::Sim::create(sim::skirmish(dump.seed, data));
     ThinkingAlong sides(dump);
     if (const std::string refusal = sides.open(data, battle); !refusal.empty()) {

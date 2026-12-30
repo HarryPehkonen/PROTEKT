@@ -3,7 +3,7 @@
 // protekt-map draw MAP.map [--out PATH.png]                   render a map document to an image
 // protekt-map check MAP.map                                   load it, say what it holds
 // protekt-map check DIR                                       a mission directory: its map, its
-//   plan, and what each side's doctrine is (G175)
+//   plan, what each side's doctrine is (G175), and what winning means to each (G189)
 // protekt-map save MAP.map [--out PATH]                       load it, write it back (G20)
 // protekt-map scenario [--out PATH]                           write a template scenario holding
 // every
@@ -27,13 +27,17 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "protekt/app/args.hpp"
 #include "protekt/app/doctrine.hpp"
 #include "protekt/app/help.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/mission.hpp"
+#include "protekt/app/objectives.hpp"
 #include "protekt/app/scenario_toml.hpp"
+#include "protekt/sim/scenario.hpp"
+#include "protekt/world/ground.hpp"
 #include "protekt/world/world.hpp"
 
 namespace {
@@ -48,7 +52,7 @@ constexpr std::array<protekt::app::OptionSpec, 9> kMapOptions{{
     {"draw", "MAP [--out PATH.png]", "render a map document to an image"},
     {"check", "MAP|DIR",
      "load a map document and say what it holds; with a mission directory, say what each side's "
-     "doctrine is too: its rules, its states and what leads to each"},
+     "doctrine is too: its rules, its states and what leads to each; and what winning means to it"},
     {"save", "MAP [--out PATH]", "load a map and write it back in canonical form"},
     {"scenario", "[--out PATH]",
      "write a template scenario naming every table and key the parser accepts, each with a "
@@ -141,6 +145,27 @@ int check_map(const std::string& input) {
     return 0;
 }
 
+/// G189: why `mission`'s objectives are refused, as a battle on it would refuse them: by the plan,
+/// then by the map's own ground, from the human's chair (a point is the same tile from either).
+std::string objectives_error(const protekt::app::Mission& mission,
+                             protekt::sim::ScenarioData plan) {
+    if (mission.objectives.empty()) {
+        return {};
+    }
+    std::string why = protekt::app::objectives_refusal(mission.objectives, plan, mission.managed);
+    const protekt::app::MapParse map = protekt::app::load_map_file(mission.map);
+    if (why.empty() && map.ok) { // a map that does not read is `check_map`'s to refuse
+        const protekt::world::ScopedGround ground(protekt::app::map_ground(map.map));
+        plan = protekt::app::map_scenario_data(map.map, std::move(plan));
+        why = protekt::app::bind_objectives(mission.objectives, plan, map.map.seed, false,
+                                            map.map.width, map.map.height);
+    }
+    return why.empty()
+               ? why
+               : (std::filesystem::path(mission.map).parent_path() / "mission.toml").string() + ": "
+                     + why;
+}
+
 /// G175: `check DIR`: the mission is read as a battle would read it, and refused as it would be.
 int check_mission(const std::string& input) {
     const protekt::app::Mission mission = protekt::app::find_mission(input);
@@ -148,6 +173,9 @@ int check_mission(const std::string& input) {
     if (error.empty()) {
         const protekt::app::ScenarioParse plan = protekt::app::load_scenario_file(mission.plan);
         error = plan.ok ? std::string{} : mission.plan + ": " + plan.error;
+        if (plan.ok) {
+            error = objectives_error(mission, plan.data);
+        }
     }
     if (!error.empty()) {
         std::cerr << "protekt-map: " << input << ": " << error << "\n";
@@ -157,6 +185,7 @@ int check_mission(const std::string& input) {
         return code;
     }
     std::cout << mission.plan << ": the plan it opens with\n"
+              << protekt::app::objectives_text(mission.objectives)
               << protekt::app::doctrine_text(mission);
     return 0;
 }

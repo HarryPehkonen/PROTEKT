@@ -32,6 +32,7 @@
 #include "protekt/app/map_editor.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/mission.hpp"
+#include "protekt/app/objectives.hpp"
 #include "protekt/app/order_gate.hpp"
 #include "protekt/app/player_view.hpp"
 #include "protekt/app/scenario_toml.hpp"
@@ -178,6 +179,8 @@ struct Options {
     /// directory: only a refusal of the map says where the map came from.
     std::string mission{};
     std::array<ai::Thresholds, 2> thresholds{}; ///< G172: the mission's, humans first
+    std::vector<MissionObjective>
+        objectives{};         ///< G189: the mission's, unbound: the battle binds them
     ManagedMission managed{}; ///< G176: its doctrines and their states; or the loaded dump's
     std::string layout{}; ///< G85: `--layout NAME`: force the script's layout (empty: the seed's)
     /// G81 `--watch-script`: while the battle runs, look at the `--scenario` file once a second of
@@ -981,6 +984,19 @@ public:
             *out << '[' << note.tick << "] " << sim::stance_note_line(note) << '\n';
         });
     }
+    /// G189: how a mission's objectives stand joins the trace: each clock when it starts and stops,
+    /// and once a second while it runs. The one that decides the war is said on `out` too.
+    void tell_objectives(std::ostream& out) {
+        sim_.objective_notes([this, &out](const sim::ObjectiveNote& note) {
+            const std::string line = objective_line(sim_, note.index, options_.alien);
+            if (trace_ != nullptr) {
+                *trace_ << '[' << note.tick << "] " << line << '\n';
+            }
+            if (sim_.decided_by() == std::optional{note.index}) {
+                out << "protekt-game: tick " << note.tick << ": " << line << '\n';
+            }
+        });
+    }
     /// G118: how big the world is, for the free camera's limits (the report and the script watch
     /// are told the same by their own calls).
     void set_world_size(int width, int height) noexcept {
@@ -1506,6 +1522,7 @@ public:
                     sim_, *placing, aim.tile_x, aim.tile_y, session_.driven());
             }
         }
+        scene_options.objectives = objective_hud(sim_, sim::Side::Player); // G189
         scene_options.show_radar_mesh = !options_.no_radar_mesh;
         scene_options.show_world_map = world_map_;
         if (flying) {
@@ -1949,6 +1966,14 @@ PhaseEnd watch_play(Watcher& watcher, GamePresenter& presenter, const Options& o
     watcher.say_refusals(&out);
     sim::Tick next_report = ((watcher.tick() / kWatchReportTicks) + 1) * kWatchReportTicks;
     bool said_over = false;
+    const auto say_objectives = [&watcher, &out] { // G189: both sides'
+        for (std::size_t i = 0; i < watcher.world().objectives().size(); ++i) {
+            const bool decided = watcher.world().decided_by() == std::optional{i};
+            if (watcher.world().objectives().at(i).mission || decided) {
+                out << "protekt-game: " << objective_line(watcher.world(), i, false) << '\n';
+            }
+        }
+    };
     for (; options.frames == 0 || frame < options.frames; ++frame) {
         input::InputFrame hands{};
         if (!presenter.poll(hands, options.autodrive)) {
@@ -1987,11 +2012,13 @@ PhaseEnd watch_play(Watcher& watcher, GamePresenter& presenter, const Options& o
                                             : options.ticks_per_frame);
         while (watcher.tick() >= next_report) {
             out << "protekt-game: " << watcher.status_line() << '\n';
+            say_objectives();
             next_report += kWatchReportTicks;
         }
         if (watcher.over() && !said_over) {
             said_over = true;
             out << "protekt-game: " << watcher.status_line() << '\n';
+            say_objectives();
             out << "protekt-game: watch: " << watcher.conclusion() << ", hash "
                 << watcher.state_hash() << '\n';
         }
@@ -2110,6 +2137,7 @@ bool open_mission(Options& options, std::string& found, std::ostream& err) {
     }
     options.thresholds = mission.thresholds;
     options.managed = mission.managed;
+    options.objectives = mission.objectives;
     std::string managers;
     for (std::size_t people = 0; people < kPeoples.size(); ++people) {
         const std::string table = "[doctrine." + std::string(kPeoples.at(people)) + "]";
@@ -2128,6 +2156,9 @@ bool open_mission(Options& options, std::string& found, std::ostream& err) {
     options.scenario = mission.plan;
     found = "protekt-game: mission " + options.mission + ": the ground is " + mission.map
             + ", the plan is " + mission.plan + "\n";
+    if (!options.objectives.empty()) { // G189
+        managers += "; its [objectives] decide the war before the built-in rule does";
+    }
     if (mission.has_settings) {
         found += managers.empty()
                      ? "protekt-game: mission.toml reads: its [thresholds] are the situation "
@@ -2136,6 +2167,12 @@ bool open_mission(Options& options, std::string& found, std::ostream& err) {
                            + "; the light is the map's\n";
     }
     return true;
+}
+
+/// G189: a refusal of the mission's own `mission.toml`, as a line for `err`.
+std::string mission_refusal(const Options& options, const std::string& why) {
+    return "protekt-game: --scenario " + options.mission + ": "
+           + (std::filesystem::path(options.mission) / "mission.toml").string() + ": " + why + "\n";
 }
 
 /// The flags a `--watch` does not take, each with why, and whether it was given.
@@ -2267,6 +2304,12 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return 2;
         }
         base_data = std::move(parsed.data);
+        if (const std::string refusal
+            = objectives_refusal(options.objectives, base_data, options.managed);
+            !refusal.empty()) {
+            err << mission_refusal(options, refusal);
+            return 2;
+        }
     }
     // G98: A WATCH IS TWO SCRIPTS. Refused before any window, naming what is missing: a watch with
     // one side scripted is a game, and a file with no script has nobody to watch.
@@ -2453,6 +2496,14 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         battle_bases = sim::base_tiles(options.seed, scenario_data);
         const int map_width = map.has_value() ? map->map.width : sim::kMapTiles;
         const int map_height = map.has_value() ? map->map.height : sim::kMapTiles;
+        // G189: the mission's own conditions, on this ground and from these chairs.
+        if (const std::string refusal
+            = bind_objectives(options.objectives, scenario_data, options.seed, options.alien,
+                              map_width, map_height);
+            !refusal.empty()) {
+            err << mission_refusal(options, refusal);
+            return 2;
+        }
         // One script's three checks before any window (G80, G85, G93), for the Enemy side's script
         // and, in a watch, the Player side's: `label` says whose when there are two.
         const auto prepare
@@ -2721,6 +2772,7 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: cannot write script trace '" << options.script_trace << "'\n";
             return 3;
         }
+        game.tell_objectives(out);
         if (!loaded.has_value()) {
             game.script_enemy(scenario_data.script);
             game.manage(world_width, world_height, battle_bases);

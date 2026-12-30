@@ -651,7 +651,29 @@ public:
     /// state it did before this existed. This REPLACES C8's attrition verdict (no gun and no
     /// factory able to build one), which Harri retired on 2026-10-24. Whether the game shows the
     /// outcome, and how, is the game layer's business: the sim only answers the question.
+    /// G189: a battle with a MISSION's objectives asks those first, and its first verdict stands.
     [[nodiscard]] WarOutcome war_outcome() const noexcept;
+
+    /// G189: the conditions the war is decided by, in the order they are asked.
+    [[nodiscard]] const std::vector<Objective>& objectives() const noexcept {
+        return scenario_.objectives;
+    }
+    /// G189: how many ticks of `objectives().at(index)` are banked: a hold's ticks on end up to
+    /// now, zero again the tick it is not held; a survive's, the battle's own ticks. Never past the
+    /// objective's `ticks`, and it stands still once the war is decided. Zero for a destroy.
+    [[nodiscard]] Tick objective_ticks(std::size_t index) const noexcept;
+    /// G189: who stands on a hold's ground now.
+    [[nodiscard]] GroundHeld ground_held(const Objective& objective) const noexcept;
+    /// G189: whether `side` has a living recycler, on its wheels or deployed.
+    [[nodiscard]] bool has_recycler(Side side) const noexcept;
+    /// G189: whether any objective is a mission's own.
+    [[nodiscard]] bool has_mission_objectives() const noexcept;
+    /// G189: the objective that decided a mission's war, once one has (an index into
+    /// `objectives()`); nothing in a battle with none of a mission's own.
+    [[nodiscard]] std::optional<std::size_t> decided_by() const noexcept { return decided_by_; }
+    /// G189: from now on `sink` is handed each `ObjectiveNote`. Writes nothing to the state, so the
+    /// battle is the same with it as without. An empty `sink` turns it off.
+    void objective_notes(ObjectiveSink sink) { objective_sink_ = std::move(sink); }
 
     /// THE TRACE (G30): from now on, after each tick, `sink` is handed a `UnitTick` for `only` (or
     /// for every unit when `only` is invalid) from tick `from_tick` on. An instrument: it reads the
@@ -735,10 +757,18 @@ private:
     /// The trace (G30): the sink, whom it follows, from when. Never hashed, never copied into a
     /// replay: an observer's.
     TraceSink trace_sink_{};
-    ScavengeSink scavenge_sink_{}; ///< G133: an observer's, as the trace is
-    DeploySink deploy_sink_{};     ///< G137: likewise
-    BuildSink build_sink_{};       ///< G142: likewise
-    StanceSink stance_sink_{};     ///< G187: likewise
+    ScavengeSink scavenge_sink_{};   ///< G133: an observer's, as the trace is
+    DeploySink deploy_sink_{};       ///< G137: likewise
+    BuildSink build_sink_{};         ///< G142: likewise
+    StanceSink stance_sink_{};       ///< G187: likewise
+    ObjectiveSink objective_sink_{}; ///< G189: likewise
+    /// G189: what each of `scenario_.objectives` has banked (`objective_ticks`), and the one that
+    /// decided the war. Both empty, for ever, and not hashed, in a battle with no mission's own.
+    std::vector<Tick> banked_{};
+    std::optional<std::size_t> decided_by_{};
+    /// G189: a mission's objectives at the end of a tick: the clocks, the verdict, the notes.
+    void judge_objectives();
+    [[nodiscard]] bool objective_met(std::size_t index) const noexcept;
     void note_ignored_stances();
     UnitId trace_only_{};
     std::uint32_t trace_from_{};

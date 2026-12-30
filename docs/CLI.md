@@ -123,7 +123,7 @@ the `wants` line (the refusal for a bad value). All refusals are exit 2 unless n
 | flag | argument | what it does | refusal |
 |---|---|---|---|
 | `--seed` | `N` (unsigned 64-bit) | the world seed (default 42) | `protekt-game: --seed wants a number, got 'abc'` |
-| `--scenario` | `FILE` | play the composition in a TOML file instead of the built-in one; there is no search path; `protekt-map scenario --out FILE` writes a template to start from. G161: **a DIRECTORY is a mission** (`--scenario missions/easy`): its `map.map` is the ground and its plan is the scenario -- `active.toml` when it exists, else the one `.toml` in `scenarios/` -- and the battle is the one `--mapfile DIR/map.map --scenario DIR/<plan>` plays, to the hash. Every other flag means what it means beside those two files (`--edit` edits the mission's map, `--watch-script` watches the plan). `mission.toml` may be left out; when it is there it must parse, and of what is in it only `[thresholds.human]` and `[thresholds.alien]` are applied (G172: [the situations](#the-situations-and-the-numbers-that-tune-them)); its `[look]` is not; a `[doctrine.human]` or `[doctrine.alien]` gives that side a MANAGER, unless you drive it (G176: [the doctrine](#the-doctrine-which-plan-next)) | `protekt-game: --scenario FILE: <reason>` (exit 2, before any window opens). A directory: `--scenario DIR takes no --mapfile: a mission directory carries its own ground, map.map`; `the mission has no ground: looked for 'DIR/map.map'`; `the mission has no plan: looked for 'DIR/active.toml', then for a .toml file in 'DIR/scenarios'`; `the mission has 2 plans in 'DIR/scenarios' (1_start.toml, 2_next.toml) and no 'DIR/active.toml' to say which is played`; `DIR/mission.toml: line N: <reason>` |
+| `--scenario` | `FILE` | play the composition in a TOML file instead of the built-in one; there is no search path; `protekt-map scenario --out FILE` writes a template to start from. G161: **a DIRECTORY is a mission** (`--scenario missions/easy`): its `map.map` is the ground and its plan is the scenario -- `active.toml` when it exists, else the one `.toml` in `scenarios/` -- and the battle is the one `--mapfile DIR/map.map --scenario DIR/<plan>` plays, to the hash. Every other flag means what it means beside those two files (`--edit` edits the mission's map, `--watch-script` watches the plan). `mission.toml` may be left out; when it is there it must parse, and of what is in it only `[thresholds.human]` and `[thresholds.alien]` are applied (G172: [the situations](#the-situations-and-the-numbers-that-tune-them)); its `[look]` is not; a `[doctrine.human]` or `[doctrine.alien]` gives that side a MANAGER, unless you drive it (G176: [the doctrine](#the-doctrine-which-plan-next)); an `[objectives.human]` or `[objectives.alien]` says what winning means to that side (G189: [the objectives](#the-objectives-what-winning-means)) | `protekt-game: --scenario FILE: <reason>` (exit 2, before any window opens). A directory: `--scenario DIR takes no --mapfile: a mission directory carries its own ground, map.map`; `the mission has no ground: looked for 'DIR/map.map'`; `the mission has no plan: looked for 'DIR/active.toml', then for a .toml file in 'DIR/scenarios'`; `the mission has 2 plans in 'DIR/scenarios' (1_start.toml, 2_next.toml) and no 'DIR/active.toml' to say which is played`; `DIR/mission.toml: line N: <reason>` |
 | `--watch-script` | (none) | G81: while playing, look at the `--scenario` file once a second of game time and apply its script between two ticks when it changes; a file that does not parse is refused by name and the previous script stays live; each applied version is recorded in the dump. G158: **beside `--watch` one save re-arms BOTH commanders**, `[script.human]` the humans' and `[script.alien]` the aliens', at the same tick -- or, when either half is refused (a line that does not parse, a point off the ground, a section gone, an `after` naming a wave its own side never sent), NEITHER: both keep the plan they had and the reason stands on the notice line for 15 s of game time as well as on stderr. Only the scripts are read again: units, fog, piles, objectives and the mission's own values are the opening's, and the light is not the scenario's to say. What the OLD plan had set going: a wave already sent keeps its orders and its name, and sends nobody more -- G174: a repeating `from = "built"` wave STOPS, and what it had claimed and not yet sent is the new plan's; one of the same name in the new file is a new wave with its own clock; a unit a dropped `hold` had goes back to the tile it opened on (one built since stands where it is, a turret not yet deployed stops where it is); the economy is kept when the new plan has no `[script.economy]` table | `protekt-game: --watch-script watches the --scenario file, and none was given` (exit 2). G176: refused by name (exit 2) beside a mission whose doctrine a manager would run: two hands on one plan |
 | `--load` | `FILE` | G149: **PLAY ON FROM A DUMP** (the file `P` writes, G23). Its command log is replayed from tick zero to its own tick -- by the replay `protekt-sim --dump` runs, before any window opens -- and play goes on from there. **No other file is read**: the dump carries the map's text, the scenario's text, the seed, the forced layout, the side and the fog. A long battle takes a while (about 10 s per 45,000 ticks), so stdout says `protekt-game: replaying: tick T of N` every 9,000 ticks. You start in the unit the dump was driving, facing and looking as you were; if it is dead or gone, in the scenario's own seat, else your first living vehicle, and a line says so. The enemy commander thinks along with the replay, so its script goes on where it was. G176: so does its manager, held to the plans the save says it chose; one that would have chosen otherwise is a `WARNING` naming the tick, once a side, and the save's choice stands. **The dump of a `--watch` loads as a watch**: both sides think along, and nobody is driven. **A save by another build WARNS and plays**: `protekt-game: WARNING: written by A, read by B: this save was written by another build; the battle you get is not the battle that was saved`; so does a state hash this build does not reach (both hashes are named), and the HUD holds a short warning for 10 seconds. (`protekt-sim --dump` still exits 1 on that hash, and names the first state line that differs.) Not in a dump, so not restored: nav marks, the selection, the function keys' groups (G186: every `F` key starts EMPTY, stdout says so once, and a vehicle goes on one when you select it and press shift and the key), the camera position (`V`), the weapon up, `--time-of-day` and `--day-length` (give them again). `F12` edits nothing in a loaded battle | `protekt-game: --load FILE: cannot read 'FILE'`, `protekt-game: --load FILE: <reason>` for a file that is not a dump or whose map, scenario or commands this build cannot read, `protekt-game: --load takes no --seed: the dump carries its own map, scenario, seed, side and fog` (also `--mapfile`, `--scenario`, `--layout`, `--alien`, `--fog`, `--no-fog`, `--edit`, `--watch`, `--watch-script`); all exit 2, before any window opens |
 | `--layout` | `NAME` | G85: play this layout of the `--scenario` script's `[script.layouts.NAME]` instead of the one the seed picks (the seed's pick is `((seed ^ kLayoutSalt) * kLayoutMul)` folded and taken modulo the layout count); a forced layout rides the dump as `layout NAME` and its replay | `protekt-game: --scenario F: --layout 'x' is no layout of the script: it has 'a', 'b'` or `... but the script has no layouts` (exit 2) |
@@ -894,6 +894,45 @@ missions/x/active.toml: the plan it opens with
 
 It names a state no rule leads to, or out of, and warns when `attacked` is written above `base_hit`: a
 hit on a building is both, so the lower rule could win only in the state `attacked` leads to.
+
+#### The objectives: what winning means
+
+G189. Without them a side wins by destroying the other's recycler. A mission may say more, a table a side
+in its `mission.toml`, each kind at most once in it:
+
+```toml
+[objectives.human]
+hold    = { at = "gap", for = 180 }   # hold that ground for 180 SECONDS on end
+destroy = { kind = "factory" }        # the other side has lost every factory it had
+
+[objectives.alien]
+survive = { for = 600 }               # its recycler is alive 600 seconds into the battle
+```
+
+- **`hold`**: `at` is a point of THAT side's script in the plan the mission opens with (`[script.human.points]`
+  or `.points.of.human`). It is held on a tick when a living ARMED unit of the side stands within 8 tiles of
+  the point, east-west and north-south alike (a square: the one a script's hold seats its units in), and no
+  armed hostile does. A tick it is not held puts the clock back to nothing. A finished gun tower counts; a
+  scavenger, or a building still going up, does not.
+- **`survive`**: its recycler, on wheels or deployed.
+- **`destroy`**: whether you can SEE one is not asked. A kind the other side never had does not count as
+  destroyed; a deployed scavenger is a scavenger.
+
+They are asked every tick in the order written, and before the built-in rule, which stays for both sides: lose
+your recycler before your clock is full and you have lost. The FIRST verdict stands, whatever happens after.
+`for` is 1..7200 seconds. The driven side's `[script.SIDE]` is not run, but its points are read, so a mission
+you win by holding a point has that point in the section of the side you drive.
+
+The line for the side you drive is under the command row: `HOLD THE GAP  2:41 OF 3:00`, and when the clock is
+stopped `HOLD THE GAP  0:00 OF 3:00  STOPPED - HOSTILES THERE` (or `- NOBODY THERE`). A `--watch` has both
+sides' under its status line, and on stdout every 900 ticks. `--script-trace` has both sides' in a battle, when
+a clock starts or stops and once a second while it runs: `[510] objective: human holds the gap, 510 of 1800
+ticks`. A dump carries the objectives as they were bound, so `--load` needs no mission directory.
+
+`protekt-map check DIR` says them back in words. Refused, by line of `mission.toml`: an unknown kind of
+objective, the same one twice, a `hold` with no `at` or at no point of that side's script (or one off the
+ground), a `for` of 0, an unknown unit, and an objective for a side the mission does not script (no
+`[script.SIDE]` in its plan and no `[doctrine.SIDE]`; a plain `[script]` names no side).
 
 ### 3. Get the battle log out
 

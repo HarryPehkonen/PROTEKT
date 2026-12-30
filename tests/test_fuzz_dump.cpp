@@ -75,6 +75,22 @@ TEST(FuzzDump, TheManagedCorpusEntryParsesReplaysAndItsTruncationsAreSurvived) {
     }
 }
 
+/// G189: the same battle with a mission's objectives, whose clocks are in its hash.
+TEST(FuzzDump, TheObjectivesCorpusEntryParsesReplaysAndItsTruncationsAreSurvived) {
+    const std::string valid = slurp(kCorpus / "valid_objectives.dump");
+    std::string error;
+    const protekt::app::Dump dump
+        = protekt::app::parse_dump(valid, &error).value_or(protekt::app::Dump{});
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_EQ(dump.objectives.size(), 3U);
+    const protekt::app::DumpReplay replay = protekt::app::replay_dump(dump);
+    EXPECT_EQ(replay.hash, dump.hash) << replay.error;
+    EXPECT_EQ(protekt::app::first_difference(dump.state, replay.state), "");
+    for (std::size_t n = valid.find("begin objectives"); n <= valid.find("begin state"); ++n) {
+        ASSERT_EQ(feed(valid.substr(0, n)), 0) << "truncation at " << n;
+    }
+}
+
 TEST(FuzzDump, EveryCorpusFileIsSurvived) {
     std::size_t files = 0;
     for (const auto& entry : std::filesystem::directory_iterator(kCorpus)) {

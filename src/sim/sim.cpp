@@ -6029,6 +6029,10 @@ void posture_hits(std::vector<Unit>& units, const std::vector<Impact>& impacts,
 Sim Sim::create(const Scenario& scenario) {
     Sim sim;
     sim.scenario_ = scenario;
+    if (std::any_of(scenario.objectives.begin(), scenario.objectives.end(),
+                    [](const Objective& objective) { return objective.mission; })) {
+        sim.banked_.assign(scenario.objectives.size(), 0);
+    }
     sim.ore_.at(static_cast<std::size_t>(Side::Player)) = scenario.start_ore;
     sim.ore_.at(static_cast<std::size_t>(Side::Enemy)) = scenario.start_ore_enemy;
     sim.units_.reserve(scenario.spawns.size());
@@ -6719,7 +6723,8 @@ void Sim::step(StepTimings* timings) {
         }
     }
     ++tick_;
-    refresh_sight(); // G86: what each side's radars reach at the tick the units now stand at
+    judge_objectives(); // G189: does nothing in a battle with no mission's objective
+    refresh_sight();    // G86: what each side's radars reach at the tick the units now stand at
     lap(&StepTimings::rest_ns);
     if (timed) {
         timings->total_ns
@@ -6759,10 +6764,11 @@ template <class Is> bool wiped_out(const std::vector<Unit>& units, Side side, Is
 
 /// ONE UNIT, TWO FORMS. Deploying changes the KIND of the same unit: the recycler becomes the
 /// deployed recycler. A condition that named the vehicle alone would therefore forget a deployed
-/// one, and that unit's death would decide nothing -- so a condition on the recycler accepts both
-/// forms, which is the whole of this rule and the only place it lives.
+/// one, and that unit's death would decide nothing -- so a condition on a kind accepts its deployed
+/// form too (G189: a scavenger's and a turret's as the recycler's), which is the whole of this rule
+/// and the only place it lives.
 bool same_unit(const UnitKind asked, const UnitKind actual) noexcept {
-    return actual == asked || (asked == UnitKind::Recycler && actual == UnitKind::DeployedRecycler);
+    return actual == asked || plain_form(actual) == asked;
 }
 
 } // namespace
@@ -6776,12 +6782,85 @@ WarOutcome Sim::war_outcome() const noexcept {
     // verdict and the rest are never reached. The built-in list puts the player's loss first, so a
     // recycler pair that dies together reads as a loss. A scenario with no conditions is a sandbox:
     // it is never decided, which is a scenario rather than an error.
+    // G189: with a mission's own among them, the step asked them and the first verdict stands: a
+    // hold that was won is not lost by driving off, nor a dead recycler outlived by a clock.
+    if (has_mission_objectives()) {
+        return decided_by_.has_value() ? scenario_.objectives[*decided_by_].verdict
+                                       : WarOutcome::Undecided;
+    }
     for (const Objective& objective : scenario_.objectives) {
         if (kind_wiped_out(objective.side, objective.kind)) {
             return objective.verdict;
         }
     }
     return WarOutcome::Undecided;
+}
+
+Tick Sim::objective_ticks(std::size_t index) const noexcept {
+    return index < banked_.size() ? banked_[index] : 0;
+}
+
+bool Sim::has_mission_objectives() const noexcept { return !banked_.empty(); }
+
+bool Sim::has_recycler(Side side) const noexcept {
+    return std::any_of(units_.begin(), units_.end(), [side](const Unit& unit) {
+        return unit.alive && unit.side == side && same_unit(UnitKind::Recycler, unit.kind);
+    });
+}
+
+GroundHeld Sim::ground_held(const Objective& objective) const noexcept {
+    GroundHeld who;
+    for (const Unit& unit : units_) {
+        // An unfinished building's gun does not shoot yet, so it neither holds nor contests.
+        if (!unit.alive || !is_armed(unit.kind) || under_construction(unit)
+            || std::abs((unit.x.raw >> Fixed::kShift) - objective.x) > kObjectiveHoldTiles
+            || std::abs((unit.y.raw >> Fixed::kShift) - objective.y) > kObjectiveHoldTiles) {
+            continue;
+        }
+        (unit.side == objective.side ? who.own : who.hostile) = true;
+    }
+    return who;
+}
+
+bool Sim::objective_met(std::size_t index) const noexcept {
+    const Objective& objective = scenario_.objectives[index];
+    return objective.rule == ObjectiveRule::Destroy ? kind_wiped_out(objective.side, objective.kind)
+                                                    : objective_ticks(index) >= objective.ticks;
+}
+
+void Sim::judge_objectives() {
+    if (!has_mission_objectives() || decided_by_.has_value()) {
+        return; // decided once: what happens after it is a battle nobody is judging
+    }
+    std::vector<bool> turned(banked_.size()); // its clock started or stopped on this tick
+    for (std::size_t i = 0; i < banked_.size(); ++i) {
+        const Objective& objective = scenario_.objectives[i];
+        const Tick before = banked_[i];
+        if (objective.rule == ObjectiveRule::Hold) {
+            banked_[i] = ground_held(objective).held() ? before + 1 : 0;
+        } else if (objective.rule == ObjectiveRule::Survive && has_recycler(objective.side)) {
+            banked_[i] = std::min(tick_, objective.ticks);
+        }
+        turned[i] = (before == 0) != (banked_[i] == 0);
+    }
+    for (std::size_t i = 0; i < scenario_.objectives.size() && !decided_by_.has_value(); ++i) {
+        if (objective_met(i)) {
+            decided_by_ = i;
+        }
+    }
+    if (!objective_sink_) {
+        return;
+    }
+    const bool beat = tick_ % static_cast<Tick>(kTicksPerSecond) == 0;
+    for (std::size_t i = 0; i < banked_.size(); ++i) {
+        const bool met = decided_by_ == std::optional{i};
+        // (The built-in pair is said only when it is what decided the war.)
+        if (met
+            || (scenario_.objectives[i].mission
+                && (tick_ == 1 || turned[i] || (beat && banked_[i] != 0)))) {
+            objective_sink_(ObjectiveNote{tick_, i});
+        }
+    }
 }
 
 std::uint64_t Sim::seed() const noexcept { return scenario_.seed; }
@@ -7338,6 +7417,13 @@ std::uint64_t Sim::state_hash() const noexcept {
     // How many lone builds have been numbered: the next one's id depends on it. Only once one has.
     if (lone_batches_ != 0) {
         h.u64(lone_batches_);
+    }
+    // G189: a mission's clocks and its verdict. A battle with no such objective has neither.
+    if (has_mission_objectives()) {
+        for (const Tick banked : banked_) {
+            h.u64(banked);
+        }
+        h.u64(decided_by_.has_value() ? *decided_by_ + 1 : 0);
     }
     // Orders accepted but not yet applied are part of the state: they will change the next tick.
     h.u64(pending_.size());

@@ -9,6 +9,7 @@
 
 #include "protekt/ai/manager.hpp"
 #include "protekt/ai/situations.hpp"
+#include "protekt/sim/objective.hpp"
 
 namespace protekt::app {
 
@@ -41,6 +42,18 @@ struct ManagedMission {
 /// Whether `text` may name a state: a file's name without its `.toml`, so no path.
 [[nodiscard]] bool is_state_name(std::string_view text);
 
+/// G189: ONE CONDITION A SIDE WINS BY, as a `[objectives.SIDE]` table of a `mission.toml` writes
+/// it.
+struct MissionObjective {
+    std::size_t people{}; ///< whose it is and whom it is a win for: 0 human, 1 alien
+    sim::ObjectiveRule rule{sim::ObjectiveRule::Destroy};
+    std::string point{};                         ///< `hold`: a point of that side's script
+    sim::Tick ticks{};                           ///< `hold`, `survive`: `for`, in ticks
+    sim::UnitKind kind{sim::UnitKind::Recycler}; ///< `destroy`: the OTHER side's
+    int line{};                                  ///< where it is written, for a refusal
+    bool operator==(const MissionObjective&) const = default;
+};
+
 /// G161: A MISSION DIRECTORY, resolved to the two files a battle is played from. It is a way of
 /// finding files and nothing else: what it finds is played exactly as `--mapfile map` and
 /// `--scenario plan` play it.
@@ -59,6 +72,8 @@ struct Mission {
     std::array<ai::Thresholds, 2> thresholds{}; ///< G172: humans first, as `sim::Bases`
     /// G175: humans first; none for a side that has none.
     std::array<std::optional<ai::Doctrine>, 2> doctrines{};
+    /// G189: in the order written, which is the order they are asked in; empty with no table.
+    std::vector<MissionObjective> objectives{};
     std::vector<std::string> states{}; ///< every state there is, sorted; empty with no doctrine
     ManagedMission managed{};          ///< G176: the bytes of the same; empty with no doctrine
     /// Why the directory cannot be played, a sentence naming the file it looked for; empty when it
@@ -77,6 +92,7 @@ struct Mission {
 struct MissionSettings {
     std::array<ai::Thresholds, 2> thresholds{}; ///< humans first; what is not said is the default
     std::array<std::optional<ai::Doctrine>, 2> doctrines{}; ///< G175: humans first
+    std::vector<MissionObjective> objectives{};             ///< G189: in the order written
     std::string error{}; ///< empty when it reads, else "line N: ..."
 };
 
@@ -86,8 +102,11 @@ struct MissionSettings {
 /// `ai::kThresholds` and whole numbers in their ranges, and nothing else. G175: `[doctrine.human]`
 /// and `[doctrine.alien]` take `start`, `default` (both needed), `dwell` (ticks; 900 when it is not
 /// said) and `when`, a list of "event -> state" that may run over lines; no other `[doctrine...]`
-/// is taken. Whether a state exists is `read_managed`'s to say. WHICH other tables and keys there
-/// are is not checked, because nothing acts on them yet.
+/// is taken. G189: `[objectives.human]` and `[objectives.alien]` take `hold = { at = "POINT", for =
+/// SECONDS }`, `survive = { for = SECONDS }` and `destroy = { kind = "KIND" }`, each at most once.
+/// Whether a state exists is `read_managed`'s to say, and whether a point does
+/// `objectives_refusal`'s. WHICH other tables and keys there are is not checked, because nothing
+/// acts on them yet.
 [[nodiscard]] MissionSettings read_mission_settings(std::string_view text);
 
 } // namespace protekt::app

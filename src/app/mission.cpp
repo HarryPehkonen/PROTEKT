@@ -13,6 +13,7 @@
 
 #include "protekt/app/args.hpp"
 #include "protekt/app/dump.hpp"
+#include "protekt/app/objectives.hpp"
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/sim/alphabet.hpp"
 #include "protekt/sim/scenario.hpp"
@@ -183,6 +184,16 @@ void find_plan(const fs::path& dir, Mission& mission) {
         return &settings.doctrines.at(0).emplace();
     }
     return table == "doctrine.alien" ? &settings.doctrines.at(1).emplace() : nullptr;
+}
+
+/// The people whose `[objectives.SIDE]` `table` is, or none.
+[[nodiscard]] std::optional<std::size_t> objectives_of(std::string_view table) {
+    for (std::size_t people = 0; people < kPeoples.size(); ++people) {
+        if (table == "objectives." + std::string(kPeoples.at(people))) {
+            return people;
+        }
+    }
+    return std::nullopt;
 }
 
 /// Reads one `event -> state` into `rules`. Empty when it is one, else why not.
@@ -438,9 +449,10 @@ MissionSettings read_mission_settings(std::string_view text) {
     std::istringstream in{std::string{text}};
     std::string raw;
     std::set<std::string> tables;
-    std::set<std::string> keys;           // of the table being read
-    ai::Thresholds* thresholds = nullptr; // the ones the table being read tunes, if it does
-    ai::Doctrine* doctrine = nullptr;     // the one it is, if it is one
+    std::set<std::string> keys;            // of the table being read
+    ai::Thresholds* thresholds = nullptr;  // the ones the table being read tunes, if it does
+    ai::Doctrine* doctrine = nullptr;      // the one it is, if it is one
+    std::optional<std::size_t> objectives; // G189: the people whose the table is, if it is one
     int line = 0;
     const auto refused = [&read](int at, std::string_view why) {
         read.error = on_line(at, why);
@@ -470,6 +482,13 @@ MissionSettings read_mission_settings(std::string_view text) {
                                          + "]: a doctrine is one side's, [doctrine.human] or "
                                            "[doctrine.alien]");
             }
+            objectives = objectives_of(name);
+            if (!objectives.has_value()
+                && (name == "objectives" || name.starts_with("objectives."))) {
+                return refused(line, "there is no table [" + std::string{name}
+                                         + "]: an objective is one side's, [objectives.human] or "
+                                           "[objectives.alien]");
+            }
             continue;
         }
         const std::size_t equals = row.find('=');
@@ -495,6 +514,14 @@ MissionSettings read_mission_settings(std::string_view text) {
         if (doctrine != nullptr) {
             if (const std::string why
                 = doctrine_refusal(*doctrine, key, row.substr(equals + 1), in, line);
+                !why.empty()) {
+                return refused(line, why);
+            }
+            continue;
+        }
+        if (objectives.has_value()) {
+            if (const std::string why = read_objective(
+                    *objectives, key, trim(row.substr(equals + 1)), line, read.objectives);
                 !why.empty()) {
                 return refused(line, why);
             }
@@ -536,6 +563,7 @@ Mission find_mission(const fs::path& dir) {
         }
         mission.thresholds = read.thresholds;
         mission.doctrines = read.doctrines;
+        mission.objectives = read.objectives;
         if (read.doctrines.at(0).has_value() || read.doctrines.at(1).has_value()) {
             find_states(dir, settings.string(), mission);
             if (!mission.error.empty()) {

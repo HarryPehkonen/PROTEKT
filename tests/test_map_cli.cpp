@@ -372,4 +372,34 @@ TEST_F(MapCheckDir, AMissionWithNoDoctrineSaysSoAndABadOneIsRefused) {
     EXPECT_NE(plan.err.find("active.toml: line 1"), std::string::npos) << plan.err;
 }
 
+TEST_F(MapCheckDir, ItSaysWhatWinningMeansToEachSide) {
+    const MapRun run = check("[objectives.human]\nhold = { at = \"yard\", for = 180 }\n"
+                             "destroy = { kind = \"factory\" }\n",
+                             {});
+    EXPECT_EQ(run.code, 0) << run.err;
+    EXPECT_TRUE(has(run,
+                    "[objectives.human]: the human side wins by the first of these:\n"
+                    "  - holding yard for 180 s on end: a gun of its own within 8 tiles of it, "
+                    "and no hostile gun; a tick it is not held starts the count again\n"
+                    "  - destroying every factory the alien side has had (one it never had "
+                    "does not count)\n"))
+        << run.out;
+    EXPECT_TRUE(has(run, "[objectives.alien]: none of its own\n")) << run.out;
+    EXPECT_TRUE(
+        has(run, "and after these, for both: a side whose recycler is destroyed has lost\n"))
+        << run.out;
+
+    const MapRun lasts = check("[objectives.alien]\nsurvive = { for = 600 }\n", {});
+    EXPECT_TRUE(has(lasts, "  - surviving: its recycler is alive 600 s into the battle\n"))
+        << lasts.out;
+    const MapRun none = check("", {});
+    EXPECT_TRUE(has(none, "no objectives: a side whose recycler is destroyed has lost\n"))
+        << none.out;
+
+    const MapRun lost = check("[objectives.alien]\nhold = { at = \"gap\", for = 9 }\n", {});
+    EXPECT_EQ(lost.code, 2);
+    EXPECT_NE(lost.err.find("mission.toml: line 2"), std::string::npos) << lost.err;
+    EXPECT_NE(lost.err.find("'gap'"), std::string::npos) << lost.err;
+}
+
 } // namespace

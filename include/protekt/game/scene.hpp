@@ -1703,6 +1703,10 @@ struct SceneOptions {
     /// another row of the same plate, which reaches into the menu's place: a watch, which has no
     /// menu, is the one that uses it.
     std::string notice{};
+    /// G189: what winning means to the side he drives, a row each, centred under the notice's row:
+    /// `HOLD THE GAP  2:41 OF 3:00`. Empty (every battle but a mission's with objectives) draws
+    /// none.
+    std::vector<std::string> objectives{};
     /// The numbered command menu (RB0.5): `menu_rows`'s rows drawn down the left of the frame,
     /// under the strip and the notice line, in the order given -- the gap where 6, 7 and 8 would
     /// be is the data and stays open. Off by default, so a frame that never heard of it is

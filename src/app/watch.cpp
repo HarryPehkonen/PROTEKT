@@ -5,6 +5,7 @@
 #include <cmath>
 #include <utility>
 
+#include "protekt/app/objectives.hpp"
 #include "protekt/game/faction.hpp"
 #include "protekt/input/bindings.hpp"
 #include "protekt/sim/commander.hpp"
@@ -277,6 +278,12 @@ std::string Watcher::notice() const {
         }
         std::replace(line.begin(), line.end(), '_', ' ');
         text += '\n' + in_rows(line, columns);
+    }
+    // G189: both sides' objectives, each with its own numbers.
+    for (const sim::Side side : {sim::Side::Player, sim::Side::Enemy}) {
+        for (const std::string& line : objective_hud(sim_, side)) {
+            text += '\n' + in_rows(faction_name(side) + ": " + line, columns);
+        }
     }
     // A battle that is over ticks no more, so nothing would ever take the reload's word down.
     if (!over() && sim_.tick() < reload_notice_until_) {

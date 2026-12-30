@@ -44,6 +44,8 @@ namespace protekt::app {
 ///   - G176, only when a side has a manager: THE MANAGERS, the mission's settings and its states'
 ///     texts verbatim, and each change as a script version that says its side and its state. The
 ///     replay needs neither; what is played on after a load does.
+///   - G189, only when a mission has objectives: THE OBJECTIVES, as they were bound (the sides, the
+///     tiles, the ticks), so the clocks and the verdict replay without the mission's directory.
 ///
 /// The text form, version 1. Line 1 is exactly `# protekt dump v1`; other `#` lines before the
 /// first block are comments. Header lines are `<key> <value>`. A block is
@@ -168,6 +170,8 @@ struct Dump {
     /// G81: the `script-versions` block, parsed; empty for a dump written before it existed or for
     /// a battle that never reloaded. Ticks are non-decreasing.
     std::vector<ScriptVersion> script_versions{};
+    /// G189: the `objectives` block: the mission's own conditions; empty when it had none.
+    std::vector<sim::Objective> objectives{};
     ManagedMission managed{}; ///< G176: the `managers` block, read; with no doctrine when none
 };
 

@@ -4877,6 +4877,8 @@ std::array<std::uint8_t, 5> mount_glyph(char glyph) {
         return {0b01110, 0b10001, 0b01111, 0b00001, 0b01110};
     case '.':
         return {0b00000, 0b00000, 0b00000, 0b01100, 0b01100};
+    case ':': // G189: an objective's clock, "2:41 OF 3:00"
+        return {0b00000, 0b00100, 0b00000, 0b00100, 0b00000};
     case '+':
         return {0b00100, 0b00100, 0b11111, 0b00100, 0b00100};
     case '/': // G183: the info panel's HULL 93/150 and M/S
@@ -5743,7 +5745,7 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
     // G158: a notice is enough on its own. A watch has no row and no menu, and its status line and
     // a refused script's reason were never drawn.
     if (options.row == nullptr && !wants_menu && options.notice.empty()
-        && options.info_lines.empty()) {
+        && options.info_lines.empty() && options.objectives.empty()) {
         return;
     }
     const float px = static_cast<float>(options.extent.height) * kHudPerFrameHeight;
@@ -6151,6 +6153,26 @@ void append_hud_panels(std::vector<SceneVertex>& out, const SceneOptions& option
         for (std::size_t i = 0; i < rows.size(); ++i) {
             ink_text(rows.at(i), notice_left, notice_top + (static_cast<float>(i) * row_step), cell,
                      kStripSelected);
+        }
+    }
+    // THE OBJECTIVES (G189): what winning means and how much of it is banked, a row each, centred
+    // over the driving view on the notice's plate and type. Under the notice's row, which a long
+    // notice may fill to the middle, and under the verdict, which a won battle shows with it.
+    if (!options.objectives.empty()) {
+        const float cell = kStripNoticeCell * px;
+        const std::vector<std::string>& rows = options.objectives;
+        const auto longest
+            = std::max_element(rows.begin(), rows.end(),
+                               [](const auto& a, const auto& b) { return a.size() < b.size(); });
+        const float row_step = 8.0F * cell;
+        const float rows_h = (static_cast<float>(rows.size() - 1) * row_step) + (5.0F * cell);
+        const float width = word_width(*longest, cell);
+        const float left = (static_cast<float>(options.extent.width) - width) * 0.5F;
+        const float top = notice_top + (12.0F * cell);
+        plate(left - pad, top - pad, left + width + pad, top + rows_h + pad, kStripFrame,
+              PlateStyle::Glass);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            ink_text(rows[i], left, top + (static_cast<float>(i) * row_step), cell, kStripFrame);
         }
     }
     // THE INFO PANEL (G183), against the right edge and level with the notice: the notice's plate,

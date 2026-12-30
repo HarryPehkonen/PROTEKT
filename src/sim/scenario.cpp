@@ -134,6 +134,15 @@ std::vector<Objective> built_in_objectives() {
             Objective{WarOutcome::PlayerWon, Side::Enemy, UnitKind::Recycler}};
 }
 
+std::vector<Objective> with_built_in(std::vector<Objective> own) {
+    for (Objective& objective : built_in_objectives()) {
+        own.push_back(std::move(objective));
+    }
+    return own;
+}
+// A unit a script's hold seats is near enough to hold the same point for the mission.
+static_assert(kObjectiveHoldTiles >= kHoldSeatTiles);
+
 ScenarioData default_data() {
     // In spawn order (creation order is id order): tanks, the hover tank, the factory, the turrets,
     // the support vehicles -- the mortar bike and the rocket tank -- then the recycler. The support
