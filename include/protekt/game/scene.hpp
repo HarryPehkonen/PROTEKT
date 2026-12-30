@@ -1210,13 +1210,32 @@ inline constexpr float kAssaultBarrelTip = 2.1F;
 /// the fuselage's and the wing's corners.
 inline constexpr std::size_t kBomberVertices = 984;
 
-/// The GUN's reticle is four ticks (up, down, left, right) and a centre dot, six vertices each, in
-/// a triangle list: the ticks first, the dot last. The centre between the ticks is open. Every
-/// other weapon draws its own shape (`reticle_for`) with its own count, `reticle_vertex_count`; the
-/// dot is the last quad of every one.
+/// THE RETICLE IN THE VERTEX LIST (G188), the list's tail when there is an aim, in this order: the
+/// RIMS (every quad of the ring and the shape again, grown, in the rim's ink, a little farther from
+/// the eye), the closed RING, and the weapon's own SHAPE (`reticle_for`), whose last quad is the
+/// centre dot. The switches that take the rims or the ring out stand in one block in scene.cpp
+/// (`kReticleOutlineFraction`, `kReticleRingFraction`, `kReticleSkyInvert`).
+///
+/// This is the GUN's shape alone: four ticks (up, down, left, right) and the dot, six vertices
+/// each, in a triangle list. The centre between the ticks is open.
 inline constexpr std::size_t kReticleVertexCount = 30;
-/// How many vertices the reticle of `weapon` is, the tail of the vertex list when there is an aim.
+/// How many vertices the SHAPE of `weapon` is, the dot included: the very tail of the list.
+[[nodiscard]] std::size_t reticle_shape_vertex_count(Weapon weapon) noexcept;
+/// How many vertices the whole reticle of `weapon` is: the rims, the ring and the shape.
 [[nodiscard]] std::size_t reticle_vertex_count(Weapon weapon) noexcept;
+
+struct Pick; // pick.hpp, which includes this header
+/// The reticle's two inks: its lines and dot, and the rim behind each of them.
+struct ReticleInks {
+    std::array<float, 3> body{};
+    std::array<float, 3> rim{};
+};
+/// What the reticle is drawn in, from the PICK alone and never from the picture. The MEANING is
+/// what a click there would do: red fires, green selects, white is neither. Over the ground (the
+/// pick met a tile) the body wears it on a near-black rim; against the SKY (it met none) the two
+/// change places, a dark body in a rim of that same ink. `spent` dims both.
+[[nodiscard]] ReticleInks reticle_inks(const sim::Sim& sim, const Pick& picked, sim::Side viewer,
+                                       bool spent) noexcept;
 
 /// A floating health bar over a tank is three quads, six vertices each: an outline, a dark track
 /// and the fill. The bars follow the radar in the vertex list and come before the reticle, one per
@@ -1811,10 +1830,12 @@ struct SceneOptions {
 /// has hold of, and a tint is the smallest honest version of that before there is any text on
 /// screen.
 ///
-/// With `options.aim` set, the scene ends with a reticle: `kReticleVertexCount` more vertices
-/// (four ticks round an open centre, and a dot), marking what a click at that pixel would hit.
-/// White on the ground, red on a hostile (a click there fires), brighter on one of yours (a click
-/// there selects). It is a WORLD-space mark placed a short distance along the click's own ray,
+/// With `options.aim` set, the scene ends with a reticle: `reticle_vertex_count(options.weapon)`
+/// more vertices (the weapon's shape and a thin ring, each on its rim), marking what a click at
+/// that pixel would hit. White on the ground, red on a hostile (a click there fires), green on one
+/// of yours (a click there selects); against the sky the same three, dark lines in a rim of that
+/// ink
+/// (`reticle_inks`). It is a WORLD-space mark placed a short distance along the click's own ray,
 /// which is why it needs no font and cannot be hidden by terrain.
 [[nodiscard]] Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
                                 std::span<const sim::UnitId> selected = {});

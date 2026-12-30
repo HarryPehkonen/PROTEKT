@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <map>
 #include <span>
@@ -4147,6 +4148,33 @@ constexpr float kScatterDotFraction = 0.11F;
 constexpr float kReticlePulseSpread = 0.45F;
 constexpr float kReticlePulseDotGrowth = 1.5F;
 
+/// THE RETICLE'S THREE SWITCHES (G188; Harri: "When they are white, and I point up, I can't really
+/// tell where they are", and of the three below: "Can we take some of them out if I don't like?").
+/// Each is one line and stands alone: any of them can be off with the others on.
+///
+/// THE OUTLINE: a rim round every line, the ring and the dot, this many of a line's width on each
+/// side, so the mark carries its own contrast whatever it is laid on. 0: no rim is drawn at all.
+/// Against the sky the light ink IS the rim, so without it the dark lines stand alone there, and
+/// red from white, or loaded from reloading, is hard to tell: turn the sky ink off with it.
+constexpr float kReticleOutlineFraction = 0.8F;
+/// THE RING: a closed circle one line wide round every shape, for the eye to lock onto, its radius
+/// in half-sizes. 1.3 is just clear of the farthest thing any shape draws, the rocket's bracket
+/// corners at 1.18: at 1.0 it ran through them, and lay against the mortar's own ring.
+/// 0: no ring is drawn, and each weapon is its own shape alone.
+constexpr float kReticleRingFraction = 1.3F;
+/// THE SKY INK: where the aim meets no ground, dark lines in a light rim, not light in a dark one.
+/// false: the sky is drawn as the ground is, light lines in a dark rim.
+constexpr bool kReticleSkyInvert = true;
+
+/// The dark ink over the ground (the rim), and how much of its colour the body keeps against the
+/// sky: near black, but still a red, a green or a grey.
+constexpr std::array<float, 3> kReticleDark{0.03F, 0.03F, 0.03F};
+constexpr float kReticleSkyShade = 0.15F;
+/// A rim's distance from the eye, of the body's: behind every line (the depth test is a strict
+/// LESS, so at ONE distance the first drawn would win and the rim would hide the line it edges) and
+/// in front of the assist's dot (`kAssistDotRatio`).
+constexpr float kReticleRimRatio = 1.02F;
+
 /// The reticle's colour is the ANSWER to "what would a click here do": red fires, green selects,
 /// white is ground. Text is not drawn anywhere in this project yet, so colour is the only channel
 /// there is.
@@ -6749,80 +6777,83 @@ constexpr std::size_t reticle_quads(ReticleKind kind) noexcept {
     return 5;
 }
 
-/// The weapon's crosshair: thin lines round an OPEN centre and a small dot in it, in the plane the
-/// camera looks along, centred on the point the click's own ray reaches, in the shape
-/// `reticle_for(options.weapon)` names (see the constants above). Six vertices per quad: two
-/// triangles, and no winding to get wrong, because the pipeline culls nothing. The shapes reach the
-/// old box's half-size at most; a pulse pushes them outward and swells the dot, and 0 is the
-/// reticle at rest. The dot is the LAST quad of every shape.
-void append_reticle(std::vector<SceneVertex>& out, const SceneOptions& options, const sim::Sim& sim,
-                    const Pick& picked) {
-    if (!options.aim.has_value()) {
-        return;
+/// One pass over the reticle: where its centre is, the axes it is drawn in, its ink, and how much
+/// wider than the line itself everything is (`grow`, metres; 0 is the body, more is its rim).
+/// `scale` is the pass's distance over the body's, so a rim farther off is the same size on screen.
+struct ReticlePen {
+    std::reference_wrapper<std::vector<SceneVertex>> out;
+    RayPoint centre{};
+    math::Basis basis{};
+    std::array<float, 3> colour{};
+    float thick{}; ///< half the line's width, `grow` not included
+    float grow{};
+    float scale{1.0F};
+
+    using Local = std::array<float, 2>; ///< (right, up) metres from the centre
+
+    [[nodiscard]] std::array<float, 3> corner(const Local& at) const {
+        const float right = at.at(0) * scale;
+        const float up = at.at(1) * scale;
+        return {centre.x + (right * basis.right.at(0)) + (up * basis.up.at(0)),
+                centre.y + (right * basis.right.at(1)) + (up * basis.up.at(1)),
+                centre.z + (right * basis.right.at(2)) + (up * basis.up.at(2))};
     }
-    const Camera& camera = options.camera;
-    const float screen_x = options.aim->x;
-    const float screen_y = options.aim->y;
-    std::array<float, 3> colour = reticle_colour(sim, picked, options.viewer_side);
-    if (options.reloading) {
-        for (float& channel : colour) {
-            channel *= kReticleSpentShade; // a ghost of itself until the gun is ready again
-        }
+    void quad(const Local& p0, const Local& p1, const Local& p2, const Local& p3) const {
+        std::vector<SceneVertex>& list = out.get();
+        const std::array<float, 3> a = corner(p0);
+        const std::array<float, 3> b = corner(p1);
+        const std::array<float, 3> c = corner(p2);
+        const std::array<float, 3> d = corner(p3);
+        list.push_back(SceneVertex{a, colour});
+        list.push_back(SceneVertex{b, colour});
+        list.push_back(SceneVertex{c, colour});
+        list.push_back(SceneVertex{a, colour});
+        list.push_back(SceneVertex{c, colour});
+        list.push_back(SceneVertex{d, colour});
     }
-    const ReticleShape shape = reticle_for(options.weapon);
-    const RayPoint centre
-        = ray_point(camera, options.extent, screen_x, screen_y, kReticleDistanceMetres);
-    // THE FRAME IS THE HULL'S, exactly as `ray_through` builds it (`pick.cpp`), so the lines and
-    // the dot are drawn in the VIEW's axes and a leaning camera shows them square on the screen --
-    // which is what the player reads them as. Omitting `camera.up` here left the reticle as the one
-    // mark on this layer still plumb with the WORLD, so it visibly rotated against a tilted horizon
-    // while the ground, the units and the HUD beside it did not.
-    const math::Basis basis = math::basis_from(camera.yaw, camera.pitch, camera.up);
-    const float half
-        = kReticleDistanceMetres * std::tan(math::kFovRadians * 0.5F) * kReticleHalfFraction;
-    const float pulse = std::clamp(options.reticle_pulse, 0.0F, 1.0F);
-    const float thick = half * kReticleBarFraction * 0.5F; // half the line's width
-    const float spread = half * kReticlePulseSpread * pulse;
-    const float dot = half * kReticleDotFraction * (1.0F + (kReticlePulseDotGrowth * pulse));
-    const auto corner = [&](float right, float up) {
-        return std::array<float, 3>{centre.x + (right * basis.right.at(0)) + (up * basis.up.at(0)),
-                                    centre.y + (right * basis.right.at(1)) + (up * basis.up.at(1)),
-                                    centre.z + (right * basis.right.at(2)) + (up * basis.up.at(2))};
-    };
-    using Local = std::array<float, 2>; // (right, up) metres from the centre
-    const auto quad = [&](const Local& p0, const Local& p1, const Local& p2, const Local& p3) {
-        const std::array<float, 3> a = corner(p0.at(0), p0.at(1));
-        const std::array<float, 3> b = corner(p1.at(0), p1.at(1));
-        const std::array<float, 3> c = corner(p2.at(0), p2.at(1));
-        const std::array<float, 3> d = corner(p3.at(0), p3.at(1));
-        out.push_back(SceneVertex{a, colour});
-        out.push_back(SceneVertex{b, colour});
-        out.push_back(SceneVertex{c, colour});
-        out.push_back(SceneVertex{a, colour});
-        out.push_back(SceneVertex{c, colour});
-        out.push_back(SceneVertex{d, colour});
-    };
-    const auto bar_quad = [&](float r0, float u0, float r1, float u1) {
-        quad({r0, u0}, {r1, u0}, {r1, u1}, {r0, u1});
-    };
-    // A line from `from` to `to` (both on the line's axis), `thick` either side of it.
-    const auto stroke = [&](const Local& from, const Local& to) {
+    void bar(float r0, float u0, float r1, float u1) const {
+        quad({r0 - grow, u0 - grow}, {r1 + grow, u0 - grow}, {r1 + grow, u1 + grow},
+             {r0 - grow, u1 + grow});
+    }
+    /// A line from `from` to `to` (both on the line's axis), `thick` either side of it.
+    void stroke(const Local& from, const Local& to) const {
         const float dx = to.at(0) - from.at(0);
         const float dy = to.at(1) - from.at(1);
         const float length = std::hypot(dx, dy);
-        const float nx = -dy / length * thick;
-        const float ny = dx / length * thick;
-        quad({from.at(0) + nx, from.at(1) + ny}, {to.at(0) + nx, to.at(1) + ny},
-             {to.at(0) - nx, to.at(1) - ny}, {from.at(0) - nx, from.at(1) - ny});
-    };
-    switch (shape.kind) {
+        const float nx = -dy / length * (thick + grow);
+        const float ny = dx / length * (thick + grow);
+        const float ex = dx / length * grow; // past each end by the rim
+        const float ey = dy / length * grow;
+        quad({from.at(0) + nx - ex, from.at(1) + ny - ey}, {to.at(0) + nx + ex, to.at(1) + ny + ey},
+             {to.at(0) - nx + ex, to.at(1) - ny + ey},
+             {from.at(0) - nx - ex, from.at(1) - ny - ey});
+    }
+    /// A closed circle of `kRingSegments` segments, `thick` either side of `radius`.
+    void ring(float radius) const {
+        const float side = thick + grow;
+        const auto at = [&](int step, float r) {
+            const float angle
+                = (2.0F * math::kPi * static_cast<float>(step)) / static_cast<float>(kRingSegments);
+            return Local{r * std::cos(angle), r * std::sin(angle)};
+        };
+        for (int step = 0; step < kRingSegments; ++step) {
+            quad(at(step, radius - side), at(step, radius + side), at(step + 1, radius + side),
+                 at(step + 1, radius - side));
+        }
+    }
+};
+
+/// The weapon's own lines, `half` the reticle's half-size and `spread` the pulse's push outward.
+void draw_reticle_shape(const ReticlePen& pen, ReticleKind kind, float half, float spread) {
+    const float thick = pen.thick;
+    switch (kind) {
     case ReticleKind::FourTicks: {
         const float inner = (half * kReticleGapFraction) + spread;
         const float outer = half + spread;
-        bar_quad(-thick, inner, thick, outer);   // up
-        bar_quad(-thick, -outer, thick, -inner); // down
-        bar_quad(-outer, -thick, -inner, thick); // left
-        bar_quad(inner, -thick, outer, thick);   // right
+        pen.bar(-thick, inner, thick, outer);   // up
+        pen.bar(-thick, -outer, thick, -inner); // down
+        pen.bar(-outer, -thick, -inner, thick); // left
+        pen.bar(inner, -thick, outer, thick);   // right
         break;
     }
     case ReticleKind::Brackets: {
@@ -6833,34 +6864,24 @@ void append_reticle(std::vector<SceneVertex>& out, const SceneOptions& options, 
                 // One corner: its horizontal arm along the top or bottom edge, its vertical one
                 // down the side, meeting at (sx, sy) * reach.
                 const float hx = reach - arm;
-                bar_quad(std::min(sx * hx, sx * reach), (sy * reach) - thick,
-                         std::max(sx * hx, sx * reach), (sy * reach) + thick);
-                bar_quad((sx * reach) - thick, std::min(sy * hx, sy * reach), (sx * reach) + thick,
-                         std::max(sy * hx, sy * reach));
+                pen.bar(std::min(sx * hx, sx * reach), (sy * reach) - thick,
+                        std::max(sx * hx, sx * reach), (sy * reach) + thick);
+                pen.bar((sx * reach) - thick, std::min(sy * hx, sy * reach), (sx * reach) + thick,
+                        std::max(sy * hx, sy * reach));
             }
         }
         break;
     }
-    case ReticleKind::Ring: {
-        const float radius = (half * kRingRadiusFraction) + spread;
-        const auto at = [&](int step, float r) {
-            const float angle
-                = (2.0F * math::kPi * static_cast<float>(step)) / static_cast<float>(kRingSegments);
-            return Local{r * std::cos(angle), r * std::sin(angle)};
-        };
-        for (int step = 0; step < kRingSegments; ++step) {
-            quad(at(step, radius - thick), at(step, radius + thick), at(step + 1, radius + thick),
-                 at(step + 1, radius - thick));
-        }
+    case ReticleKind::Ring:
+        pen.ring((half * kRingRadiusFraction) + spread);
         break;
-    }
     case ReticleKind::Diagonals: {
         const float from = (half * kDiagonalFromFraction) + spread;
         const float to = (half * kDiagonalToFraction) + spread;
         const float side = std::sqrt(0.5F);
         for (const float sx : {-1.0F, 1.0F}) {
             for (const float sy : {-1.0F, 1.0F}) {
-                stroke({sx * side * from, sy * side * from}, {sx * side * to, sy * side * to});
+                pen.stroke({sx * side * from, sy * side * from}, {sx * side * to, sy * side * to});
             }
         }
         break;
@@ -6870,13 +6891,59 @@ void append_reticle(std::vector<SceneVertex>& out, const SceneOptions& options, 
         const float size = half * kScatterDotFraction;
         for (const float sx : {-1.0F, 1.0F}) {
             for (const float sy : {-1.0F, 1.0F}) {
-                bar_quad((sx * at) - size, (sy * at) - size, (sx * at) + size, (sy * at) + size);
+                pen.bar((sx * at) - size, (sy * at) - size, (sx * at) + size, (sy * at) + size);
             }
         }
         break;
     }
     }
-    bar_quad(-dot, -dot, dot, dot); // the centre dot
+}
+
+/// The weapon's crosshair: thin lines round an OPEN centre and a small dot in it, in the plane the
+/// camera looks along, centred on the point the click's own ray reaches, in the shape
+/// `reticle_for(options.weapon)` names (see the constants above), a thin closed ring round it, and
+/// a rim behind all of that. Six vertices per quad: two triangles, and no winding to get wrong,
+/// because the pipeline culls nothing. A pulse pushes the shape and the ring outward and swells the
+/// dot, and 0 is the reticle at rest. The dot is the LAST quad of every shape.
+void append_reticle(std::vector<SceneVertex>& out, const SceneOptions& options, const sim::Sim& sim,
+                    const Pick& picked) {
+    if (!options.aim.has_value()) {
+        return;
+    }
+    const Camera& camera = options.camera;
+    const ReticleInks inks = reticle_inks(sim, picked, options.viewer_side, options.reloading);
+    const ReticleShape shape = reticle_for(options.weapon);
+    // THE FRAME IS THE HULL'S, exactly as `ray_through` builds it (`pick.cpp`), so the lines and
+    // the dot are drawn in the VIEW's axes and a leaning camera shows them square on the screen --
+    // which is what the player reads them as. Omitting `camera.up` here left the reticle as the one
+    // mark on this layer still plumb with the WORLD, so it visibly rotated against a tilted horizon
+    // while the ground, the units and the HUD beside it did not.
+    const math::Basis basis = math::basis_from(camera.yaw, camera.pitch, camera.up);
+    const float half
+        = kReticleDistanceMetres * std::tan(math::kFovRadians * 0.5F) * kReticleHalfFraction;
+    const float pulse = std::clamp(options.reticle_pulse, 0.0F, 1.0F);
+    const float line = half * kReticleBarFraction;
+    const float spread = half * kReticlePulseSpread * pulse;
+    const float dot = half * kReticleDotFraction * (1.0F + (kReticlePulseDotGrowth * pulse));
+    const auto draw = [&](const std::array<float, 3>& ink, float grow, float scale) {
+        const ReticlePen pen{.out = out,
+                             .centre = ray_point(camera, options.extent, options.aim->x,
+                                                 options.aim->y, kReticleDistanceMetres * scale),
+                             .basis = basis,
+                             .colour = ink,
+                             .thick = line * 0.5F,
+                             .grow = grow,
+                             .scale = scale};
+        if (kReticleRingFraction > 0.0F) {
+            pen.ring((half * kReticleRingFraction) + spread);
+        }
+        draw_reticle_shape(pen, shape.kind, half, spread);
+        pen.bar(-dot, -dot, dot, dot); // the centre dot
+    };
+    if (kReticleOutlineFraction > 0.0F) {
+        draw(inks.rim, line * kReticleOutlineFraction, kReticleRimRatio);
+    }
+    draw(inks.body, 0.0F, 1.0F);
 }
 
 /// THE WORLD MAP (N4), on the radar's HUD layers and through the same pixel-to-world function: the
@@ -7081,8 +7148,33 @@ void append_world_map(std::vector<SceneVertex>& out, const SceneOptions& options
 
 } // namespace
 
-std::size_t reticle_vertex_count(Weapon weapon) noexcept {
+std::size_t reticle_shape_vertex_count(Weapon weapon) noexcept {
     return reticle_quads(reticle_for(weapon).kind) * 6U;
+}
+
+ReticleInks reticle_inks(const sim::Sim& sim, const Pick& picked, sim::Side viewer,
+                         bool spent) noexcept {
+    ReticleInks inks{.body = reticle_colour(sim, picked, viewer), .rim = kReticleDark};
+    if (kReticleSkyInvert && !picked.has_tile()) {
+        inks.rim = inks.body;
+        for (float& channel : inks.body) {
+            channel *= kReticleSkyShade;
+        }
+    }
+    if (spent) { // a ghost of itself until the gun is ready again
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            inks.body.at(channel) *= kReticleSpentShade;
+            inks.rim.at(channel) *= kReticleSpentShade;
+        }
+    }
+    return inks;
+}
+
+std::size_t reticle_vertex_count(Weapon weapon) noexcept {
+    constexpr std::size_t kRing
+        = kReticleRingFraction > 0.0F ? static_cast<std::size_t>(kRingSegments) * 6U : 0U;
+    constexpr std::size_t kPasses = kReticleOutlineFraction > 0.0F ? 2U : 1U;
+    return (reticle_shape_vertex_count(weapon) + kRing) * kPasses;
 }
 
 IconBox key_icon_box(float slot_left, float plate_top, float px, float slot_width) noexcept {

@@ -507,7 +507,7 @@ pixels at a 720-high frame, and a glyph is 5 cells tall.
 | World map | bottom left, replaces the radar | section 3 | [SHIPPED 5458ec4] |
 | Scrap ledger | above whichever view holds the bottom-left corner | the word `SCRAP` and the viewer's own `Sim::ore` count, amber on an opaque black plate | [SHIPPED d0ffee1] |
 | Ship instrument | bottom right | a C-shaped ring of 12 + 12 segments: the upper arc is hull in green (the driven unit's hp over its spec's maximum), the lower arc is ammo in blue. The two readings sit in the opening. Beside it, the four carried weapons, the active one lit green | [SHIPPED 341fbb3] |
-| Reticle | screen centre | section 5.2: four ticks round an open centre and a dot, colour by what is under it, spread on a hit, shaded while reloading; the weapon's name beside it | [SHIPPED ad39a68] |
+| Reticle | screen centre | section 5.2: four ticks round an open centre and a dot, colour by what is under it, spread on a hit, shaded while reloading; an outline, a thin closed ring round the shape, and dark lines in a light rim against the sky (G188) | [SHIPPED ad39a68; G188] |
 | Floating unit bars | over each living field unit in view | a 20 by 4 px bar, green yours and red hostile; not on the factory or a turret, and none on the viewer's own tank | [SHIPPED 7dfc67d] |
 | `DEPLOYING` plate | over an own turret that is not yet mounted | REMOVED in G25 (he asked; it said "deploying" while the turret travelled). The reticle is drawn spent while the driven turret is unmounted (`trigger_spent`), and a refused trigger still prints `the turret is deploying.` (to the terminal; it is not drawn) | [REMOVED G25] |
 | Hit flash | whole frame | red, fading over 0.4 s when the driven unit is hit | [SHIPPED 3c7070c] |

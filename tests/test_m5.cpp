@@ -258,9 +258,13 @@ TEST(ReloadReticle, TheMortarShellReloadsForFortyFiveTicksAndTheTanksBoltFifteen
     EXPECT_EQ(sim::profile(UnitKind::Tank).cooldown_ticks, 15);
 }
 
-/// The dot at the reticle's tail, which every weapon draws.
-[[nodiscard]] std::array<float, 3> dot_colour(const Scene& scene) {
-    return scene.vertices.back().colour;
+/// The reticle's LIGHT ink, which is the one the reload dims to a ghost: the dot's (the list's last
+/// quad) over the ground, and its rim's against the sky, where the two change places (G188).
+[[nodiscard]] std::array<float, 3> light_ink(const Scene& scene, Weapon weapon) {
+    const std::array<float, 3> dot = scene.vertices.back().colour;
+    const std::array<float, 3> rim
+        = scene.vertices.at(scene.vertices.size() - reticle_vertex_count(weapon)).colour;
+    return rim.at(0) > dot.at(0) ? rim : dot;
 }
 
 TEST(ReloadReticle, ItReadsSpentWhileReloadingAndNormalTheTickItIsReady) {
@@ -269,14 +273,14 @@ TEST(ReloadReticle, ItReadsSpentWhileReloadingAndNormalTheTickItIsReady) {
         make_rig(rig, weapon, 0.6F);
         const int reload = weapon == Weapon::Gun ? 15 : 45;
         rig.options.reloading = false;
-        const std::array<float, 3> ready = dot_colour(build_scene(rig.sim, rig.options));
+        const std::array<float, 3> ready = light_ink(build_scene(rig.sim, rig.options), weapon);
         for (const float channel : ready) {
             EXPECT_GT(channel, 0.8F) << "ready is bright";
         }
         frame(rig, true);
         for (int age = 1; age <= reload; ++age) {
             rig.options.reloading = weapon_reloading(rig.sim, rig.tank);
-            const std::array<float, 3> drawn = dot_colour(build_scene(rig.sim, rig.options));
+            const std::array<float, 3> drawn = light_ink(build_scene(rig.sim, rig.options), weapon);
             if (age < reload) {
                 for (std::size_t c = 0; c < 3; ++c) {
                     EXPECT_LT(drawn.at(c), ready.at(c) * 0.45F) << "age " << age;

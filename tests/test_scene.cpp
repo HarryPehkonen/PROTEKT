@@ -691,7 +691,8 @@ using protekt::game::pick;
 using protekt::game::Pick;
 using protekt::game::project;
 
-/// The reticle is the tail of the vertex list, and this is the tail.
+/// The gun's own shape is the tail of the vertex list (its ring and rims come before it, G188), and
+/// this is the tail.
 std::vector<protekt::game::SceneVertex> reticle_of(const Scene& scene) {
     if (scene.vertices.size() < kReticleVertexCount) {
         return {};
@@ -764,7 +765,7 @@ bool pixel_over_ground(const protekt::sim::Sim& state, const SceneOptions& optio
 
 TEST(Reticle, OnlyAPointerDrawsSomethingAtTheEye) {
     // The property that keeps every existing capture honest: with no pointer, not one vertex is
-    // drawn near the eye -- and with one, the reticle is exactly the 24 that are. The camera sits
+    // drawn near the eye -- and with one, the reticle is exactly the 348 that are. The camera sits
     // far above the tallest terrain, so "near the eye" can only ever mean the reticle: a terrain
     // vertex would be hundreds of metres away, and the reticle is placed 1.5 m along the click's
     // own ray.
@@ -787,7 +788,8 @@ TEST(Reticle, OnlyAPointerDrawsSomethingAtTheEye) {
 
     EXPECT_EQ(near_the_eye(build_scene(sim, options)), 0);
     options.aim = Aim{640.0F, 360.0F};
-    EXPECT_EQ(near_the_eye(build_scene(sim, options)), static_cast<int>(kReticleVertexCount));
+    EXPECT_EQ(near_the_eye(build_scene(sim, options)),
+              static_cast<int>(protekt::game::reticle_vertex_count(protekt::game::Weapon::Gun)));
 }
 
 TEST(Reticle, AnAimPointAddsExactlyTheReticleAndNothingElse) {
@@ -796,7 +798,9 @@ TEST(Reticle, AnAimPointAddsExactlyTheReticleAndNothingElse) {
     const Scene before = build_scene(sim, options);
     options.aim = Aim{640.0F, 360.0F};
     const Scene after = build_scene(sim, options);
-    ASSERT_EQ(after.vertices.size(), before.vertices.size() + kReticleVertexCount);
+    ASSERT_EQ(after.vertices.size(),
+              before.vertices.size()
+                  + protekt::game::reticle_vertex_count(protekt::game::Weapon::Gun));
     // Every vertex before the tail is untouched: the reticle is added, not woven in.
     for (std::size_t i = 0; i < before.vertices.size(); ++i) {
         EXPECT_EQ(after.vertices.at(i).position, before.vertices.at(i).position);
@@ -1145,7 +1149,8 @@ TEST(WeaponReticle, TheGunIsE12sReticleByteForByte) {
               0);
 }
 
-/// The reticle of `weapon`, as (right, up) metres from its centre, and its raw vertices.
+/// The SHAPE of `weapon`, as (right, up) metres from its centre, and its raw vertices: the ring and
+/// the rims every weapon shares (G188) are `sight_of`'s.
 struct DrawnReticle {
     std::vector<LocalPoint> local;
     std::vector<protekt::game::SceneVertex> raw;
@@ -1154,7 +1159,7 @@ struct DrawnReticle {
 DrawnReticle reticle_of_weapon(Weapon weapon) {
     SceneOptions options;
     const Scene scene = weapon_scene(weapon, options);
-    const std::size_t count = protekt::game::reticle_vertex_count(weapon);
+    const std::size_t count = protekt::game::reticle_shape_vertex_count(weapon);
     DrawnReticle drawn;
     drawn.raw = {scene.vertices.end() - static_cast<std::ptrdiff_t>(count), scene.vertices.end()};
     // Local points about the centre dot, which is the last quad of every shape.
@@ -1184,7 +1189,7 @@ TEST(WeaponReticle, EveryWeaponDrawsItsOwnShapeAndNoTwoAreTheSame) {
     std::array<DrawnReticle, 5> drawn;
     for (std::size_t i = 0; i < kAll.size(); ++i) {
         drawn.at(i) = reticle_of_weapon(kAll.at(i));
-        ASSERT_EQ(drawn.at(i).raw.size(), protekt::game::reticle_vertex_count(kAll.at(i)));
+        ASSERT_EQ(drawn.at(i).raw.size(), protekt::game::reticle_shape_vertex_count(kAll.at(i)));
     }
     EXPECT_EQ(drawn.at(0).raw.size(), kReticleVertexCount) << "the gun's is E12's count";
     for (std::size_t a = 0; a < kAll.size(); ++a) {
@@ -1333,6 +1338,202 @@ TEST(WeaponReticle, TheWeaponsNameIsNotDrawnByTheCrosshairs) {
         EXPECT_EQ(aimed.vertices.size() - unaimed.vertices.size(),
                   protekt::game::reticle_vertex_count(weapon))
             << "weapon " << static_cast<int>(weapon);
+    }
+}
+
+// ------------------------------------------------- G188: seen against the sky, by three changes
+
+constexpr std::array<Weapon, 5> kEveryWeapon{Weapon::Gun, Weapon::Rocket, Weapon::Mortar,
+                                             Weapon::Bouncer, Weapon::Shotgun};
+
+/// A frame's whole reticle in its three parts (`reticle_vertex_count` says their order), as
+/// (right, up) metres from the aim point ON THE BODY'S PLANE: a rim stands farther from the eye, so
+/// it is brought back along its own ray first, which is where the player sees it.
+struct SightPart {
+    std::vector<LocalPoint> local;
+    std::vector<float> distance; ///< metres from the eye, along the view
+    std::vector<std::array<float, 3>> colour;
+};
+struct Sight {
+    SightPart rims;
+    SightPart ring;
+    SightPart shape;
+};
+
+constexpr std::size_t kSightRingVertices = 144; // 24 segments, a quad each
+
+Sight sight_of(Weapon weapon, float pitch) {
+    SceneOptions options;
+    const Scene scene = weapon_scene(weapon, options, pitch);
+    const std::size_t count = protekt::game::reticle_vertex_count(weapon);
+    const std::size_t shape = protekt::game::reticle_shape_vertex_count(weapon);
+    const protekt::math::Basis basis
+        = protekt::math::basis_from(options.camera.yaw, options.camera.pitch);
+    const std::array<float, 3> eye{options.camera.x, options.camera.y, options.camera.z};
+    Sight sight;
+    for (std::size_t i = 0; i < count; ++i) {
+        const SceneVertex& v = scene.vertices.at(scene.vertices.size() - count + i);
+        float right = 0.0F;
+        float up = 0.0F;
+        float ahead = 0.0F;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const float d = v.position.at(axis) - eye.at(axis);
+            right += d * basis.right.at(axis);
+            up += d * basis.up.at(axis);
+            ahead += d * basis.forward.at(axis);
+        }
+        SightPart& part = i >= count - shape                        ? sight.shape
+                          : i + kSightRingVertices >= count - shape ? sight.ring
+                                                                    : sight.rims;
+        part.local.push_back(LocalPoint{right * 1.5F / ahead, up * 1.5F / ahead});
+        part.distance.push_back(ahead);
+        part.colour.push_back(v.colour);
+    }
+    return sight;
+}
+
+/// How far out the farthest of `part`'s vertices `from` .. `to` is along either axis.
+float half_extent(const SightPart& part, std::size_t from, std::size_t to) {
+    float far = 0.0F;
+    for (std::size_t i = from; i < to; ++i) {
+        far = std::max({far, std::abs(part.local.at(i).right), std::abs(part.local.at(i).up)});
+    }
+    return far;
+}
+
+TEST(ReticleSight, TheVertexCountOfEveryWeaponIsStated) {
+    // The shape and the 24-segment ring, each drawn twice (the rim, the body), six vertices a quad.
+    // A change that resizes the reticle has to say so here.
+    EXPECT_EQ(protekt::game::reticle_vertex_count(Weapon::Gun), 348U);
+    EXPECT_EQ(protekt::game::reticle_vertex_count(Weapon::Rocket), 396U);
+    EXPECT_EQ(protekt::game::reticle_vertex_count(Weapon::Mortar), 588U);
+    EXPECT_EQ(protekt::game::reticle_vertex_count(Weapon::Bouncer), 348U);
+    EXPECT_EQ(protekt::game::reticle_vertex_count(Weapon::Shotgun), 348U);
+    EXPECT_EQ(protekt::game::reticle_shape_vertex_count(Weapon::Gun), kReticleVertexCount);
+}
+
+TEST(ReticleSight, ThePickThatMetNoTileTurnsTheInksRoundAndTheThreeColoursAreTodays) {
+    // The SAME unit under the cursor, with a tile behind it and with none: the pick alone decides,
+    // and whichever way round they are, the ink that says fire / select / neither is today's.
+    const auto sim = protekt::sim::Sim::create(protekt::sim::skirmish(42));
+    Pick bare;
+    Pick own;
+    Pick hostile;
+    for (const protekt::sim::Unit& unit : sim.units()) {
+        (unit.side == protekt::sim::Side::Player ? own : hostile).unit = unit.id;
+    }
+    ASSERT_TRUE(own.has_unit());
+    ASSERT_TRUE(hostile.has_unit());
+    struct Meaning {
+        const char* name{};
+        Pick picked;
+        std::array<float, 3> ink{};
+    };
+    const std::array<Meaning, 3> meanings{Meaning{"ground", bare, {0.92F, 0.92F, 0.92F}},
+                                          Meaning{"own", own, {0.45F, 1.0F, 0.45F}},
+                                          Meaning{"hostile", hostile, {1.0F, 0.25F, 0.25F}}};
+    for (const Meaning& meaning : meanings) {
+        Pick over_ground = meaning.picked;
+        over_ground.tile_x = 0; // the first tile is a tile
+        over_ground.tile_y = 0;
+        const Pick over_sky = meaning.picked;
+        ASSERT_FALSE(over_sky.has_tile());
+        const auto inks = [&](const Pick& picked, bool spent) {
+            return protekt::game::reticle_inks(sim, picked, protekt::sim::Side::Player, spent);
+        };
+        const protekt::game::ReticleInks ground = inks(over_ground, false);
+        const protekt::game::ReticleInks sky = inks(over_sky, false);
+        EXPECT_EQ(ground.body, meaning.ink) << meaning.name;
+        EXPECT_EQ(sky.rim, meaning.ink) << meaning.name;
+        for (std::size_t c = 0; c < 3; ++c) {
+            EXPECT_LT(ground.rim.at(c), 0.1F) << meaning.name << ": a dark rim";
+            EXPECT_LE(sky.body.at(c), 0.25F) << meaning.name << ": a dark body";
+        }
+        // The reload dims whichever ink is the light one, by today's 30%.
+        for (std::size_t c = 0; c < 3; ++c) {
+            EXPECT_FLOAT_EQ(inks(over_ground, true).body.at(c), meaning.ink.at(c) * 0.3F);
+            EXPECT_FLOAT_EQ(inks(over_sky, true).rim.at(c), meaning.ink.at(c) * 0.3F);
+            EXPECT_LE(inks(over_sky, true).body.at(c), sky.body.at(c));
+        }
+    }
+}
+
+TEST(ReticleSight, AFramePointedAtTheSkyIsDrawnDarkInALightRim) {
+    // The same two answers through a whole frame: straight down at the ground, and up at the sky.
+    for (const Weapon weapon : kEveryWeapon) {
+        const Sight down = sight_of(weapon, -1.0F);
+        const Sight up = sight_of(weapon, 1.0F);
+        ASSERT_FALSE(up.rims.colour.empty()) << "no rim is drawn at all";
+        ASSERT_FALSE(down.rims.colour.empty());
+        const std::array<float, 3> white{0.92F, 0.92F, 0.92F};
+        for (const auto* part : {&down.ring, &down.shape, &up.rims}) {
+            for (const std::array<float, 3>& ink : part->colour) {
+                EXPECT_EQ(ink, white);
+            }
+        }
+        for (const auto* part : {&up.ring, &up.shape, &down.rims}) {
+            for (const std::array<float, 3>& ink : part->colour) {
+                EXPECT_LE(ink.at(0), 0.25F);
+            }
+        }
+    }
+}
+
+TEST(ReticleSight, AThinClosedRingStandsRoundEveryShapeAndLeavesTheCentreOpen) {
+    const float half = reticle_half();
+    for (const Weapon weapon : kEveryWeapon) {
+        const Sight sight = sight_of(weapon, 0.0F);
+        const SightPart& ring = sight.ring;
+        ASSERT_EQ(ring.local.size(), kSightRingVertices) << "no ring is drawn at all";
+        float inner = 1.0e9F;
+        float outer = 0.0F;
+        for (const LocalPoint& p : ring.local) {
+            inner = std::min(inner, std::hypot(p.right, p.up));
+            outer = std::max(outer, std::hypot(p.right, p.up));
+        }
+        EXPECT_GT(inner, half * 0.35F) << "the ticks leave 0.35 of the half-size open";
+        for (const LocalPoint& p : sight.shape.local) {
+            EXPECT_LT(std::hypot(p.right, p.up), inner) << "the ring runs through the shape";
+        }
+        EXPECT_NEAR(outer - inner, half * 0.07F, half * 0.001F) << "as wide as one tick";
+        // CLOSED: each segment's far side is the next one's near side, and the last meets the
+        // first. A quad is a b c, a c d, so its near side is (a, b) and its far side (d, c).
+        for (std::size_t quad = 0; quad < kSightRingVertices; quad += 6) {
+            const std::size_t next = (quad + 6) % kSightRingVertices;
+            const LocalPoint& d = ring.local.at(quad + 5);
+            const LocalPoint& c = ring.local.at(quad + 2);
+            EXPECT_NEAR(d.right, ring.local.at(next).right, half * 0.001F);
+            EXPECT_NEAR(d.up, ring.local.at(next).up, half * 0.001F);
+            EXPECT_NEAR(c.right, ring.local.at(next + 1).right, half * 0.001F);
+            EXPECT_NEAR(c.up, ring.local.at(next + 1).up, half * 0.001F);
+        }
+    }
+}
+
+TEST(ReticleSight, TheRimIsBehindTheBodyAndGoesRoundAllOfIt) {
+    // Two things keep a rim from covering a line. It comes FIRST in the list, and it stands FARTHER
+    // from the eye -- which is the one that counts, because the depth test is a strict LESS: at one
+    // distance the first drawn would win, and the rim would paint out the line it is there to edge.
+    const float half = reticle_half();
+    for (const Weapon weapon : kEveryWeapon) {
+        const Sight sight = sight_of(weapon, 0.0F);
+        ASSERT_EQ(sight.rims.local.size(), sight.ring.local.size() + sight.shape.local.size())
+            << "every quad of the ring and the shape has its rim";
+        const auto nearest_rim = std::ranges::min_element(sight.rims.distance);
+        for (const auto* body : {&sight.ring, &sight.shape}) {
+            for (const float distance : body->distance) {
+                EXPECT_LT(distance, *nearest_rim - 0.01F);
+            }
+        }
+        // Behind the assist's dot and line (1.05 and 1.08 of the distance) it would be hidden.
+        EXPECT_LT(*std::ranges::max_element(sight.rims.distance), 1.5F * 1.05F);
+        // The dot is the last quad of both: the same place, a rim wider all round.
+        const float dot
+            = half_extent(sight.shape, sight.shape.local.size() - 6, sight.shape.local.size());
+        const float dot_rim
+            = half_extent(sight.rims, sight.rims.local.size() - 6, sight.rims.local.size());
+        EXPECT_GT(dot_rim, dot + (half * 0.03F));
+        EXPECT_LT(dot_rim, half * 0.25F) << "and the centre is still open";
     }
 }
 
