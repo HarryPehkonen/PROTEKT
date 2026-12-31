@@ -196,9 +196,10 @@ TEST_F(Launcher, AnUnknownMissionIsRefusedByName) {
 }
 
 TEST_F(Launcher, ASelectionTheGameWouldRefuseIsRefusedHere) {
-    for (const char* words : {"--watch --alien --scenario missions/contest", "--fog --no-fog",
-                              "--time-of-day tea", "--day-length 0", "--day-length 1441",
-                              "--day-length x", "--watch", "--gpu", "--gpu list", "--gpu ''"}) {
+    for (const char* words :
+         {"--watch --alien --scenario missions/contest", "--fog --no-fog", "--time-of-day tea",
+          "--day-length 0", "--day-length 1441", "--day-length x", "--watch", "--gpu", "--gpu list",
+          "--gpu check", "--gpu ''"}) {
         const Ran r = launcher(std::string("--print ") + words);
         EXPECT_EQ(r.code, 2) << words;
         EXPECT_EQ(r.out, "") << words;
@@ -209,22 +210,42 @@ TEST_F(Launcher, ASelectionTheGameWouldRefuseIsRefusedHere) {
     EXPECT_TRUE(has(r.err, "--print")) << r.err;
 }
 
-/// The launcher has these values written down, because no binary lists them: held to the game here.
-TEST_F(Launcher, EveryValueItWritesDownIsOneTheGameTakes) {
-    for (const char* words : {"--time-of-day dawn", "--time-of-day morning", "--time-of-day noon",
-                              "--time-of-day afternoon", "--time-of-day dusk",
-                              "--time-of-day night", "--day-length 1", "--day-length 1440"}) {
-        const Ran r = launcher(std::string("--print ") + words);
+/// What the launcher offers is what the game lists, whatever that is: it has no copy of its own.
+TEST_F(Launcher, TheLightItTakesIsTheOneTheGameLists) {
+    const Ran listed = shell("'" PROTEKT_GAME "' --list-times", root_);
+    ASSERT_EQ(listed.code, 0) << listed.err;
+    const std::vector<std::string> names = lines_with(listed.out, "--time-of-day ");
+    ASSERT_FALSE(names.empty()) << listed.out;
+    const std::string source = slurp(fs::path(PROTEKT_SOURCE_DIR) / "src/launcher/main.cpp");
+    for (const std::string& words : names) {
+        const Ran r = launcher("--print " + words);
         EXPECT_EQ(r.code, 0) << words << ": " << r.err;
         EXPECT_EQ(r.out, game() + " " + words + "\n");
-        // Every word is parsed before `--gpu list` is answered.
-        EXPECT_NE(shell("'" PROTEKT_GAME "' " + std::string(words) + " --gpu list", root_).code, 2)
-            << words;
+        EXPECT_FALSE(has(source, words.substr(std::string_view("--time-of-day ").size())))
+            << "a copy of " << words;
     }
-    for (const char* words : {"--time-of-day tea", "--day-length 0", "--day-length 1441"}) {
-        EXPECT_EQ(shell("'" PROTEKT_GAME "' " + std::string(words) + " --gpu list", root_).code, 2)
-            << words;
+
+    program("protekt-game", "[ \"$1\" = --list-times ] || exit 9\n"
+                            "echo '--time-of-day teatime'; echo '--day-length 3..7'");
+    for (const char* words : {"--time-of-day teatime", "--day-length 3", "--day-length 7"}) {
+        const Ran r = rig(std::string("--print ") + words);
+        EXPECT_EQ(r.code, 0) << words << ": " << r.err;
+        EXPECT_EQ(r.err, "");
+        EXPECT_EQ(r.out, std::string("./protekt-game ") + words + "\n");
     }
+    for (const char* words : {"--time-of-day noon", "--day-length 2", "--day-length 8"}) {
+        const Ran r = rig(std::string("--print ") + words);
+        EXPECT_EQ(r.code, 2) << words;
+        EXPECT_EQ(r.out, "") << words;
+    }
+    EXPECT_TRUE(has(rig("--print --time-of-day noon").err, "teatime"));
+
+    // With no game to ask, the line is still made, and it says that nobody checked it.
+    fs::remove(root_ / "protekt-game");
+    const Ran alone = rig("--print --time-of-day dusk");
+    EXPECT_EQ(alone.code, 0) << alone.err;
+    EXPECT_EQ(alone.out, "./protekt-game --time-of-day dusk\n");
+    EXPECT_TRUE(has(alone.err, "not checked")) << alone.err;
 }
 
 TEST_F(Launcher, ListMissionsFindsTheMissionsAndOpensNoWindow) {
@@ -266,22 +287,43 @@ TEST_F(Launcher, AMissionThatDoesNotCheckIsRefusedWithItsFirstComplaint) {
     EXPECT_FALSE(has(r.out, "not this")) << r.out;
     EXPECT_FALSE(has(r.out, "missions/empty")) << r.out;
 
-    program("protekt-map-2", ""); // the FIRST line of several, and the exit code decides
     fs::remove(root_ / "protekt-map");
-    program("protekt-map", "echo a map; echo first >&2; echo second >&2; exit 2");
-    const Ran several = rig("--list-missions");
-    EXPECT_TRUE(has(several.out, "first")) << several.out;
-    EXPECT_FALSE(has(several.out, "second")) << several.out;
-    program("protekt-map", "echo a warning >&2; exit 0");
-    EXPECT_TRUE(has(rig("--list-missions").out, "checks clean"));
-    fs::remove(root_ / "protekt-map");
-    EXPECT_FALSE(has(rig("--list-missions").out, "checks clean"))
-        << "nothing was checked, so nothing is clean";
+    const Ran unasked = rig("--list-missions");
+    EXPECT_FALSE(has(unasked.out, "checks clean")) << "nothing was checked, so nothing is clean";
+    EXPECT_EQ(unasked.code, 1);
+    EXPECT_TRUE(has(unasked.err, "protekt-map")) << "it says who was not there: " << unasked.err;
+}
+
+/// G192: the missions are the ones `protekt-map missions` lists, so one with no `mission.toml`,
+/// which the game plays, is there too, and whether each can be watched.
+TEST_F(Launcher, TheMissionsAreTheOnesTheMapToolLists) {
+    fs::create_directories(root_ / "missions");
+    program("protekt-map", "[ \"$1\" = missions ] || exit 9\n"
+                           "echo 'bare one  (no mission.toml)  not watchable'\n"
+                           "echo 'duel  Two sides.  watchable'\n"
+                           "echo 'protekt-map: missions/cut: the mission has no ground: x' >&2");
+    const Ran r = rig("--list-missions");
+    EXPECT_EQ(r.code, 0) << r.err;
+    EXPECT_EQ(r.out, "missions/bare one  [checks clean, not watchable]\n"
+                     "    (no mission.toml)\n"
+                     "missions/cut  [REFUSED]\n"
+                     "    protekt-map: missions/cut: the mission has no ground: x\n"
+                     "missions/duel  [checks clean, watchable]\n"
+                     "    Two sides.\n");
+    const Ran printed = rig("--print --scenario 'missions/bare one'");
+    EXPECT_EQ(printed.out, "./protekt-game --scenario \"missions/bare one\"\n") << printed.err;
+    EXPECT_EQ(rig("--print --scenario missions/none").code, 2);
+
+    program("protekt-map", "echo \"protekt-map: unknown option 'missions'\" >&2; exit 2");
+    const Ran older = rig("--list-missions");
+    EXPECT_EQ(older.code, 1);
+    EXPECT_TRUE(has(older.err, "unknown option 'missions'"))
+        << "a tool that failed is not a folder with nothing in it: " << older.err;
 }
 
 TEST_F(Launcher, MissionsBesideTheExecutableAreFoundFromElsewhere) {
     write("missions/near/mission.toml", "[mission]\nabout = \"x\"\n");
-    program("protekt-map", "exit 0");
+    program("protekt-map", "echo 'near  x  watchable'");
     fs::create_directories(root_ / "elsewhere");
     (void)rig("--list-missions"); // puts the copy there
     const Ran r = shell("../protekt-launcher --list-missions", root_ / "elsewhere");

@@ -3,8 +3,10 @@
 // protekt-map draw MAP.map [--out PATH.png]                   render a map document to an image
 // protekt-map check MAP.map                                   load it, say what it holds
 // protekt-map check DIR                                       a mission directory: its map, its
-//   plan, what each side's doctrine is (G175), and what winning means to each (G189)
-// protekt-map save MAP.map [--out PATH]                       load it, write it back (G20)
+//   plan, whether it can be watched and its layouts (G192), what each side's doctrine is (G175),
+//   and what winning means to each (G189)
+// protekt-map missions [DIR]                                  every mission in DIR the game can
+// play protekt-map save MAP.map [--out PATH]                       load it, write it back (G20)
 // protekt-map scenario [--out PATH]                           write a template scenario holding
 // every
 //   table and key the parser accepts (G89); it parses, and the same bytes come out every time
@@ -24,16 +26,19 @@
 #include <iostream>
 #include <iterator>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "protekt/app/args.hpp"
 #include "protekt/app/doctrine.hpp"
 #include "protekt/app/help.hpp"
 #include "protekt/app/map_file.hpp"
 #include "protekt/app/mission.hpp"
+#include "protekt/app/mission_text.hpp"
 #include "protekt/app/objectives.hpp"
 #include "protekt/app/scenario_toml.hpp"
 #include "protekt/sim/scenario.hpp"
@@ -42,17 +47,23 @@
 
 namespace {
 
+namespace fs = std::filesystem;
+
 /// The vocabulary (G28): the verbs first, then the options; `--help` prints it. The verbs are
 /// matched in `main`, the options in the two loops below, and every `--option` literal in this file
 /// has to appear here (tests/test_help.cpp reads this source to check).
-constexpr std::array<protekt::app::OptionSpec, 9> kMapOptions{{
+constexpr std::array<protekt::app::OptionSpec, 10> kMapOptions{{
     {"gen", "--seed N [--size N] [--out PATH]",
      "write a seed's map as a text document (the whole world, the one protekt-game --seed N "
      "plays)"},
     {"draw", "MAP [--out PATH.png]", "render a map document to an image"},
     {"check", "MAP|DIR",
      "load a map document and say what it holds; with a mission directory, say what each side's "
-     "doctrine is too: its rules, its states and what leads to each; and what winning means to it"},
+     "doctrine is too: its rules, its states and what leads to each; and what winning means to it; "
+     "whether protekt-game --watch takes it, and the names --layout takes"},
+    {"missions", "[DIR]",
+     "G192: every directory in DIR (default missions) the game can play, a line each: its name, "
+     "what it is about, watchable or not watchable; one that is refused is a line on stderr"},
     {"save", "MAP [--out PATH]", "load a map and write it back in canonical form"},
     {"scenario", "[--out PATH]",
      "write a template scenario naming every table and key the parser accepts, each with a "
@@ -166,32 +177,137 @@ std::string objectives_error(const protekt::app::Mission& mission,
                      + why;
 }
 
+/// A mission directory as a battle would read it: `mission.error` is why one would refuse it.
+struct ReadMission {
+    protekt::app::Mission mission{};
+    protekt::sim::ScenarioData plan{}; ///< the one it opens with
+};
+
+ReadMission read_mission(const std::string& dir) {
+    ReadMission read;
+    read.mission = protekt::app::find_mission(dir);
+    std::string& error = read.mission.error;
+    if (!error.empty()) {
+        return read;
+    }
+    protekt::app::ScenarioParse plan = protekt::app::load_scenario_file(read.mission.plan);
+    if (!plan.ok) {
+        error = read.mission.plan + ": " + plan.error;
+        return read;
+    }
+    read.plan = std::move(plan.data);
+    error = objectives_error(read.mission, read.plan);
+    return read;
+}
+
+/// G192: whether the game takes `--watch` with this plan, and the names it takes after `--layout`.
+/// `[script]` is one side's; with a script a side, a line says whose its layouts are.
+std::string plan_text(const protekt::sim::ScenarioData& plan) {
+    const std::string refusal = protekt::sim::watch_refusal(plan);
+    std::string text = refusal.empty() ? "watchable: yes\n" : "watchable: no (" + refusal + ")\n";
+    const auto layouts = [&text](const protekt::sim::Script& script, std::string_view whose) {
+        std::string names;
+        for (const protekt::sim::ScriptLayout& layout : script.layouts) {
+            names += (names.empty() ? "" : ", ") + layout.name;
+        }
+        if (!names.empty()) {
+            text.append("layouts: ").append(names).append(whose).append("\n");
+        }
+    };
+    if (plan.script_sided) {
+        layouts(plan.script_human, " ([script.human])");
+        layouts(plan.script_alien, " ([script.alien])");
+    } else {
+        layouts(plan.script, "");
+    }
+    return text;
+}
+
 /// G175: `check DIR`: the mission is read as a battle would read it, and refused as it would be.
 int check_mission(const std::string& input) {
-    const protekt::app::Mission mission = protekt::app::find_mission(input);
-    std::string error = mission.error;
-    if (error.empty()) {
-        const protekt::app::ScenarioParse plan = protekt::app::load_scenario_file(mission.plan);
-        error = plan.ok ? std::string{} : mission.plan + ": " + plan.error;
-        if (plan.ok) {
-            error = objectives_error(mission, plan.data);
-        }
-    }
-    if (!error.empty()) {
-        std::cerr << "protekt-map: " << input << ": " << error << "\n";
+    const ReadMission read = read_mission(input);
+    const protekt::app::Mission& mission = read.mission;
+    if (!mission.error.empty()) {
+        std::cerr << "protekt-map: " << input << ": " << mission.error << "\n";
         return 2;
     }
     if (const int code = check_map(mission.map); code != 0) {
         return code;
     }
     std::cout << mission.plan << ": the plan it opens with\n"
-              << protekt::app::objectives_text(mission.objectives)
+              << plan_text(read.plan) << protekt::app::objectives_text(mission.objectives)
               << protekt::app::doctrine_text(mission);
     return 0;
 }
 
-/// The document subcommands: gen, draw, check, save, scenario. Same refusal shape as the rest: a
-/// line on stderr, 2.
+/// What `missions` says a mission is about: one line, its blanks single, so that the two blanks
+/// between the parts of a row are only there.
+std::string about_text(const fs::path& dir, bool has_settings) {
+    if (!has_settings) {
+        return "(no mission.toml)";
+    }
+    std::ifstream in(dir / "mission.toml");
+    std::istringstream words(protekt::app::read_mission_text(in).about);
+    std::string about;
+    for (std::string word; words >> word;) {
+        about += (about.empty() ? "" : " ") + word;
+    }
+    return about.empty() ? "(its mission.toml has no one-line about)" : about;
+}
+
+/// G192: `missions [DIR]`: a row on stdout for each directory in `folder` that `check` passes. One
+/// that was meant for a mission (it has a `map.map` or a `mission.toml`) and does not pass is not
+/// left out in silence: it is `check`'s refusal, a line on stderr. 0 when there is a row, else 1.
+int list_missions(const fs::path& folder) {
+    std::error_code failed;
+    std::error_code ignored;
+    std::vector<fs::path> dirs;
+    for (fs::directory_iterator it(folder, failed); !failed && it != fs::directory_iterator{};
+         it.increment(failed)) {
+        if (fs::exists(it->path() / "map.map", ignored)
+            || fs::exists(it->path() / "mission.toml", ignored)) {
+            dirs.push_back(it->path().lexically_normal());
+        }
+    }
+    if (failed) {
+        std::cerr << "protekt-map: missions: cannot read the directory '" << folder.string()
+                  << "': " << failed.message() << "\n";
+        return 2;
+    }
+    std::ranges::sort(dirs);
+    bool any = false;
+    for (const fs::path& dir : dirs) {
+        const std::string name = dir.filename().string();
+        const ReadMission read = read_mission(dir.string());
+        std::string error = read.mission.error;
+        if (error.empty()) {
+            const protekt::app::MapParse map = protekt::app::load_map_file(read.mission.map);
+            error = map.ok ? std::string{} : read.mission.map + ": " + map.error;
+        }
+        const bool control
+            = std::ranges::any_of(name, [](unsigned char c) { return c < ' ' || c == 0x7F; });
+        if (error.empty() && (control || name.find("  ") != std::string::npos)) {
+            error = "a name with two blanks together, or a control character, cannot be listed";
+        }
+        if (!error.empty()) {
+            std::cerr << "protekt-map: " << dir.string() << ": " << error << "\n";
+            continue;
+        }
+        any = true;
+        std::cout << name << "  " << about_text(dir, read.mission.has_settings) << "  "
+                  << (protekt::sim::watch_refusal(read.plan).empty() ? "watchable"
+                                                                     : "not watchable")
+                  << "\n";
+    }
+    if (!any) {
+        std::cerr << "protekt-map: no mission in '" << folder.string()
+                  << "' that the game can play\n";
+    }
+    return any ? 0 : 1;
+}
+
+/// The document subcommands: gen, draw, check, missions, save, scenario. Same refusal shape as the
+/// rest: a line on stderr, 2.
 int run_document(std::string_view verb, std::span<char*> args) {
     std::uint64_t seed = 1;
     int size = protekt::app::kDefaultMapSide; // G43: the world the game plays
@@ -234,6 +350,9 @@ int run_document(std::string_view verb, std::span<char*> args) {
     if (verb == "scenario") {
         return write_text(protekt::app::scenario_template(), out, "the scenario template");
     }
+    if (verb == "missions") {
+        return list_missions(input.empty() ? "missions" : input);
+    }
     if (input.empty()) {
         std::cerr << "protekt-map: " << verb << " needs a map file\n";
         return 2;
@@ -274,7 +393,7 @@ int main(int argc, char** argv) {
     if (all.size() >= 2) {
         const std::string_view verb = all[1];
         if (verb == "gen" || verb == "draw" || verb == "check" || verb == "save"
-            || verb == "scenario") {
+            || verb == "scenario" || verb == "missions") {
             return run_document(verb, all);
         }
     }

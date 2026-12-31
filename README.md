@@ -929,6 +929,13 @@ Then any of:
 ./build/protekt-launcher
 ./build/protekt-launcher --print --scenario missions/contest --watch
 
+# ask instead of reading the source (G192): can this device show a picture here, which times of day are
+# there, which missions, and can this one be watched (and which layouts has it)
+./build/protekt-game --gpu check
+./build/protekt-game --list-times
+./build/protekt-map missions
+./build/protekt-map check missions/contest
+
 # full screen from the start (F11 and Alt+Enter toggle it while playing; Ctrl+Q quits)
 ./build/protekt-game --seed 42 --fullscreen
 

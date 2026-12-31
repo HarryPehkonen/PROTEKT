@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "protekt/input/input.hpp"
+#include "protekt/render/icd.hpp"
 #include "protekt/render/renderer.hpp"
 
 /// The window, and the swapchain behind it.
@@ -26,6 +27,8 @@ struct WindowOptions {
     /// Start in desktop fullscreen. A command-line flag rather than only a key, because that is
     /// what makes a full-screen frame reproducible on a machine nobody is sitting at.
     bool fullscreen{false};
+    /// Never shown, and the pointer is left alone: a window opened to learn whether one can be.
+    bool hidden{false};
     /// The renderer's FXAA pass, as in `CreateOptions::fxaa`.
     bool fxaa{true};
     /// The scene texture, as in `CreateOptions`: RGBA8, `atlas_side` squared; empty keeps white.
@@ -84,5 +87,9 @@ public:
 
     [[nodiscard]] virtual std::uint32_t validation_errors() const noexcept = 0;
 };
+
+/// G192: opens a hidden window on `device_name` (empty: the default device) and closes it again. A
+/// window is not made without its swapchain, so one that opened can present. Nothing is presented.
+[[nodiscard]] PresentCheck check_present(const std::string& device_name);
 
 } // namespace protekt::render

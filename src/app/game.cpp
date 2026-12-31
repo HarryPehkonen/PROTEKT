@@ -89,6 +89,8 @@ struct Options {
     std::uint32_t ticks_per_frame{1};
     std::string capture{};
     std::string gpu{};
+    bool gpu_check{false};  ///< G192 `--gpu check [NAME]`: `gpu` is the device to try
+    bool list_times{false}; ///< G192 `--list-times`
     bool headless{false};
     /// Holds W for the whole run. For verifying that the world moves under the hull on a machine
     /// with no keyboard -- the window itself needs a pair of hands.
@@ -345,7 +347,7 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode, bool& ctrl) {
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
 /// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 51> kGameOptions{{
+constexpr std::array<OptionSpec, 52> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
     {"--time-of-day", "NAME",
@@ -353,6 +355,9 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
     {"--day-length", "MINUTES",
      "let the day pass: MINUTES of play (1..1440) for midnight to midnight, starting from the "
      "map's time of day or --time-of-day (default: the map's day_length_minutes, 0 = fixed)"},
+    {"--list-times", "",
+     "G192: print every --time-of-day there is, in order, and the least and the greatest "
+     "--day-length, a line each, and exit"},
     {"--scenario", "FILE",
      "play the composition in this TOML file instead of the built-in one (make a template with "
      "protekt-map scenario --out FILE). A [script] in it is the side you are NOT driving; a "
@@ -404,9 +409,10 @@ constexpr std::array<OptionSpec, 51> kGameOptions{{
     {"--height", "N", "window or frame height in pixels (default 720)"},
     {"--fullscreen", "", "start in full screen"},
     {"--ticks-per-frame", "N", "sim ticks per frame (default 1)"},
-    {"--gpu", "NAME|list",
+    {"--gpu", "NAME|list|check [NAME]",
      "the Vulkan device, by name: its driver is chosen first (list shows them; your "
-     "VK_ICD_FILENAMES wins; no such device is an error)"},
+     "VK_ICD_FILENAMES wins; no such device is an error). check says whether that device, or the "
+     "one a run with no --gpu gets, can present here: it opens a hidden window, and no game"},
     {"--capture", "FILE", "write the last frame as a binary PPM"},
     {"--no-fxaa", "", "edge smoothing off"},
     {"--no-radar", "", "no radar"},
@@ -451,6 +457,20 @@ constexpr HelpPage kGameHelp{
     "Exit status: 0 success, 1 a frame could not be produced, 2 a bad command line, 4 no renderer\n"
     "or window.  Every flag is also described in docs/CLI.md.",
     kGameOptions};
+
+/// The shortest day `--day-length` takes; the longest is `game::kMaxDayLengthMinutes`.
+constexpr int kMinDayLengthMinutes = 1;
+
+/// Every time of day there is, in order, `between` them.
+std::string time_names(std::string_view before, std::string_view between) {
+    std::string names;
+    for (std::size_t i = 0; i < game::kTimeOfDayCount; ++i) {
+        names += i == 0 ? "" : between;
+        names += before;
+        names += game::time_of_day_name(static_cast<game::TimeOfDay>(i));
+    }
+    return names;
+}
 
 /// Returns 0 on success (with `options.help` set when --help was asked for), or 2 after printing
 /// why the command line was refused.
@@ -584,20 +604,21 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             }
             options.time_of_day_override = game::time_of_day_from_name(value);
             if (!options.time_of_day_override.has_value()) {
-                err << "protekt-game: --time-of-day wants one of dawn, morning, noon, afternoon, "
-                       "dusk, night, got '"
-                    << value << "'\n";
+                err << "protekt-game: --time-of-day wants one of " << time_names("", ", ")
+                    << ", got '" << value << "'\n";
                 return 2;
             }
+        } else if (arg == "--list-times") {
+            options.list_times = true;
         } else if (arg == "--day-length") {
             if (!next(value)) {
                 return 2;
             }
             int minutes = 0;
-            if (!parse_number(value, minutes) || minutes < 1
+            if (!parse_number(value, minutes) || minutes < kMinDayLengthMinutes
                 || minutes > game::kMaxDayLengthMinutes) {
-                err << "protekt-game: --day-length wants whole minutes from 1 to "
-                    << game::kMaxDayLengthMinutes
+                err << "protekt-game: --day-length wants whole minutes from "
+                    << kMinDayLengthMinutes << " to " << game::kMaxDayLengthMinutes
                     << " for one full day (midnight to midnight), got '" << value
                     << "'; leave the flag out for a day that stands still\n";
                 return 2;
@@ -759,6 +780,12 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
         } else if (arg == "--gpu") {
             if (!next(value)) {
                 return 2;
+            }
+            options.gpu_check = value == "check";
+            if (options.gpu_check) {
+                // The name may be left out: the next word is one unless it is an option.
+                const bool named = i + 1 < args.size() && !args[i + 1].starts_with("-");
+                value = named ? args[++i] : std::string_view{};
             }
             options.gpu = std::string(value);
         } else {
@@ -2276,6 +2303,14 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
                "bolts, the other unarmed vehicles withdraw, the rest stand):\n"
             << stance_help("  ");
         return 0;
+    }
+    if (options.list_times) { // G192: each line but the last is an argument to paste
+        out << time_names("--time-of-day ", "\n") << "\n--day-length " << kMinDayLengthMinutes
+            << ".." << game::kMaxDayLengthMinutes << '\n';
+        return 0;
+    }
+    if (options.gpu_check) {
+        return render::check_gpu("protekt-game", options.gpu, out, err);
     }
     // G72: `--gpu list` needs no window and no surface -- it is for the machine where they fail.
     if (options.gpu == "list") {

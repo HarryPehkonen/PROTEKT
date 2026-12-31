@@ -107,7 +107,8 @@ bool SdlWindow::init(const WindowOptions& options, std::string& error) {
     }
     window_ = SDL_CreateWindow(options.title.c_str(), static_cast<int>(options.extent.width),
                                static_cast<int>(options.extent.height),
-                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
+                                   | (options.hidden ? SDL_WINDOW_HIDDEN : 0));
     if (window_ == nullptr) {
         error = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
         return false;
@@ -122,7 +123,9 @@ bool SdlWindow::init(const WindowOptions& options, std::string& error) {
     // The pointer is captured for look from the first frame: relative mode hides the cursor and
     // reports only movement. It is released before the window goes (see the teardown), so the user
     // gets their cursor back.
-    SDL_SetWindowRelativeMouseMode(window_, true);
+    if (!options.hidden) {
+        SDL_SetWindowRelativeMouseMode(window_, true);
+    }
     // A driver that dies (rather than answers) in any of these leaves no VkResult to read; the
     // guard turns the silence into a sentence naming the stage, and the core dump is kept.
     const StartupCrashReport crash_report("choosing the driver for --gpu");
@@ -301,6 +304,29 @@ std::unique_ptr<Window> Window::create(const WindowOptions& options, std::string
         return nullptr;
     }
     return window;
+}
+
+PresentCheck check_present(const std::string& device_name) {
+    PresentCheck check;
+    check.device = device_name;
+    const SdlLifetime sdl; // outlives the window, so that the video driver can still be named
+    if (!sdl.active()) {
+        check.why = std::string("SDL_Init failed: ") + SDL_GetError();
+        return check;
+    }
+    if (const char* driver = SDL_GetCurrentVideoDriver(); driver != nullptr) {
+        check.video_driver = driver;
+    }
+    WindowOptions options;
+    options.device_name = device_name;
+    options.hidden = true;
+    const std::unique_ptr<Window> window = Window::create(options, check.why);
+    check.ok = window != nullptr;
+    check.display = check.ok || !check.why.starts_with("SDL_CreateWindow");
+    if (check.ok) {
+        check.device = window->device_name();
+    }
+    return check;
 }
 
 } // namespace protekt::render

@@ -97,4 +97,26 @@ int list_gpus(std::string_view program, std::string_view name, std::ostream& out
 int report_gpus(std::string_view program, std::string_view name, std::span<const IcdDevice> devices,
                 bool environment, std::string_view why, std::ostream& out, std::ostream& err);
 
+/// G192: what opening a hidden window on a device came to.
+struct PresentCheck {
+    bool ok{false};
+    bool display{false};        ///< a window opened at all; without one no device is to blame
+    std::string device{};       ///< the device that was used, or the one that was asked for
+    std::string video_driver{}; ///< SDL's: "wayland", "x11", ...
+    std::string why{};          ///< when not `ok`
+};
+
+/// G192, `--gpu check [NAME]`: does what a game with that `--gpu` does up to its first frame -- a
+/// window (hidden), its surface, the device, a swapchain -- in a child process, so that a driver
+/// that crashes or hangs is an answer too; then `report_check`. No NAME is the device a run with no
+/// `--gpu` gets. Returns the exit code: 0; 4 when it cannot present or there is no Vulkan; 2, with
+/// the devices there are, when none has the name.
+int check_gpu(std::string_view program, std::string_view name, std::ostream& out,
+              std::ostream& err);
+
+/// The answer to `--gpu check`, over an outcome already known: `OK: DEVICE can present` (0), or
+/// `FAILED: DEVICE: WHY` (4). `draws`: the same device makes a renderer with no window. Then it is
+/// PRESENTING that fails, and a second line says what to try.
+int report_check(const PresentCheck& check, bool draws, std::ostream& out);
+
 } // namespace protekt::render

@@ -19,7 +19,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "protekt/render/renderer.hpp"
 #include "protekt/render/vulkan_report.hpp"
+#ifdef PROTEKT_HAVE_WINDOW
+#include "protekt/render/window.hpp"
+#endif
 
 namespace protekt::render {
 
@@ -512,37 +516,48 @@ bool print_paste_lines(std::span<const IcdDevice> devices, std::size_t index, st
     return pinned;
 }
 
-} // namespace
-
-int list_gpus(std::string_view program, std::string_view name, std::ostream& out,
-              std::ostream& err) {
+/// Every device of this machine; `why` there is none, when there is none.
+std::vector<IcdDevice> known_devices(std::string& why) {
     // No instance extensions: nothing here needs a window, which is the point.
-    const bool environment = user_chose_drivers();
     // With the drivers chosen by the environment, the manifests are not what the loader will use.
-    const std::vector<Probed> all = environment ? std::vector<Probed>{} : probe_all({});
+    const std::vector<Probed> all = user_chose_drivers() ? std::vector<Probed>{} : probe_all({});
     std::vector<IcdDevice> flat;
     for (const Probed& p : all) {
         flat.insert(flat.end(), p.devices.begin(), p.devices.end());
     }
-    std::string why;
     if (!any_readable(flat)) {
         // The loader may still know drivers the manifests did not (VK_ICD_FILENAMES, a static one).
         std::vector<IcdDevice> fallback = probe_icd_isolated(std::string{}, {}, why);
         flat.insert(flat.end(), fallback.begin(), fallback.end());
     }
-    return report_gpus(program, name, flat, environment, why, out, err);
+    return flat;
+}
+
+/// The refusal when no device can be read. The exit code, 4.
+int refuse_no_device(std::string_view program, std::span<const IcdDevice> flat,
+                     std::string_view why, std::ostream& err) {
+    for (const IcdDevice& d : flat) {
+        err << program << ": UNREADABLE "
+            << (d.icd.empty() ? "loader default" : fs::path(d.icd).filename().string()) << ": "
+            << d.why << '\n';
+    }
+    err << program << ": no Vulkan device: " << why << " (" << vk_device_hint() << ")\n";
+    return 4;
+}
+
+} // namespace
+
+int list_gpus(std::string_view program, std::string_view name, std::ostream& out,
+              std::ostream& err) {
+    std::string why;
+    const std::vector<IcdDevice> flat = known_devices(why);
+    return report_gpus(program, name, flat, user_chose_drivers(), why, out, err);
 }
 
 int report_gpus(std::string_view program, std::string_view name, std::span<const IcdDevice> flat,
                 bool environment, std::string_view why, std::ostream& out, std::ostream& err) {
     if (!any_readable(flat)) {
-        for (const IcdDevice& d : flat) {
-            err << program << ": UNREADABLE "
-                << (d.icd.empty() ? "loader default" : fs::path(d.icd).filename().string()) << ": "
-                << d.why << '\n';
-        }
-        err << program << ": no Vulkan device: " << why << " (" << vk_device_hint() << ")\n";
-        return 4;
+        return refuse_no_device(program, flat, why, err);
     }
     const int chosen = name.empty() ? default_device(flat) : match_device(flat, name);
     if (!name.empty() && chosen < 0) {
@@ -582,7 +597,117 @@ int report_gpus(std::string_view program, std::string_view name, std::span<const
         out << "note: VK_ICD_FILENAMES / VK_DRIVER_FILES is set and wins over --gpu's driver "
                "choice\n";
     }
+    out << "presentation: try --gpu check NAME (protekt-game's): it opens a hidden window on that "
+           "device and says whether it can present\n";
     return 0;
+}
+
+int report_check(const PresentCheck& check, bool draws, std::ostream& out) {
+    if (check.ok) {
+        out << "OK: " << check.device << " can present\n";
+        return 0;
+    }
+    out << "FAILED: " << check.device << ": " << check.why << '\n';
+    if (check.display && draws) {
+        out << "It draws without a window, so what fails is presenting to this desktop: try "
+            << (check.video_driver == "x11"
+                    ? "another --gpu (--gpu list shows them)"
+                    : "SDL_VIDEO_DRIVER=x11 before the command (an X11 client), or another --gpu")
+            << '\n';
+    }
+    return 4;
+}
+
+#ifdef PROTEKT_HAVE_WINDOW
+namespace {
+
+/// A driver may compile every shader anew, on a machine that is busy.
+constexpr int kCheckPatienceMs = 60'000;
+
+/// `check_present` in a child process.
+PresentCheck check_present_isolated(const std::string& name) {
+    PresentCheck check;
+    std::string output;
+    // Fields: ok, display, device, video driver, why; a line each.
+    const std::string failure = run_isolated(
+        [&name] {
+            const PresentCheck found = check_present(name);
+            return std::string(found.ok ? "1" : "0") + "\n" + (found.display ? "1" : "0") + "\n"
+                   + clean(found.device) + "\n" + clean(found.video_driver) + "\n"
+                   + clean(found.why) + "\n";
+        },
+        output, kCheckPatienceMs);
+    if (!failure.empty()) {
+        check.display = true; // a machine with none is told so by SDL, which does not die of it
+        check.video_driver = env_or_empty("SDL_VIDEO_DRIVER"); // it did not live to say
+        check.why = "the driver failed: " + failure;
+        return check;
+    }
+    std::istringstream in(output);
+    std::string ok;
+    std::string display;
+    std::getline(in, ok);
+    std::getline(in, display);
+    std::getline(in, check.device);
+    std::getline(in, check.video_driver);
+    std::getline(in, check.why);
+    check.ok = ok == "1";
+    check.display = display == "1";
+    // Every refusal ends in one standing hint for all of them; the check gives advice of its own.
+    const std::string hint = " (" + std::string(vk_device_hint()) + ")";
+    if (const std::size_t at = check.why.find(hint); at != std::string::npos) {
+        check.why.erase(at, hint.size());
+    }
+    return check;
+}
+
+/// Whether the device makes a renderer with no window: in a child process too.
+bool draws_without_a_window(const std::string& name) {
+    std::string output;
+    const std::string failure = run_isolated(
+        [&name]() -> std::string {
+            CreateOptions options;
+            options.device_name = name;
+            std::string why;
+            return create(options, why) != nullptr ? "1" : "0";
+        },
+        output, kCheckPatienceMs);
+    return failure.empty() && output == "1";
+}
+
+} // namespace
+#endif
+
+int check_gpu(std::string_view program, std::string_view name, std::ostream& out,
+              std::ostream& err) {
+    std::string why;
+    const std::vector<IcdDevice> flat = known_devices(why);
+    if (!any_readable(flat)) {
+        return refuse_no_device(program, flat, why, err);
+    }
+    const int chosen = name.empty() ? default_device(flat) : match_device(flat, name);
+    if (chosen < 0) {
+        err << program << ": --gpu check: no Vulkan device matches '" << name << "'; there are:";
+        for (const IcdDevice& d : flat) {
+            if (d.readable) {
+                err << " '" << d.name << "'";
+            }
+        }
+        err << '\n';
+        return 2;
+    }
+#ifdef PROTEKT_HAVE_WINDOW
+    const std::string asked{name}; // as it was given: it must mean what it means to a game
+    PresentCheck check = check_present_isolated(asked);
+    if (!check.ok) {
+        check.device = flat.at(static_cast<std::size_t>(chosen)).name;
+    }
+    return report_check(check, !check.ok && check.display && draws_without_a_window(asked), out);
+#else
+    (void)out;
+    err << program << ": --gpu check: this build has no window to present in\n";
+    return 4;
+#endif
 }
 
 } // namespace protekt::render

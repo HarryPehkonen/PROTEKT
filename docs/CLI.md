@@ -72,10 +72,10 @@ They are not a uniform 0/1/2. Each was produced by the command shown.
 | code | meaning | produced by |
 |---|---|---|
 | 0 | success | `protekt-sim --seed 42 --ticks 300` |
-| 1 | failed at the end, after starting | `protekt-game --headless --frames 1 --capture /nonexistent/x.ppm` ("could not write"); `protekt-game` on a scenario with no player tank; `protekt-sim --ticks 10 --replay-out /nonexistent/x.replay`; `protekt-sim --dump FILE` whose replay does not match the dump's hash; `protekt-render --out /nonexistent/x.ppm` |
-| 2 | usage: the command line was refused before any work | `protekt-game -x`, `protekt-sim --seed abc`, `protekt-map --seed abc`, `protekt-render --width 0`, `protekt-measure abc`, `protekt-atlas-gen -x`; and `protekt-game --scenario FILE`, `--mapfile FILE` or `--load FILE` when the file is unreadable or invalid |
+| 1 | failed at the end, after starting; or nothing to list (`protekt-map missions` on a directory with no mission) | `protekt-game --headless --frames 1 --capture /nonexistent/x.ppm` ("could not write"); `protekt-game` on a scenario with no player tank; `protekt-sim --ticks 10 --replay-out /nonexistent/x.replay`; `protekt-sim --dump FILE` whose replay does not match the dump's hash; `protekt-render --out /nonexistent/x.ppm` |
+| 2 | usage: the command line was refused before any work | `protekt-game -x`, `protekt-sim --seed abc`, `protekt-map --seed abc`, `protekt-render --width 0`, `protekt-game --gpu check nosuch`, `protekt-map missions /nonexistent`, `protekt-measure abc`, `protekt-atlas-gen -x`; and `protekt-game --scenario FILE`, `--mapfile FILE` or `--load FILE` when the file is unreadable or invalid |
 | 3 | an input or output file was refused | `protekt-sim --replay /nonexistent.replay` and `--replay` of a file that is not a replay; `protekt-sim --dump` of a file that cannot be read, is not a dump, or cannot be replayed; `protekt-atlas-gen --out /nonexistent/a.png` |
-| 4 | no usable Vulkan device or window | `protekt-game` with no display and no `--headless`; `protekt-game --headless --frames 1 --gpu nosuch`; `protekt-render --gpu nosuch`; `protekt-render --list-gpus` with no Vulkan driver |
+| 4 | no usable Vulkan device or window | `protekt-game` with no display and no `--headless`; `protekt-game --headless --frames 1 --gpu nosuch`; `protekt-render --gpu nosuch`; `protekt-render --list-gpus` with no Vulkan driver; `protekt-game --gpu check` on a device that cannot present, or with no Vulkan driver |
 
 Printed output of the 4s:
 
@@ -137,6 +137,7 @@ the `wants` line (the refusal for a bad value). All refusals are exit 2 unless n
 | `--mapfile` | `FILE` | play ON a map written by `protekt-map` (`--map FRAME` is a different flag: a scripted key press). The map's heights and terrain are the ground, its `[solid]` mask stops units, its first player and first enemy `[[spawn]]` are the two bases, its `[[volume]]`s stand, and its `[[pool]]`s are the battle's pools (none named: the seed lays them). Every solid tile and every volume's footprint is drawn in `protekt-map draw`'s red hatch, on the ground and (flat red) on the R map, so nothing that stops a unit is invisible. Outside the file the world is impassable. The seed is the map's own recorded one unless `--seed` is given; the seed owns what the file does not say (pools when it names none, litter, the sim's streams). `[[place]]` names and any further spawns are read and unused. | `protekt-game: --mapfile FILE: line N: <reason>` for a malformed file, `protekt-game: --mapfile FILE: cannot read FILE` for a missing one (exit 2, before any window opens) |
 | `--time-of-day` | `NAME` | look at the map at `dawn`, `morning`, `noon`, `afternoon`, `dusk` or `night` instead of the time its file says (G50; the file's own is `time_of_day` under `[map]`). **FOR LOOKING ONLY: it changes the picture, is NEVER written back (an `--edit` save writes the file's own `time_of_day`, not this), and changes nothing the sim or the AI sees.** With a map whose `day_length_minutes` is not 0 the day starts from this time and runs. Without `--mapfile` it has no map to override and the built-in noon stays. `protekt-map` draws a flat plan, not a lit view, so it has no such switch | `protekt-game: --time-of-day wants one of dawn, morning, noon, afternoon, dusk, night, got 'NAME'` (exit 2) |
 | `--day-length` | `MINUTES` (whole, 1 to 1440) | **let the day pass** (G66): `MINUTES` of play is one whole day, midnight to midnight, so the sun, moon, sky and fog turn while you play. It is the RATE only: the day starts at the map's `time_of_day`, or at `--time-of-day` if given, so `--time-of-day dusk --day-length 20` starts at dusk and the night comes in about ten minutes. Over the map's own `day_length_minutes`; without the flag that is the map's (0, a day that stands still, unless the map says otherwise). The clock is the sim's tick (30 a second), so a paused game does not move the sun and a recording replays under the same sky; with `--ticks-per-frame N` game time runs N times faster than the wall. **LOOK ONLY: nothing the sim or the AI sees changes, the dark hides nothing, and nothing is written back.** A dump written during a day says the time in its `day-time` header line. 0, negative, fractional or non-numeric is refused, not clamped. Without `--mapfile` the start stays noon (as `--time-of-day` does) | `protekt-game: --day-length wants whole minutes from 1 to 1440 for one full day (midnight to midnight), got 'X'; leave the flag out for a day that stands still` (exit 2) |
+| `--list-times` | none | G192: prints every `--time-of-day NAME` there is, in order, a line each and ready to paste, then the bounds of `--day-length` (`--day-length 1..1440`), and exits 0. It is what `protekt-launcher` asks | none |
 | `--edit` | -- | start in the **EDIT MODE** (G21) on the `--mapfile` map instead of a battle: no unit, nothing simulated, a free camera, the mouse as a brush (README.md, "The edit mode"). `F12` in it saves through `protekt-map save`'s writer and, if the save was kept, starts a battle on the saved file; `Esc` in it starts that battle WITHOUT saving, the edits discarded (G159; it asks first when there are any); `F12` in a battle on a map file goes back into it. The run's `--frames` count is shared by every phase. Prints `protekt-game: edit mode on FILE -- no battle, nothing simulated`, then `protekt-game: edit: <what it said>` as it says something; a capture's line ends `(WxH, edit mode)` | `protekt-game: --edit needs --mapfile FILE: the map it edits, and where it saves` (exit 2) |
 | `--ticks-per-frame` | `N` (positive) | sim ticks per frame in a scripted run (default 1); with no `--frames` it has no effect, play runs on the wall clock at 30 Hz | `protekt-game: --ticks-per-frame wants a positive number` |
 
@@ -165,7 +166,7 @@ the `wants` line (the refusal for a bad value). All refusals are exit 2 unless n
 | `--no-radar` | none | no radar (34102 pixels differ from the default at seed 42, 3 frames) | none |
 | `--no-radar-mesh` | none | keep the radar but drop its terrain wireframe (14945 pixels differ) | none |
 | `--pulse` | `PCT` (0 to 100) | hold the reticle's pulse at that percentage (1396 pixels differ at 50, seed 42, 3 frames) | `protekt-game: --pulse wants a percentage from 0 to 100` |
-| `--gpu` | `NAME` or `list` | G72: NAME picks the DRIVER first, before the Vulkan instance and so before the window's surface, then the device among that driver's devices (case-insensitive part of the name: `intel`, `llvm`). Every ICD manifest is loaded alone and asked what it exposes; the first that has a match and can enable the window's extensions is given to the loader (never chosen by file name). `list` prints every device with its driver and manifest and, indented under each, the line to paste that picks it: `--gpu "NAME"`, and a whole command that also pins the driver with `VK_ICD_FILENAMES` (G179). A device whose name an earlier one's contains gets only the second, because `--gpu` takes the first match. `*` marks the device a run with no `--gpu` picks. It needs no window. A `VK_ICD_FILENAMES` / `VK_DRIVER_FILES` you set WINS: the driver choice is skipped and the name only selects among that set's devices | `protekt-game: no Vulkan driver exposes a device matching 'NAME'; available: '...'` (exit 4); never a fallback |
+| `--gpu` | `NAME`, `list` or `check [NAME]` | G72: NAME picks the DRIVER first, before the Vulkan instance and so before the window's surface, then the device among that driver's devices (case-insensitive part of the name: `intel`, `llvm`). Every ICD manifest is loaded alone and asked what it exposes; the first that has a match and can enable the window's extensions is given to the loader (never chosen by file name). `list` prints every device with its driver and manifest and, indented under each, the line to paste that picks it: `--gpu "NAME"`, and a whole command that also pins the driver with `VK_ICD_FILENAMES` (G179). A device whose name an earlier one's contains gets only the second, because `--gpu` takes the first match. `*` marks the device a run with no `--gpu` picks. It needs no window. A `VK_ICD_FILENAMES` / `VK_DRIVER_FILES` you set WINS: the driver choice is skipped and the name only selects among that set's devices. G192: `check [NAME]` says whether that device (with no NAME, the one a run with no `--gpu` gets) can PRESENT here: [below](#can-this-device-present) | `protekt-game: no Vulkan driver exposes a device matching 'NAME'; available: '...'` (exit 4); never a fallback |
 | `--cursor` | `X Y` (integers) | **accepted and validated, and has no effect**: see [Discrepancies](#discrepancies-between-a-flags-name-or-comment-and-what-it-does) | `protekt-game: --cursor wants two numbers: pixels from the left and the top` |
 
 ### Scenario and replay
@@ -214,6 +215,29 @@ order: `--autodrive`'s W, then `--nav`, `--go`, `--map`, `--targets`, then `--di
 | `--no-sound` | none | never open the sound device. Headless runs never open one anyway, so there it changes nothing | none |
 | `--press` | `f11`, `ctrl+q` or `alt+enter` | presses that key; `ctrl+q` quits at once: `protekt-game: Ctrl+Q, so quitting at frame 0, tick 0` (exit 0). See the discrepancy note: the key is pressed on EVERY frame | `protekt-game: --press wants one of f11, ctrl+q, alt+enter` |
 
+### Can this device present
+
+`--gpu list` knows which devices there are; only a window finds out whether one can put a picture on this
+desktop. `--gpu check [NAME]` (G192) opens a HIDDEN window on the device, makes a swapchain as a game would,
+and says what happened on stdout. It needs no mission and starts no battle, and it runs in a child process,
+so a driver that crashes or hangs (60 s) is an answer too. Nothing is presented: it proves the swapchain, not
+that a person sees the frame.
+
+```
+$ protekt-game --gpu check
+OK: llvmpipe (LLVM 19.1.7, 256 bits) can present
+$ protekt-game --gpu check 1060       # a driver that refuses this session
+FAILED: NVIDIA GeForce GTX 1060: vkCreateSwapchainKHR failed: VK_ERROR_INITIALIZATION_FAILED (-3) -- the driver would not make a swapchain
+It draws without a window, so what fails is presenting to this desktop: try SDL_VIDEO_DRIVER=x11 before the command (an X11 client), or another --gpu
+[exit 4]
+$ protekt-game --gpu check nosuch
+protekt-game: --gpu check: no Vulkan device matches 'nosuch'; there are: 'llvmpipe (LLVM 19.1.7, 256 bits)'
+[exit 2]
+```
+
+The second line is there only when the device draws without a window; under X11 it names another `--gpu`
+alone. With no Vulkan at all the answer is `--gpu list`'s, and exit 4.
+
 ### Diagnostics
 
 `--log-spawns` (above), `--capture` (above) and `--gpu` (above) are the diagnostics. The line
@@ -236,8 +260,9 @@ protekt-launcher --list-gpus
 
 G191. It COMPOSES a `protekt-game` command line and runs it. It has no option of its own for the game,
 reads and writes no settings file, and starts the same every time. What it knows it learns by running the
-two binaries beside it: `protekt-map check DIR` for each `missions/*/mission.toml` (in the working
-directory, else next to the executable) and `protekt-game --gpu list`. It links SDL3 and no Vulkan.
+two binaries beside it (G192): `protekt-map missions` for the `missions/` of the working directory, else the
+one next to the executable; `protekt-game --gpu list`; and `protekt-game --list-times`. It links SDL3 and no
+Vulkan.
 
 **In the window**: up/down or `J`/`K` move, `Tab` goes from missions to devices to options, left/right
 change the option the keys are on, `Enter` launches, `X` turns the X11 client on and off, `C` prints the
@@ -259,14 +284,15 @@ protekt-launcher: no mission 'missions/atlantis'; there are: missions/contest mi
 [exit 2]
 ```
 
-`--print` runs nothing, not even the two binaries: a device's name is passed on as given, so it works on
-a machine with no Vulkan. Exit status: 0; 1 nothing to list; 2 a bad command line; 4 no window. `--list-gpus`
+`--print` opens and starts nothing. It asks `protekt-map` about a `--scenario` and `protekt-game` about a time
+of day or a day length; when the one it needs is not there to ask, it prints the line and says on stderr that
+nobody checked it. A device's name is passed on as given, so it works on a machine with no Vulkan. Exit status: 0; 1 nothing to list; 2 a bad command line; 4 no window. `--list-gpus`
 exits as `protekt-game --gpu list` does.
 
 | flag | argument | what it does | refusal |
 |---|---|---|---|
 | `--print` | none | opens no window: prints the command the selections below make | none |
-| `--list-missions` | none | opens no window: every mission, `[checks clean]` or `[REFUSED]` with the first line of `protekt-map check`'s complaint, and its `about` and `lesson` | `protekt-launcher: no missions/*/mission.toml in the working directory or next to the executable (DIR)` (exit 1) |
+| `--list-missions` | none | opens no window: every mission, `[checks clean, watchable]`, `[checks clean, not watchable]` or `[REFUSED]` with `protekt-map`'s complaint, and its `about` and `lesson` | `protekt-launcher: no mission in missions/ of the working directory or next to the executable (DIR)` (exit 1) |
 | `--list-gpus` | none | opens no window: every device, `*` on the one a run with no `--gpu` picks, and the command that picks each | the game's own complaint, with its exit code |
 | `--scenario` | `DIR` | with `--print`: the mission | `protekt-launcher: no mission 'DIR'; there are: ...` |
 | `--alien` | none | with `--print`: play the alien side | `protekt-launcher: --alien and --watch are one choice, and may be given once` |
@@ -274,8 +300,8 @@ exits as `protekt-game --gpu list` does.
 | `--fog` | none | with `--print`: fog of war on | `protekt-launcher: --fog and --no-fog are one choice, and may be given once` |
 | `--no-fog` | none | with `--print`: fog of war off | as `--fog` |
 | `--gpu` | `NAME` | with `--print`: the device, not looked up | `protekt-launcher: --gpu wants a device's name; --list-gpus prints them` |
-| `--time-of-day` | `NAME` | with `--print`: dawn, morning, noon, afternoon, dusk or night | `protekt-launcher: --time-of-day wants one of dawn, morning, noon, afternoon, dusk, night, got 'NAME'` |
-| `--day-length` | `MINUTES` | with `--print`: 1 to 1440 (the window offers eight of them) | `protekt-launcher: --day-length wants whole minutes from 1 to 1440, got 'X'` |
+| `--time-of-day` | `NAME` | with `--print`: one that `protekt-game --list-times` prints | `protekt-launcher: --time-of-day wants one of dawn, morning, noon, afternoon, dusk, night, got 'NAME'` |
+| `--day-length` | `MINUTES` | with `--print`: in the bounds `protekt-game --list-times` prints (the window offers eight) | `protekt-launcher: --day-length wants whole minutes from 1 to 1440, got 'X'` |
 | `--fullscreen` | none | with `--print`: start in full screen | none |
 | `--x11` | none | with `--print`: puts `SDL_VIDEO_DRIVER=x11` before the command | none |
 
@@ -344,6 +370,7 @@ protekt-map [--seed N] [--size N] [--chunk CX CY]
 protekt-map gen --seed N [--size N] [--out PATH]
 protekt-map draw MAP.map [--out PATH.png]
 protekt-map check MAP.map|DIR
+protekt-map missions [DIR]
 protekt-map save MAP.map [--out PATH]
 protekt-map scenario [--out PATH]
 ```
@@ -377,6 +404,22 @@ blue-black, named places boxed yellow, spawns as a green (player) or red (enemy)
 ring (the in-game map's and the radar's mark for one). `check` loads a map and prints what it holds.
 G175: `check DIR` reads a MISSION DIRECTORY as a battle would, refuses what a battle would refuse
 (exit 2), and says what each side's doctrine is: [the doctrine](#the-doctrine-which-plan-next).
+G192: it says what the game will do with the mission too: `watchable: yes`, or `watchable: no (WHY)` with
+the game's own refusal of `--watch`; and `layouts: a, b`, the names `--layout` takes, when its plan has
+`[script.layouts.NAME]` (a plan with a script a side says whose: `layouts: a, b ([script.alien])`).
+
+`missions [DIR]` (G192; DIR is `missions` when it is left out) lists every directory in DIR the game can
+play, a line each on stdout: its name, the `about` of its `mission.toml`, and `watchable` or `not watchable`,
+two blanks between them. A mission needs no `mission.toml`: its line says `(no mission.toml)`. A directory
+with a `map.map` or a `mission.toml` that `check` refuses is not listed; the refusal is a line on stderr.
+Exit 0; 1 when there is nothing to list; 2 when DIR cannot be read. What it passes is what `check` passes:
+a script's points are still held to the ground when the battle opens.
+
+```
+$ protekt-map missions
+contest  Both sides build, attack, are beaten back, and come again.  watchable
+easy  The alien stands up a small economy beside its base, keeps two scavengers digging, and does not attack.  watchable
+```
 
 `save` (G20) loads a map and writes it back: THE ROUND TRIP the editor is built on. A file in canonical
 form -- what `gen` and `save` write, and what the Proving Ground is -- comes back byte for byte and

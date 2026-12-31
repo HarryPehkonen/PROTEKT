@@ -36,7 +36,7 @@ std::vector<Tool> tools() {
         {"protekt-map",
          PROTEKT_MAP,
          {"src/app/map_cli.cpp"},
-         {"gen", "draw", "check", "save", "scenario"}},
+         {"gen", "draw", "check", "missions", "save", "scenario"}},
         {"protekt-sim", PROTEKT_SIM, {"src/app/cli.cpp"}, {}},
         {"protekt-game", PROTEKT_GAME, {"src/app/game.cpp"}, {}},
         {"protekt-framecost",
@@ -162,6 +162,9 @@ TEST(Help, TheHelpNamesEveryOptionTheParserAccepts) {
             }
         }
         vocabulary.erase("--help");
+        if (tool.name == "protekt-launcher") {
+            vocabulary.erase("--list-times"); // it says this to protekt-game (G192)
+        }
         for (const std::string& option : vocabulary) {
             EXPECT_TRUE(names.contains(option))
                 << tool.name << "'s parser accepts '" << option << "' but --help does not name it";

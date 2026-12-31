@@ -4,9 +4,10 @@
 //
 // SDL3 only, and no protekt library: a device picker that needs a working Vulkan is useless exactly
 // when Vulkan is what is broken. So what it knows of missions and devices it learns by RUNNING the
-// two binaries beside it -- `protekt-map check DIR` and `protekt-game --gpu list` -- and reading
-// what they say. `--print`, `--list-missions` and `--list-gpus` are the same answers as plain text,
-// with no window, and are what the gate tests (tests/test_launcher.cpp).
+// two binaries beside it -- `protekt-map missions DIR`, `protekt-game --gpu list` and
+// `protekt-game --list-times` -- and reading what they say. `--print`, `--list-missions` and
+// `--list-gpus` are the same answers as plain text, with no window, and are what the gate tests
+// (tests/test_launcher.cpp).
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -32,6 +33,7 @@
 
 #include "protekt/app/args.hpp"
 #include "protekt/app/help.hpp"
+#include "protekt/app/mission_text.hpp"
 #include "protekt/rng.hpp"
 #include "protekt/version.hpp"
 
@@ -40,6 +42,8 @@ namespace {
 namespace fs = std::filesystem;
 using protekt::app::HelpPage;
 using protekt::app::OptionSpec;
+using protekt::app::plain;
+using protekt::app::quoted_value;
 
 // ================================ the command line ================================
 
@@ -58,11 +62,6 @@ struct Choice {
     bool fullscreen = false;
     bool x11 = false;
 };
-
-// No binary LISTS these values, so they are written down here; the test asks the game to take each.
-constexpr std::array<std::string_view, 6> kTimesOfDay{"dawn",      "morning", "noon",
-                                                      "afternoon", "dusk",    "night"};
-constexpr int kLongestDay = 1440;
 
 /// A command as it is run, and (`line`) as it is typed.
 struct Command {
@@ -99,7 +98,7 @@ Command compose(const std::string& game, const Choice& choice) {
     if (!choice.time_of_day.empty()) {
         add("--time-of-day", choice.time_of_day);
     }
-    if (choice.day_length > 0) {
+    if (choice.day_length != 0) {
         add("--day-length", std::to_string(choice.day_length));
     }
     if (choice.fullscreen) {
@@ -269,152 +268,156 @@ Answer ask(std::vector<std::string> words) {
 
 std::string first_line(const std::string& text) { return text.substr(0, text.find('\n')); }
 
-/// Printable ASCII, which is all the font has: any other character is one `?`.
-std::string plain(std::string_view text) {
-    std::string out;
-    for (const char c : text) {
-        const auto byte = static_cast<unsigned char>(c);
-        if (byte >= ' ' && byte <= '~') {
-            out += c;
-        } else if (c == '\t') {
-            out += ' ';
-        } else if (byte >= 0xC0 || byte < 0x80) { // not the rest of a character already marked
-            out += '?';
-        }
-    }
-    return out;
-}
-
 // ================================ missions ================================
-
-enum class Verdict : std::uint8_t { Clean, Refused, Unchecked };
 
 struct Mission {
     std::string path{}; ///< what `--scenario` is given
     std::string text{}; ///< `about`, then `lesson`
-    Verdict verdict = Verdict::Unchecked;
-    std::string complaint{}; ///< the first line `protekt-map check` said against it
+    bool watchable = false;
+    std::string complaint{}; ///< why the game refuses it; empty when it does not
 };
 
-std::string_view trimmed(std::string_view text) {
-    const std::size_t from = text.find_first_not_of(" \t\r");
-    return from == std::string_view::npos
-               ? std::string_view{}
-               : text.substr(from, text.find_last_not_of(" \t\r") - from + 1);
+struct Missions {
+    std::vector<Mission> list{};
+    std::string failure{}; ///< why protekt-map could not be asked, when it could not
+};
+
+/// The mission's prose from its own file, else what the listing said of it.
+std::string mission_text(const fs::path& directory, std::string_view listed) {
+    std::ifstream file(directory / "mission.toml");
+    const protekt::app::MissionText text = protekt::app::read_mission_text(file);
+    const std::string both
+        = text.about + (text.about.empty() || text.lesson.empty() ? "" : " ") + text.lesson;
+    return both.empty() ? plain(listed) : both;
 }
 
-/// The string that opens `text`, its escapes undone; empty when it is not a string.
-std::string quoted_value(std::string_view text) {
-    std::string value;
-    if (!text.starts_with('"')) {
-        return value;
-    }
-    for (std::size_t i = 1; i < text.size() && text[i] != '"'; ++i) {
-        if (text[i] == '\\' && i + 1 < text.size()) {
-            ++i;
-            value += text[i] == 'n' || text[i] == 't' ? ' ' : text[i];
-        } else {
-            value += text[i];
-        }
-    }
-    return value;
-}
-
-/// `about` and `lesson` of the file's `[mission]`, on one line. Only that much of the format is
-/// read: whether the file is RIGHT is what `protekt-map check` says.
-std::string read_mission_text(const fs::path& file) {
-    constexpr std::string_view kBlock = "\"\"\"";
-    std::ifstream in(file);
-    std::string about;
-    std::string lesson;
-    bool ours = false;
-    bool in_block = false;
-    std::string raw;
-    while (std::getline(in, raw)) {
-        const std::string_view line = trimmed(raw);
-        if (in_block) {
-            in_block = line.find(kBlock) == std::string_view::npos;
-            continue;
-        }
-        if (line.starts_with('[')) {
-            ours = line.starts_with("[mission]");
-            continue;
-        }
-        const std::size_t equals = line.find('=');
-        if (line.starts_with('#') || equals == std::string_view::npos) {
-            continue;
-        }
-        const std::string_view key = trimmed(line.substr(0, equals));
-        const std::string_view value = trimmed(line.substr(equals + 1));
-        if (value.starts_with(kBlock)) {
-            in_block = value.find(kBlock, kBlock.size()) == std::string_view::npos;
-            continue;
-        }
-        if (ours && key == "about") {
-            about = quoted_value(value);
-        } else if (ours && key == "lesson") {
-            lesson = quoted_value(value);
-        }
-    }
-    return plain(about + (about.empty() || lesson.empty() ? "" : " ") + lesson);
-}
-
-/// Every `DIR/mission.toml` in `folder`, by name.
-std::vector<Mission> missions_in(const fs::path& folder) {
-    std::vector<Mission> found;
-    std::error_code failed;
+/// The missions of `folder`, by name, as `protekt-map missions` has them: a row of its stdout,
+/// `NAME  ABOUT  watchable`, is one the game can play, and a line of its stderr,
+/// `protekt-map: FOLDER/NAME: WHY`, one that it refuses.
+Missions missions_in(const fs::path& folder) {
+    constexpr std::string_view kGap = "  ";
+    Missions found;
     std::error_code ignored;
-    for (fs::directory_iterator it(folder, failed); !failed && it != fs::directory_iterator{};
-         it.increment(failed)) {
-        const fs::path settings = it->path() / "mission.toml";
-        if (fs::is_regular_file(settings, ignored)) {
-            Mission mission;
-            mission.path = near(it->path());
-            mission.text = read_mission_text(settings);
-            found.push_back(std::move(mission));
+    if (!fs::is_directory(folder, ignored)) {
+        return found;
+    }
+    const Answer answer = ask({near(beside() / "protekt-map"), "missions", near(folder)});
+    if (!answer.failure.empty()) {
+        found.failure = answer.failure;
+        return found;
+    }
+    std::istringstream rows(answer.out);
+    std::string line;
+    while (std::getline(rows, line)) {
+        const std::size_t name = line.find(kGap);
+        const std::size_t last = line.rfind(kGap);
+        if (name == std::string::npos || last <= name) {
+            continue;
+        }
+        const fs::path directory = folder / line.substr(0, name);
+        found.list.push_back(
+            {near(directory),
+             mission_text(directory, std::string_view{line}.substr(name + 2, last - name - 2)),
+             line.substr(last + kGap.size()) == "watchable",
+             {}});
+    }
+    const std::string prefix
+        = "protekt-map: " + (fs::path{near(folder)}.lexically_normal() / "").string();
+    std::istringstream refusals(answer.err);
+    while (std::getline(refusals, line)) {
+        const std::size_t colon = line.find(": ", std::min(prefix.size(), line.size()));
+        if (line.starts_with(prefix) && colon != std::string::npos) {
+            const fs::path directory = folder / line.substr(prefix.size(), colon - prefix.size());
+            found.list.push_back(
+                {near(directory), mission_text(directory, ""), false, plain(line)});
         }
     }
-    std::ranges::sort(found, {}, &Mission::path);
+    if (found.list.empty() && answer.code != 0 && answer.code != 1) { // 1: there are none
+        found.failure = "protekt-map missions: exit " + std::to_string(answer.code) + ": "
+                        + plain(first_line(answer.err));
+    }
+    std::ranges::sort(found.list, {}, &Mission::path);
     return found;
 }
 
 /// The missions of the working directory, else those next to the executable.
-std::vector<Mission> find_missions() {
+Missions find_missions() {
     std::error_code ignored;
-    std::vector<Mission> found = missions_in(fs::current_path(ignored) / "missions");
-    return found.empty() ? missions_in(beside() / "missions") : found;
+    Missions found = missions_in(fs::current_path(ignored) / "missions");
+    return found.list.empty() && found.failure.empty() ? missions_in(beside() / "missions") : found;
 }
 
-std::string no_missions() {
-    return "no missions/*/mission.toml in the working directory or next to the executable ("
-           + beside().string() + ")";
+std::string no_missions(const Missions& missions) {
+    return missions.failure.empty()
+               ? "no mission in missions/ of the working directory or next to the executable ("
+                     + beside().string() + ")"
+               : "the missions are not known: " + missions.failure;
 }
 
-void check_mission(Mission& mission) {
-    const Answer answer = ask({near(beside() / "protekt-map"), "check", mission.path});
-    if (!answer.failure.empty()) {
-        mission.complaint = plain(answer.failure);
-        return;
+std::string_view verdict_text(const Mission& mission) {
+    if (!mission.complaint.empty()) {
+        return "REFUSED";
     }
-    mission.verdict = answer.code == 0 ? Verdict::Clean : Verdict::Refused;
-    if (mission.verdict == Verdict::Refused) {
-        mission.complaint = plain(first_line(answer.err.empty() ? answer.out : answer.err));
-        if (mission.complaint.empty()) {
-            mission.complaint = "protekt-map check: exit " + std::to_string(answer.code);
+    return mission.watchable ? "checks clean, watchable" : "checks clean, not watchable";
+}
+
+// ================================ times ================================
+
+/// What `--time-of-day` and `--day-length` take, as `protekt-game --list-times` says.
+struct Times {
+    std::vector<std::string> names{};
+    int shortest_day = 1;
+    int longest_day = 0;
+    std::string failure{}; ///< why the game could not be asked, when it could not
+};
+
+Times find_times() {
+    constexpr std::string_view kName = "--time-of-day ";
+    constexpr std::string_view kDay = "--day-length ";
+    constexpr std::string_view kTo = "..";
+    Times times;
+    const Answer answer = ask({game_program(), "--list-times"});
+    std::istringstream in(answer.out);
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::string_view row{line};
+        if (row.starts_with(kName)) {
+            times.names.emplace_back(row.substr(kName.size()));
+        } else if (const std::size_t to = row.find(kTo);
+                   row.starts_with(kDay) && to != std::string_view::npos
+                   && (!protekt::app::parse_number(row.substr(kDay.size(), to - kDay.size()),
+                                                   times.shortest_day)
+                       || !protekt::app::parse_number(row.substr(to + kTo.size()),
+                                                      times.longest_day))) {
+            times.longest_day = 0;
         }
     }
+    if (!answer.failure.empty()) {
+        times.failure = answer.failure;
+    } else if (answer.code != 0 || times.names.empty() || times.longest_day < times.shortest_day) {
+        times.failure = game_program() + " --list-times: exit " + std::to_string(answer.code)
+                        + ", and no list";
+    }
+    return times;
 }
 
-std::string_view verdict_text(Verdict verdict) {
-    switch (verdict) {
-    case Verdict::Clean:
-        return "checks clean";
-    case Verdict::Refused:
-        return "REFUSED";
-    case Verdict::Unchecked:
-        break;
+/// Why the game would refuse the light that is chosen; empty when it would not.
+std::string light_refusal(const Choice& choice, const Times& times) {
+    if (!choice.time_of_day.empty()
+        && std::ranges::find(times.names, choice.time_of_day) == times.names.end()) {
+        std::string names;
+        for (const std::string& name : times.names) {
+            names += (names.empty() ? "" : ", ") + name;
+        }
+        return "--time-of-day wants one of " + names + ", got '" + choice.time_of_day + "'";
     }
-    return "not checked";
+    if (choice.day_length != 0
+        && (choice.day_length < times.shortest_day || choice.day_length > times.longest_day)) {
+        return "--day-length wants whole minutes from " + std::to_string(times.shortest_day)
+               + " to " + std::to_string(times.longest_day) + ", got '"
+               + std::to_string(choice.day_length) + "'";
+    }
+    return {};
 }
 
 // ================================ devices ================================
@@ -519,8 +522,8 @@ bool wayland_session() {
 constexpr std::array<OptionSpec, 13> kOptions{{
     {"--print", "", "open no window: print the command line the selections below make, and exit"},
     {"--list-missions", "",
-     "open no window: print every missions/*/mission.toml, what protekt-map check says of it, and "
-     "its description"},
+     "open no window: print every mission protekt-map missions lists in missions/, whether it can "
+     "be watched, and its description; one that is refused is there with the reason"},
     {"--list-gpus", "",
      "open no window: print the devices protekt-game --gpu list names, each with the command that "
      "picks it; exits as that command does"},
@@ -530,8 +533,9 @@ constexpr std::array<OptionSpec, 13> kOptions{{
     {"--fog", "", "with --print: fog of war on, whatever the mission says"},
     {"--no-fog", "", "with --print: fog of war off"},
     {"--gpu", "NAME", "with --print: the Vulkan device, by name; not looked up, so it needs none"},
-    {"--time-of-day", "NAME", "with --print: dawn|morning|noon|afternoon|dusk|night"},
-    {"--day-length", "MINUTES", "with --print: minutes of play for one day, 1 to 1440"},
+    {"--time-of-day", "NAME", "with --print: a name protekt-game --list-times prints"},
+    {"--day-length", "MINUTES",
+     "with --print: minutes of play for one day, in the bounds protekt-game --list-times prints"},
     {"--fullscreen", "", "with --print: start in full screen"},
     {"--x11", "",
      "with --print: the game as an X11 client, SDL_VIDEO_DRIVER=x11 in its environment (on Wayland "
@@ -553,14 +557,13 @@ constexpr HelpPage kHelp{
 constexpr std::string_view kName = "protekt-launcher: ";
 
 int list_missions() {
-    std::vector<Mission> missions = find_missions();
-    if (missions.empty()) {
-        std::cerr << kName << no_missions() << '\n';
+    const Missions missions = find_missions();
+    if (missions.list.empty()) {
+        std::cerr << kName << no_missions(missions) << '\n';
         return 1;
     }
-    for (Mission& mission : missions) {
-        check_mission(mission);
-        std::cout << mission.path << "  [" << verdict_text(mission.verdict) << "]\n";
+    for (const Mission& mission : missions.list) {
+        std::cout << mission.path << "  [" << verdict_text(mission) << "]\n";
         for (const std::string* text : {&mission.complaint, &mission.text}) {
             if (!text->empty()) {
                 std::cout << "    " << *text << '\n';
@@ -618,21 +621,16 @@ void read_value(std::string_view flag, std::string_view value, Request& request)
         choice.mission = std::string{value};
     } else if (flag == "--gpu") {
         choice.gpu = std::string{value};
-        if (value.empty() || value == "list") {
+        if (value.empty() || value == "list" || value == "check") {
             request.error = "--gpu wants a device's name; --list-gpus prints them";
         }
     } else if (flag == "--time-of-day") {
         choice.time_of_day = std::string{value};
-        if (std::ranges::find(kTimesOfDay, value) == kTimesOfDay.end()) {
-            request.error
-                = "--time-of-day wants one of dawn, morning, noon, afternoon, dusk, night, "
-                  "got '"
-                  + std::string{value} + "'";
+        if (value.empty()) {
+            request.error = "--time-of-day wants a name; protekt-game --list-times prints them";
         }
-    } else if (!protekt::app::parse_number(value, choice.day_length) || choice.day_length < 1
-               || choice.day_length > kLongestDay) {
-        request.error = "--day-length wants whole minutes from 1 to " + std::to_string(kLongestDay)
-                        + ", got '" + std::string{value} + "'";
+    } else if (!protekt::app::parse_number(value, choice.day_length) || choice.day_length == 0) {
+        request.error = "--day-length wants whole minutes, got '" + std::string{value} + "'";
     }
 }
 
@@ -699,32 +697,50 @@ Request read_words(std::span<char* const> words) {
     return request;
 }
 
-/// `--print`: runs nothing at all, so it works where the game would not.
+/// `--print`: asks what it needs to check the selections and starts no game. It works where the
+/// game would not, so what nobody is there to answer for is printed as it was given, and it says
+/// so.
 int print_command(Choice choice) {
+    const auto unchecked = [](std::string_view flag, const std::string& why) {
+        std::cerr << kName << flag << " is not checked: " << why << '\n';
+    };
     if (!choice.mission.empty()) {
         fs::path wanted = fs::path{choice.mission}.lexically_normal();
         if (!wanted.has_filename()) {
             wanted = wanted.parent_path(); // `missions/easy/`
         }
-        const std::vector<Mission> missions = find_missions();
-        const auto found = std::ranges::find_if(missions, [&](const Mission& mission) {
+        const Missions missions = find_missions();
+        const auto found = std::ranges::find_if(missions.list, [&](const Mission& mission) {
             return fs::path{mission.path}.lexically_normal() == wanted
                    || near(wanted) == mission.path;
         });
-        if (found == missions.end()) {
+        if (found != missions.list.end()) {
+            choice.mission = found->path;
+        } else if (!missions.failure.empty()) {
+            unchecked("--scenario", missions.failure);
+            choice.mission = wanted.string();
+        } else {
             std::cerr << kName << "no mission '" << choice.mission << "'; ";
-            if (missions.empty()) {
-                std::cerr << no_missions();
+            if (missions.list.empty()) {
+                std::cerr << no_missions(missions);
             } else {
                 std::cerr << "there are:";
-                for (const Mission& mission : missions) {
+                for (const Mission& mission : missions.list) {
                     std::cerr << ' ' << mission.path;
                 }
             }
             std::cerr << '\n';
             return 2;
         }
-        choice.mission = found->path;
+    }
+    if (!choice.time_of_day.empty() || choice.day_length != 0) {
+        const Times times = find_times();
+        if (!times.failure.empty()) {
+            unchecked("the light", times.failure);
+        } else if (const std::string why = light_refusal(choice, times); !why.empty()) {
+            std::cerr << kName << why << '\n';
+            return 2;
+        }
     }
     std::cout << line_of(compose(game_program(), choice)).whole() << '\n';
     return 0;
@@ -1006,19 +1022,32 @@ struct Option {
 enum OptionRow : std::uint8_t { kSide, kFog, kLight, kDay, kFull, kX11, kOptionRows };
 enum class Column : std::uint8_t { Missions, Devices, Options };
 
-/// The day lengths offered: a few, because the row is stepped through. The command line takes any.
-constexpr std::array<int, 8> kDayLengths{1, 5, 10, 20, 30, 60, 120, kLongestDay};
+/// The day lengths offered: a few, because the row is stepped through, and the longest there is.
+/// The command line takes any. None when the game did not say what it takes.
+std::vector<int> day_lengths(const Times& times) {
+    std::vector<int> days;
+    if (!times.failure.empty()) {
+        return days;
+    }
+    for (const int minutes : {1, 5, 10, 20, 30, 60, 120}) {
+        if (minutes >= times.shortest_day && minutes < times.longest_day) {
+            days.push_back(minutes);
+        }
+    }
+    days.push_back(times.longest_day);
+    return days;
+}
 
-std::vector<Option> make_options() {
+std::vector<Option> make_options(const Times& times, const std::vector<int>& days) {
     std::vector<Option> options(kOptionRows);
     options.at(kSide) = {"SIDE", {"human", "alien", "watch"}};
     options.at(kFog) = {"FOG", {"the mission's", "on", "off"}};
     options.at(kLight) = {"TIME OF DAY", {"the map's"}};
-    for (const std::string_view name : kTimesOfDay) {
-        options.at(kLight).values.emplace_back(name);
+    for (const std::string& name : times.names) {
+        options.at(kLight).values.push_back(plain(name));
     }
     options.at(kDay) = {"DAY LENGTH", {"the map's"}};
-    for (const int minutes : kDayLengths) {
+    for (const int minutes : days) {
         options.at(kDay).values.push_back(std::to_string(minutes) + " min");
     }
     options.at(kFull) = {"FULLSCREEN", {"off", "on"}};
@@ -1035,10 +1064,10 @@ struct Failure {
 
 class Launcher {
 public:
-    Launcher(SDL_Window* window, SDL_Renderer* renderer, std::vector<Mission> missions,
-             Devices devices)
+    Launcher(SDL_Window* window, SDL_Renderer* renderer, Missions missions, Devices devices,
+             Times times)
         : window_{window}, renderer_{renderer}, canvas_{renderer}, missions_{std::move(missions)},
-          devices_{std::move(devices)}, wayland_{wayland_session()} {}
+          devices_{std::move(devices)}, times_{std::move(times)}, wayland_{wayland_session()} {}
 
     int run() {
         if (!canvas_.ready()) {
@@ -1082,8 +1111,8 @@ private:
 
     [[nodiscard]] Choice choice() const {
         Choice choice;
-        if (!missions_.empty()) {
-            choice.mission = missions_.at(mission_row_).path;
+        if (!missions_.list.empty()) {
+            choice.mission = missions_.list.at(mission_row_).path;
         }
         choice.side = static_cast<Side>(options_.at(kSide).at);
         choice.fog = static_cast<Fog>(options_.at(kFog).at);
@@ -1091,10 +1120,10 @@ private:
             choose(choice, *chosen);
         }
         if (const std::size_t at = options_.at(kLight).at; at > 0) {
-            choice.time_of_day = std::string{kTimesOfDay.at(at - 1)};
+            choice.time_of_day = times_.names.at(at - 1);
         }
         if (const std::size_t at = options_.at(kDay).at; at > 0) {
-            choice.day_length = kDayLengths.at(at - 1);
+            choice.day_length = days_.at(at - 1);
         }
         choice.fullscreen = options_.at(kFull).at == 1;
         choice.x11 = options_.at(kX11).at == 1;
@@ -1184,7 +1213,7 @@ private:
 
     void move(int by) {
         if (column_ == Column::Missions) {
-            mission_row_ = stepped(mission_row_, by, missions_.size());
+            mission_row_ = stepped(mission_row_, by, missions_.list.size());
         } else if (column_ == Column::Options) {
             option_row_ = stepped(option_row_, by, options_.size());
         } else {
@@ -1404,26 +1433,26 @@ private:
 
     void draw_missions(const Box& column) {
         const Box box = draw_heading(column, "MISSIONS", Column::Missions);
-        if (missions_.empty()) {
-            draw_small(box.x, box.y, box.w, kInk, no_missions(), 6);
+        if (missions_.list.empty()) {
+            draw_small(box.x, box.y, box.w, kInk, no_missions(missions_), 6);
             return;
         }
         const int small = scale_.font(1);
         const int name = kCell * scale_.font(2);
         const int pad = scale_.px(8);
         const int height = 2 * pad + name + scale_.px(7) + 2 * kCell * small + scale_.px(4);
-        const Rows rows
-            = scroll(box, height + scale_.px(2), missions_.size(), mission_row_, first_mission_);
+        const Rows rows = scroll(box, height + scale_.px(2), missions_.list.size(), mission_row_,
+                                 first_mission_);
         for (std::size_t i = rows.first; i < rows.end; ++i) {
-            const Mission& mission = missions_.at(i);
+            const Mission& mission = missions_.list.at(i);
             const int y = box.y + static_cast<int>(i - rows.first) * (height + scale_.px(2));
             if (i == mission_row_) {
                 draw_selection({box.x, y, rows.width, height}, column_ == Column::Missions);
             }
             const int x = box.x + scale_.px(16);
             const int inner = rows.width - scale_.px(28);
-            const bool clean = mission.verdict == Verdict::Clean;
-            const std::string_view verdict = verdict_text(mission.verdict);
+            const bool clean = mission.complaint.empty();
+            const std::string_view verdict = verdict_text(mission);
             const int verdict_width = static_cast<int>(verdict.size()) * kCell * small;
             canvas_.text(x + inner - verdict_width, y + pad + (name - kCell * small) / 2, small,
                          clean ? kDim : kInk, verdict);
@@ -1502,8 +1531,11 @@ private:
             text = options_.at(kX11).at == 1
                        ? "X11 client: around NVIDIA's driver refusing Wayland."
                        : "NVIDIA's driver may refuse this Wayland session: X = X11 client.";
-        } else if (!missions_.empty() && missions_.at(mission_row_).verdict == Verdict::Refused) {
+        } else if (!missions_.list.empty() && !missions_.list.at(mission_row_).complaint.empty()) {
             text = "This mission is REFUSED: the game will not start it.";
+        } else if (!missions_.list.empty() && !missions_.list.at(mission_row_).watchable
+                   && options_.at(kSide).at == static_cast<std::size_t>(Side::Watch)) {
+            text = "This mission scripts one side: the game will not watch it.";
         }
         draw_name(x, y, width, kInk, text);
     }
@@ -1611,9 +1643,11 @@ private:
     Stars stars_{};
     Scale scale_{1.0};
 
-    std::vector<Mission> missions_;
+    Missions missions_;
     Devices devices_;
-    std::vector<Option> options_ = make_options();
+    Times times_;
+    std::vector<int> days_ = day_lengths(times_);
+    std::vector<Option> options_ = make_options(times_, days_);
     std::string game_program_ = game_program();
     bool wayland_;
 
@@ -1661,10 +1695,9 @@ int open_window() {
             code = no_window();
         } else {
             SDL_SetWindowMinimumSize(window.get(), 640, 360);
-            std::vector<Mission> missions = find_missions();
-            std::ranges::for_each(missions, check_mission);
-            code
-                = Launcher{window.get(), renderer.get(), std::move(missions), find_devices()}.run();
+            code = Launcher{window.get(), renderer.get(), find_missions(), find_devices(),
+                            find_times()}
+                       .run();
         }
     }
     SDL_Quit();
