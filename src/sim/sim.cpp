@@ -88,6 +88,20 @@ const Unit* find_const(const std::vector<Unit>& units, UnitId id) noexcept {
     return unit.id == id ? &unit : nullptr;
 }
 
+/// G180: `unit` is told to step aside: by an order, or (G190) by a producer whose door it is on.
+void tell_aside(Unit& unit, const orders::StepAside& told) noexcept {
+    // A turret already on its way down was told so by somebody: it stays down.
+    const bool redeploy
+        = unit.aside.redeploy || (unit.kind == UnitKind::DeployedTurret && unit.deploy_ticks == 0);
+    unit.aside = Aside{
+        true,
+        redeploy,
+        TileXY{static_cast<std::uint8_t>(told.tile_x), static_cast<std::uint8_t>(told.tile_y)},
+        TileXY{static_cast<std::uint8_t>(told.site_x), static_cast<std::uint8_t>(told.site_y)},
+        static_cast<std::uint8_t>(told.site_width),
+        static_cast<std::uint8_t>(told.site_height)};
+}
+
 /// The unit an order shoots at, if its kind has one that must be a living enemy.
 const UnitId* order_target(const Order& order) noexcept {
     if (const auto* attack = std::get_if<orders::Attack>(&order.payload)) {
@@ -834,17 +848,7 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         break;
     case OrderKind::StepAside:
         if (const auto* o = std::get_if<orders::StepAside>(&order.payload)) {
-            // G180. A turret already on its way down was told so by somebody: it stays down.
-            const bool redeploy
-                = unit.aside.redeploy
-                  || (unit.kind == UnitKind::DeployedTurret && unit.deploy_ticks == 0);
-            unit.aside = Aside{
-                true,
-                redeploy,
-                TileXY{static_cast<std::uint8_t>(o->tile_x), static_cast<std::uint8_t>(o->tile_y)},
-                TileXY{static_cast<std::uint8_t>(o->site_x), static_cast<std::uint8_t>(o->site_y)},
-                static_cast<std::uint8_t>(o->site_width),
-                static_cast<std::uint8_t>(o->site_height)};
+            tell_aside(unit, *o);
         }
         break;
     case OrderKind::Jump:
@@ -1528,25 +1532,11 @@ void refuse_order(Unit& unit) noexcept {
     return UnitId{};
 }
 
-/// Where a producer's new unit of `kind` appears: the producer's own tile when it is free,
-/// otherwise the first free tile on growing square rings, to `kBuildSpawnRadiusTiles`. G185: FREE
-/// is ground a unit may stand on (`standable`) with the two kinds' `clearance` kept from every
-/// living unit -- where each really stands, not the tile it is on. `{-1, -1}` means the yard is
-/// full: no build, and no ore spent.
-Coord builder_spot(std::uint64_t seed, const std::vector<Unit>& units, UnitKind kind, Fixed fx,
-                   Fixed fy) noexcept {
+/// The first tile `accept` takes of a producer's yard: its own tile, then growing square rings,
+/// rows in order, to `kBuildSpawnRadiusTiles`; `{-1, -1}` when it takes none.
+template <class Accept> Coord yard_where(Fixed fx, Fixed fy, Accept accept) {
     const TileXY home = tile_of(fx, fy);
-    const auto free_tile = [seed, &units, kind](int tx, int ty) {
-        if (!standable(seed, units, tx, ty)) {
-            return false;
-        }
-        return std::none_of(units.begin(), units.end(), [&](const Unit& unit) {
-            const std::int64_t keep = clearance(kind, unit.kind);
-            return unit.alive
-                   && dist2(Fixed::from_int(tx), Fixed::from_int(ty), unit.x, unit.y) < keep * keep;
-        });
-    };
-    if (free_tile(home.x, home.y)) {
+    if (accept(home.x, home.y)) {
         return Coord{home.x, home.y};
     }
     for (int r = 1; r <= kBuildSpawnRadiusTiles; ++r) {
@@ -1554,13 +1544,35 @@ Coord builder_spot(std::uint64_t seed, const std::vector<Unit>& units, UnitKind 
             for (int tx = home.x - r; tx <= home.x + r; ++tx) {
                 const bool on_ring
                     = ty == home.y - r || ty == home.y + r || tx == home.x - r || tx == home.x + r;
-                if (on_ring && free_tile(tx, ty)) {
+                if (on_ring && accept(tx, ty)) {
                     return Coord{tx, ty};
                 }
             }
         }
     }
     return Coord{-1, -1};
+}
+
+/// Whether `unit` stands too near tile (`tx`, `ty`) for a new unit of `kind` to appear there:
+/// nearer than the two kinds' `clearance` (G185), from where it really stands, not the tile it is
+/// on.
+[[nodiscard]] bool holds_door(const Unit& unit, UnitKind kind, int tx, int ty) noexcept {
+    const std::int64_t keep = clearance(kind, unit.kind);
+    return unit.alive
+           && dist2(Fixed::from_int(tx), Fixed::from_int(ty), unit.x, unit.y) < keep * keep;
+}
+
+/// Where a producer's new unit of `kind` appears: the first tile of its yard (`yard_where`) that is
+/// FREE: ground a unit may stand on (`standable`) that nobody holds (`holds_door`). `{-1, -1}`
+/// means the yard is full.
+Coord builder_spot(std::uint64_t seed, const std::vector<Unit>& units, UnitKind kind, Fixed fx,
+                   Fixed fy) noexcept {
+    return yard_where(fx, fy, [seed, &units, kind](int tx, int ty) {
+        return standable(seed, units, tx, ty)
+               && std::none_of(units.begin(), units.end(), [kind, tx, ty](const Unit& unit) {
+                      return holds_door(unit, kind, tx, ty);
+                  });
+    });
 }
 
 /// A unit as `create` makes one, for the one path that adds a unit after the battle has started:
@@ -1632,6 +1644,169 @@ void place_building(std::vector<Unit>& units, std::vector<Scrap>& scraps, std::u
     }
 }
 
+/// G190: what a producer's step reads that is not the units: whose hands are where, and who
+/// listens.
+struct Yard {
+    std::uint64_t seed{};
+    std::span<const PlacedVolume> volumes;
+    std::uint32_t tick{};
+    UnitId driven{};
+    const DoorSink* sink{nullptr};
+};
+
+/// G190: the door a producer could have, or (`block` set) why it can have none: `blocker` holds
+/// `at`, on `door`.
+struct DoorReading {
+    SiteBlock block{SiteBlock::Ground};
+    UnitId blocker{};
+    TileXY at{};
+    TileXY door{};
+    Footprint ground{};
+    std::vector<Swept> sweep;
+};
+
+/// How many doors a search asks the way out of (each a few plans of the route) before it gives up.
+constexpr int kDoorsAsked = 4;
+
+/// One door: who holds it, and where each of them would go.
+[[nodiscard]] DoorReading read_door(const std::vector<Unit>& units, Side side, UnitKind kind,
+                                    int tx, int ty, const Yard& yard) {
+    DoorReading out;
+    out.block = SiteBlock::None;
+    out.door = TileXY{static_cast<std::uint8_t>(tx), static_cast<std::uint8_t>(ty)};
+    // A unit appears on its tile's CORNER, so the ground it takes is the four tiles that meet
+    // there.
+    const int left = std::max(tx - 1, 0);
+    const int top = std::max(ty - 1, 0);
+    out.ground = Footprint{left, top, tx - left + 1, ty - top + 1};
+    std::vector<const Unit*> friends;
+    for (const Unit& unit : units) { // ascending id: the first of a kind is the one named
+        if (!holds_door(unit, kind, tx, ty)) {
+            continue;
+        }
+        const SiteBlock block = block_of(unit, side, yard.driven);
+        if (block == SiteBlock::None) {
+            friends.push_back(&unit);
+        } else if (out.block == SiteBlock::None || block < out.block) {
+            out.block = block;
+            out.blocker = unit.id;
+            out.at = tile_of(unit.x, unit.y);
+        }
+    }
+    if (out.block != SiteBlock::None) {
+        return out;
+    }
+    for (const Unit* unit : friends) {
+        const std::optional<TileXY> to = unit->aside.walking
+                                             ? std::optional<TileXY>{unit->aside.tile}
+                                             : tile_beside(yard.seed, units, yard.volumes, *unit,
+                                                           out.ground, nullptr, out.sweep);
+        const TileXY from = tile_of(unit->x, unit->y);
+        if (!to.has_value()) {
+            out.block = SiteBlock::NoRoom;
+            out.blocker = unit->id;
+            out.at = from;
+            return out;
+        }
+        out.sweep.push_back(Swept{unit->id, from, *to});
+    }
+    return out;
+}
+
+/// The nearest door of the yard whose holders can all step aside; with none, why the nearest cannot
+/// be had; and with no door at all, the nearest building that stands where one would be.
+[[nodiscard]] DoorReading find_door(const std::vector<Unit>& units, const Unit& producer,
+                                    UnitKind kind, const Yard& yard) {
+    DoorReading out;
+    bool named = false;
+    int asked = 0;
+    (void)yard_where(producer.x, producer.y, [&](int tx, int ty) {
+        if (asked == kDoorsAsked) {
+            return false;
+        }
+        if (!standable(yard.seed, units, tx, ty)) {
+            if (!named && !out.blocker.valid() && tile_passable(yard.seed, tx, ty)) {
+                const auto built = std::find_if(units.begin(), units.end(), [&](const Unit& unit) {
+                    return unit.alive && unit.id != producer.id && has_footprint(unit.kind)
+                           && footprint_around(unit).covers(tx, ty);
+                });
+                if (built != units.end()) {
+                    out.block = SiteBlock::Building;
+                    out.blocker = built->id;
+                    out.at = TileXY{static_cast<std::uint8_t>(tx), static_cast<std::uint8_t>(ty)};
+                }
+            }
+            return false;
+        }
+        DoorReading here = read_door(units, producer.side, kind, tx, ty, yard);
+        asked += here.block == SiteBlock::NoRoom ? 1 : 0;
+        const bool found = here.block == SiteBlock::None;
+        if (found || !named) {
+            out = std::move(here);
+            named = true;
+        }
+        return found;
+    });
+    return out;
+}
+
+/// G190: THE FINISHED UNIT HAS NO ROOM (`builder_spot` found none). Whoever stands on the nearest
+/// door that can be cleared is told to step aside, by G180's own rule (`tile_beside`,
+/// `tell_aside`): the tick the unit is finished, then every `kDoorAgainTicks` while the door is
+/// still held, `kSweepTries` times at most. One that is driving by then is left to it. When nobody
+/// can be moved the producer says why ONCE, and waits.
+void clear_door(std::vector<Unit>& units, std::size_t index, UnitKind kind, const Yard& yard) {
+    const UnitId producer = units.at(index).id;
+    const bool opening = !units.at(index).queue.waits;
+    units.at(index).queue.waits = true;
+    if (!opening && (yard.tick + producer.value) % kDoorAgainTicks != 0) {
+        return;
+    }
+    DoorReading door = find_door(units, units.at(index), kind, yard);
+    BuildQueue& queue = units.at(index).queue;
+    DoorNote note{};
+    note.tick = yard.tick;
+    note.producer = producer;
+    note.kind = kind;
+    note.door = door.door;
+    const auto say = [&yard, &note] {
+        if (yard.sink != nullptr && *yard.sink) {
+            (*yard.sink)(note);
+        }
+    };
+    if (door.block == SiteBlock::None && queue.tries >= kSweepTries) {
+        door.block = SiteBlock::NoRoom; // told again and again, and still there
+        door.blocker = door.sweep.front().unit;
+        door.at = door.sweep.front().from;
+    }
+    if (door.block != SiteBlock::None) {
+        if (!queue.refused) {
+            queue.refused = true;
+            note.what = DoorNote::Kind::Waits;
+            note.block = door.block;
+            note.unit = door.blocker;
+            note.from = door.at;
+            say();
+        }
+        return;
+    }
+    bool told = false;
+    for (const Swept& swept : door.sweep) {
+        Unit& unit = *find_mut(units, swept.unit);
+        if (unit.aside.walking || (!opening && (unit.vx.raw != 0 || unit.vy.raw != 0))) {
+            continue; // on its way
+        }
+        tell_aside(unit, orders::StepAside{swept.to.x, swept.to.y, door.ground.x, door.ground.y,
+                                           door.ground.width, door.ground.height});
+        told = true;
+        note.unit = swept.unit;
+        note.from = swept.from;
+        note.to = swept.to;
+        say();
+    }
+    queue.tries = static_cast<std::uint8_t>(queue.tries + (told ? 1 : 0));
+}
+
 /// THE QUEUE (BUILD-QUEUE). One producer's line for one tick: the front entry waits for its scrap,
 /// pays the whole cost on the tick it starts, counts its build time down, and on the tick the count
 /// ends its unit appears beside the producer and the entry leaves the queue.
@@ -1648,9 +1823,12 @@ void place_building(std::vector<Unit>& units, std::vector<Scrap>& scraps, std::u
 /// paid and finished is held like one with no room, and arrives the first tick the side is below
 /// the cap again.
 ///
+/// G190: WITH NO ROOM the finished unit is held and the queue stands still -- paid once, nothing
+/// refunded, nothing asked for again -- while `clear_door` has whoever can move step aside.
+///
 /// Takes the producer by INDEX: the arrival appends to `units`, which invalidates a reference.
 void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore,
-                     std::uint32_t& next_id, std::uint64_t seed, std::size_t index) noexcept {
+                     std::uint32_t& next_id, std::size_t index, const Yard& yard) noexcept {
     BuildQueue& queue = units.at(index).queue;
     if (!units.at(index).alive || queue.count == 0) {
         return;
@@ -1670,9 +1848,16 @@ void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore
     if (--queue.left > 0) {
         return;
     }
-    const Coord spot = builder_spot(seed, units, front.kind, units.at(index).x, units.at(index).y);
-    if (spot.x < 0 || at_unit_cap(side_unit_count(units, side))) {
+    if (at_unit_cap(side_unit_count(units, side))) {
+        queue.left = 1; // the cap holds it, not the yard
+        queue.waits = false;
+        return;
+    }
+    const Coord spot
+        = builder_spot(yard.seed, units, front.kind, units.at(index).x, units.at(index).y);
+    if (spot.x < 0) {
         queue.left = 1; // no room to put it: it is finished, and arrives the first tick there is
+        clear_door(units, index, front.kind, yard);
         return;
     }
     for (std::size_t i = 1; i < queue.count; ++i) {
@@ -1680,6 +1865,9 @@ void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore
     }
     --queue.count;
     queue.entries.at(queue.count) = BuildEntry{};
+    queue.waits = false;
+    queue.tries = 0;
+    queue.refused = false;
     Unit made = fresh_unit(next_id++, front.kind, side, spot);
     made.batch = front.batch;
     units.push_back(made);
@@ -6687,8 +6875,9 @@ void Sim::step(StepTimings* timings) {
     //    that existed when the tick began, because an arrival appends to the table and a new unit
     //    is nobody's producer yet.
     const std::size_t made_from = units_.size();
+    const Yard yard{scenario_.seed, scenario_.volumes, tick_, driven_, &door_sink_};
     for (std::size_t i = 0, n = units_.size(); i < n; ++i) {
-        production_step(units_, ore_, next_id_, scenario_.seed, i);
+        production_step(units_, ore_, next_id_, i, yard);
     }
     // G124: what a producer made takes its side's posture (`Scenario::postures`); G125: and, if
     // the posture has one, its post where it was made. G165: or its kind's (`posture_under_side`).
@@ -7323,6 +7512,10 @@ std::uint64_t Sim::state_hash() const noexcept {
             for (std::size_t i = 0; i < u.queue.count; ++i) {
                 h.u64(static_cast<std::uint64_t>(u.queue.entries.at(i).kind));
                 h.u64(u.queue.entries.at(i).batch);
+            }
+            if (u.queue.waits) { // G190: a finished unit with no room
+                h.u64(5);
+                h.u64(u.queue.tries);
             }
         }
         // The route: the goal it serves, the leg it is on, and every waypoint.

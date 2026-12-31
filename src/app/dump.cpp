@@ -133,6 +133,9 @@ void describe_unit(std::string& out, const sim::Unit& u) {
         out += ':';
         out += std::to_string(u.queue.entries.at(i).batch);
     }
+    if (u.queue.waits) { // G190: only while a finished unit has no room
+        field(out, "queue_waits", u.queue.tries);
+    }
     field(out, "turned", u.turned);
     field(out, "host", u.host.value);
     field(out, "restore_left", u.restore_left);

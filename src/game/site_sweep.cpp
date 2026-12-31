@@ -4,7 +4,6 @@
 #include <cctype>
 #include <cstddef>
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 #include "protekt/game/cap_notice.hpp"
@@ -24,78 +23,9 @@ using sim::Unit;
 using sim::UnitId;
 using sim::UnitKind;
 
-/// How far off the site a free tile is looked for, and of how many the way is asked: each is a plan
-/// of the route, and the preview asks once a frame.
-constexpr int kAsideReachTiles = 6;
-constexpr int kAsideRoutes = 16;
-
 [[nodiscard]] TileXY tile_at(const Unit& unit) noexcept {
     return TileXY{static_cast<std::uint8_t>(unit.x.floor_int()),
                   static_cast<std::uint8_t>(unit.y.floor_int())};
-}
-
-[[nodiscard]] int square_gap(TileXY a, TileXY b) noexcept {
-    const int dx = int{a.x} - int{b.x};
-    const int dy = int{a.y} - int{b.y};
-    return (dx * dx) + (dy * dy);
-}
-
-/// Whether anybody of `sim` is, or is about to be, on the ground `mover` would stand on in the
-/// middle of `tile`. Another turret needs room for its mount, not only its tile.
-[[nodiscard]] bool taken(const Sim& sim, const Unit& mover, TileXY tile) noexcept {
-    const std::vector<Unit>& units = sim.units();
-    return std::any_of(units.begin(), units.end(), [&](const Unit& other) {
-        if (!other.alive || other.id == mover.id) {
-            return false;
-        }
-        if (tile_at(other) == tile || (other.aside.walking && other.aside.tile == tile)) {
-            return true;
-        }
-        if (!sim::is_turret(mover.kind) || !sim::is_turret(other.kind)) {
-            return false;
-        }
-        const std::int64_t half = sim::Fixed::kOne / 2;
-        const std::int64_t dx = (std::int64_t{tile.x} * sim::Fixed::kOne) + half - other.x.raw;
-        const std::int64_t dy = (std::int64_t{tile.y} * sim::Fixed::kOne) + half - other.y.raw;
-        const std::int64_t keep = sim::clearance(mover.kind, other.kind);
-        return (dx * dx) + (dy * dy) < keep * keep;
-    });
-}
-
-/// The tile `unit` steps aside to (the rule is at `read_site`), or none.
-[[nodiscard]] std::optional<TileXY> tile_beside(const Sim& sim, const Unit& unit,
-                                                const Footprint& site, const Unit* builder,
-                                                const std::vector<Swept>& given) {
-    const TileXY from = tile_at(unit);
-    std::vector<std::tuple<int, int, int, int>> near; // the order they are asked in
-    for (int y = site.y - kAsideReachTiles; y < site.y + site.height + kAsideReachTiles; ++y) {
-        for (int x = site.x - kAsideReachTiles; x < site.x + site.width + kAsideReachTiles; ++x) {
-            if (site.covers(x, y) || !sim::tile_passable(sim.seed(), x, y)) {
-                continue;
-            }
-            const TileXY tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)};
-            const int away = builder != nullptr ? square_gap(tile, tile_at(*builder)) : 0;
-            near.emplace_back(square_gap(tile, from), -away, y, x);
-        }
-    }
-    std::sort(near.begin(), near.end());
-    int asked = 0;
-    for (const auto& [gap, away, y, x] : near) {
-        const TileXY tile{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)};
-        if (sim::building_blocks(sim.units(), x, y) || taken(sim, unit, tile)
-            || std::any_of(given.begin(), given.end(),
-                           [&tile](const Swept& other) { return other.to == tile; })) {
-            continue;
-        }
-        if (sim::seat_reached(sim.seed(), sim.units(), sim.volumes(), unit.kind, from.x, from.y, x,
-                              y)) {
-            return tile;
-        }
-        if (++asked == kAsideRoutes) {
-            break;
-        }
-    }
-    return std::nullopt;
 }
 
 /// Where `unit` keeps a building off `site`: its own tile, or a building's first tile on it.
@@ -111,23 +41,6 @@ constexpr int kAsideRoutes = 16;
         return std::nullopt;
     }
     return TileXY{static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)};
-}
-
-/// What one unit that stands on the site is to the building: `None` is a vehicle to be swept.
-[[nodiscard]] SiteBlock block_of(const Unit& unit, UnitId driven) noexcept {
-    if (sim::has_footprint(unit.kind)) {
-        return SiteBlock::Building;
-    }
-    if (unit.side != Side::Player) {
-        return SiteBlock::Enemy;
-    }
-    if (unit.id == driven) {
-        return SiteBlock::Driven;
-    }
-    if (sim::profile(unit.kind).mobile || unit.kind == UnitKind::DeployedTurret) {
-        return SiteBlock::None;
-    }
-    return unit.kind == UnitKind::DeployedScavenger ? SiteBlock::Extractor : SiteBlock::Building;
 }
 
 [[nodiscard]] std::string lowered(std::string_view text) {
@@ -174,6 +87,17 @@ constexpr int kAsideRoutes = 16;
     }
 }
 
+/// `traced`, as `side` would say it: "enemy" is whoever is not of it.
+[[nodiscard]] std::string traced_by(const Sim& sim, UnitId id, Side side) {
+    const Unit* unit = sim.find(id);
+    if (unit == nullptr) {
+        return "unit " + std::to_string(id.value);
+    }
+    Unit seen = *unit;
+    seen.side = unit->side == side ? Side::Player : Side::Enemy; // `name_of` speaks for the player
+    return name_of(seen, Faction::Human);
+}
+
 } // namespace
 
 SiteReading read_site(const Sim& sim, const Placing& placing, const Footprint& site, UnitId driven,
@@ -196,7 +120,7 @@ SiteReading read_site(const Sim& sim, const Placing& placing, const Footprint& s
         if (!at.has_value()) {
             continue;
         }
-        const SiteBlock block = block_of(unit, driven);
+        const SiteBlock block = sim::block_of(unit, Side::Player, driven);
         if (block == SiteBlock::None) {
             friends.push_back(&unit);
         } else if (out.block == SiteBlock::None || block < out.block) {
@@ -223,7 +147,8 @@ SiteReading read_site(const Sim& sim, const Placing& placing, const Footprint& s
     for (const Unit* unit : friends) {
         const std::optional<TileXY> to
             = unit->aside.walking ? std::optional<TileXY>{unit->aside.tile}
-                                  : tile_beside(sim, *unit, site, sim.find(builder), out.sweep);
+                                  : sim::tile_beside(sim.seed(), sim.units(), sim.volumes(), *unit,
+                                                     site, sim.find(builder), out.sweep);
         if (!to.has_value()) {
             out.block = SiteBlock::NoRoom;
             out.blocker = unit->id;
@@ -427,6 +352,48 @@ bool SiteSweeps::holds(UnitId builder) const noexcept {
 
 std::vector<std::string> SiteSweeps::take_lines() noexcept {
     return std::exchange(lines_, std::vector<std::string>{});
+}
+
+std::string door_note_line(const Sim& sim, const sim::DoorNote& note) {
+    const Unit* producer = sim.find(note.producer);
+    const Side side = producer != nullptr ? producer->side : Side::Player;
+    const std::string made = lowered(kind_label(note.kind, Faction::Human));
+    if (note.what == sim::DoorNote::Kind::Swept) {
+        return "sweep: " + traced_by(sim, note.unit, side) + ' ' + pair(note.from) + " -> "
+               + pair(note.to) + " for " + made + " at " + pair(note.door);
+    }
+    const std::string waits
+        = ": " + made + " waits for room at " + traced_by(sim, note.producer, side);
+    if (!note.unit.valid()) {
+        return "sweep: refused, no ground in the yard holds a unit" + waits;
+    }
+    const std::string who
+        = (note.block == SiteBlock::Driven ? "the driven " : "") + traced_by(sim, note.unit, side);
+    if (note.block == SiteBlock::NoRoom) {
+        return "sweep: refused, " + who + " cannot leave " + pair(note.from) + waits;
+    }
+    return "sweep: refused, " + who + " holds " + pair(note.from) + waits;
+}
+
+std::optional<std::string> RoomNotice::update(const Sim& sim, const Factions& factions) {
+    std::optional<std::string> said;
+    for (const Unit& unit : sim.units()) {
+        const bool stuck
+            = unit.alive && unit.side == Side::Player && unit.queue.waits && unit.queue.refused;
+        const auto known = std::find(told_.begin(), told_.end(), unit.id);
+        if (!stuck) {
+            if (known != told_.end()) {
+                told_.erase(known); // it got out: the next one to wait is a new one
+            }
+        } else if (known == told_.end()) {
+            told_.push_back(unit.id);
+            const Faction mine = faction_of(factions, Side::Player);
+            said = "Waiting for room. The " + lowered(kind_label(unit.kind, mine))
+                   + " has no place to put a "
+                   + lowered(kind_label(unit.queue.entries.at(0).kind, mine)) + ".";
+        }
+    }
+    return said;
 }
 
 } // namespace protekt::game

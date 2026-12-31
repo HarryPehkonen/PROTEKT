@@ -76,6 +76,7 @@ add_library(protekt_core STATIC
     src/sim/observer.cpp
     src/sim/sight.cpp
     src/sim/trace.cpp
+    src/sim/step_aside.cpp
     src/ai/scripted_commander.cpp
     src/ai/situations.cpp
     src/ai/manager.cpp
@@ -431,6 +432,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_turret_spacing.cpp
         tests/test_deploy_on_vehicle.cpp
         tests/test_site_sweep.cpp
+        tests/test_door_sweep.cpp
         tests/test_turret_commands.cpp
         tests/test_stance_menu.cpp
         tests/test_command_row.cpp

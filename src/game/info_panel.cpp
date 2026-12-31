@@ -80,6 +80,9 @@ std::vector<std::string> unit_facts(const sim::Unit& unit, Faction faction, bool
     if (building && spec.build_ticks > 0) {
         lines.push_back("BUILD TIME " + ticks_and_seconds(spec.build_ticks));
     }
+    if (own && unit.queue.waits) {
+        lines.emplace_back("WAITING FOR ROOM"); // G190: a unit is built and has nowhere to stand
+    }
     return lines;
 }
 

@@ -53,6 +53,7 @@
 #include "protekt/game/row.hpp"
 #include "protekt/game/scene.hpp"
 #include "protekt/game/session.hpp"
+#include "protekt/game/site_sweep.hpp"
 #include "protekt/game/sounds.hpp"
 #include "protekt/game/stats.hpp"
 #include "protekt/game/terrain_bake.hpp"
@@ -983,6 +984,10 @@ public:
         sim_.stance_notes([out](const sim::StanceNote& note) {
             *out << '[' << note.tick << "] " << sim::stance_note_line(note) << '\n';
         });
+        // G190: and a producer with no room for what it built: who moved for it, or who would not.
+        sim_.door_notes([this, out](const sim::DoorNote& note) {
+            *out << '[' << note.tick << "] " << game::door_note_line(sim_, note) << '\n';
+        });
     }
     /// G189: how a mission's objectives stand joins the trace: each clock when it starts and stops,
     /// and once a second while it runs. The one that decides the war is said on `out` too.
@@ -1316,6 +1321,13 @@ public:
         // or the site's own a moment later.
         if (session_.site_said()) {
             hold_notice(std::string(session_.message()));
+        }
+        // G190: a producer of his that has nowhere to put what it built says so, once.
+        if (const std::optional<std::string> room
+            = room_notice_.update(sim_, game::factions_for(options_.alien));
+            room.has_value()) {
+            hold_notice(*room);
+            out << "protekt-game: " << *room << '\n';
         }
         for (const std::string& line : session_.take_site_lines()) {
             if (trace_ != nullptr) {
@@ -1670,6 +1682,7 @@ private:
     static constexpr sim::Tick kLoadNoticeTicks = 10 * sim::kTicksPerSecond; ///< G149
     std::string notice_;
     sim::Tick notice_until_{0};
+    game::RoomNotice room_notice_;   ///< G190: a producer of his waits for room
     game::UnitCapNotice cap_notice_; ///< G146: the player's queue stopped at the unit cap
     /// The command row (ROW-SLOTS): which key holds which units. Refreshed once per frame, right
     /// after the sim steps, so the input of the next frame and the picture of this one agree.

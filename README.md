@@ -700,6 +700,13 @@ Constructor another order calls it off.
   building or one being built, an enemy, a biometal pool, a vehicle with no free tile to go to, and the unit you drive.
 - `--script-trace` has a line for each thing moved, waited for or refused, all beginning `sweep:`.
 
+**A BUILT UNIT IS NEVER STUCK BEHIND A PARKED ONE (G190).** A factory or a deployed recycler puts what it finished on
+the nearest free tile of its yard, as ever. When the yard has **no** free tile, whoever stands on the nearest one that can
+be cleared steps aside by the same rule, on either side, and the new unit takes the place. A deployed scavenger, a building,
+an enemy and the unit you drive are not moved: with nobody to move, the factory **waits**. It has paid once, it pays
+nothing more, and the unit arrives the moment there is room. The notice line says so once, and `i` on the factory reads
+`WAITING FOR ROOM`.
+
 **`defend` HAS TWO SHAPES FOR A WORKER (G167).** When an **armed** friend on its own radar is hit, it takes a place on
 the line from where the shot came from through that friend: a **service truck BEHIND it**, three tiles past it, turned
 to it and mending it; a **scavenger IN FRONT**, half way to the threat, to draw the fire. A hit on an unarmed friend

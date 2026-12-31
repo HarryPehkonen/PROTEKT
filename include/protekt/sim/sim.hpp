@@ -18,6 +18,7 @@
 #include "protekt/sim/sight.hpp"
 #include "protekt/sim/spec.hpp"
 #include "protekt/sim/steering.hpp"
+#include "protekt/sim/step_aside.hpp"
 #include "protekt/sim/timings.hpp"
 #include "protekt/sim/units.hpp"
 #include "protekt/sim/volume.hpp"
@@ -698,6 +699,10 @@ public:
     /// `sink` turns it off.
     void stance_notes(StanceSink sink) { stance_sink_ = std::move(sink); }
 
+    /// G190: from now on `sink` is handed each `DoorNote`. Writes nothing a rule reads. An empty
+    /// `sink` turns it off.
+    void door_notes(DoorSink sink) { door_sink_ = std::move(sink); }
+
     /// A hash of the ENTIRE simulation state that can be replayed (units, projectiles and tick).
     /// The determinism oracle: a replay must reproduce it exactly, on any machine.
     [[nodiscard]] std::uint64_t state_hash() const noexcept;
@@ -761,6 +766,7 @@ private:
     DeploySink deploy_sink_{};       ///< G137: likewise
     BuildSink build_sink_{};         ///< G142: likewise
     StanceSink stance_sink_{};       ///< G187: likewise
+    DoorSink door_sink_{};           ///< G190: likewise
     ObjectiveSink objective_sink_{}; ///< G189: likewise
     /// G189: what each of `scenario_.objectives` has banked (`objective_ticks`), and the one that
     /// decided the war. Both empty, for ever, and not hashed, in a battle with no mission's own.

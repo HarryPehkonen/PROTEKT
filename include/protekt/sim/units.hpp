@@ -379,6 +379,14 @@ struct BuildQueue {
     std::array<BuildEntry, kBuildQueueDepth> entries{};
     std::uint8_t count{}; ///< entries held, 0..kBuildQueueDepth
     std::uint16_t left{}; ///< ticks until the front entry's unit arrives; 0 = not started
+    /// G190: THE FRONT ENTRY IS BUILT AND HAS NO ROOM TO ARRIVE IN: the queue stands still, paid
+    /// once, until there is. `tries` counts how often somebody was told to step aside for it.
+    /// Hashed and dumped only while it waits.
+    bool waits{};
+    std::uint8_t tries{};
+    /// Nobody could be moved for it, and that has been said. For the trace and the notice alone: no
+    /// rule reads it, so it is neither hashed nor dumped.
+    bool refused{};
 };
 
 /// A scavenger GIVES UP A PILE it cannot reach (the stalled-fetch fix). Two ways to find out, both

@@ -9,6 +9,7 @@
 #include "protekt/game/faction.hpp"
 #include "protekt/sim/orders.hpp"
 #include "protekt/sim/sim.hpp"
+#include "protekt/sim/step_aside.hpp"
 
 /// G180: A FRIENDLY VEHICLE IN THE WAY IS SWEPT OFF A SITE (Harri: "Is it possible to "sweep" any
 /// vehicles out of the way? Not buildings, but just vehicles, including deployed turrets."). The
@@ -28,24 +29,9 @@ struct Placing {
     sim::FootprintSize size{};
 };
 
-/// What keeps a building off a site: the first of these that is true, in this order.
-enum class SiteBlock : std::uint8_t {
-    None,      ///< nothing, or only vehicles that can be swept
-    Ground,    ///< off the map, or ground no unit may enter
-    Driven,    ///< the unit the player is in: his hands are on it
-    Extractor, ///< a deployed scavenger: it can never move
-    Building,  ///< a building, or one still being built
-    Enemy,     ///< a unit of the other side
-    Pool,      ///< a biometal pool
-    NoRoom,    ///< a vehicle of his with no free tile to go to
-};
-
-/// One vehicle to be swept: where it stands and the tile it goes to.
-struct Swept {
-    sim::UnitId unit{};
-    sim::TileXY from{};
-    sim::TileXY to{};
-};
+/// What keeps a building off a site, and one vehicle to be swept off it (`sim/step_aside.hpp`).
+using sim::SiteBlock;
+using sim::Swept;
 
 /// THE ANSWER for one site, for the preview's colour, for SPACE and for the wait. `sweep` is empty
 /// unless `block` is `None`; empty as well, the site is clear and the sim would take it now.
@@ -82,7 +68,7 @@ struct SiteReading {
 /// How long a unit that has come to rest on the site, or was never moved, is left before it is
 /// told again; and how often it is told before the building is called off.
 inline constexpr sim::Tick kSweepAgainTicks = sim::kThinkBeatTicks;
-inline constexpr int kSweepTries = 8;
+inline constexpr int kSweepTries = sim::kSweepTries;
 
 /// THE SITES THAT WAIT FOR THEIR TILES. Player intent, held here and never in the sim: what the sim
 /// hears is `StepAside`, and the `Place` when `read_site` finds nobody left. Nothing is ever
@@ -137,6 +123,23 @@ private:
 
     std::vector<Held> held_;
     std::vector<std::string> lines_;
+};
+
+/// G190: ONE LINE for a `sim::DoorNote`, in the sweep's own words (the caller prefixes `[tick] `):
+///   sweep: scavenger 12 (182,147) -> (182,150) for tank at (184,146)
+///   sweep: refused, deployed scavenger 12 holds (182,147): tank waits for room at factory 14
+/// "enemy" is said of a unit that is not of the PRODUCER's side.
+[[nodiscard]] std::string door_note_line(const sim::Sim& sim, const sim::DoorNote& note);
+
+/// G190: A PRODUCER OF HIS THAT TRULY CANNOT PUT ITS UNIT ANYWHERE says so on his notice line, once
+/// a finished unit. `update`, asked once a frame, gives the sentence the frame one starts to wait
+/// with nobody to move (`BuildQueue::refused`). Reads the sim, writes nothing into it.
+class RoomNotice {
+public:
+    [[nodiscard]] std::optional<std::string> update(const sim::Sim& sim, const Factions& factions);
+
+private:
+    std::vector<sim::UnitId> told_;
 };
 
 } // namespace protekt::game

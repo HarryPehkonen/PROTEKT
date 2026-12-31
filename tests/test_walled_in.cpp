@@ -295,9 +295,11 @@ TEST(WalledIn, WalkersBuiltInHisYardDoNotRollOntoOnePoint) {
     EXPECT_GE(c.ratio, 1.0);
 }
 
-TEST(WalledIn, AYardWithRoomForTwoWalkersHoldsTheThird) {
+TEST(WalledIn, AYardWithRoomForThreeWalkersHoldsTheFourth) {
     // Craters all round the factory but for three tiles in a row: a walker on each end keeps its
     // clearance (1.125 tiles) from the other, and one between them would keep it from neither.
+    // G190: so the first steps aside for the third, all three clear of each other, and it is the
+    // fourth that no stepping aside makes room for.
     world::MapGround ground = testing::level_ground();
     constexpr int cx = kFactoryX + 4; // the middle of its 8 x 8
     constexpr int cy = kFactoryY + 4;
@@ -313,8 +315,8 @@ TEST(WalledIn, AYardWithRoomForTwoWalkersHoldsTheThird) {
     }
     const world::ScopedGround guard(ground);
     Yard y = yard();
-    build_all(y, std::vector<UnitKind>(3, UnitKind::Walker));
-    EXPECT_EQ(closest_of(y.sim, y.last).units, 2) << "the third was put on top of the other two";
+    build_all(y, std::vector<UnitKind>(4, UnitKind::Walker));
+    EXPECT_EQ(closest_of(y.sim, y.last).units, 3) << "the fourth was put on top of the others";
     EXPECT_GE(closest_of(y.sim, y.last).ratio, 1.0);
     EXPECT_EQ(y.sim.find(y.factory)->queue.count, 1) << "it is held, finished, and not lost";
 }
