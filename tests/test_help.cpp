@@ -47,6 +47,9 @@ std::vector<Tool> tools() {
         {"protekt-meshcost", PROTEKT_MESHCOST, {"tools/meshcost.cpp"}, {}},
         {"protekt-atlas-gen", PROTEKT_ATLAS_GEN, {"tools/atlas_gen.cpp"}, {}},
     };
+#ifdef PROTEKT_LAUNCHER
+    all.push_back({"protekt-launcher", PROTEKT_LAUNCHER, {"src/launcher/main.cpp"}, {}});
+#endif
 #ifdef PROTEKT_RENDER_BIN
     all.push_back({"protekt-render", PROTEKT_RENDER_BIN, {"src/app/render.cpp"}, {}});
 #endif

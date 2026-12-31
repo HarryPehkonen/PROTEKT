@@ -1,0 +1,1697 @@
+// protekt-launcher (G191): a window that COMPOSES a protekt-game command line, shows it, and runs
+// it. The flags are the contract and this is a way in: it invents no switch, it always shows the
+// line it is about to run, and it writes nothing to the disk -- it starts the same every time.
+//
+// SDL3 only, and no protekt library: a device picker that needs a working Vulkan is useless exactly
+// when Vulkan is what is broken. So what it knows of missions and devices it learns by RUNNING the
+// two binaries beside it -- `protekt-map check DIR` and `protekt-game --gpu list` -- and reading
+// what they say. `--print`, `--list-missions` and `--list-gpus` are the same answers as plain text,
+// with no window, and are what the gate tests (tests/test_launcher.cpp).
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <span>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "protekt/app/args.hpp"
+#include "protekt/app/help.hpp"
+#include "protekt/rng.hpp"
+#include "protekt/version.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+using protekt::app::HelpPage;
+using protekt::app::OptionSpec;
+
+// ================================ the command line ================================
+
+enum class Side : std::uint8_t { Human, Alien, Watch };
+enum class Fog : std::uint8_t { Mission, On, Off };
+
+/// Everything the launcher can say. A member left as it is adds no word to the line.
+struct Choice {
+    std::string mission{}; ///< as the game is to be given it: a directory
+    Side side = Side::Human;
+    Fog fog = Fog::Mission;
+    std::string gpu{};
+    std::string icd{}; ///< the driver manifest to pin, for a device `--gpu` alone cannot reach
+    std::string time_of_day{};
+    int day_length = 0;
+    bool fullscreen = false;
+    bool x11 = false;
+};
+
+// No binary LISTS these values, so they are written down here; the test asks the game to take each.
+constexpr std::array<std::string_view, 6> kTimesOfDay{"dawn",      "morning", "noon",
+                                                      "afternoon", "dusk",    "night"};
+constexpr int kLongestDay = 1440;
+
+/// A command as it is run, and (`line`) as it is typed.
+struct Command {
+    std::vector<std::pair<std::string, std::string>> environment{};
+    std::vector<std::string> words{};
+};
+
+Command compose(const std::string& game, const Choice& choice) {
+    Command command;
+    if (!choice.icd.empty()) {
+        command.environment.emplace_back("VK_ICD_FILENAMES", choice.icd);
+    }
+    if (choice.x11) {
+        command.environment.emplace_back("SDL_VIDEO_DRIVER", "x11");
+    }
+    std::vector<std::string>& words = command.words;
+    words.push_back(game);
+    const auto add = [&words](std::string_view flag, const std::string& value) {
+        words.emplace_back(flag);
+        words.push_back(value);
+    };
+    if (!choice.mission.empty()) {
+        add("--scenario", choice.mission);
+    }
+    if (choice.side != Side::Human) {
+        words.emplace_back(choice.side == Side::Alien ? "--alien" : "--watch");
+    }
+    if (choice.fog != Fog::Mission) {
+        words.emplace_back(choice.fog == Fog::On ? "--fog" : "--no-fog");
+    }
+    if (!choice.gpu.empty()) {
+        add("--gpu", choice.gpu);
+    }
+    if (!choice.time_of_day.empty()) {
+        add("--time-of-day", choice.time_of_day);
+    }
+    if (choice.day_length > 0) {
+        add("--day-length", std::to_string(choice.day_length));
+    }
+    if (choice.fullscreen) {
+        words.emplace_back("--fullscreen");
+    }
+    return command;
+}
+
+/// `text` as one shell word: bare when it is an ordinary one, else in double quotes, else (a `!`,
+/// which an interactive shell expands inside them) in single ones.
+std::string shell_word(std::string_view text) {
+    const bool plain = !text.empty() && std::ranges::all_of(text, [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0
+               || std::string_view{"/._-+:,@%"}.find(c) != std::string_view::npos;
+    });
+    if (plain) {
+        return std::string{text};
+    }
+    const bool single = text.find('!') != std::string_view::npos;
+    std::string out{single ? '\'' : '"'};
+    for (const char c : text) {
+        if (single && c == '\'') {
+            out += "'\\'";
+        } else if (!single && std::string_view{"\"\\$`"}.find(c) != std::string_view::npos) {
+            out += '\\';
+        }
+        out += c;
+    }
+    out += single ? '\'' : '"';
+    return out;
+}
+
+/// The three parts of the typed line, apart because the window draws them apart.
+struct Line {
+    std::string environment{}; ///< `NAME=value `, a space after each
+    std::string program{};
+    std::string arguments{}; ///< a space before each
+    [[nodiscard]] std::string whole() const { return environment + program + arguments; }
+};
+
+Line line_of(const Command& command) {
+    Line line;
+    for (const auto& [name, value] : command.environment) {
+        line.environment += name + "=" + shell_word(value) + " ";
+    }
+    line.program = shell_word(command.words.front());
+    for (const std::string& word : std::span{command.words}.subspan(1)) {
+        line.arguments += " " + shell_word(word);
+    }
+    return line;
+}
+
+// ================================ where things are ================================
+
+/// The directory this executable is in.
+fs::path beside() {
+    const char* base = SDL_GetBasePath();
+    return fs::path{base == nullptr ? "." : base};
+}
+
+/// `path` as a person here would type it: from the working directory when it is under it (with a
+/// slash in it, so that a shell runs it as a file), else in full.
+std::string near(const fs::path& path) {
+    std::error_code ignored;
+    const fs::path here = fs::current_path(ignored);
+    const fs::path relative = path.lexically_relative(here);
+    if (relative.empty() || *relative.begin() == "..") {
+        return path.string();
+    }
+    return relative.has_parent_path() ? relative.string() : "./" + relative.string();
+}
+
+std::string game_program() { return near(beside() / "protekt-game"); }
+
+// ================================ running a program ================================
+
+/// Calls an SDL function that ends an object, for `std::unique_ptr`.
+template <auto End> struct Ender {
+    template <typename T> void operator()(T* object) const { End(object); }
+};
+using ProcessPtr = std::unique_ptr<SDL_Process, Ender<SDL_DestroyProcess>>;
+using EnvironmentPtr = std::unique_ptr<SDL_Environment, Ender<SDL_DestroyEnvironment>>;
+using WindowPtr = std::unique_ptr<SDL_Window, Ender<SDL_DestroyWindow>>;
+using RendererPtr = std::unique_ptr<SDL_Renderer, Ender<SDL_DestroyRenderer>>;
+using TexturePtr = std::unique_ptr<SDL_Texture, Ender<SDL_DestroyTexture>>;
+
+/// Starts `command` with nothing on its stdin and its stderr on a pipe; its stdout is a pipe too
+/// when `hear_stdout`, else ours. Null, with SDL's reason in `why`, when it does not start.
+ProcessPtr start(const Command& command, bool hear_stdout, std::string& why) {
+    std::vector<const char*> words;
+    words.reserve(command.words.size() + 1);
+    for (const std::string& word : command.words) {
+        words.push_back(word.c_str());
+    }
+    words.push_back(nullptr);
+    const EnvironmentPtr environment{SDL_CreateEnvironment(true)};
+    for (const auto& [name, value] : command.environment) {
+        SDL_SetEnvironmentVariable(environment.get(), name.c_str(), value.c_str(), true);
+    }
+    const SDL_PropertiesID how = SDL_CreateProperties();
+    SDL_SetPointerProperty(how, SDL_PROP_PROCESS_CREATE_ARGS_POINTER,
+                           static_cast<void*>(words.data()));
+    SDL_SetPointerProperty(how, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, environment.get());
+    SDL_SetNumberProperty(how, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(how, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER,
+                          hear_stdout ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_INHERITED);
+    SDL_SetNumberProperty(how, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_APP);
+    ProcessPtr process{SDL_CreateProcessWithProperties(how)};
+    if (process == nullptr) {
+        why = "cannot run " + command.words.front() + ": " + SDL_GetError();
+    }
+    SDL_DestroyProperties(how);
+    return process;
+}
+
+/// What is waiting on one of a process's pipes; empty when nothing is. Never blocks.
+std::string waiting_on(SDL_Process* process, const char* pipe) {
+    std::string text;
+    auto* stream = static_cast<SDL_IOStream*>(
+        SDL_GetPointerProperty(SDL_GetProcessProperties(process), pipe, nullptr));
+    if (stream == nullptr) {
+        return text;
+    }
+    std::array<char, 4096> buffer{};
+    while (const std::size_t got = SDL_ReadIO(stream, buffer.data(), buffer.size())) {
+        text.append(buffer.data(), got);
+    }
+    return text;
+}
+
+struct Answer {
+    int code = -1;
+    std::string out{};
+    std::string err{};
+    std::string failure{}; ///< why there is no answer at all: it did not start, or did not end
+};
+
+/// Runs a program and hears it out. One that has not ended in `kPatienceMs` is stopped: a driver
+/// that hangs must not take the launcher with it.
+Answer ask(std::vector<std::string> words) {
+    constexpr std::uint64_t kPatienceMs = 30'000;
+    Answer answer;
+    const Command command{{}, std::move(words)};
+    const ProcessPtr process = start(command, true, answer.failure);
+    if (process == nullptr) {
+        return answer;
+    }
+    const auto listen = [&] {
+        answer.out += waiting_on(process.get(), SDL_PROP_PROCESS_STDOUT_POINTER);
+        answer.err += waiting_on(process.get(), SDL_PROP_PROCESS_STDERR_POINTER);
+    };
+    const std::uint64_t since = SDL_GetTicks();
+    while (!SDL_WaitProcess(process.get(), false, &answer.code)) {
+        listen();
+        if (SDL_GetTicks() - since > kPatienceMs) {
+            SDL_KillProcess(process.get(), true);
+            SDL_WaitProcess(process.get(), true, nullptr);
+            answer.failure = command.words.front() + " did not answer in "
+                             + std::to_string(kPatienceMs / 1000) + " seconds";
+            return answer;
+        }
+        SDL_Delay(1);
+    }
+    listen();
+    return answer;
+}
+
+std::string first_line(const std::string& text) { return text.substr(0, text.find('\n')); }
+
+/// Printable ASCII, which is all the font has: any other character is one `?`.
+std::string plain(std::string_view text) {
+    std::string out;
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte >= ' ' && byte <= '~') {
+            out += c;
+        } else if (c == '\t') {
+            out += ' ';
+        } else if (byte >= 0xC0 || byte < 0x80) { // not the rest of a character already marked
+            out += '?';
+        }
+    }
+    return out;
+}
+
+// ================================ missions ================================
+
+enum class Verdict : std::uint8_t { Clean, Refused, Unchecked };
+
+struct Mission {
+    std::string path{}; ///< what `--scenario` is given
+    std::string text{}; ///< `about`, then `lesson`
+    Verdict verdict = Verdict::Unchecked;
+    std::string complaint{}; ///< the first line `protekt-map check` said against it
+};
+
+std::string_view trimmed(std::string_view text) {
+    const std::size_t from = text.find_first_not_of(" \t\r");
+    return from == std::string_view::npos
+               ? std::string_view{}
+               : text.substr(from, text.find_last_not_of(" \t\r") - from + 1);
+}
+
+/// The string that opens `text`, its escapes undone; empty when it is not a string.
+std::string quoted_value(std::string_view text) {
+    std::string value;
+    if (!text.starts_with('"')) {
+        return value;
+    }
+    for (std::size_t i = 1; i < text.size() && text[i] != '"'; ++i) {
+        if (text[i] == '\\' && i + 1 < text.size()) {
+            ++i;
+            value += text[i] == 'n' || text[i] == 't' ? ' ' : text[i];
+        } else {
+            value += text[i];
+        }
+    }
+    return value;
+}
+
+/// `about` and `lesson` of the file's `[mission]`, on one line. Only that much of the format is
+/// read: whether the file is RIGHT is what `protekt-map check` says.
+std::string read_mission_text(const fs::path& file) {
+    constexpr std::string_view kBlock = "\"\"\"";
+    std::ifstream in(file);
+    std::string about;
+    std::string lesson;
+    bool ours = false;
+    bool in_block = false;
+    std::string raw;
+    while (std::getline(in, raw)) {
+        const std::string_view line = trimmed(raw);
+        if (in_block) {
+            in_block = line.find(kBlock) == std::string_view::npos;
+            continue;
+        }
+        if (line.starts_with('[')) {
+            ours = line.starts_with("[mission]");
+            continue;
+        }
+        const std::size_t equals = line.find('=');
+        if (line.starts_with('#') || equals == std::string_view::npos) {
+            continue;
+        }
+        const std::string_view key = trimmed(line.substr(0, equals));
+        const std::string_view value = trimmed(line.substr(equals + 1));
+        if (value.starts_with(kBlock)) {
+            in_block = value.find(kBlock, kBlock.size()) == std::string_view::npos;
+            continue;
+        }
+        if (ours && key == "about") {
+            about = quoted_value(value);
+        } else if (ours && key == "lesson") {
+            lesson = quoted_value(value);
+        }
+    }
+    return plain(about + (about.empty() || lesson.empty() ? "" : " ") + lesson);
+}
+
+/// Every `DIR/mission.toml` in `folder`, by name.
+std::vector<Mission> missions_in(const fs::path& folder) {
+    std::vector<Mission> found;
+    std::error_code failed;
+    std::error_code ignored;
+    for (fs::directory_iterator it(folder, failed); !failed && it != fs::directory_iterator{};
+         it.increment(failed)) {
+        const fs::path settings = it->path() / "mission.toml";
+        if (fs::is_regular_file(settings, ignored)) {
+            Mission mission;
+            mission.path = near(it->path());
+            mission.text = read_mission_text(settings);
+            found.push_back(std::move(mission));
+        }
+    }
+    std::ranges::sort(found, {}, &Mission::path);
+    return found;
+}
+
+/// The missions of the working directory, else those next to the executable.
+std::vector<Mission> find_missions() {
+    std::error_code ignored;
+    std::vector<Mission> found = missions_in(fs::current_path(ignored) / "missions");
+    return found.empty() ? missions_in(beside() / "missions") : found;
+}
+
+std::string no_missions() {
+    return "no missions/*/mission.toml in the working directory or next to the executable ("
+           + beside().string() + ")";
+}
+
+void check_mission(Mission& mission) {
+    const Answer answer = ask({near(beside() / "protekt-map"), "check", mission.path});
+    if (!answer.failure.empty()) {
+        mission.complaint = plain(answer.failure);
+        return;
+    }
+    mission.verdict = answer.code == 0 ? Verdict::Clean : Verdict::Refused;
+    if (mission.verdict == Verdict::Refused) {
+        mission.complaint = plain(first_line(answer.err.empty() ? answer.out : answer.err));
+        if (mission.complaint.empty()) {
+            mission.complaint = "protekt-map check: exit " + std::to_string(answer.code);
+        }
+    }
+}
+
+std::string_view verdict_text(Verdict verdict) {
+    switch (verdict) {
+    case Verdict::Clean:
+        return "checks clean";
+    case Verdict::Refused:
+        return "REFUSED";
+    case Verdict::Unchecked:
+        break;
+    }
+    return "not checked";
+}
+
+// ================================ devices ================================
+
+struct Device {
+    std::string name{};
+    std::string about{}; ///< `driver NVIDIA, discrete, nvidia_icd.json`, or why it is unreadable
+    std::string icd{};   ///< the manifest to pin, when `--gpu` alone would get another device
+    bool readable = true;
+    bool reachable = false; ///< the listing gave a line that picks it
+    bool picked = false;    ///< what a run with no `--gpu` gets
+    bool nvidia = false;    ///< NVIDIA's own driver (Mesa's NVK on the same card is not)
+};
+
+struct Devices {
+    int code = 0;
+    std::vector<Device> list{};
+    std::string complaint{}; ///< why there are none
+};
+
+/// Takes one indented line of the listing for the device it stands under.
+void read_paste_line(std::string_view line, Device& device) {
+    constexpr std::string_view kPin = "VK_ICD_FILENAMES=";
+    if (line.starts_with("--gpu ")) {
+        device.reachable = true;
+    } else if (line.starts_with(kPin) && !device.reachable) {
+        const std::string_view rest = line.substr(kPin.size());
+        device.icd = rest.starts_with('"') ? quoted_value(rest)
+                                           : std::string{rest.substr(0, rest.find(' '))};
+        device.reachable = true;
+    }
+}
+
+/// Reads what `protekt-game --gpu list` prints (`render::report_gpus`): `* NAME  [driver D, ...]`
+/// with its paste lines indented under it, and `  UNREADABLE  [FILE: why]`.
+std::vector<Device> read_device_list(const std::string& text) {
+    constexpr std::string_view kIndent = "      ";
+    constexpr std::string_view kDriver = "  [driver ";
+    constexpr std::string_view kUnreadable = "  UNREADABLE  [";
+    constexpr std::size_t kMark = 2; // `* ` or two spaces
+    std::vector<Device> found;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::size_t driver = line.rfind(kDriver);
+        if (line.starts_with(kIndent)) {
+            if (!found.empty()) {
+                read_paste_line(std::string_view{line}.substr(kIndent.size()), found.back());
+            }
+        } else if (line.starts_with(kUnreadable)) {
+            Device device;
+            device.name = "UNREADABLE";
+            device.about
+                = plain(line.substr(kUnreadable.size(), line.rfind(']') - kUnreadable.size()));
+            device.readable = false;
+            found.push_back(std::move(device));
+        } else if (driver != std::string::npos && driver > kMark) {
+            Device device;
+            device.name = line.substr(kMark, driver - kMark);
+            device.about = plain(line.substr(driver + 3, line.rfind(']') - driver - 3));
+            device.picked = line.starts_with('*');
+            device.nvidia = device.about.starts_with("driver NVIDIA,")
+                            || device.about.find("nvidia_icd") != std::string::npos;
+            found.push_back(std::move(device));
+        }
+    }
+    return found;
+}
+
+Devices find_devices() {
+    const Answer answer = ask({game_program(), "--gpu", "list"});
+    Devices devices;
+    devices.code = answer.failure.empty() ? answer.code : 1;
+    devices.list = read_device_list(answer.out);
+    if (!answer.failure.empty()) {
+        devices.complaint = answer.failure;
+    } else if (answer.code != 0 || devices.list.empty()) {
+        devices.complaint = answer.err.empty()
+                                ? game_program() + " --gpu list: exit "
+                                      + std::to_string(answer.code) + ", and no device"
+                                : answer.err.substr(0, answer.err.find_last_not_of('\n') + 1);
+    }
+    return devices;
+}
+
+/// A device's part of the choice.
+void choose(Choice& choice, const Device& device) {
+    choice.gpu = device.name;
+    choice.icd = device.icd;
+}
+
+bool wayland_session() {
+    const auto value = [](const char* name) {
+        const char* text = SDL_getenv(name);
+        return std::string_view{text == nullptr ? "" : text};
+    };
+    return value("XDG_SESSION_TYPE") == "wayland" || !value("WAYLAND_DISPLAY").empty();
+}
+
+// ================================ the text modes ================================
+
+constexpr std::array<OptionSpec, 13> kOptions{{
+    {"--print", "", "open no window: print the command line the selections below make, and exit"},
+    {"--list-missions", "",
+     "open no window: print every missions/*/mission.toml, what protekt-map check says of it, and "
+     "its description"},
+    {"--list-gpus", "",
+     "open no window: print the devices protekt-game --gpu list names, each with the command that "
+     "picks it; exits as that command does"},
+    {"--scenario", "DIR", "with --print: the mission, one of --list-missions"},
+    {"--alien", "", "with --print: play the alien side"},
+    {"--watch", "", "with --print: watch both sides' scripts fight (needs --scenario)"},
+    {"--fog", "", "with --print: fog of war on, whatever the mission says"},
+    {"--no-fog", "", "with --print: fog of war off"},
+    {"--gpu", "NAME", "with --print: the Vulkan device, by name; not looked up, so it needs none"},
+    {"--time-of-day", "NAME", "with --print: dawn|morning|noon|afternoon|dusk|night"},
+    {"--day-length", "MINUTES", "with --print: minutes of play for one day, 1 to 1440"},
+    {"--fullscreen", "", "with --print: start in full screen"},
+    {"--x11", "",
+     "with --print: the game as an X11 client, SDL_VIDEO_DRIVER=x11 in its environment (on Wayland "
+     "NVIDIA's driver may make no swapchain)"},
+}};
+
+constexpr HelpPage kHelp{
+    "protekt-launcher", "[--print [SELECTIONS] | --list-missions | --list-gpus]",
+    "Composes a protekt-game command line, shows it, and runs it. With no option it opens a "
+    "window:\n"
+    "arrows or J K move, Tab changes column, Left Right change an option, Enter launches, X is "
+    "the\n"
+    "X11 client, C prints the command, Esc quits. It keeps no settings: every selection is a flag "
+    "of\n"
+    "the command it shows, and any other flag of protekt-game is added by typing that command.\n"
+    "Exit status: 0 success, 1 nothing to list, 2 a bad command line, 4 no window or no device.",
+    kOptions};
+
+constexpr std::string_view kName = "protekt-launcher: ";
+
+int list_missions() {
+    std::vector<Mission> missions = find_missions();
+    if (missions.empty()) {
+        std::cerr << kName << no_missions() << '\n';
+        return 1;
+    }
+    for (Mission& mission : missions) {
+        check_mission(mission);
+        std::cout << mission.path << "  [" << verdict_text(mission.verdict) << "]\n";
+        for (const std::string* text : {&mission.complaint, &mission.text}) {
+            if (!text->empty()) {
+                std::cout << "    " << *text << '\n';
+            }
+        }
+    }
+    return 0;
+}
+
+int list_gpus() {
+    const Devices devices = find_devices();
+    bool nvidia = false;
+    for (const Device& device : devices.list) {
+        if (!device.readable) {
+            std::cout << "  UNREADABLE (" << device.about << ")\n";
+            continue;
+        }
+        nvidia = nvidia || device.nvidia;
+        std::cout << (device.picked ? "* " : "  ") << device.name << "  [" << device.about << "]\n";
+        Choice choice;
+        choose(choice, device);
+        std::cout << "    "
+                  << (device.reachable ? line_of(compose(game_program(), choice)).whole()
+                                       : "(no flag picks this one)")
+                  << '\n';
+    }
+    if (!devices.list.empty()) {
+        std::cout << "* = the device a run with no --gpu picks\n";
+    }
+    if (nvidia && wayland_session()) {
+        std::cout << "This session is Wayland, where NVIDIA's own driver may refuse a swapchain: "
+                     "--x11 runs the game as an X11 client\n";
+    }
+    if (!devices.complaint.empty()) {
+        std::cerr << kName << devices.complaint << '\n';
+    }
+    return devices.code;
+}
+
+/// What the words asked for. `error` is why they are refused.
+struct Request {
+    bool help = false;
+    bool print = false;
+    bool missions = false;
+    bool gpus = false;
+    bool selected = false; ///< any selection was given
+    Choice choice{};
+    std::string error{};
+};
+
+/// Takes one flag that has a value.
+void read_value(std::string_view flag, std::string_view value, Request& request) {
+    Choice& choice = request.choice;
+    if (flag == "--scenario") {
+        choice.mission = std::string{value};
+    } else if (flag == "--gpu") {
+        choice.gpu = std::string{value};
+        if (value.empty() || value == "list") {
+            request.error = "--gpu wants a device's name; --list-gpus prints them";
+        }
+    } else if (flag == "--time-of-day") {
+        choice.time_of_day = std::string{value};
+        if (std::ranges::find(kTimesOfDay, value) == kTimesOfDay.end()) {
+            request.error
+                = "--time-of-day wants one of dawn, morning, noon, afternoon, dusk, night, "
+                  "got '"
+                  + std::string{value} + "'";
+        }
+    } else if (!protekt::app::parse_number(value, choice.day_length) || choice.day_length < 1
+               || choice.day_length > kLongestDay) {
+        request.error = "--day-length wants whole minutes from 1 to " + std::to_string(kLongestDay)
+                        + ", got '" + std::string{value} + "'";
+    }
+}
+
+/// Takes one flag that stands alone.
+void read_switch(std::string_view flag, Request& request) {
+    Choice& choice = request.choice;
+    if (flag == "--alien" || flag == "--watch") {
+        if (choice.side != Side::Human) {
+            request.error = "--alien and --watch are one choice, and may be given once";
+        }
+        choice.side = flag == "--alien" ? Side::Alien : Side::Watch;
+    } else if (flag == "--fog" || flag == "--no-fog") {
+        if (choice.fog != Fog::Mission) {
+            request.error = "--fog and --no-fog are one choice, and may be given once";
+        }
+        choice.fog = flag == "--fog" ? Fog::On : Fog::Off;
+    } else if (flag == "--fullscreen") {
+        choice.fullscreen = true;
+    } else {
+        choice.x11 = true;
+    }
+}
+
+Request read_words(std::span<char* const> words) {
+    Request request;
+    for (std::size_t i = 0; i < words.size() && request.error.empty(); ++i) {
+        const std::string_view word{words[i]};
+        if (protekt::app::is_help(word)) {
+            request.help = true;
+            return request;
+        }
+        const OptionSpec* option = protekt::app::find_option(kOptions, word);
+        if (option == nullptr) {
+            request.error = "unknown option '" + std::string{word} + "' (try --help)";
+        } else if (word == "--print") {
+            request.print = true;
+        } else if (word == "--list-missions") {
+            request.missions = true;
+        } else if (word == "--list-gpus") {
+            request.gpus = true;
+        } else {
+            request.selected = true;
+            if (option->operands.empty()) {
+                read_switch(word, request);
+            } else if (i + 1 == words.size()) {
+                request.error = std::string{word} + " needs a value";
+            } else {
+                read_value(word, words[++i], request);
+            }
+        }
+    }
+    const int modes = int{request.print} + int{request.missions} + int{request.gpus};
+    if (!request.error.empty()) {
+        return request;
+    }
+    if (modes > 1) {
+        request.error = "--print, --list-missions and --list-gpus: give one";
+    } else if (request.selected && !request.print) {
+        request.error = "selections on the command line need --print; in the window they are made "
+                        "in the window";
+    } else if (request.choice.side == Side::Watch && request.choice.mission.empty()) {
+        request.error = "--watch watches a mission's scripts, and no --scenario was given";
+    }
+    return request;
+}
+
+/// `--print`: runs nothing at all, so it works where the game would not.
+int print_command(Choice choice) {
+    if (!choice.mission.empty()) {
+        fs::path wanted = fs::path{choice.mission}.lexically_normal();
+        if (!wanted.has_filename()) {
+            wanted = wanted.parent_path(); // `missions/easy/`
+        }
+        const std::vector<Mission> missions = find_missions();
+        const auto found = std::ranges::find_if(missions, [&](const Mission& mission) {
+            return fs::path{mission.path}.lexically_normal() == wanted
+                   || near(wanted) == mission.path;
+        });
+        if (found == missions.end()) {
+            std::cerr << kName << "no mission '" << choice.mission << "'; ";
+            if (missions.empty()) {
+                std::cerr << no_missions();
+            } else {
+                std::cerr << "there are:";
+                for (const Mission& mission : missions) {
+                    std::cerr << ' ' << mission.path;
+                }
+            }
+            std::cerr << '\n';
+            return 2;
+        }
+        choice.mission = found->path;
+    }
+    std::cout << line_of(compose(game_program(), choice)).whole() << '\n';
+    return 0;
+}
+
+// ================================ the font ================================
+
+/// ASCII 32..126, eight rows a letter from the top, the LOWEST bit the leftmost pixel. The letters
+/// are the public-domain font8x8 (Daniel Hepper, after the IBM PC's).
+constexpr std::size_t kGlyphs = 95;
+constexpr std::array<std::array<std::uint8_t, 8>, kGlyphs> kFont{{
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // space
+    {0x18, 0x3C, 0x3C, 0x18, 0x18, 0x00, 0x18, 0x00}, // !
+    {0x36, 0x36, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // "
+    {0x36, 0x36, 0x7F, 0x36, 0x7F, 0x36, 0x36, 0x00}, // #
+    {0x0C, 0x3E, 0x03, 0x1E, 0x30, 0x1F, 0x0C, 0x00}, // $
+    {0x00, 0x63, 0x33, 0x18, 0x0C, 0x66, 0x63, 0x00}, // %
+    {0x1C, 0x36, 0x1C, 0x6E, 0x3B, 0x33, 0x6E, 0x00}, // &
+    {0x06, 0x06, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00}, // '
+    {0x18, 0x0C, 0x06, 0x06, 0x06, 0x0C, 0x18, 0x00}, // (
+    {0x06, 0x0C, 0x18, 0x18, 0x18, 0x0C, 0x06, 0x00}, // )
+    {0x00, 0x66, 0x3C, 0xFF, 0x3C, 0x66, 0x00, 0x00}, // *
+    {0x00, 0x0C, 0x0C, 0x3F, 0x0C, 0x0C, 0x00, 0x00}, // +
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C, 0x06}, // ,
+    {0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x00}, // -
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C, 0x00}, // .
+    {0x60, 0x30, 0x18, 0x0C, 0x06, 0x03, 0x01, 0x00}, // /
+    {0x3E, 0x63, 0x73, 0x7B, 0x6F, 0x67, 0x3E, 0x00}, // 0
+    {0x0C, 0x0E, 0x0C, 0x0C, 0x0C, 0x0C, 0x3F, 0x00}, // 1
+    {0x1E, 0x33, 0x30, 0x1C, 0x06, 0x33, 0x3F, 0x00}, // 2
+    {0x1E, 0x33, 0x30, 0x1C, 0x30, 0x33, 0x1E, 0x00}, // 3
+    {0x38, 0x3C, 0x36, 0x33, 0x7F, 0x30, 0x78, 0x00}, // 4
+    {0x3F, 0x03, 0x1F, 0x30, 0x30, 0x33, 0x1E, 0x00}, // 5
+    {0x1C, 0x06, 0x03, 0x1F, 0x33, 0x33, 0x1E, 0x00}, // 6
+    {0x3F, 0x33, 0x30, 0x18, 0x0C, 0x0C, 0x0C, 0x00}, // 7
+    {0x1E, 0x33, 0x33, 0x1E, 0x33, 0x33, 0x1E, 0x00}, // 8
+    {0x1E, 0x33, 0x33, 0x3E, 0x30, 0x18, 0x0E, 0x00}, // 9
+    {0x00, 0x0C, 0x0C, 0x00, 0x00, 0x0C, 0x0C, 0x00}, // :
+    {0x00, 0x0C, 0x0C, 0x00, 0x00, 0x0C, 0x0C, 0x06}, // ;
+    {0x18, 0x0C, 0x06, 0x03, 0x06, 0x0C, 0x18, 0x00}, // <
+    {0x00, 0x00, 0x3F, 0x00, 0x00, 0x3F, 0x00, 0x00}, // =
+    {0x06, 0x0C, 0x18, 0x30, 0x18, 0x0C, 0x06, 0x00}, // >
+    {0x1E, 0x33, 0x30, 0x18, 0x0C, 0x00, 0x0C, 0x00}, // ?
+    {0x3E, 0x63, 0x7B, 0x7B, 0x7B, 0x03, 0x1E, 0x00}, // @
+    {0x0C, 0x1E, 0x33, 0x33, 0x3F, 0x33, 0x33, 0x00}, // A
+    {0x3F, 0x66, 0x66, 0x3E, 0x66, 0x66, 0x3F, 0x00}, // B
+    {0x3C, 0x66, 0x03, 0x03, 0x03, 0x66, 0x3C, 0x00}, // C
+    {0x1F, 0x36, 0x66, 0x66, 0x66, 0x36, 0x1F, 0x00}, // D
+    {0x7F, 0x46, 0x16, 0x1E, 0x16, 0x46, 0x7F, 0x00}, // E
+    {0x7F, 0x46, 0x16, 0x1E, 0x16, 0x06, 0x0F, 0x00}, // F
+    {0x3C, 0x66, 0x03, 0x03, 0x73, 0x66, 0x7C, 0x00}, // G
+    {0x33, 0x33, 0x33, 0x3F, 0x33, 0x33, 0x33, 0x00}, // H
+    {0x1E, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x1E, 0x00}, // I
+    {0x78, 0x30, 0x30, 0x30, 0x33, 0x33, 0x1E, 0x00}, // J
+    {0x67, 0x66, 0x36, 0x1E, 0x36, 0x66, 0x67, 0x00}, // K
+    {0x0F, 0x06, 0x06, 0x06, 0x46, 0x66, 0x7F, 0x00}, // L
+    {0x63, 0x77, 0x7F, 0x7F, 0x6B, 0x63, 0x63, 0x00}, // M
+    {0x63, 0x67, 0x6F, 0x7B, 0x73, 0x63, 0x63, 0x00}, // N
+    {0x1C, 0x36, 0x63, 0x63, 0x63, 0x36, 0x1C, 0x00}, // O
+    {0x3F, 0x66, 0x66, 0x3E, 0x06, 0x06, 0x0F, 0x00}, // P
+    {0x1E, 0x33, 0x33, 0x33, 0x3B, 0x1E, 0x38, 0x00}, // Q
+    {0x3F, 0x66, 0x66, 0x3E, 0x36, 0x66, 0x67, 0x00}, // R
+    {0x1E, 0x33, 0x07, 0x0E, 0x38, 0x33, 0x1E, 0x00}, // S
+    {0x3F, 0x2D, 0x0C, 0x0C, 0x0C, 0x0C, 0x1E, 0x00}, // T
+    {0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x3F, 0x00}, // U
+    {0x33, 0x33, 0x33, 0x33, 0x33, 0x1E, 0x0C, 0x00}, // V
+    {0x63, 0x63, 0x63, 0x6B, 0x7F, 0x77, 0x63, 0x00}, // W
+    {0x63, 0x63, 0x36, 0x1C, 0x1C, 0x36, 0x63, 0x00}, // X
+    {0x33, 0x33, 0x33, 0x1E, 0x0C, 0x0C, 0x1E, 0x00}, // Y
+    {0x7F, 0x63, 0x31, 0x18, 0x4C, 0x66, 0x7F, 0x00}, // Z
+    {0x1E, 0x06, 0x06, 0x06, 0x06, 0x06, 0x1E, 0x00}, // [
+    {0x03, 0x06, 0x0C, 0x18, 0x30, 0x60, 0x40, 0x00}, // backslash
+    {0x1E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x1E, 0x00}, // ]
+    {0x08, 0x1C, 0x36, 0x63, 0x00, 0x00, 0x00, 0x00}, // ^
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF}, // _
+    {0x0C, 0x0C, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00}, // `
+    {0x00, 0x00, 0x1E, 0x30, 0x3E, 0x33, 0x6E, 0x00}, // a
+    {0x07, 0x06, 0x06, 0x3E, 0x66, 0x66, 0x3B, 0x00}, // b
+    {0x00, 0x00, 0x1E, 0x33, 0x03, 0x33, 0x1E, 0x00}, // c
+    {0x38, 0x30, 0x30, 0x3E, 0x33, 0x33, 0x6E, 0x00}, // d
+    {0x00, 0x00, 0x1E, 0x33, 0x3F, 0x03, 0x1E, 0x00}, // e
+    {0x1C, 0x36, 0x06, 0x0F, 0x06, 0x06, 0x0F, 0x00}, // f
+    {0x00, 0x00, 0x6E, 0x33, 0x33, 0x3E, 0x30, 0x1F}, // g
+    {0x07, 0x06, 0x36, 0x6E, 0x66, 0x66, 0x67, 0x00}, // h
+    {0x0C, 0x00, 0x0E, 0x0C, 0x0C, 0x0C, 0x1E, 0x00}, // i
+    {0x30, 0x00, 0x30, 0x30, 0x30, 0x33, 0x33, 0x1E}, // j
+    {0x07, 0x06, 0x66, 0x36, 0x1E, 0x36, 0x67, 0x00}, // k
+    {0x0E, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x1E, 0x00}, // l
+    {0x00, 0x00, 0x33, 0x7F, 0x7F, 0x6B, 0x63, 0x00}, // m
+    {0x00, 0x00, 0x1F, 0x33, 0x33, 0x33, 0x33, 0x00}, // n
+    {0x00, 0x00, 0x1E, 0x33, 0x33, 0x33, 0x1E, 0x00}, // o
+    {0x00, 0x00, 0x3B, 0x66, 0x66, 0x3E, 0x06, 0x0F}, // p
+    {0x00, 0x00, 0x6E, 0x33, 0x33, 0x3E, 0x30, 0x78}, // q
+    {0x00, 0x00, 0x3B, 0x6E, 0x66, 0x06, 0x0F, 0x00}, // r
+    {0x00, 0x00, 0x3E, 0x03, 0x1E, 0x30, 0x1F, 0x00}, // s
+    {0x08, 0x0C, 0x3E, 0x0C, 0x0C, 0x2C, 0x18, 0x00}, // t
+    {0x00, 0x00, 0x33, 0x33, 0x33, 0x33, 0x6E, 0x00}, // u
+    {0x00, 0x00, 0x33, 0x33, 0x33, 0x1E, 0x0C, 0x00}, // v
+    {0x00, 0x00, 0x63, 0x6B, 0x7F, 0x7F, 0x36, 0x00}, // w
+    {0x00, 0x00, 0x63, 0x36, 0x1C, 0x36, 0x63, 0x00}, // x
+    {0x00, 0x00, 0x33, 0x33, 0x33, 0x3E, 0x30, 0x1F}, // y
+    {0x00, 0x00, 0x3F, 0x19, 0x0C, 0x26, 0x3F, 0x00}, // z
+    {0x38, 0x0C, 0x0C, 0x07, 0x0C, 0x0C, 0x38, 0x00}, // {
+    {0x18, 0x18, 0x18, 0x00, 0x18, 0x18, 0x18, 0x00}, // |
+    {0x07, 0x0C, 0x0C, 0x38, 0x0C, 0x0C, 0x07, 0x00}, // }
+    {0x6E, 0x3B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ~
+}};
+constexpr int kCell = 8;
+
+// ================================ drawing ================================
+
+struct Colour {
+    std::uint8_t r;
+    std::uint8_t g;
+    std::uint8_t b;
+};
+/// The whole palette. Every other shade is a blend of two of these.
+constexpr Colour kNight{0x0A, 0x0E, 0x12};
+constexpr Colour kGrid{0x12, 0x19, 0x1F};
+constexpr Colour kInk{0xC8, 0xD2, 0xD8};
+constexpr Colour kDim{0x5A, 0x6A, 0x72};
+constexpr Colour kAmber{0xE8, 0xB2, 0x4C};
+
+/// Half of each.
+constexpr Colour blend(Colour a, Colour b) {
+    return {static_cast<std::uint8_t>((a.r + b.r) / 2), static_cast<std::uint8_t>((a.g + b.g) / 2),
+            static_cast<std::uint8_t>((a.b + b.b) / 2)};
+}
+
+struct Box {
+    int x;
+    int y;
+    int w;
+    int h;
+};
+
+/// `text` in lines of at most `width` letters, broken at spaces where there are any.
+std::vector<std::string> wrapped(std::string_view text, std::size_t width) {
+    std::vector<std::string> lines;
+    width = std::max<std::size_t>(width, 1);
+    while (text.size() > width) {
+        const std::size_t space = text.rfind(' ', width);
+        const bool at_space = space != std::string_view::npos && space > 0;
+        lines.emplace_back(text.substr(0, at_space ? space : width));
+        text.remove_prefix(at_space ? space + 1 : width);
+    }
+    lines.emplace_back(text);
+    return lines;
+}
+
+/// `text` in at most `width` letters, three dots at the end when it was longer.
+std::string shortened(const std::string& text, std::size_t width) {
+    constexpr std::string_view kDots = "...";
+    if (text.size() <= width || width <= kDots.size()) {
+        return text.substr(0, width);
+    }
+    return text.substr(0, width - kDots.size()) + std::string{kDots};
+}
+
+std::size_t letters(int width, int scale) {
+    return static_cast<std::size_t>(std::max(0, width / (kCell * scale)));
+}
+
+/// The renderer, the font's one texture, and the four things the window is made of.
+class Canvas {
+public:
+    explicit Canvas(SDL_Renderer* renderer) : renderer_{renderer} {
+        constexpr int kWidth = static_cast<int>(kGlyphs) * kCell;
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kWidth) * kCell, 0U);
+        for (std::size_t glyph = 0; glyph < kGlyphs; ++glyph) {
+            for (std::size_t row = 0; row < kCell; ++row) {
+                const unsigned bits = kFont.at(glyph).at(row);
+                for (std::size_t column = 0; column < kCell; ++column) {
+                    if (((bits >> column) & 1U) != 0U) {
+                        pixels.at(row * kWidth + glyph * kCell + column) = 0xFFFFFFFFU;
+                    }
+                }
+            }
+        }
+        font_.reset(SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
+                                      kWidth, kCell));
+        SDL_UpdateTexture(font_.get(), nullptr, pixels.data(),
+                          kWidth * static_cast<int>(sizeof(std::uint32_t)));
+        SDL_SetTextureScaleMode(font_.get(), SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(font_.get(), SDL_BLENDMODE_BLEND);
+    }
+
+    [[nodiscard]] bool ready() const { return font_ != nullptr; }
+
+    void clear(Colour c) const {
+        SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, SDL_ALPHA_OPAQUE);
+        SDL_RenderClear(renderer_);
+    }
+    void fill(const Box& box, Colour c) const {
+        const SDL_FRect rect{static_cast<float>(box.x), static_cast<float>(box.y),
+                             static_cast<float>(box.w), static_cast<float>(box.h)};
+        SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, SDL_ALPHA_OPAQUE);
+        SDL_RenderFillRect(renderer_, &rect);
+    }
+    void outline(const Box& box, int thick, Colour c) const {
+        fill({box.x, box.y, box.w, thick}, c);
+        fill({box.x, box.y + box.h - thick, box.w, thick}, c);
+        fill({box.x, box.y, thick, box.h}, c);
+        fill({box.x + box.w - thick, box.y, thick, box.h}, c);
+    }
+    /// Draws printable ASCII; `spacing` is what follows each letter beside its own cell.
+    void text(int x, int y, int scale, Colour c, std::string_view words, int spacing = 0) const {
+        SDL_SetTextureColorMod(font_.get(), c.r, c.g, c.b);
+        const auto size = static_cast<float>(kCell * scale);
+        for (const char letter : words) {
+            if (letter > ' ' && letter <= '~') {
+                const SDL_FRect from{static_cast<float>((letter - ' ') * kCell), 0.0F,
+                                     static_cast<float>(kCell), static_cast<float>(kCell)};
+                const SDL_FRect to{static_cast<float>(x), static_cast<float>(y), size, size};
+                SDL_RenderTexture(renderer_, font_.get(), &from, &to);
+            }
+            x += kCell * scale + spacing;
+        }
+    }
+
+private:
+    SDL_Renderer* renderer_;
+    TexturePtr font_{};
+};
+
+/// The sky: the same stars at every launch, in three depths that drift at three speeds.
+class Stars {
+public:
+    Stars() {
+        constexpr std::uint64_t kSeed = 191;
+        protekt::rng::SplitMix64 random{kSeed};
+        for (Star& star : stars_) {
+            star.x = random.bounded(kSteps);
+            star.y = random.bounded(kSteps);
+            star.depth = 1 + random.bounded(kDepths);
+        }
+    }
+    void draw(const Canvas& canvas, int width, int height, double seconds) const {
+        constexpr double kPixelsASecond = 1.5; // the farthest; the nearest goes three times as fast
+        for (const Star& star : stars_) {
+            const double drift = seconds * kPixelsASecond * star.depth;
+            const double x = std::fmod(static_cast<double>(star.x) / kSteps * width + drift, width);
+            const double y = static_cast<double>(star.y) / kSteps * height;
+            canvas.fill({static_cast<int>(x), static_cast<int>(y), 1, 1},
+                        star.depth == 1   ? blend(kGrid, kDim)
+                        : star.depth == 2 ? kDim
+                                          : blend(kDim, kInk));
+        }
+    }
+
+private:
+    static constexpr std::uint32_t kSteps = 1U << 16U;
+    static constexpr std::uint32_t kDepths = 3;
+    struct Star {
+        std::uint32_t x = 0;
+        std::uint32_t y = 0;
+        std::uint32_t depth = 1;
+    };
+    std::array<Star, 260> stars_{};
+};
+
+/// Sizes at this window: lengths scale with it, letters by whole numbers only.
+struct Scale {
+    double s;
+    [[nodiscard]] int px(int length) const { return static_cast<int>(std::lround(length * s)); }
+    [[nodiscard]] int font(int size) const {
+        return std::clamp(static_cast<int>(std::floor(size * s)), 1, 3);
+    }
+};
+
+// ================================ the window ================================
+
+/// One row of the OPTIONS list: a name and the values it steps through, the first adding no flag.
+struct Option {
+    std::string_view name;
+    std::vector<std::string> values;
+    std::size_t at = 0;
+};
+enum OptionRow : std::uint8_t { kSide, kFog, kLight, kDay, kFull, kX11, kOptionRows };
+enum class Column : std::uint8_t { Missions, Devices, Options };
+
+/// The day lengths offered: a few, because the row is stepped through. The command line takes any.
+constexpr std::array<int, 8> kDayLengths{1, 5, 10, 20, 30, 60, 120, kLongestDay};
+
+std::vector<Option> make_options() {
+    std::vector<Option> options(kOptionRows);
+    options.at(kSide) = {"SIDE", {"human", "alien", "watch"}};
+    options.at(kFog) = {"FOG", {"the mission's", "on", "off"}};
+    options.at(kLight) = {"TIME OF DAY", {"the map's"}};
+    for (const std::string_view name : kTimesOfDay) {
+        options.at(kLight).values.emplace_back(name);
+    }
+    options.at(kDay) = {"DAY LENGTH", {"the map's"}};
+    for (const int minutes : kDayLengths) {
+        options.at(kDay).values.push_back(std::to_string(minutes) + " min");
+    }
+    options.at(kFull) = {"FULLSCREEN", {"off", "on"}};
+    options.at(kX11) = {"X11 CLIENT", {"off", "on"}};
+    return options;
+}
+
+/// How the last game failed.
+struct Failure {
+    std::string what{};
+    std::string line{};
+    std::vector<std::string> said{};
+};
+
+class Launcher {
+public:
+    Launcher(SDL_Window* window, SDL_Renderer* renderer, std::vector<Mission> missions,
+             Devices devices)
+        : window_{window}, renderer_{renderer}, canvas_{renderer}, missions_{std::move(missions)},
+          devices_{std::move(devices)}, wayland_{wayland_session()} {}
+
+    int run() {
+        if (!canvas_.ready()) {
+            std::cerr << kName << "cannot make the font: " << SDL_GetError() << '\n';
+            return 4;
+        }
+        constexpr std::uint64_t kFrameNs = 16'666'667;
+        constexpr std::uint64_t kQuietFrameNs = 100'000'000; // while the game has the machine
+        while (!(quit_ && game_ == nullptr)) {
+            const std::uint64_t began = SDL_GetTicksNS();
+            SDL_Event event{};
+            while (SDL_PollEvent(&event)) {
+                if (event.type == SDL_EVENT_QUIT) {
+                    quit_ = true;
+                } else if (event.type == SDL_EVENT_KEY_DOWN) {
+                    press(event.key.key, event.key.repeat);
+                }
+            }
+            if (quit_) {
+                // A running game is not cut off, nor its pipe closed under it: we go when it does.
+                SDL_HideWindow(window_);
+            }
+            attend_game();
+            draw(began);
+            const std::uint64_t frame = game_ == nullptr ? kFrameNs : kQuietFrameNs;
+            const std::uint64_t took = SDL_GetTicksNS() - began;
+            if (took < frame) {
+                SDL_DelayNS(frame - took);
+            }
+        }
+        return 0;
+    }
+
+private:
+    // ---- the choice ----
+
+    /// Device row 0 is "no --gpu"; the listed devices follow it.
+    [[nodiscard]] const Device* device() const {
+        return device_row_ == 0 ? nullptr : &devices_.list.at(device_row_ - 1);
+    }
+
+    [[nodiscard]] Choice choice() const {
+        Choice choice;
+        if (!missions_.empty()) {
+            choice.mission = missions_.at(mission_row_).path;
+        }
+        choice.side = static_cast<Side>(options_.at(kSide).at);
+        choice.fog = static_cast<Fog>(options_.at(kFog).at);
+        if (const Device* chosen = device(); chosen != nullptr) {
+            choose(choice, *chosen);
+        }
+        if (const std::size_t at = options_.at(kLight).at; at > 0) {
+            choice.time_of_day = std::string{kTimesOfDay.at(at - 1)};
+        }
+        if (const std::size_t at = options_.at(kDay).at; at > 0) {
+            choice.day_length = kDayLengths.at(at - 1);
+        }
+        choice.fullscreen = options_.at(kFull).at == 1;
+        choice.x11 = options_.at(kX11).at == 1;
+        return choice;
+    }
+
+    [[nodiscard]] Command command() const { return compose(game_program_, choice()); }
+
+    /// Whether the device this choice gets is NVIDIA's own driver, on Wayland.
+    [[nodiscard]] bool nvidia_on_wayland() const {
+        const Device* chosen = device();
+        if (chosen == nullptr) {
+            const auto picked = std::ranges::find(devices_.list, true, &Device::picked);
+            chosen = picked == devices_.list.end() ? nullptr : &*picked;
+        }
+        return wayland_ && chosen != nullptr && chosen->nvidia;
+    }
+
+    // ---- the keys ----
+
+    void press(SDL_Keycode key, bool repeat) {
+        if (game_ != nullptr) {
+            return; // the keys are the game's
+        }
+        if (failure_.has_value()) {
+            if (!repeat) {
+                failure_.reset(); // any key, and that is all it does
+            }
+            return;
+        }
+        printed_ = false;
+        switch (key) {
+        case SDLK_UP:
+        case SDLK_K:
+            move(-1);
+            break;
+        case SDLK_DOWN:
+        case SDLK_J:
+            move(1);
+            break;
+        case SDLK_LEFT:
+            turn(-1);
+            break;
+        case SDLK_RIGHT:
+            turn(1);
+            break;
+        default:
+            if (!repeat) {
+                press_once(key);
+            }
+        }
+    }
+
+    void press_once(SDL_Keycode key) {
+        switch (key) {
+        case SDLK_TAB:
+            column_ = column_ == Column::Missions  ? Column::Devices
+                      : column_ == Column::Devices ? Column::Options
+                                                   : Column::Missions;
+            break;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            launch();
+            break;
+        case SDLK_X:
+            options_.at(kX11).at ^= 1U;
+            break;
+        case SDLK_C:
+            std::cout << line_of(command()).whole() << '\n' << std::flush;
+            printed_ = true;
+            break;
+        case SDLK_ESCAPE:
+            quit_ = true;
+            break;
+        default:
+            break;
+        }
+    }
+
+    /// The row `by` away, or the same one at the end of a list.
+    static std::size_t stepped(std::size_t row, int by, std::size_t rows) {
+        if (by < 0) {
+            return row == 0 ? 0 : row - 1;
+        }
+        return row + 1 < rows ? row + 1 : row;
+    }
+
+    void move(int by) {
+        if (column_ == Column::Missions) {
+            mission_row_ = stepped(mission_row_, by, missions_.size());
+        } else if (column_ == Column::Options) {
+            option_row_ = stepped(option_row_, by, options_.size());
+        } else {
+            // A device that no flag picks is shown and passed over.
+            const std::size_t rows = devices_.list.size() + 1;
+            for (std::size_t row = device_row_, next = stepped(row, by, rows); next != row;
+                 row = next, next = stepped(row, by, rows)) {
+                if (next == 0 || devices_.list.at(next - 1).reachable) {
+                    device_row_ = next;
+                    return;
+                }
+            }
+        }
+    }
+
+    void turn(int by) {
+        if (column_ == Column::Options) {
+            Option& option = options_.at(option_row_);
+            const std::size_t count = option.values.size();
+            option.at = (option.at + (by > 0 ? 1 : count - 1)) % count;
+        }
+    }
+
+    // ---- the game ----
+
+    void launch() {
+        const Command chosen = command();
+        running_line_ = line_of(chosen).whole();
+        // Flushed before the game writes to the same terminal.
+        std::cout << kName << "running: " << running_line_ << '\n' << std::flush;
+        said_.clear();
+        partial_.clear();
+        std::string why;
+        game_ = start(chosen, false, why);
+        if (game_ == nullptr) {
+            std::cerr << kName << why << '\n' << std::flush;
+            failure_ = Failure{"IT DID NOT START", running_line_, {plain(why)}};
+        }
+    }
+
+    /// Passes the game's stderr on to ours, keeping the end of it.
+    void hear_game() {
+        const std::string text = waiting_on(game_.get(), SDL_PROP_PROCESS_STDERR_POINTER);
+        if (text.empty()) {
+            return;
+        }
+        std::cerr << text << std::flush;
+        for (const char c : text) {
+            if (c == '\n') {
+                keep_line();
+            } else {
+                partial_ += c;
+            }
+        }
+    }
+    void keep_line() {
+        constexpr std::size_t kKept = 10;
+        said_.push_back(plain(partial_));
+        partial_.clear();
+        if (said_.size() > kKept) {
+            said_.pop_front();
+        }
+    }
+
+    void attend_game() {
+        if (game_ == nullptr) {
+            return;
+        }
+        int code = 0;
+        const bool over = SDL_WaitProcess(game_.get(), false, &code);
+        hear_game(); // after asking, so that nothing it said last is missed
+        if (!over) {
+            return;
+        }
+        if (!partial_.empty()) {
+            keep_line();
+        }
+        game_.reset();
+        if (code != 0) {
+            const std::string what = code < 0
+                                         ? "THE GAME WAS KILLED BY SIGNAL " + std::to_string(-code)
+                                         : "THE GAME EXITED WITH " + std::to_string(code);
+            if (said_.empty()) {
+                said_.emplace_back("(it said nothing on stderr)");
+            }
+            failure_ = Failure{what, running_line_, {said_.begin(), said_.end()}};
+        }
+    }
+
+    // ---- the picture ----
+
+    void draw(std::uint64_t now_ns) {
+        int width = 0;
+        int height = 0;
+        SDL_GetRenderOutputSize(renderer_, &width, &height);
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        constexpr double kNsASecond = 1e9;
+        scale_ = Scale{std::min(width / 1280.0, height / 720.0)};
+        canvas_.clear(kNight);
+        const int step = std::max(8, scale_.px(32));
+        for (int x = step; x < width; x += step) {
+            canvas_.fill({x, 0, 1, height}, kGrid);
+        }
+        for (int y = step; y < height; y += step) {
+            canvas_.fill({0, y, width, 1}, kGrid);
+        }
+        stars_.draw(canvas_, width, height, static_cast<double>(now_ns) / kNsASecond);
+
+        // From the edges in: the margins scale, and what is between them is shared out.
+        const int left = scale_.px(40);
+        const int right = width - left;
+        const int middle = width / 2;
+        const int gap = scale_.px(16);
+        draw_title(left, right);
+        const int top = scale_.px(84);
+        const int strip = height - scale_.px(184);
+        const int options = strip - scale_.px(222);
+        draw_missions({left, top, middle - gap - left, strip - scale_.px(40) - top});
+        draw_devices({middle + gap, top, right - middle - gap, options - scale_.px(14) - top});
+        draw_options({middle + gap, options, right - middle - gap, scale_.px(182)});
+        draw_notice(left, strip - scale_.px(26), right - left);
+        draw_strip({left, strip, right - left, scale_.px(100)}, now_ns);
+        draw_footer(left, height - scale_.px(66), right - left);
+        if (failure_.has_value()) {
+            draw_failure(*failure_, {left, scale_.px(72), right - left, height - scale_.px(96)});
+        }
+        SDL_RenderPresent(renderer_);
+    }
+
+    void draw_title(int left, int right) const {
+        const int big = scale_.font(3);
+        const int small = scale_.font(1);
+        const int spacing = scale_.px(10);
+        canvas_.text(left, scale_.px(26), big, kInk, "PROTEKT", spacing);
+        const int after = left + 7 * (kCell * big + spacing) + scale_.px(8);
+        canvas_.text(after, scale_.px(26) + kCell * (big - small), small, kDim, "LAUNCHER",
+                     spacing / 2);
+        const std::string build
+            = protekt::version_line().substr(std::string_view{"PROTEKT "}.size());
+        canvas_.text(right - static_cast<int>(build.size()) * kCell * small,
+                     scale_.px(26) + kCell * (big - small), small, kDim, build);
+        canvas_.fill({left, scale_.px(62), right - left, 1}, kAmber);
+    }
+
+    /// A column's name, bright on the one the keys are in. Returns the room under it.
+    [[nodiscard]] Box draw_heading(const Box& box, std::string_view name, Column column) const {
+        const int small = scale_.font(1);
+        canvas_.text(box.x, box.y, small, column == column_ ? kInk : kDim, name, 2 * small);
+        const int used = kCell * small + scale_.px(10);
+        return {box.x, box.y + used, box.w, box.h - used};
+    }
+
+    /// Amber: the bar at the left of the row that is chosen, and the outline too in the column the
+    /// keys are in.
+    void draw_selection(const Box& row, bool focused) const {
+        canvas_.fill({row.x, row.y, std::max(2, scale_.px(4)), row.h}, kAmber);
+        if (focused) {
+            canvas_.outline(row, std::max(1, scale_.px(2)), kAmber);
+        }
+    }
+
+    /// Which rows of a list show, `first` moved no more than keeps `selected` in view, and the
+    /// scrollbar when that is not all of them.
+    struct Rows {
+        std::size_t first;
+        std::size_t end;
+        int width;
+    };
+    Rows scroll(const Box& box, int row_height, std::size_t rows, std::size_t selected,
+                std::size_t& first) const {
+        const auto room = static_cast<std::size_t>(std::max(1, box.h / row_height));
+        if (selected < first) {
+            first = selected;
+        } else if (selected >= first + room) {
+            first = selected - room + 1;
+        }
+        first = std::min(first, rows > room ? rows - room : 0);
+        if (rows <= room) {
+            return {first, rows, box.w};
+        }
+        const int thin = std::max(2, scale_.px(3));
+        const int track = static_cast<int>(room) * row_height;
+        const int thumb = std::max(thin, track * static_cast<int>(room) / static_cast<int>(rows));
+        const int down = (track - thumb) * static_cast<int>(first) / static_cast<int>(rows - room);
+        canvas_.fill({box.x + box.w - thin, box.y, thin, track}, kGrid);
+        canvas_.fill({box.x + box.w - thin, box.y + down, thin, thumb}, kAmber);
+        return {first, first + room, box.w - thin - scale_.px(6)};
+    }
+
+    /// A name at the size of names, a size smaller when it does not fit, and cut with dots last.
+    void draw_name(int x, int y, int width, Colour c, const std::string& name) const {
+        int size = scale_.font(2);
+        if (size > 1 && name.size() > letters(width, size)) {
+            --size;
+            y += kCell; // on the same foot
+        }
+        canvas_.text(x, y, size, c, shortened(name, letters(width, size)));
+    }
+
+    /// Up to `most` lines of small print, the last cut with dots when there is more.
+    void draw_small(int x, int y, int width, Colour c, const std::string& text,
+                    std::size_t most) const {
+        const int small = scale_.font(1);
+        std::vector<std::string> lines = wrapped(text, letters(width, small));
+        if (lines.size() > most) {
+            lines.at(most - 1) = shortened(lines.at(most - 1) + " " + lines.at(most) + " ...",
+                                           letters(width, small));
+            lines.resize(most);
+        }
+        for (const std::string& line : lines) {
+            canvas_.text(x, y, small, c, line);
+            y += kCell * small + scale_.px(4);
+        }
+    }
+
+    void draw_missions(const Box& column) {
+        const Box box = draw_heading(column, "MISSIONS", Column::Missions);
+        if (missions_.empty()) {
+            draw_small(box.x, box.y, box.w, kInk, no_missions(), 6);
+            return;
+        }
+        const int small = scale_.font(1);
+        const int name = kCell * scale_.font(2);
+        const int pad = scale_.px(8);
+        const int height = 2 * pad + name + scale_.px(7) + 2 * kCell * small + scale_.px(4);
+        const Rows rows
+            = scroll(box, height + scale_.px(2), missions_.size(), mission_row_, first_mission_);
+        for (std::size_t i = rows.first; i < rows.end; ++i) {
+            const Mission& mission = missions_.at(i);
+            const int y = box.y + static_cast<int>(i - rows.first) * (height + scale_.px(2));
+            if (i == mission_row_) {
+                draw_selection({box.x, y, rows.width, height}, column_ == Column::Missions);
+            }
+            const int x = box.x + scale_.px(16);
+            const int inner = rows.width - scale_.px(28);
+            const bool clean = mission.verdict == Verdict::Clean;
+            const std::string_view verdict = verdict_text(mission.verdict);
+            const int verdict_width = static_cast<int>(verdict.size()) * kCell * small;
+            canvas_.text(x + inner - verdict_width, y + pad + (name - kCell * small) / 2, small,
+                         clean ? kDim : kInk, verdict);
+            draw_name(x, y + pad, inner - verdict_width - scale_.px(12), kInk,
+                      plain(fs::path{mission.path}.filename().string()));
+            draw_small(x, y + pad + name + scale_.px(7), inner, kDim,
+                       clean ? mission.text : mission.complaint, 2);
+        }
+    }
+
+    void draw_devices(const Box& column) {
+        const Box box = draw_heading(column, "DEVICES", Column::Devices);
+        const int small = scale_.font(1);
+        const int name = kCell * scale_.font(2);
+        const int pad = scale_.px(7);
+        const int height = 2 * pad + name + scale_.px(6) + kCell * small;
+        const Rows rows = scroll(box, height + scale_.px(2), devices_.list.size() + 1, device_row_,
+                                 first_device_);
+        for (std::size_t i = rows.first; i < rows.end; ++i) {
+            const int y = box.y + static_cast<int>(i - rows.first) * (height + scale_.px(2));
+            if (i == device_row_) {
+                draw_selection({box.x, y, rows.width, height}, column_ == Column::Devices);
+            }
+            const Device* one = i == 0 ? nullptr : &devices_.list.at(i - 1);
+            const int x = box.x + scale_.px(16);
+            const int inner = rows.width - scale_.px(28);
+            draw_name(x, y + pad, inner, one == nullptr || one->reachable ? kInk : kDim,
+                      one == nullptr ? "the game's own pick" : plain(one->name));
+            draw_small(x, y + pad + name + scale_.px(6), inner, kDim, device_text(one), 1);
+        }
+    }
+
+    [[nodiscard]] std::string device_text(const Device* one) const {
+        if (one == nullptr) {
+            const auto picked = std::ranges::find(devices_.list, true, &Device::picked);
+            if (picked != devices_.list.end()) {
+                return "no --gpu: " + plain(picked->name);
+            }
+            return devices_.complaint.empty() ? "no --gpu" : plain(first_line(devices_.complaint));
+        }
+        std::string text = one->about;
+        if (one->picked) {
+            text = "DEFAULT, " + text;
+        }
+        return one->readable && !one->reachable ? "no flag picks it, " + text : text;
+    }
+
+    void draw_options(const Box& column) const {
+        const Box box = draw_heading(column, "OPTIONS", Column::Options);
+        const int size = scale_.font(2);
+        const int height = box.h / static_cast<int>(options_.size());
+        for (std::size_t i = 0; i < options_.size(); ++i) {
+            const Option& option = options_.at(i);
+            const int y = box.y + static_cast<int>(i) * height;
+            const int text_y = y + (height - kCell * size) / 2;
+            const bool here = column_ == Column::Options && i == option_row_;
+            if (here) {
+                draw_selection({box.x, y, box.w, height}, true);
+            }
+            canvas_.text(box.x + scale_.px(16), text_y, size, kDim, option.name);
+            const std::string value
+                = here ? "< " + option.values.at(option.at) + " >" : option.values.at(option.at);
+            canvas_.text(box.x + scale_.px(230), text_y, size,
+                         option.at == 0 && !here ? kDim : kInk, value);
+        }
+    }
+
+    /// The one line between the lists and the command: what he needs to know now.
+    void draw_notice(int x, int y, int width) const {
+        std::string text;
+        if (game_ != nullptr) {
+            text = "RUNNING. The launcher waits for the game to end.";
+        } else if (printed_) {
+            text = "The command is on stdout, to paste.";
+        } else if (nvidia_on_wayland()) {
+            text = options_.at(kX11).at == 1
+                       ? "X11 client: around NVIDIA's driver refusing Wayland."
+                       : "NVIDIA's driver may refuse this Wayland session: X = X11 client.";
+        } else if (!missions_.empty() && missions_.at(mission_row_).verdict == Verdict::Refused) {
+            text = "This mission is REFUSED: the game will not start it.";
+        }
+        draw_name(x, y, width, kInk, text);
+    }
+
+    /// The command, typed out: what is still right stays, and one letter a frame follows it.
+    void draw_strip(const Box& box, std::uint64_t now_ns) {
+        const Line line = line_of(command());
+        const std::string whole = plain(line.whole());
+        if (whole != target_) {
+            const auto same = std::ranges::mismatch(whole, target_);
+            typed_ = std::min(typed_, static_cast<std::size_t>(same.in1 - whole.begin()));
+            target_ = whole;
+        }
+        typed_ = std::min(typed_ + 1, whole.size());
+
+        canvas_.fill(box, kNight);
+        canvas_.outline(box, 1, kDim);
+        const int pad = scale_.px(14);
+        int size = scale_.font(2);
+        const auto rows_at = [&](int at) {
+            return static_cast<std::size_t>(std::max(1, (box.h - 2 * pad) / (kCell * at * 3 / 2)));
+        };
+        const std::size_t cells = whole.size() + 1; // and the cursor
+        while (size > 1 && cells > rows_at(size) * letters(box.w - 2 * pad, size)) {
+            --size;
+        }
+        const std::size_t across = std::max<std::size_t>(1, letters(box.w - 2 * pad, size));
+        // Too long even so (a tiny window): the END is kept, where the typing is, dots before it.
+        const std::size_t room = rows_at(size) * across;
+        const std::size_t skip = cells > room ? (cells - room + across - 1) / across * across : 0;
+        const std::size_t program = line.environment.size();
+        const std::size_t arguments = program + line.program.size();
+        const auto cell_of = [&](std::size_t i) {
+            return std::pair{box.x + pad + static_cast<int>((i - skip) % across) * kCell * size,
+                             box.y + pad
+                                 + static_cast<int>((i - skip) / across) * kCell * size * 3 / 2};
+        };
+        for (std::size_t i = skip; i < typed_; ++i) {
+            const auto [x, y] = cell_of(i);
+            const bool dots = skip > 0 && i < skip + 3;
+            canvas_.text(x, y, size, i >= program && i < arguments ? kAmber : kInk,
+                         dots ? "." : whole.substr(i, 1));
+        }
+        constexpr std::uint64_t kHalfBlinkNs = 250'000'000; // 2 Hz
+        if (typed_ >= skip && now_ns / kHalfBlinkNs % 2 == 0) {
+            const auto [x, y] = cell_of(typed_);
+            canvas_.fill({x, y, kCell * size, kCell * size}, kInk);
+        }
+    }
+
+    void draw_footer(int x, int y, int width) const {
+        const int small = scale_.font(1);
+        draw_small(x, y, width, kDim,
+                   "Any other flag of the game: type this command and add it. docs/CLI.md has them "
+                   "all.",
+                   1);
+        canvas_.text(
+            x, y + scale_.px(24), small, kDim,
+            shortened("ENTER launch   TAB column   UP/DOWN J/K move   LEFT/RIGHT change an "
+                      "option   X x11   C print the command   ESC quit",
+                      letters(width, small)));
+    }
+
+    /// How the last game ended: the command, then the end of what it said.
+    void draw_failure(const Failure& failure, const Box& box) const {
+        canvas_.fill(box, kNight);
+        canvas_.outline(box, 1, kDim);
+        const int pad = scale_.px(20);
+        const int inner = box.w - 2 * pad;
+        const int name = kCell * scale_.font(2);
+        const int bottom = box.y + box.h - pad - name;
+        draw_name(box.x + pad, box.y + pad, inner, kInk, failure.what);
+        const int top = box.y + pad + name + scale_.px(18);
+        const auto lay_out = [&](int size, std::vector<std::pair<std::string, Colour>>& lines) {
+            lines.clear();
+            const auto add = [&](const std::string& text, Colour c) {
+                for (std::string& line : wrapped(text, letters(inner, size))) {
+                    lines.emplace_back(std::move(line), c);
+                }
+            };
+            add(plain(failure.line), kDim);
+            lines.emplace_back("", kDim);
+            for (const std::string& said : failure.said) {
+                add(said, kInk);
+            }
+            return top + static_cast<int>(lines.size()) * kCell * size * 3 / 2
+                   <= bottom - scale_.px(12);
+        };
+        std::vector<std::pair<std::string, Colour>> lines;
+        int size = scale_.font(2);
+        while (!lay_out(size, lines) && size > 1) {
+            --size;
+        }
+        int y = top;
+        for (const auto& [text, colour] : lines) {
+            canvas_.text(box.x + pad, y, size, colour, text);
+            y += kCell * size * 3 / 2;
+        }
+        draw_name(box.x + pad, bottom, inner, kDim, "any key goes back");
+    }
+
+    SDL_Window* window_;
+    SDL_Renderer* renderer_;
+    Canvas canvas_;
+    Stars stars_{};
+    Scale scale_{1.0};
+
+    std::vector<Mission> missions_;
+    Devices devices_;
+    std::vector<Option> options_ = make_options();
+    std::string game_program_ = game_program();
+    bool wayland_;
+
+    Column column_ = Column::Missions;
+    std::size_t mission_row_ = 0;
+    std::size_t device_row_ = 0;
+    std::size_t option_row_ = 0;
+    std::size_t first_mission_ = 0;
+    std::size_t first_device_ = 0;
+    std::string target_{}; ///< the line being typed out, and how much of it is
+    std::size_t typed_ = 0;
+    bool printed_ = false;
+    bool quit_ = false;
+
+    ProcessPtr game_{};
+    std::string running_line_{};
+    std::deque<std::string> said_{}; ///< the last lines of the game's stderr
+    std::string partial_{};
+    std::optional<Failure> failure_{};
+};
+
+int no_window() {
+    std::cerr << kName << "cannot open a window: " << SDL_GetError()
+              << "; --print, --list-missions and --list-gpus need none\n";
+    return 4;
+}
+
+int open_window() {
+    // SDL's 2D renderer may itself be Vulkan's, and its software one may borrow a GPU to present:
+    // neither here. (An SDL_RENDER_DRIVER of his own still wins.)
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl,opengles2,software");
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+    SDL_SetAppMetadata("PROTEKT launcher", std::string{protekt::version()}.c_str(),
+                       "protekt-launcher");
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        return no_window();
+    }
+    int code = 4;
+    {
+        const WindowPtr window{SDL_CreateWindow(
+            "PROTEKT launcher", 1280, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)};
+        const RendererPtr renderer{window == nullptr ? nullptr
+                                                     : SDL_CreateRenderer(window.get(), nullptr)};
+        if (renderer == nullptr) {
+            code = no_window();
+        } else {
+            SDL_SetWindowMinimumSize(window.get(), 640, 360);
+            std::vector<Mission> missions = find_missions();
+            std::ranges::for_each(missions, check_mission);
+            code
+                = Launcher{window.get(), renderer.get(), std::move(missions), find_devices()}.run();
+        }
+    }
+    SDL_Quit();
+    return code;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (protekt::app::answer_version(argc, argv, std::cout)) {
+        return 0;
+    }
+    const std::span<char*> words{argv, static_cast<std::size_t>(argc)};
+    const Request request = read_words(words.subspan(std::min<std::size_t>(1, words.size())));
+    if (request.help) {
+        protekt::app::print_help(std::cout, kHelp);
+        return 0;
+    }
+    if (!request.error.empty()) {
+        std::cerr << kName << request.error << '\n';
+        return 2;
+    }
+    if (request.print) {
+        return print_command(request.choice);
+    }
+    if (request.missions) {
+        return list_missions();
+    }
+    return request.gpus ? list_gpus() : open_window();
+}

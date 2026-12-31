@@ -309,6 +309,25 @@ if(PROTEKT_WINDOW)
     target_compile_definitions(protekt_app PUBLIC PROTEKT_HAVE_WINDOW=1)
 endif()
 
+# ================================ launcher ================================
+# G191: a window that composes a protekt-game command line. SDL3 AND NOTHING ELSE: it must come up on
+# the machine whose Vulkan does not, so it links no protekt library at all and compiles the two small
+# sources it shares (the version stamp, the seeded generator) itself. It learns missions and devices
+# by RUNNING protekt-map and protekt-game. tests/test_launcher.cpp holds it to that.
+if(SDL3_FOUND OR TARGET PkgConfig::SDL3)
+    add_executable(protekt-launcher src/launcher/main.cpp src/version.cpp src/rng.cpp)
+    target_include_directories(protekt-launcher PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_BINARY_DIR}/generated
+    )
+    if(SDL3_FOUND)
+        target_link_libraries(protekt-launcher PRIVATE SDL3::SDL3)
+    else()
+        target_link_libraries(protekt-launcher PRIVATE PkgConfig::SDL3)
+    endif()
+    add_dependencies(protekt-launcher protekt_stamp)
+    protekt_warnings(protekt-launcher)
+endif()
 
 # ================================ tests ================================
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -625,6 +644,14 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     target_compile_definitions(protekt_tests PRIVATE PROTEKT_GAME="$<TARGET_FILE:protekt-game>")
     if(PROTEKT_RENDER)
         add_dependencies(protekt-game protekt_shaders)
+    endif()
+
+    # G191: the launcher's text half, run as a person at a shell runs it.
+    if(TARGET protekt-launcher)
+        target_sources(protekt_tests PRIVATE tests/test_launcher.cpp)
+        add_dependencies(protekt_tests protekt-launcher)
+        target_compile_definitions(protekt_tests
+            PRIVATE PROTEKT_LAUNCHER="$<TARGET_FILE:protekt-launcher>")
     endif()
 
     # Renders one frame to a PPM: the headless half of the game's eyes.

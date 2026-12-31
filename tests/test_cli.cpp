@@ -217,7 +217,7 @@ const std::map<std::string, std::string>& parser_sources() {
     static const std::map<std::string, std::string> sources{
         {"protekt-game", "src/app/game.cpp"},         {"protekt-render", "src/app/render.cpp"},
         {"protekt-sim", "src/app/cli.cpp"},           {"protekt-map", "src/app/map_cli.cpp"},
-        {"protekt-atlas-gen", "tools/atlas_gen.cpp"},
+        {"protekt-atlas-gen", "tools/atlas_gen.cpp"}, {"protekt-launcher", "src/launcher/main.cpp"},
     };
     return sources;
 }

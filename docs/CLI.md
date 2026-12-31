@@ -24,6 +24,9 @@ protekt-render: unknown option '-x'
 $ protekt-atlas-gen -x
 protekt-atlas-gen: unknown option '-x' (try --help)
 [exit 2]
+$ protekt-launcher -x
+protekt-launcher: unknown option '-x' (try --help)
+[exit 2]
 ```
 
 Flags belong to ONE binary each. A flag given to the wrong binary is refused, not ignored (except by
@@ -40,6 +43,7 @@ protekt-game: unknown option '--status-period'
 | binary | what it is for | reach for it when |
 |---|---|---|
 | `protekt-game` | the game: a window, or `--headless` frames | you want to play, or capture a frame of the real game (HUD, units, sky) |
+| `protekt-launcher` | a window that lists the missions, the devices and the options, shows the `protekt-game` command they make, and runs it | you do not remember the flags, or a device's exact name |
 | `protekt-sim` | the battle with no picture: prints the battle log, records and replays | you want the text log, a determinism check, or to watch the AI fight |
 | `protekt-render` | one terrain frame, straight from the renderer, to a PPM | you are testing the renderer or a GPU, not the game |
 | `protekt-map` | one chunk of the world as ASCII, plus a region hash | you want to see a seed's terrain, or check that two processes agree on it |
@@ -48,7 +52,8 @@ protekt-game: unknown option '--status-period'
 | `protekt-atlas-gen` | writes the texture atlas as a PNG | the atlas pixel builder changed |
 | `protekt-framecost` | the frame's time by phase, in milliseconds (`--help` lists its modes and two options) | you are chasing a frame-rate complaint; it validates its words, and refuses an unknown one with exit 2 |
 
-`protekt-render` is only built when the renderer is (`PROTEKT_RENDER`); the others always are.
+`protekt-render` is only built when the renderer is (`PROTEKT_RENDER`), and `protekt-launcher`
+only when SDL3 is found (it needs no Vulkan, to build or to run); the others always are.
 
 ## Determinism, in three lines
 
@@ -217,6 +222,64 @@ order: `--autodrive`'s W, then `--nav`, `--go`, `--map`, `--targets`, then `--di
 flags and the same frame count print the same hash.
 
 Unknown flag (exit 2): `protekt-game: unknown option '-x'`.
+
+---
+
+## protekt-launcher
+
+```
+protekt-launcher                      the window
+protekt-launcher --print [SELECTIONS] the command line, and nothing else
+protekt-launcher --list-missions
+protekt-launcher --list-gpus
+```
+
+G191. It COMPOSES a `protekt-game` command line and runs it. It has no option of its own for the game,
+reads and writes no settings file, and starts the same every time. What it knows it learns by running the
+two binaries beside it: `protekt-map check DIR` for each `missions/*/mission.toml` (in the working
+directory, else next to the executable) and `protekt-game --gpu list`. It links SDL3 and no Vulkan.
+
+**In the window**: up/down or `J`/`K` move, `Tab` goes from missions to devices to options, left/right
+change the option the keys are on, `Enter` launches, `X` turns the X11 client on and off, `C` prints the
+command on stdout, `Esc` quits. The command under the lists is the one `Enter` runs, and it is printed
+first: `protekt-launcher: running: <the line>`. While the game runs the launcher takes no keys; told to
+quit, it goes when the game does. A game that ends with anything but 0 leaves its last ten lines of
+stderr on the screen under its command until a key is pressed (they are on the terminal too).
+
+**The X11 client** is `SDL_VIDEO_DRIVER=x11` in the game's environment, for NVIDIA's own driver, which can
+refuse to make a swapchain on Wayland. The launcher says so when the device it would get is that driver's
+and the session is Wayland (`XDG_SESSION_TYPE=wayland`, or `WAYLAND_DISPLAY` set). A device whose name an
+earlier one hides gets its driver pinned the same way (`VK_ICD_FILENAMES=...`, as `--gpu list` prints it).
+
+```
+$ protekt-launcher --print --scenario missions/contest --watch --time-of-day dusk --x11
+SDL_VIDEO_DRIVER=x11 build/protekt-game --scenario missions/contest --watch --time-of-day dusk
+$ protekt-launcher --print --scenario missions/atlantis
+protekt-launcher: no mission 'missions/atlantis'; there are: missions/contest missions/easy
+[exit 2]
+```
+
+`--print` runs nothing, not even the two binaries: a device's name is passed on as given, so it works on
+a machine with no Vulkan. Exit status: 0; 1 nothing to list; 2 a bad command line; 4 no window. `--list-gpus`
+exits as `protekt-game --gpu list` does.
+
+| flag | argument | what it does | refusal |
+|---|---|---|---|
+| `--print` | none | opens no window: prints the command the selections below make | none |
+| `--list-missions` | none | opens no window: every mission, `[checks clean]` or `[REFUSED]` with the first line of `protekt-map check`'s complaint, and its `about` and `lesson` | `protekt-launcher: no missions/*/mission.toml in the working directory or next to the executable (DIR)` (exit 1) |
+| `--list-gpus` | none | opens no window: every device, `*` on the one a run with no `--gpu` picks, and the command that picks each | the game's own complaint, with its exit code |
+| `--scenario` | `DIR` | with `--print`: the mission | `protekt-launcher: no mission 'DIR'; there are: ...` |
+| `--alien` | none | with `--print`: play the alien side | `protekt-launcher: --alien and --watch are one choice, and may be given once` |
+| `--watch` | none | with `--print`: watch both sides' scripts | as `--alien`; and `protekt-launcher: --watch watches a mission's scripts, and no --scenario was given` |
+| `--fog` | none | with `--print`: fog of war on | `protekt-launcher: --fog and --no-fog are one choice, and may be given once` |
+| `--no-fog` | none | with `--print`: fog of war off | as `--fog` |
+| `--gpu` | `NAME` | with `--print`: the device, not looked up | `protekt-launcher: --gpu wants a device's name; --list-gpus prints them` |
+| `--time-of-day` | `NAME` | with `--print`: dawn, morning, noon, afternoon, dusk or night | `protekt-launcher: --time-of-day wants one of dawn, morning, noon, afternoon, dusk, night, got 'NAME'` |
+| `--day-length` | `MINUTES` | with `--print`: 1 to 1440 (the window offers eight of them) | `protekt-launcher: --day-length wants whole minutes from 1 to 1440, got 'X'` |
+| `--fullscreen` | none | with `--print`: start in full screen | none |
+| `--x11` | none | with `--print`: puts `SDL_VIDEO_DRIVER=x11` before the command | none |
+
+A selection without `--print` is refused: in the window they are made in the window.
 
 ---
 

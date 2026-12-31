@@ -924,6 +924,11 @@ Then any of:
 ./build/protekt-game --seed 42
 ./build/protekt-game --seed 42 --alien            # play the alien side
 
+# the launcher (G191, needs SDL3): the missions, the devices and the options in a window, and the command
+# they make typed out under them; Enter runs it. It keeps no settings. --print gives the line without a window.
+./build/protekt-launcher
+./build/protekt-launcher --print --scenario missions/contest --watch
+
 # full screen from the start (F11 and Alt+Enter toggle it while playing; Ctrl+Q quits)
 ./build/protekt-game --seed 42 --fullscreen
 
@@ -1019,7 +1024,8 @@ Per-machine settings go in `.ci.env` (gitignored; see `.ci.env.example`).
 
 ```
 include/protekt/  public headers, one directory per layer
-src/              implementation: world/ sim/ ai/ cmd/ game/ input/ render/ app/
+src/              implementation: world/ sim/ ai/ cmd/ game/ input/ render/ app/;
+                  launcher/ is the launcher, alone: SDL3, and none of the layers
 tests/            unit, integration and characterization tests
 fuzz/             libFuzzer targets
 tools/ci.sh       the gate
