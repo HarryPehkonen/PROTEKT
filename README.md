@@ -893,7 +893,9 @@ change a verification run.
 - CMake ≥ 3.20, a C++20 compiler (clang or gcc), GoogleTest (Debian: `libgtest-dev`)
 - `clang-format` and `clang-tidy` for the full gate
 - **optional:** SDL3 (a real window) and Vulkan (rendering). Both are optional by design — without them
-  the game still builds and runs headless, which is how the gate tests it on a machine with no GPU
+  the game still builds and runs headless: without Vulkan the world runs and nothing is drawn (`--capture`,
+  `--gpu` and a run without `--headless` are refused in one line, exit 4). `-DPROTEKT_ENABLE_RENDER=OFF` makes
+  that build on a machine that has Vulkan, and `./tools/ci.sh no-render` holds it
 
 ## Build, run, watch
 
@@ -1021,7 +1023,7 @@ No external CI. One script is the single definition of "green", and the git hook
 git config core.hooksPath .githooks   # once per clone: enables pre-commit/pre-push
 ```
 
-Stages: `tree format kitprobes build tests version tsan release asan tidy pristine`. `pristine` is the
+Stages: `tree format kitprobes build no-render tests version tsan release asan tidy pristine`. `pristine` is the
 stage that matters most and looks the least impressive — it builds a clean clone of what git actually
 carries, which is the only way to catch a file that passes locally because it is on your disk.
 

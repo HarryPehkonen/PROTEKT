@@ -22,8 +22,8 @@
 # repeating its stages, so a stage cannot be added to the gate and forgotten by a hook:
 #
 #   fast  (pre-commit)  format build tests
-#   full  (pre-push)    --require-clean tree format kitprobes build tests version tsan release
-#                       asan tidy pristine   (tsan early: it was believed the only stage that ever failed --
+#   full  (pre-push)    --require-clean tree format kitprobes build no-render tests version tsan
+#                       release asan tidy pristine   (tsan early: it was believed the only stage that ever failed --
 #                       UNVERIFIED before 2026-12-04, when the gate began keeping a record: --history says)
 #
 # The long replays of recorded battles (tests/data/g30) run only where they earn their minutes: the
@@ -97,7 +97,7 @@ CI_LOG_DIR=${CI_LOG_DIR:-.ci-logs}
 CI_STRICT_TOOLS=${CI_STRICT_TOOLS:-0}           # 1 = a missing tool fails instead of SKIPping
 CI_KEEP_TMP=${CI_KEEP_TMP:-0}                   # 1 = keep the pristine temp dir for inspection
 CI_FAST_STAGES=${CI_FAST_STAGES:-"format build tests"}
-CI_FULL_STAGES=${CI_FULL_STAGES:-"tree format kitprobes build tests version tsan release asan tidy pristine"}
+CI_FULL_STAGES=${CI_FULL_STAGES:-"tree format kitprobes build no-render tests version tsan release asan tidy pristine"}
 CI_DEFAULT_STAGES=${CI_DEFAULT_STAGES:-$CI_FULL_STAGES}
 CI_TIDY_BASELINE=${CI_TIDY_BASELINE:-.ci/tidy-baseline.txt}
 # tidy analyses what a change can reach instead of every source, because a finding in one
@@ -113,6 +113,8 @@ CI_BUILD_TYPE=${CI_BUILD_TYPE:-Debug}
 # whatever the repo's own pipeline builds; Release is the usual answer.
 CI_RELEASE_BUILD_DIR=${CI_RELEASE_BUILD_DIR:-build-release}
 CI_RELEASE_BUILD_TYPE=${CI_RELEASE_BUILD_TYPE:-Release}
+# The build of a machine with no Vulkan and no SDL3 (the `no-render` stage).
+CI_NO_RENDER_BUILD_DIR=${CI_NO_RENDER_BUILD_DIR:-build-no-render}
 # The source set the format and tidy stages own. Extend for your layout.
 CI_SOURCE_GLOBS=${CI_SOURCE_GLOBS:-"'*.cpp' '*.cc' '*.cxx' '*.hpp' '*.hh' '*.h'"}
 # Where the SECOND copy of the version number lives. Two forms are both fine:
@@ -159,6 +161,9 @@ Stages:
               behind. The probes and the rule: docs/KIT-REVISION-CONVENTION.md
   build       cmake configure + build, zero warnings (the stage counts them even where
               -Werror is not wired onto a target)
+  no-render   separate build dir with the renderer, the window and SDL3 forced off: the
+              game, map and sim binaries compile, link and run on a machine that has no
+              Vulkan. The test binary is NOT built (it is the long part)
   tests       the test suite (ctest by default), every failure reported
   release     the SAME suite in a SECOND configuration (CI_RELEASE_BUILD_TYPE, Release
               by default): configure, build, count `warning:` in its own log, run the
@@ -631,7 +636,7 @@ stage_tree() {
     # The gate creates these; a .gitignore that does not cover them makes the next run
     # fail the moment it writes a log. Create them first: git check-ignore cannot match
     # a directory pattern against a path that does not exist yet.
-    mkdir -p "$CI_BUILD_DIR" "$CI_ASAN_BUILD_DIR" "$CI_TSAN_BUILD_DIR" "$CI_RELEASE_BUILD_DIR" "$CI_LOG_DIR"
+    mkdir -p "$CI_BUILD_DIR" "$CI_ASAN_BUILD_DIR" "$CI_TSAN_BUILD_DIR" "$CI_RELEASE_BUILD_DIR" "$CI_NO_RENDER_BUILD_DIR" "$CI_LOG_DIR"
 
     local untracked
     untracked=$(git ls-files --others --exclude-standard)
@@ -668,7 +673,7 @@ stage_tree() {
     fi
 
     local path missing=0
-    for path in "$CI_BUILD_DIR" "$CI_ASAN_BUILD_DIR" "$CI_TSAN_BUILD_DIR" "$CI_RELEASE_BUILD_DIR" "$CI_LOG_DIR" ".ci.env"; do
+    for path in "$CI_BUILD_DIR" "$CI_ASAN_BUILD_DIR" "$CI_TSAN_BUILD_DIR" "$CI_RELEASE_BUILD_DIR" "$CI_NO_RENDER_BUILD_DIR" "$CI_LOG_DIR" ".ci.env"; do
         if ! git check-ignore -q "$path" 2>/dev/null; then
             printf '    NOT ignored: %s\n' "$path"
             missing=$((missing + 1))
@@ -804,6 +809,54 @@ stage_build() {
     fi
     printf '    built with no warnings\n'
     ci_pass build
+}
+
+# The machine with no Vulkan headers, no shader compiler and no SDL3 (G193). CMake has always said
+# such a build "runs --headless only"; until 2026-12-31 it did not compile, and no stage could see it
+# because every gate box has all three. SDL3 is taken away too: a stage that kept it would build a
+# machine nobody has. Three binaries and no test binary, so that the stage stays cheap.
+stage_no-render() {
+    ci_begin "no-render (no Vulkan, no SDL3: headless only, and it still builds)"
+    local dir="$CI_NO_RENDER_BUILD_DIR" log="$CI_LOG_DIR/no-render-build.log"
+    # shellcheck disable=SC2086
+    cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE="$CI_BUILD_TYPE" ${CI_CMAKE_FLAGS:-} \
+        -DPROTEKT_ENABLE_RENDER=OFF -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON \
+        -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON > "$CI_LOG_DIR/no-render-configure.log" 2>&1 \
+        || ci_fail no-render "cmake configure failed" "$CI_LOG_DIR/no-render-configure.log"
+    # An option CMake does not know is only a warning there, and the stage would then build the
+    # ordinary game and pass: the configure step has to SAY the renderer is off.
+    grep -q 'PROTEKT: renderer DISABLED' "$CI_LOG_DIR/no-render-configure.log" \
+        || ci_fail no-render "the renderer was not switched off, so this stage would prove nothing" "$CI_LOG_DIR/no-render-configure.log"
+    if ! cmake --build "$dir" -j "$CI_JOBS" --target protekt-game protekt-map protekt-sim > "$log" 2>&1; then
+        grep -E 'error:|undefined reference' "$log" | sort -u | head -20 | sed 's/^/      /'
+        ci_fail no-render "a build with no renderer does not compile or link" "$log"
+    fi
+    if grep -q 'warning:' "$log"; then
+        grep 'warning:' "$log" | head -5 | sed 's/^/      /'
+        ci_fail no-render "compiler warning(s) in a build with no renderer" "$log"
+    fi
+    # This box HAS the headers, so an #include that would stop the other machine compiles here.
+    # The compiler's own depfiles say whether one was read.
+    local -a deps=()
+    mapfile -t deps < <(find "$dir/CMakeFiles" -name '*.o.d')
+    [ "${#deps[@]}" -gt 0 ] \
+        || ci_fail no-render "no depfile in $dir, so whether a Vulkan or SDL header was read is unknown"
+    if grep -lE '/(vulkan|SDL3)/' "${deps[@]}" | sed 's/^/      /' | grep .; then
+        ci_fail no-render "the objects above read a Vulkan or SDL3 header, which the other machine has not got"
+    fi
+    # It has to run, not only link.
+    log="$CI_LOG_DIR/no-render-run.log"
+    { "$dir/protekt-map" --help && "$dir/protekt-sim" --seed 42 --ticks 60 \
+        && "$dir/protekt-game" --headless --seed 42 --frames 30; } > "$log" 2>&1 \
+        || ci_fail no-render "a binary with no renderer built but did not run" "$log"
+    local said rc=0
+    said=$("$dir/protekt-game" 2>&1) || rc=$?
+    printf '%s\n' "$said" >> "$log"
+    if [ "$rc" != 4 ] || [ "$(printf '%s\n' "$said" | wc -l)" != 1 ] || [[ "$said" != *"this build has no renderer"* ]]; then
+        ci_fail no-render "without --headless the game must refuse in one line naming the build (exit 4); it exited $rc" "$log"
+    fi
+    printf '    game, map and sim build and run; %s objects read no Vulkan or SDL3 header\n' "${#deps[@]}"
+    ci_pass no-render
 }
 
 stage_tests() {

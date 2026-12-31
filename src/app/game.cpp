@@ -2282,6 +2282,46 @@ std::optional<Dump> read_save(Options& options, std::ostream& err) {
     return dump;
 }
 
+/// What is settled by the devices, or by what this binary was BUILT with, before any file is read:
+/// `--gpu check` and `--gpu list`, and (G193) the refusal of what a build with no renderer or no
+/// window has not got. The exit code, or nothing when there is a game to run.
+std::optional<int> answer_from_the_build(const Options& options, std::ostream& out,
+                                         std::ostream& err) {
+#ifdef PROTEKT_HAVE_VULKAN
+    if (options.gpu_check) {
+        return render::check_gpu("protekt-game", options.gpu, out, err);
+    }
+    // G72: `--gpu list` needs no window and no surface -- it is for the machine where they fail.
+    if (options.gpu == "list") {
+        return render::list_gpus("protekt-game", "", out, err);
+    }
+#ifndef PROTEKT_HAVE_WINDOW
+    if (!options.headless) {
+        err << "protekt-game: this build has no window (it was configured without SDL3); run it "
+               "with --headless --frames N\n";
+        return 4;
+    }
+#endif
+#else
+    (void)out;
+    constexpr std::string_view kNoRenderer
+        = "protekt-game: this build has no renderer (it was configured without Vulkan)";
+    if (options.gpu_check || !options.gpu.empty()) {
+        err << kNoRenderer << ", so --gpu has no device to name\n";
+        return 4;
+    }
+    if (!options.headless) {
+        err << kNoRenderer << " and no window; run it with --headless --frames N\n";
+        return 4;
+    }
+    if (!options.capture.empty()) {
+        err << kNoRenderer << ", so --capture has no frame to write\n";
+        return 4;
+    }
+#endif
+    return std::nullopt;
+}
+
 } // namespace
 
 int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
@@ -2309,12 +2349,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             << ".." << game::kMaxDayLengthMinutes << '\n';
         return 0;
     }
-    if (options.gpu_check) {
-        return render::check_gpu("protekt-game", options.gpu, out, err);
-    }
-    // G72: `--gpu list` needs no window and no surface -- it is for the machine where they fail.
-    if (options.gpu == "list") {
-        return render::list_gpus("protekt-game", "", out, err);
+    if (const std::optional<int> code = answer_from_the_build(options, out, err);
+        code.has_value()) {
+        return *code;
     }
 
     // G149: a loaded dump is every file the battle needs; from here `dump` stands for them.

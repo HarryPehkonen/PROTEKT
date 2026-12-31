@@ -75,7 +75,7 @@ They are not a uniform 0/1/2. Each was produced by the command shown.
 | 1 | failed at the end, after starting; or nothing to list (`protekt-map missions` on a directory with no mission) | `protekt-game --headless --frames 1 --capture /nonexistent/x.ppm` ("could not write"); `protekt-game` on a scenario with no player tank; `protekt-sim --ticks 10 --replay-out /nonexistent/x.replay`; `protekt-sim --dump FILE` whose replay does not match the dump's hash; `protekt-render --out /nonexistent/x.ppm` |
 | 2 | usage: the command line was refused before any work | `protekt-game -x`, `protekt-sim --seed abc`, `protekt-map --seed abc`, `protekt-render --width 0`, `protekt-game --gpu check nosuch`, `protekt-map missions /nonexistent`, `protekt-measure abc`, `protekt-atlas-gen -x`; and `protekt-game --scenario FILE`, `--mapfile FILE` or `--load FILE` when the file is unreadable or invalid |
 | 3 | an input or output file was refused | `protekt-sim --replay /nonexistent.replay` and `--replay` of a file that is not a replay; `protekt-sim --dump` of a file that cannot be read, is not a dump, or cannot be replayed; `protekt-atlas-gen --out /nonexistent/a.png` |
-| 4 | no usable Vulkan device or window | `protekt-game` with no display and no `--headless`; `protekt-game --headless --frames 1 --gpu nosuch`; `protekt-render --gpu nosuch`; `protekt-render --list-gpus` with no Vulkan driver; `protekt-game --gpu check` on a device that cannot present, or with no Vulkan driver |
+| 4 | no usable Vulkan device or window | `protekt-game` with no display and no `--headless`; `protekt-game --headless --frames 1 --gpu nosuch`; `protekt-render --gpu nosuch`; `protekt-render --list-gpus` with no Vulkan driver; `protekt-game --gpu check` on a device that cannot present, or with no Vulkan driver; and in a build with no renderer (G193), `protekt-game` without `--headless`, or with `--gpu` or `--capture` |
 
 Printed output of the 4s:
 
@@ -89,6 +89,14 @@ protekt-game: no window, no game; try --headless to run without a display
 [exit 4]
 $ VK_ICD_FILENAMES=/nonexistent VK_DRIVER_FILES=/nonexistent protekt-render --list-gpus
 protekt-render: no Vulkan device: VK_ERROR_INCOMPATIBLE_DRIVER (-9) (on Nouveau/NVK try --gpu intel ...)
+[exit 4]
+```
+
+A build configured without Vulkan (or with `-DPROTEKT_ENABLE_RENDER=OFF`) says so before it reads any file:
+
+```
+$ protekt-game
+protekt-game: this build has no renderer (it was configured without Vulkan) and no window; run it with --headless --frames N
 [exit 4]
 ```
 

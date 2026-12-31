@@ -175,8 +175,14 @@ protekt_warnings(protekt_game)
 # Vulkan is OPTIONAL at build time: a machine with no loader or no shader compiler still builds
 # the whole simulation, its tests, and both text CLIs. The renderer's own tests are then ABSENT
 # rather than silently passing, and configure says so out loud.
-find_package(Vulkan QUIET)
-if(NOT Vulkan_FOUND)
+#
+# PROTEKT_ENABLE_RENDER=OFF is that same machine on purpose: Vulkan is not even looked for, so a box
+# that has it can build what a box without it builds (`tools/ci.sh no-render`, G193).
+option(PROTEKT_ENABLE_RENDER "Build the Vulkan renderer and the window when the machine can" ON)
+if(PROTEKT_ENABLE_RENDER)
+    find_package(Vulkan QUIET)
+endif()
+if(PROTEKT_ENABLE_RENDER AND NOT Vulkan_FOUND)
     # Fedora and its rebuilds ship the loader as libvulkan.so.1 with no `libvulkan.so` development
     # symlink and no vulkan.pc unless a -devel package is installed, so CMake's own finder gives up
     # on a machine that runs Vulkan perfectly well (measured on nobara-pc: headers present, loader
@@ -213,8 +219,11 @@ if(NOT SDL3_FOUND)
         pkg_check_modules(SDL3 IMPORTED_TARGET sdl3)
     endif()
 endif()
-if(Vulkan_FOUND AND GLSLANG_VALIDATOR)
+if(PROTEKT_ENABLE_RENDER AND Vulkan_FOUND AND GLSLANG_VALIDATOR)
     set(PROTEKT_RENDER ON)
+elseif(NOT PROTEKT_ENABLE_RENDER)
+    set(PROTEKT_RENDER OFF)
+    message(STATUS "PROTEKT: renderer DISABLED (PROTEKT_ENABLE_RENDER=OFF)")
 else()
     set(PROTEKT_RENDER OFF)
     message(STATUS "PROTEKT: renderer DISABLED (Vulkan_FOUND=${Vulkan_FOUND}, glslangValidator=${GLSLANG_VALIDATOR})")
@@ -302,6 +311,7 @@ if(SDL3_FOUND OR TARGET PkgConfig::SDL3)
 endif()
 if(PROTEKT_RENDER)
     target_link_libraries(protekt_app PUBLIC protekt_render)
+    target_compile_definitions(protekt_app PRIVATE PROTEKT_HAVE_VULKAN=1)
 endif()
 if(PROTEKT_WINDOW)
     # game.cpp drives a window when there is one, so every target that compiles it must see the

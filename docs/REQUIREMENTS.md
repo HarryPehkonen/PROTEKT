@@ -736,8 +736,8 @@ PROVENANCE: `include/protekt/game/radar.hpp:34-48`, `include/protekt/game/world_
 - [SHIPPED d79f923] `tools/ci.sh` is the single definition of green. It has two tiers, and the hooks
   name a tier instead of repeating its stages.
   - **fast** (`pre-commit`): `format build tests`.
-  - **full** (`pre-push`): `--require-clean tree format kitprobes build tests version tsan release asan
-    tidy pristine`.
+  - **full** (`pre-push`): `--require-clean tree format kitprobes build no-render tests version tsan
+    release asan tidy pristine`.
 - [SHIPPED d79f923] There is no external CI. The hooks are armed once per clone with
   `git config core.hooksPath .githooks`. Per-machine settings go in `.ci.env`, which is gitignored.
 - [SHIPPED d79f923] `pristine` builds a clean clone of what git actually carries, the only way to catch a

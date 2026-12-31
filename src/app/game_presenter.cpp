@@ -3,11 +3,11 @@
 #include <ostream>
 #include <utility>
 
-#ifdef PROTEKT_HAVE_WINDOW
 #include "protekt/game/atlas.hpp"
 #include "protekt/input/bindings.hpp"
+// In every build, window or not (G193): the destructor below needs `Window` complete, and the
+// header itself needs neither SDL nor Vulkan.
 #include "protekt/render/window.hpp"
-#endif
 
 namespace protekt::app {
 
@@ -47,6 +47,7 @@ std::unique_ptr<GamePresenter> GamePresenter::create(const PresenterOptions& opt
                "(How to play)\n";
     }
 #endif
+#ifdef PROTEKT_HAVE_VULKAN
     if (options.headless) {
         render::CreateOptions create_options;
         create_options.device_name = options.gpu;
@@ -63,6 +64,14 @@ std::unique_ptr<GamePresenter> GamePresenter::create(const PresenterOptions& opt
         out << "protekt-game: headless on " << presenter->offscreen_->device_name() << "\n"
             << std::flush;
     }
+#else
+    if (options.headless) {
+        // G193: the world runs and the frames are counted; there is only nothing to draw them with.
+        out << "protekt-game: headless with no renderer in this build: nothing is drawn\n"
+            << std::flush;
+        return presenter;
+    }
+#endif
     if (presenter->offscreen_ == nullptr && presenter->window_ == nullptr) {
         err << "protekt-game: no presenter was created; refusing to run\n";
         return nullptr;
@@ -116,6 +125,7 @@ bool GamePresenter::present(const game::Scene& scene, std::uint64_t seed, sim::T
         return true;
     }
 #endif
+#ifdef PROTEKT_HAVE_VULKAN
     render::FrameStats stats{};
     render::FrameRequest request;
     request.extent = extent_;
@@ -126,6 +136,13 @@ bool GamePresenter::present(const game::Scene& scene, std::uint64_t seed, sim::T
     last_frame_ = offscreen_->render(request, stats);
     last_stats_ = stats;
     return stats.completed;
+#else
+    (void)scene;
+    (void)seed;
+    (void)tick;
+    (void)readback;
+    return true;
+#endif
 }
 
 std::vector<std::uint8_t> GamePresenter::finish() {

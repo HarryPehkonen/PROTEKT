@@ -57,14 +57,12 @@
 #include "protekt/game/terrain_bake.hpp"
 #include "protekt/game/terrain_cache.hpp"
 #include "protekt/math/math.hpp"
+#include "protekt/render/renderer.hpp" // in every build (G193): the header needs no Vulkan
 #include "protekt/sim/commander.hpp"
 #include "protekt/sim/observer.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/sim/sim.hpp"
 #include "protekt/world/ground.hpp"
-#if defined(PROTEKT_HAVE_VULKAN)
-#include "protekt/render/renderer.hpp"
-#endif
 
 #ifndef PROTEKT_BUILD_TYPE
 #define PROTEKT_BUILD_TYPE "unknown"
@@ -139,6 +137,7 @@ constexpr int kRadius = 24; ///< the app's own terrain radius, in tiles
     return radius;
 }
 
+#if defined(PROTEKT_HAVE_VULKAN) // only the fixed scenario, which needs a renderer, calls it
 /// `count` spots in a row 8 m in front of the camera, all pointing where it looks (+z), a little
 /// down, at the headlight's cone: the lamps a convoy driving at the viewer would give.
 void replace_lamps(protekt::game::Scene& scene, const protekt::game::Camera& camera, int count) {
@@ -158,6 +157,7 @@ void replace_lamps(protekt::game::Scene& scene, const protekt::game::Camera& cam
         scene.lights.push_back(lamp);
     }
 }
+#endif
 
 struct Base {
     std::string name;

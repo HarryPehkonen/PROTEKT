@@ -104,3 +104,13 @@ and break `gated hash == hash on main`.**  It is corrected here instead.
 **The lesson worth keeping:** a hand-run check and a gated check are not the same check.  A failure observed in
 one is not evidence about the other, and reporting it as a defect ("one self-referential test FAILS") was a
 conclusion drawn from the wrong condition -- the same fault as a timing quoted without its load.
+
+## 2026-12-31 — a `no-render` stage: no GPU means headless only, not "does not compile" (G193)
+
+On a fresh Debian 13 with no Vulkan headers, CMake said the game "runs --headless only" and
+`game_presenter.cpp` then failed to compile: it used the atlas and destroyed a `render::Window` whose
+headers it included only when there was a window. Every gate box has Vulkan, a shader compiler and
+SDL3, so no stage could see it. `no-render` (full tier, after `build`) configures `build-no-render`
+with `-DPROTEKT_ENABLE_RENDER=OFF` and SDL3 hidden, builds `protekt-game`, `protekt-map` and
+`protekt-sim` (not the tests: they are the long part), fails if any object read a Vulkan or SDL3
+header (this box has them, so a stray `#include` would compile here), and runs all three.
