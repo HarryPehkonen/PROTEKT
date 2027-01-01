@@ -348,16 +348,25 @@ and the 6 tiles are Harri's to tune. No recorded battle contains a truck, so non
 anything in that general direction will also get repaired. Dead centre would mean lots of repair there.
 Off to the side means barely any"; ruled: "distance picks the axis, cone decides the share ... I don't want
 anything BEHIND a service vehicle repaired ... 90 degrees to the side, I would say no effect"; and the
-shape, "a shotgun microphone pattern"). The cone's axis is the way the truck POINTS, which is the way it
-last moved (a truck that has never moved points the way a stopped hull is drawn, up the map). A patient's
+shape, "a shotgun microphone pattern"). The cone's axis is the way the truck POINTS: the way it is
+driving, or, standing still, toward its patient (the next paragraph; a truck that has neither moved
+nor turned points the way a stopped hull is drawn, up the map). A patient's
 share of the repair is the distance rule above times cos^2 of the angle between that axis and the line to
 the patient: 100% dead ahead, 75% at 30 degrees, 50% at 45, 25% at 60 and nothing at 90 degrees or behind
 the truck. So everything in reach and in front of the truck is mended and the centre gets the most; a
-truck sent to a patient (`3 Repair`, or the crosshair) arrives pointing at it. The beam is drawn only to
+truck sent to a patient (`3 Repair`, or the crosshair) points at it. The beam is drawn only to
 patients that are actually being mended. The drop-off is one number, `kServiceRepairConePower` in
-`units.hpp` (1 is cos^2, a wide shotgun; 2 is cos^4, a tighter one). A truck that is sitting still with the
-wounded beside it mends nothing until it is turned to face them (drive it a little). Battles with a service
+`units.hpp` (1 is cos^2, a wide shotgun; 2 is cos^4, a tighter one). Battles with a service
 truck in them mend differently; no recorded battle contains one, so none moved.
+
+**A truck that minds a patient faces it** (G195, 2027-01-01; Harri: "It's taking forever for one of two service
+trucks to get repaired. I think it's at a 90 degree angle. That should get detected and remedied."). A truck that
+is **standing still** turns on the spot: to the patient you sent it to, else (on `defend`) to the friend it
+stands behind while that one is hurt, else to the nearest hurt friend within its 6 tiles. It turns 3 degrees a
+tick, a quarter turn in a second, and you see the hull come round. So two hurt trucks parked side by side mend each
+other, and nobody has to drive one round to get the angle right. With nobody to mend it stays as it points, and a
+truck that is driving points the way it drives. The cone is as it was: abeam and behind still get nothing. The
+truck you drive does it too, standing; your own view does not move with it.
 
 **The enemy sends its service trucks to the wounded** (2026-11-07; slice AN; playtest round 1, D1: "The AI
 does not send trucks to the wounded"). An enemy service truck with nothing to do drives, by the very order your

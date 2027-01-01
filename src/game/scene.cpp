@@ -7761,6 +7761,10 @@ float Headings::of(const sim::Unit& unit) const {
     if (const std::optional<float> moving = heading_of(unit); moving.has_value()) {
         return *moving;
     }
+    if (unit.kind == sim::UnitKind::ServiceTruck && (unit.face_x != 0 || unit.face_y != 0)) {
+        // G195: a standing truck turns to its patient, and the sim says how far it has come.
+        return std::atan2(static_cast<float>(unit.face_x), static_cast<float>(unit.face_y));
+    }
     const auto found = last_.find(unit.id.value);
     return found != last_.end() ? found->second : 0.0F;
 }

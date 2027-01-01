@@ -369,6 +369,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_service_repair.cpp
         tests/test_platform.cpp
         tests/test_service_bay_mends.cpp
+        tests/test_repair_aim.cpp
         tests/test_repair_cone.cpp
         tests/test_repair_beam.cpp
         tests/test_particles.cpp

@@ -381,6 +381,8 @@ enum class HoldGround : std::uint8_t {
 ///   5b. every friendly SERVICE TRUCK mends the hurt units within `kServiceRepairRadiusTiles`, each
 ///      by `max_hp / kServiceRepairTicks` a tick at the truck's own spot, falling linearly in the
 ///      squared distance to half that at the radius, the trucks adding (`service_repair_step`);
+///      then each truck takes its facing, the axis of its cone: the way it drove, or, standing,
+///      one step of a turn toward its patient (G195, `aim_truck`);
 ///      A standing SERVICE BAY or DOWER mends, at the truck's own full rate, every hurt unit of its
 ///      own side whose centre is inside its footprint -- a platform units drive onto (N1). The
 ///      bay's beat (5) is beside this, so a unit ON a bay has both;
@@ -537,6 +539,17 @@ struct StanceNote {
     bool group{false};
 };
 using StanceSink = std::function<void(const StanceNote&)>;
+
+/// G195: A STANDING TRUCK BEGAN TO TURN TO A PATIENT, and it is not the one it last turned to. Told
+/// once per change of patient, the tick the turn begins. An observer's: never hashed, never
+/// replayed.
+struct RepairNote {
+    std::uint32_t tick{};
+    UnitId truck{};
+    UnitId patient{};
+    UnitKind patient_kind{};
+};
+using RepairSink = std::function<void(const RepairNote&)>;
 
 class Sim final : public OrderSink {
 public:
@@ -699,6 +712,10 @@ public:
     /// `sink` turns it off.
     void stance_notes(StanceSink sink) { stance_sink_ = std::move(sink); }
 
+    /// G195: from now on `sink` is handed each `RepairNote`. Writes nothing a rule reads. An empty
+    /// `sink` turns it off.
+    void repair_notes(RepairSink sink) { repair_sink_ = std::move(sink); }
+
     /// G190: from now on `sink` is handed each `DoorNote`. Writes nothing a rule reads. An empty
     /// `sink` turns it off.
     void door_notes(DoorSink sink) { door_sink_ = std::move(sink); }
@@ -767,6 +784,7 @@ private:
     BuildSink build_sink_{};         ///< G142: likewise
     StanceSink stance_sink_{};       ///< G187: likewise
     DoorSink door_sink_{};           ///< G190: likewise
+    RepairSink repair_sink_{};       ///< G195: likewise
     ObjectiveSink objective_sink_{}; ///< G189: likewise
     /// G189: what each of `scenario_.objectives` has banked (`objective_ticks`), and the one that
     /// decided the war. Both empty, for ever, and not hashed, in a battle with no mission's own.

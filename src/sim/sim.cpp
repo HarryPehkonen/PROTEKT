@@ -3266,25 +3266,26 @@ void set_way(Unit& unit, std::int64_t speed, std::int64_t dx, std::int64_t dy) n
     scale_heading(dx, dy, unit.way.dir_x, unit.way.dir_y);
 }
 
-/// Turns `unit`'s heading toward (dx, dy) by at most `decidegrees` tenths of a degree. True when it
-/// now faces that way exactly (it was within one step and snapped), so it may move this tick.
-[[nodiscard]] bool turn_toward(Unit& unit, std::int64_t dx, std::int64_t dy,
-                               std::uint16_t decidegrees) noexcept {
+/// Turns the direction (`x`, `y`), scaled as `kHeadingScale`, toward (dx, dy) by at most
+/// `decidegrees` tenths of a degree. True when it now points that way exactly (it was within one
+/// step and snapped).
+[[nodiscard]] bool turn_direction(std::int32_t& x, std::int32_t& y, std::int64_t dx,
+                                  std::int64_t dy, std::uint16_t decidegrees) noexcept {
     std::int32_t wx = 0;
     std::int32_t wy = 0;
     scale_heading(dx, dy, wx, wy);
     // Never turned: +Y, the way the presentation draws a hull that has not moved.
-    const bool unset = unit.heading_x == 0 && unit.heading_y == 0;
-    const std::int64_t hx = unset ? 0 : unit.heading_x;
-    const std::int64_t hy = unset ? kHeadingScale : unit.heading_y;
+    const bool unset = x == 0 && y == 0;
+    const std::int64_t hx = unset ? 0 : x;
+    const std::int64_t hy = unset ? kHeadingScale : y;
     const std::int64_t cross = hx * wy - hy * wx;
     const std::int64_t dot = hx * wx + hy * wy;
     const Rotation step = rotation_of(decidegrees);
     // Within one step when tan(angle) <= tan(step) with the angle acute: |cross| * cos <= dot *
     // sin.
     if (dot > 0 && std::abs(cross) * step.cos <= dot * step.sin) {
-        unit.heading_x = wx;
-        unit.heading_y = wy;
+        x = wx;
+        y = wy;
         return true;
     }
     // Otherwise one full step toward it (the long way round is never taken: the sign of the cross
@@ -3292,8 +3293,15 @@ void set_way(Unit& unit, std::int64_t speed, std::int64_t dx, std::int64_t dy) n
     const std::int64_t s = cross >= 0 ? step.sin : -step.sin;
     const std::int64_t nx = (hx * step.cos - hy * s) >> kTrigBits;
     const std::int64_t ny = (hx * s + hy * step.cos) >> kTrigBits;
-    scale_heading(nx, ny, unit.heading_x, unit.heading_y);
+    scale_heading(nx, ny, x, y);
     return false;
+}
+
+/// Turns `unit`'s heading toward (dx, dy) by at most `decidegrees`. True when it now faces that
+/// way, so it may move this tick.
+[[nodiscard]] bool turn_toward(Unit& unit, std::int64_t dx, std::int64_t dy,
+                               std::uint16_t decidegrees) noexcept {
+    return turn_direction(unit.heading_x, unit.heading_y, dx, dy, decidegrees);
 }
 
 /// THE TRUCK'S NEXT PATIENT (G112): the nearest living, hurt unit of `truck`'s own side, other than
@@ -4985,6 +4993,63 @@ void face_along(Unit& truck, std::int64_t vx, std::int64_t vy) noexcept {
     truck.face_y = static_cast<std::int16_t>(vy * kServiceFacingScale / major);
 }
 
+/// G195: WHOM A STANDING TRUCK MINDS, or null: the patient of its `Repair` order; else the friend
+/// it defends (`Unit::ward`), while that one is hurt and in reach; else the nearest hurt friend it
+/// can mend from where it stands (`next_patient`, within `kServiceRepairRadiusTiles`).
+[[nodiscard]] const Unit* minded_patient(const std::vector<Unit>& units,
+                                         const Unit& truck) noexcept {
+    const auto hurt = [](const Unit* unit) {
+        return unit != nullptr && unit->alive && unit->hp < profile(unit->kind).hp;
+    };
+    if (truck.stance == Stance::Repair) {
+        if (const Unit* ordered = find_const(units, truck.target); hurt(ordered)) {
+            return ordered;
+        }
+    }
+    constexpr std::int64_t kReach = std::int64_t{kServiceRepairRadiusTiles} * Fixed::kOne;
+    if (const Unit* ward = find_const(units, truck.ward);
+        hurt(ward) && dist2(truck.x, truck.y, ward->x, ward->y) <= kReach * kReach) {
+        return ward;
+    }
+    return next_patient(units, truck, kServiceRepairRadiusTiles, [](const Unit&) { return true; });
+}
+
+/// G195: A STANDING TRUCK TURNS TO ITS PATIENT, on the spot, by at most `kServiceTurnDecidegrees` a
+/// tick, and keeps facing it while it mends: the cone aims itself. With nobody to mind it keeps its
+/// facing. `say` hears of it once per change of patient.
+void aim_truck(const std::vector<Unit>& units, Unit& truck, std::uint32_t tick,
+               const RepairSink& say) {
+    const Unit* patient = minded_patient(units, truck);
+    if (patient == nullptr) {
+        return;
+    }
+    const std::int64_t dx = static_cast<std::int64_t>(patient->x.raw) - truck.x.raw;
+    const std::int64_t dy = static_cast<std::int64_t>(patient->y.raw) - truck.y.raw;
+    if (dx == 0 && dy == 0) {
+        return; // on top of it: the cone has no side to it there
+    }
+    const bool unset = truck.face_x == 0 && truck.face_y == 0;
+    const auto was_x = truck.face_x;
+    const auto was_y = unset ? static_cast<std::int16_t>(kServiceFacingScale) : truck.face_y;
+    constexpr std::int32_t kFiner = kHeadingScale / kServiceFacingScale;
+    std::int32_t x = was_x * kFiner;
+    std::int32_t y = was_y * kFiner;
+    (void)turn_direction(x, y, dx, dy, kServiceTurnDecidegrees);
+    Unit aimed = truck;
+    face_along(aimed, x, y);
+    if (aimed.face_x == was_x && aimed.face_y == was_y) {
+        return; // it faces it already (one that points +Y unset stays unset: nothing to hash)
+    }
+    truck.face_x = aimed.face_x;
+    truck.face_y = aimed.face_y;
+    if (truck.turned_to != patient->id) {
+        truck.turned_to = patient->id;
+        if (say) {
+            say(RepairNote{tick, truck.id, patient->id, patient->kind});
+        }
+    }
+}
+
 /// THE PLATFORM (N1): what a standing Service Bay or Dower gives `patient`, in the same 65536ths a
 /// truck's `service_repair_weight` counts in: the truck's own weight for a patient ON the machine
 /// (`kServiceRepairFull`), for a unit of the building's own side whose centre lies inside the
@@ -5016,10 +5081,11 @@ std::int64_t platform_weight(std::span<const Unit> units, const Unit& bay,
 ///
 /// Ascending id and integers throughout, so the order of units is the only order there is. It runs
 /// after the shooting: a unit shot dead this tick is already !alive and is skipped, and the hit
-/// points land on what the tick's damage left. Last, each truck takes the direction it moved this
-/// tick as its facing, so the cone a tick mends by is the one the tick before left, which is what
-/// `game::repair_links` reads between steps.
-void service_repair_step(std::vector<Unit>& units) {
+/// points land on what the tick's damage left. Last, each truck takes its facing: the direction it
+/// moved this tick, or, standing, a step of the turn to its patient (`aim_truck`). So the cone a
+/// tick mends by is the one the tick before left, which is what `game::repair_links` reads between
+/// steps.
+void service_repair_step(std::vector<Unit>& units, std::uint32_t tick, const RepairSink& say) {
     for (Unit& unit : units) {
         if (!unit.alive) {
             continue;
@@ -5053,6 +5119,9 @@ void service_repair_step(std::vector<Unit>& units) {
     for (Unit& truck : units) {
         if (truck.alive && truck.kind == UnitKind::ServiceTruck) {
             face_along(truck, truck.vx.raw, truck.vy.raw);
+            if (truck.vx.raw == 0 && truck.vy.raw == 0) {
+                aim_truck(units, truck, tick, say);
+            }
         }
     }
 }
@@ -5902,8 +5971,8 @@ constexpr std::uint8_t kWardQuietBeats = 10 * kTicksPerSecond / kThinkBeatTicks;
 ///   - THE SPOT IS CHOSEN AGAIN only when the alarm is up (a new friend, or a new place it is hit
 ///     from) or the friend is more than two tiles from where it was, and driven to only when it is
 ///     another tile.
-///   - STANDING, a truck turns to its friend, and the mending is `service_repair_step`'s: it mends
-///     only what is ahead of it, and a truck that drove past its friend faces away.
+///   - STANDING, a truck turns to its friend while that one is hurt (`aim_truck`, G195: it drove
+///     past it and faces away), and the mending is `service_repair_step`'s.
 ///   - A friend that is dead or off its radar is let go: it stops, and waits for the next.
 ///   - With its OWN radar clear, once there, it takes THE RETURN LEG.
 /// A job an ORDER gave it (`on_ordered_job`) is not left.
@@ -5955,12 +6024,6 @@ void defend_step(const std::vector<Unit>& units, Unit& unit, std::uint64_t seed)
     }
     if (unit.posture_leg != PostureLeg::Approach) {
         return;
-    }
-    // A posture's MoveTo stays in hand at its end: standing still is what says it is there.
-    if (ward != nullptr && unit.kind == UnitKind::ServiceTruck && unit.vx.raw == 0
-        && unit.vy.raw == 0) {
-        face_along(unit, static_cast<std::int64_t>(ward->x.raw) - unit.x.raw,
-                   static_cast<std::int64_t>(ward->y.raw) - unit.y.raw);
     }
     const bool there = unit.stance != Stance::MoveTo
                        || within_tiles(unit, unit.guard_x, unit.guard_y, kPostureArriveTiles);
@@ -6840,7 +6903,7 @@ void Sim::step(StepTimings* timings) {
     }
 
     // 5b. THE TRUCKS. Every friendly truck in reach mends what is hurt, on every tick.
-    service_repair_step(units_);
+    service_repair_step(units_, tick_, repair_sink_);
 
     // 6. THE WRECKS (C1). Every unit this tick's damage killed leaves scrap on the ground. The dead
     //    are read off `impacts_` -- an impact reports the victim's hit points AFTER the hit, so

@@ -1022,7 +1022,9 @@ struct Aim {
 /// layer works it out and remembers it. CONVENTION: a heading is a yaw in radians, the camera's own
 /// -- 0 is +Y on the map (the world's forward, +Z in metres) and a positive heading turns toward
 /// +X, so a unit moving along `(vx, vy)` faces `atan2(vx, vy)`. A tank that is moving faces its
-/// velocity; a STOPPED tank keeps the heading it last had; a unit never seen moving faces 0.
+/// velocity; a STOPPED tank keeps the heading it last had; a unit never seen moving faces 0. The
+/// one exception is a standing SERVICE TRUCK (G195): the sim turns it to its patient
+/// (`Unit::face_x`), and it is drawn as it points.
 /// `observe` is called once per frame with the sim: it records every moving unit's heading and
 /// drops the entries of units that are gone or dead. Keyed by unit id in an ordered map, so the
 /// result is deterministic. Presentation only: nothing here touches the sim.

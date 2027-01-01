@@ -296,4 +296,9 @@ std::string stance_note_line(const StanceNote& note) {
            + std::string(posture_row(note.asked).name) + "\": a turret stands";
 }
 
+std::string repair_note_line(const RepairNote& note) {
+    return "repair: truck " + std::to_string(note.truck.value) + " turns to face "
+           + to_string(note.patient_kind) + " " + std::to_string(note.patient.value);
+}
+
 } // namespace protekt::sim

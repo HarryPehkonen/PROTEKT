@@ -496,13 +496,19 @@ struct Unit {
     /// paid out as they complete. Zero whenever the unit is whole. Hashed only when non-zero, so
     /// a battle no truck ever mends in hashes exactly as it did before there were trucks.
     std::uint32_t repair_frac{};
-    /// SERVICE TRUCKS (AJ): which way the truck points -- the axis of its repair cone -- as the
-    /// direction it last moved, scaled so the larger of the two is `kServiceFacingScale`. Both zero
-    /// means it has never moved and points +Y, as the presentation draws a hull that has not
-    /// (`Headings`). Only a truck's is ever set, and it is hashed only when it is, so a battle
-    /// with no moving truck in it hashes exactly as it did before the cone.
+    /// SERVICE TRUCKS (AJ): which way the truck points -- the axis of its repair cone -- scaled so
+    /// the larger of the two is `kServiceFacingScale`: the direction it is moving in, or, G195,
+    /// standing still, turned toward its patient (`kServiceTurnDecidegrees`). Both zero means it
+    /// has neither moved nor turned and points +Y, as the presentation draws a hull that has not
+    /// (`Headings`, which reads this for a standing truck). Only a truck's is ever set, and it is
+    /// hashed only when it is, so a battle with no truck that moved or turned hashes exactly as it
+    /// did before the cone.
     std::int16_t face_x{};
     std::int16_t face_y{};
+    /// G195: the patient this truck last turned to, so that `Sim::repair_notes` says it once per
+    /// change of patient. For the trace alone: no rule reads it, and it is neither hashed nor
+    /// dumped.
+    UnitId turned_to{};
     /// A TURN-LIMITED MACHINE's heading (only the Walker today: `UnitSpec::turn_decidegrees`
     /// non-zero), a direction scaled so its larger component is `kHeadingScale`; both zero means it
     /// has never turned and points +Y (yaw 0, as `Headings` draws a hull that has not moved). Every
@@ -914,6 +920,10 @@ inline constexpr int kServiceRepairConePower = 1;
 inline constexpr std::int32_t kHeadingScale = 1 << 16;
 /// A truck's stored facing is scaled so its larger component is this (`Unit::face_x`).
 inline constexpr int kServiceFacingScale = 1024;
+/// G195: how fast a STANDING truck turns to its patient, in tenths of a degree a tick: three
+/// degrees, so a quarter turn takes one second and an about-turn two. A moving truck is not turned:
+/// it points the way it drives.
+inline constexpr std::uint16_t kServiceTurnDecidegrees = 30;
 /// The vector to the patient is read in this many raw Q16.16 units at a time (1/256 of a tile), so
 /// that the squared products below stay inside 64 bits at the reach of `kServiceRepairRadiusTiles`.
 inline constexpr std::int64_t kServiceConeStep = 256;

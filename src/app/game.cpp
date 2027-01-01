@@ -1011,6 +1011,10 @@ public:
         sim_.stance_notes([out](const sim::StanceNote& note) {
             *out << '[' << note.tick << "] " << sim::stance_note_line(note) << '\n';
         });
+        // G195: and a standing service truck that turns to a new patient.
+        sim_.repair_notes([out](const sim::RepairNote& note) {
+            *out << '[' << note.tick << "] " << sim::repair_note_line(note) << '\n';
+        });
         // G190: and a producer with no room for what it built: who moved for it, or who would not.
         sim_.door_notes([this, out](const sim::DoorNote& note) {
             *out << '[' << note.tick << "] " << game::door_note_line(sim_, note) << '\n';

@@ -18,6 +18,9 @@
 /// Every angle below is made by turning the TRUCK (`Spawn::face_x/face_y`) and leaving the patient
 /// three tiles due +Y of it, so the distance weight is the same in every test and only the cone
 /// differs. The ground is asserted open; the enemy base is unarmed and far away.
+///
+/// G195: a STANDING truck turns to its patient (`RepairAim.*`), so what the cone gives at an angle
+/// is read off the battle's FIRST tick, which mends by the facing the truck was spawned with.
 namespace protekt::sim {
 namespace {
 
@@ -92,6 +95,13 @@ void run(Sim& sim, int ticks) {
     return static_cast<int>(sim.units().at(1).hp) - 1;
 }
 
+/// What the patient gets on the first tick, before the truck has begun to turn: `max_hp * weight`,
+/// in `Unit::repair_frac`'s own units (one tick never completes a hit point).
+[[nodiscard]] std::int64_t first_tick(Sim& sim, std::size_t patient = 1) {
+    sim.step();
+    return sim.units().at(patient).repair_frac;
+}
+
 /// Whole units of weight at an angle off the nose, the patient three tiles due +Y. The truck faces
 /// (`face_x`, `face_y`); both are in whole numbers because a facing is a direction, not a length.
 [[nodiscard]] std::int64_t weight_facing(int face_x, int face_y) {
@@ -115,8 +125,8 @@ TEST(RepairCone, NinetyDegreesOffTheNoseGetsNothing) {
     EXPECT_EQ(weight_facing(1, 0), 0);
     EXPECT_EQ(weight_facing(-1, 0), 0);
     Sim sim = ward(1, 0, 0, kThree);
-    EXPECT_EQ(gained(sim), 0);
-    EXPECT_EQ(sim.units().at(1).repair_frac, 0U);
+    EXPECT_EQ(first_tick(sim), 0);
+    EXPECT_EQ(sim.units().at(1).hp, 1);
 }
 
 TEST(RepairCone, BehindTheTruckGetsNothing) {
@@ -127,8 +137,8 @@ TEST(RepairCone, BehindTheTruckGetsNothing) {
     EXPECT_EQ(weight_facing(1, -3), 0);
     EXPECT_EQ(weight_facing(-1, -4), 0);
     Sim sim = ward(0, -1, 0, kThree);
-    EXPECT_EQ(gained(sim), 0);
-    EXPECT_EQ(sim.units().at(1).repair_frac, 0U);
+    EXPECT_EQ(first_tick(sim), 0);
+    EXPECT_EQ(sim.units().at(1).hp, 1);
 }
 
 TEST(RepairCone, FortyFiveDegreesGetsAboutHalf) {
@@ -136,7 +146,7 @@ TEST(RepairCone, FortyFiveDegreesGetsAboutHalf) {
     EXPECT_NEAR(static_cast<double>(half), static_cast<double>(kAheadWeight) / 2.0,
                 static_cast<double>(kAheadWeight) / 200.0);
     Sim sim = ward(1, 1, 0, kThree);
-    EXPECT_NEAR(gained(sim), 22, 1);
+    EXPECT_EQ(first_tick(sim), half * spec_of(UnitKind::Tank).hp);
 }
 
 TEST(RepairCone, TheFallOffIsCosineSquared) {
@@ -160,12 +170,12 @@ TEST(RepairCone, TheCloserToTheBeamTheMoreItGets) {
     Sim sim = rig({truck_facing(577, 1000),
                    spawn(UnitKind::Tank, Side::Player, kTruckX, kRowY + kThree, 1),
                    spawn(UnitKind::Tank, Side::Player, kTruckX + kThree, kRowY, 1)});
-    run(sim, kSoak);
-    const int near_beam = static_cast<int>(sim.units().at(1).hp) - 1;
-    const int far_off = static_cast<int>(sim.units().at(2).hp) - 1;
+    const std::int64_t near_beam = first_tick(sim);
+    const std::int64_t far_off = sim.units().at(2).repair_frac;
     EXPECT_GT(near_beam, far_off);
-    EXPECT_NEAR(near_beam, 32, 1);
-    EXPECT_NEAR(far_off, 11, 1);
+    const auto full = static_cast<double>(kAheadWeight * spec_of(UnitKind::Tank).hp);
+    EXPECT_NEAR(static_cast<double>(near_beam) / full, 0.75, 0.005);
+    EXPECT_NEAR(static_cast<double>(far_off) / full, 0.25, 0.005);
 }
 
 TEST(RepairCone, TheReachStillAdmitsEverythingInTheFrontHalf) {

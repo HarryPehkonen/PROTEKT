@@ -81,4 +81,9 @@ namespace protekt::sim {
 ///   stance: turret 12 ignores its group's "seek": a turret stands
 [[nodiscard]] std::string stance_note_line(const StanceNote& note);
 
+/// G195: ONE LINE for a `RepairNote`, the form `--script-trace` carries (the caller prefixes
+/// `[tick] `):
+///   repair: truck 12 turns to face tank 7
+[[nodiscard]] std::string repair_note_line(const RepairNote& note);
+
 } // namespace protekt::sim

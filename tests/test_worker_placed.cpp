@@ -591,6 +591,10 @@ TEST(PlacedDump, ABattleFromBeforeThisSliceInWhichNoWorkerWasMovedReplaysToItsOw
     // The sim alone, as a replay runs it: idle scavengers fetching and taking pools by the sim's
     // own rule -- the LAST one too, which only the input layer keeps back -- beside a truck and a
     // moved TANK. The hashes were printed by this test on 4f35210, the commit before the slice.
+    // G195 MOVED THEM, and nothing else did: the standing truck now turns to the hurt tank four
+    // tiles abeam of it and mends it until it has driven out of reach. With `aim_truck` not called
+    // the three hashes of 4f35210 come back (12962264970681163523, 11612786039907946909,
+    // 2372751118823728396).
     const world::ScopedGround level(testing::level_ground());
     Scenario scenario{};
     scenario.seed = kSeed;
@@ -609,8 +613,8 @@ TEST(PlacedDump, ABattleFromBeforeThisSliceInWhichNoWorkerWasMovedReplaysToItsOw
         }
     }
     EXPECT_EQ(sim.find(UnitId{2})->kind, UnitKind::DeployedScavenger);
-    EXPECT_EQ(hashes, (std::vector<std::uint64_t>{12962264970681163523U, 11612786039907946909U,
-                                                  2372751118823728396U}));
+    EXPECT_EQ(hashes, (std::vector<std::uint64_t>{12331158192130245367U, 2140092100409550733U,
+                                                  13658610614798317564U}));
 }
 
 } // namespace
