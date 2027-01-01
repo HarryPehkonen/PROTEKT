@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -190,6 +191,37 @@ TEST(Help, TheGameHelpNamesTheScenarioGenerator) {
         }
     }
     EXPECT_NE(flat.find("protekt-map scenario --out FILE"), std::string::npos) << out;
+}
+
+// G196: who he is in the battle is ONE choice of three values, and two flags spell it. Each entry
+// names the whole set, and nothing stands between them.
+TEST(Help, TheGameHelpSaysThatAlienAndWatchAreOneChoice) {
+    const std::string out = run_tool(PROTEKT_GAME, {"--help"}).out;
+    std::vector<std::string> entries;
+    std::istringstream lines{out};
+    for (std::string line; std::getline(lines, line);) {
+        if (line.starts_with("  -")) {
+            entries.push_back(line);
+        } else if (!entries.empty()) {
+            entries.back() += line; // a long name has its text on the next line
+        }
+    }
+    const auto at = [&](const std::string& flag) {
+        return std::find_if(entries.begin(), entries.end(), [&](const std::string& entry) {
+            return entry.starts_with("  " + flag + " ");
+        });
+    };
+    const auto alien = at("--alien");
+    const auto watch = at("--watch");
+    ASSERT_NE(alien, entries.end()) << out;
+    ASSERT_NE(watch, entries.end()) << out;
+    for (const auto& entry : {alien, watch}) {
+        EXPECT_NE(entry->find("(one of: human, alien, watch -- one only; the choice is the side "
+                              "you drive, or none)"),
+                  std::string::npos)
+            << *entry;
+    }
+    EXPECT_EQ(watch - alien, 1) << "--watch is the entry after --alien:\n" << out;
 }
 
 } // namespace

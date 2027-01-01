@@ -1141,9 +1141,10 @@ struct Option {
     std::string_view name;
     std::vector<std::string> values;
     std::size_t at = 0;
-    std::string off{}; ///< why it has nothing to step through, when it has not
+    std::string off{};    ///< why it has nothing to step through, when it has not
+    bool abreast = false; ///< all its values are on the row at once, the chosen one marked
 };
-enum OptionRow : std::uint8_t { kSide, kFog, kLight, kDay, kFull, kX11, kOptionRows };
+enum OptionRow : std::uint8_t { kMode, kFog, kLight, kDay, kFull, kX11, kOptionRows };
 enum class Column : std::uint8_t { Missions, Devices, Options };
 
 /// The day lengths offered: a few, because the row is stepped through, and the longest there is.
@@ -1164,7 +1165,7 @@ std::vector<int> day_lengths(const Times& times) {
 
 std::vector<Option> make_options(const Times& times, const std::vector<int>& days) {
     std::vector<Option> options(kOptionRows);
-    options.at(kSide) = {"SIDE", {"human", "alien", "watch"}};
+    options.at(kMode) = {.name = "MODE", .values = {"human", "alien", "watch"}, .abreast = true};
     options.at(kFog) = {"FOG", {"the mission's", "on", "off"}};
     options.at(kLight) = {"TIME OF DAY", {"the map's"}};
     for (const std::string& name : times.names) {
@@ -1238,7 +1239,7 @@ private:
         if (!missions_.list.empty()) {
             choice.mission = missions_.list.at(mission_row_).path;
         }
-        choice.side = static_cast<Side>(options_.at(kSide).at);
+        choice.side = static_cast<Side>(options_.at(kMode).at);
         choice.fog = static_cast<Fog>(options_.at(kFog).at);
         if (const Device* chosen = device(); chosen != nullptr) {
             choose(choice, *chosen);
@@ -1711,10 +1712,28 @@ private:
                            box.w - scale_.px(238), kDim, option.off, 1);
                 continue;
             }
+            if (option.abreast) {
+                draw_abreast(box.x + scale_.px(230), text_y, size, option, here);
+                continue;
+            }
             const std::string value
                 = here ? "< " + option.values.at(option.at) + " >" : option.values.at(option.at);
             canvas_.text(box.x + scale_.px(230), text_y, size,
                          option.at == 0 && !here ? kDim : kInk, value);
+        }
+    }
+
+    /// Every value of a row: the chosen one bright and in brackets, which point where the keys are
+    /// on it. Each has the brackets' room always, so that nothing moves when the choice does.
+    void draw_abreast(int x, int y, int size, const Option& option, bool here) const {
+        for (std::size_t i = 0; i < option.values.size(); ++i) {
+            const std::string& value = option.values.at(i);
+            const bool chosen = i == option.at;
+            const std::string text = !chosen ? " " + value + " "
+                                     : here  ? "<" + value + ">"
+                                             : "[" + value + "]";
+            canvas_.text(x, y, size, chosen ? kInk : kDim, text);
+            x += static_cast<int>(text.size()) * kCell * size;
         }
     }
 
@@ -1736,7 +1755,7 @@ private:
         } else if (!missions_.list.empty() && !missions_.list.at(mission_row_).complaint.empty()) {
             text = "This mission is REFUSED: the game will not start it.";
         } else if (!missions_.list.empty() && !missions_.list.at(mission_row_).watchable
-                   && options_.at(kSide).at == static_cast<std::size_t>(Side::Watch)) {
+                   && options_.at(kMode).at == static_cast<std::size_t>(Side::Watch)) {
             text = "This mission scripts one side: the game will not watch it.";
         }
         draw_name(x, y, width, kInk, text);

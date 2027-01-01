@@ -386,14 +386,17 @@ constexpr std::array<OptionSpec, 52> kGameOptions{{
     {"--no-fog", "",
      "G116: fog of war OFF for this battle: every enemy is seen and known, as before G86 (the "
      "scenario's [fog] enabled = false, from the command line)"},
+    // G196: one choice, so nothing goes between these two. Human is the default and has no flag.
     {"--alien", "",
+     "(one of: human, alien, watch -- one only; the choice is the side you drive, or none) "
      "play the alien side: names, build lists and kit follow; its own units, base and "
-     "script if the scenario names the sides"},
-    {"--edit", "",
-     "start in the map editor on --mapfile (F12 saves and plays, Esc discards and plays)"},
+     "script if the scenario names the sides (neither flag: human)"},
     {"--watch", "",
+     "(one of: human, alien, watch -- one only; the choice is the side you drive, or none) "
      "G98: watch --scenario's [script.alien] and [script.human] fight each other: no orders, no "
      "fog for you, a free camera (WASD, Q/E, Shift, mouse; Esc leaves); G176: P writes a dump"},
+    {"--edit", "",
+     "start in the map editor on --mapfile (F12 saves and plays, Esc discards and plays)"},
     {"--inspect", "",
      "G118: arm Ctrl+I: it freezes the battle (no tick, no order) and flies a free camera that "
      "sees every unit, WASD Q/E Shift and the mouse; Ctrl+I again returns to the same tick and "

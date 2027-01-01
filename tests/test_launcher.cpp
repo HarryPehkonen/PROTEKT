@@ -17,6 +17,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -153,6 +154,18 @@ TEST_F(Launcher, PrintPutsEveryOptionInOneOrderWhateverOrderItWasGivenIn) {
                          + " --scenario missions/easy --alien --no-fog --gpu intel"
                            " --time-of-day dusk --day-length 30 --fullscreen\n");
     EXPECT_EQ(launcher("--print").out, game() + "\n") << "nothing chosen, nothing added";
+}
+
+/// G196: one choice, three values, and the line for each is what it was: human is no flag at all.
+TEST_F(Launcher, PrintSaysEachOfTheThreeModes) {
+    const std::string line = game() + " --scenario missions/contest";
+    for (const auto& [given, wanted] : std::vector<std::pair<std::string, std::string>>{
+             {"", "\n"}, {" --alien", " --alien\n"}, {" --watch", " --watch\n"}}) {
+        const Ran r = launcher("--print --scenario missions/contest" + given);
+        EXPECT_EQ(r.code, 0) << r.err;
+        EXPECT_EQ(r.out, line + wanted);
+        EXPECT_EQ(r.err, "");
+    }
 }
 
 TEST_F(Launcher, X11IsInTheEnvironmentAndNotInTheArguments) {
@@ -518,6 +531,31 @@ TEST_F(LauncherWindow, OffersExactlyTheTimesTheGameListsAndNoOthers) {
         const std::vector<std::string> row = lines_with(p.screens.at(i), name);
         ASSERT_EQ(row.size(), 1U) << p.screens.at(i);
         EXPECT_TRUE(has(row.front(), "< " + wanted.at(i) + " >")) << i << ": " << row.front();
+    }
+}
+
+/// G196: the three modes are on the screen together, whichever is chosen and wherever the keys are,
+/// and the chosen one is marked. The strip says what each adds to the line.
+TEST_F(LauncherWindow, TheModeRowShowsItsThreeValuesAndMarksTheOneChosen) {
+    one_mission();
+    game_that(kTimes);
+    const Played p = play("until:the map's;until:duel;show;tab;tab;wait:1000;show;right;wait:1000;"
+                          "show;right;wait:1000;show;tab;show;tab;tab;right;wait:1000;show");
+    EXPECT_EQ(p.code, 0) << p.err;
+    ASSERT_EQ(p.screens.size(), 6U);
+    const std::vector<std::string> wanted{"[human] alien  watch", "<human> alien  watch",
+                                          "human <alien> watch",  "human  alien <watch>",
+                                          "human  alien [watch]", "<human> alien  watch"};
+    const std::vector<std::string> flags{"", "", " --alien", " --watch", " --watch", ""};
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const std::string& screen = p.screens.at(i);
+        const std::vector<std::string> row = lines_with(screen, "MODE");
+        ASSERT_EQ(row.size(), 1U) << screen;
+        EXPECT_TRUE(has(row.front(), wanted.at(i))) << i << ": " << row.front();
+        EXPECT_FALSE(has(screen, "SIDE")) << screen;
+        for (const char* flag : {" --alien", " --watch"}) {
+            EXPECT_EQ(has(screen, flag), flags.at(i) == flag) << i << ": " << screen;
+        }
     }
 }
 
