@@ -662,6 +662,22 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         add_dependencies(protekt_tests protekt-launcher)
         target_compile_definitions(protekt_tests
             PRIVATE PROTEKT_LAUNCHER="$<TARGET_FILE:protekt-launcher>")
+        # G194: preloaded into the built launcher, it types keys and reads the screen back. No
+        # sanitizer in it: it is loaded into programs that have none (`env`, `sh`). The path is this
+        # one file's definition, so that it rebuilds one test and not all of them.
+        add_library(protekt_launcher_shim MODULE tests/launcher_shim.cpp)
+        if(SDL3_FOUND)
+            target_link_libraries(protekt_launcher_shim PRIVATE SDL3::Headers)
+        else()
+            target_include_directories(protekt_launcher_shim PRIVATE ${SDL3_INCLUDE_DIRS})
+        endif()
+        target_link_libraries(protekt_launcher_shim PRIVATE ${CMAKE_DL_LIBS})
+        target_compile_options(protekt_launcher_shim PRIVATE -fno-sanitize=all)
+        target_link_options(protekt_launcher_shim PRIVATE -fno-sanitize=all)
+        protekt_warnings(protekt_launcher_shim)
+        add_dependencies(protekt_tests protekt_launcher_shim)
+        set_property(SOURCE tests/test_launcher.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            PROTEKT_LAUNCHER_SHIM="$<TARGET_FILE:protekt_launcher_shim>")
     endif()
 
     # Renders one frame to a PPM: the headless half of the game's eyes.

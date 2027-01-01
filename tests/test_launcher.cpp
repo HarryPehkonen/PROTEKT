@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -435,6 +436,224 @@ TEST_F(Launcher, TheWindowComesUpAndQuitsCleanly) {
     EXPECT_EQ(none.code, 4) << "no such video driver";
     EXPECT_TRUE(has(none.err, "--print"))
         << "the text modes still work, and it says so: " << none.err;
+}
+
+// ================================ the window, with keys (G194) ================================
+//
+// tests/launcher_shim.cpp is preloaded into the built launcher: it types a script of keys and reads
+// the screen back as text.
+
+/// What the window showed.
+struct Played {
+    int code{};
+    std::string out{};
+    std::string err{};
+    std::vector<std::string> screens{}; ///< one for each `show` of the script
+    long longest_frame_ms = -1;         ///< -1: the script did not come to its end
+};
+
+class LauncherWindow : public Launcher {
+protected:
+    [[nodiscard]] Played play(const std::string& script,
+                              const std::string& environment = "") const {
+        const fs::path screen = root_ / "screen";
+        fs::remove(screen);
+        const Ran r = rig("", "SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software"
+                              " ASAN_OPTIONS=\"$ASAN_OPTIONS:verify_asan_link_order=0\""
+                              " LD_PRELOAD='" PROTEKT_LAUNCHER_SHIM "' PROTEKT_SHIM_SCREEN='"
+                                  + screen.string() + "' PROTEKT_SHIM_KEYS=\"" + script + "\" "
+                                  + environment);
+        Played played{r.code, r.out, r.err};
+        std::istringstream in(slurp(screen));
+        std::string text;
+        for (std::string line; std::getline(in, line);) {
+            if (line == "========") {
+                played.screens.push_back(text);
+                text.clear();
+            } else if (constexpr std::string_view kLongest = "longest frame ";
+                       line.starts_with(kLongest)) {
+                played.longest_frame_ms = std::stol(line.substr(kLongest.size()));
+            } else {
+                text += line + "\n";
+            }
+        }
+        return played;
+    }
+
+    /// A game that answers what it is asked: `times` and `check` are shell, run for those two.
+    void game_that(const std::string& times, const std::string& check = "exit 9") const {
+        program("protekt-game", "case \"$1 $2\" in\n'--list-times '*) " + times
+                                    + ";;\n'--gpu list')\n" + std::string(kLaptop)
+                                    + ";;\n'--gpu check') " + check
+                                    + ";;\n*) echo \"played: $*\" >&2;;\nesac\n");
+    }
+    void one_mission() const {
+        fs::create_directories(root_ / "missions");
+        program("protekt-map", "echo 'duel  Two sides.  watchable'");
+    }
+
+    static constexpr const char* kTimes
+        = "echo '--time-of-day teatime'; echo '--time-of-day brillig'; echo '--day-length 3..7'";
+};
+
+/// One line, whatever the window broke it into.
+std::string flat(std::string text) {
+    std::replace(text.begin(), text.end(), '\n', ' ');
+    return text;
+}
+
+TEST_F(LauncherWindow, OffersExactlyTheTimesTheGameListsAndNoOthers) {
+    one_mission();
+    game_that(kTimes);
+    // To TIME OF DAY and once round it, then to DAY LENGTH and once round that.
+    const Played p = play("until:TIME OF DAY  the "
+                          "map's;until:duel;tab;tab;down;down;show;right;show;right;show;right;"
+                          "show;down;show;right;show;right;show;right;show");
+    EXPECT_EQ(p.code, 0) << p.err;
+    ASSERT_EQ(p.screens.size(), 8U);
+    const std::vector<std::string> wanted{"the map's", "teatime", "brillig", "the map's",
+                                          "the map's", "5 min",   "7 min",   "the map's"};
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const std::string name = i < 4 ? "TIME OF DAY" : "DAY LENGTH";
+        const std::vector<std::string> row = lines_with(p.screens.at(i), name);
+        ASSERT_EQ(row.size(), 1U) << p.screens.at(i);
+        EXPECT_TRUE(has(row.front(), "< " + wanted.at(i) + " >")) << i << ": " << row.front();
+    }
+}
+
+TEST_F(LauncherWindow, WithNoListOfTimesTheRowsAreOffAndSayWhy) {
+    one_mission();
+    game_that("echo 'no such option' >&2; exit 2");
+    const Played p
+        = play("until:exit 2;until:duel;tab;tab;down;down;right;wait:2000;show;down;right;"
+               "wait:300;show;enter;wait:500");
+    EXPECT_EQ(p.code, 0) << p.err;
+    ASSERT_EQ(p.screens.size(), 2U);
+    for (const std::string& screen : p.screens) {
+        for (const char* name : {"TIME OF DAY", "DAY LENGTH"}) {
+            const std::vector<std::string> rows = lines_with(screen, name);
+            ASSERT_FALSE(rows.empty()) << screen;
+            EXPECT_FALSE(has(rows.front(), "the map's")) << rows.front();
+        }
+        EXPECT_TRUE(has(screen, "--list-times: exit 2")) << screen;
+        EXPECT_FALSE(has(screen, "dusk")) << screen;
+    }
+    EXPECT_EQ(p.out, "protekt-launcher: running: ./protekt-game --scenario missions/duel\n")
+        << "and it launches all the same";
+    EXPECT_TRUE(has(p.err, "played: --scenario missions/duel")) << p.err;
+}
+
+/// The mission list is the map tool's, so ground with no `mission.toml` is in it.
+TEST_F(LauncherWindow, AMissionThatIsOnlyAMapFileIsInTheList) {
+    fs::create_symlink(fs::canonical(PROTEKT_MAP), root_ / "protekt-map");
+    game_that(kTimes);
+    const fs::path easy = fs::path(PROTEKT_SOURCE_DIR) / "missions/easy";
+    for (const char* name : {"missions/bare", "missions/ground"}) {
+        fs::create_directories(root_ / name);
+        fs::copy_file(easy / "map.map", root_ / name / "map.map");
+    }
+    fs::copy_file(easy / "scenarios/1_start.toml", root_ / "missions/bare/active.toml");
+    const Played p = play("until:bare;show");
+    ASSERT_EQ(p.screens.size(), 1U) << p.err;
+    const std::string& screen = p.screens.front();
+    EXPECT_EQ(lines_with(screen, "bare").size(), 1U) << screen;
+    EXPECT_TRUE(has(screen, "(no mission.toml)")) << screen;
+    const Ran listed = rig("--list-missions");
+    EXPECT_TRUE(has(listed.out, "missions/bare  [checks clean, watchable]\n")) << listed.out;
+    // A map and nothing else is one the game will not start: it is there, with the tool's reason.
+    const Ran check = shell("./protekt-map check missions/ground", root_);
+    EXPECT_NE(check.code, 0) << check.out;
+    EXPECT_TRUE(has(screen, "ground")) << screen;
+    EXPECT_TRUE(has(listed.out, "missions/ground  [REFUSED]\n")) << listed.out;
+}
+
+TEST_F(LauncherWindow, VAsksTheGameAboutTheDeviceTheKeysAreOn) {
+    one_mission();
+    // It answers with what it was asked, so the strip shows both.
+    game_that(kTimes, "shift 2; echo \"OK: [$*] icd=$VK_ICD_FILENAMES client=$SDL_VIDEO_DRIVER\"");
+    const Played p
+        = play("until:NVK GP106;until:duel;v;until:OK: ;show;tab;down;show;v;until:OK: ;show;"
+               "down;v;until:OK: ;show;x;show;v;until:client=x11;show");
+    EXPECT_EQ(p.code, 0) << p.err;
+    ASSERT_EQ(p.screens.size(), 6U);
+    EXPECT_TRUE(has(p.screens.at(0), "OK: [] icd= client=offscreen")) << p.screens.at(0);
+    EXPECT_FALSE(has(p.screens.at(1), "OK: ")) << "that was another device: " << p.screens.at(1);
+    EXPECT_TRUE(has(p.screens.at(2), "OK: [NVIDIA GeForce GTX 1060 (NVK GP106)] icd= "))
+        << p.screens.at(2);
+    EXPECT_TRUE(has(p.screens.at(3), "OK: [NVIDIA GeForce GTX 1060] icd=/icd/nvidia_icd.json"))
+        << "it is checked with the driver it would run with: " << p.screens.at(3);
+    EXPECT_FALSE(has(p.screens.at(4), "OK: ")) << "that was the other client: " << p.screens.at(4);
+    EXPECT_TRUE(has(p.screens.at(5), "client=x11")) << p.screens.at(5);
+    EXPECT_EQ(p.out, "") << "nothing was launched";
+}
+
+TEST_F(LauncherWindow, VShowsTheDriversWordsAndTheWayOut) {
+    one_mission();
+    const std::string words = "FAILED: NVIDIA GeForce GTX 1060: vkCreateSwapchainKHR failed: "
+                              "VK_ERROR_INITIALIZATION_FAILED";
+    const std::string hint
+        = "It draws without a window, so what fails is presenting to this desktop: try "
+          "SDL_VIDEO_DRIVER=x11 before the command (an X11 client), or another --gpu";
+    game_that(kTimes, "echo '" + words + "'; echo '" + hint + "'; exit 4");
+    const Played p = play("until:duel;v;until:FAILED;show");
+    EXPECT_EQ(p.code, 0) << p.err;
+    ASSERT_EQ(p.screens.size(), 1U);
+    const std::string& screen = p.screens.front();
+    EXPECT_TRUE(has(flat(screen), words)) << screen;
+    EXPECT_TRUE(has(screen, "SDL_VIDEO_DRIVER=x11")) << screen;
+    EXPECT_TRUE(has(flat(screen), "another --gpu")) << "all of it: " << screen;
+    EXPECT_TRUE(has(screen, "press X")) << "which key that is in here: " << screen;
+
+    game_that(kTimes, "echo 'protekt-game: no Vulkan device: nothing' >&2; exit 4");
+    const Played none = play("until:duel;v;until:no Vulkan;show");
+    ASSERT_EQ(none.screens.size(), 1U);
+    EXPECT_TRUE(has(none.screens.front(), "protekt-game: no Vulkan device: nothing"));
+}
+
+TEST_F(LauncherWindow, ACheckThatHangsIsNoAnswerAndTheWindowGoesOn) {
+    one_mission();
+    game_that(kTimes, "sleep 5");
+    const Played p
+        = play("until:NVK GP106;until:duel;v;tab;wait:200;show;until:no answer;show;v;down;show");
+    EXPECT_EQ(p.code, 0) << p.err;
+    ASSERT_EQ(p.screens.size(), 3U);
+    EXPECT_TRUE(has(p.screens.at(0), "checking")) << p.screens.at(0);
+    EXPECT_TRUE(has(p.screens.at(1), "no answer")) << p.screens.at(1);
+    EXPECT_FALSE(has(p.screens.at(2), "no answer")) << "the keys still work: " << p.screens.at(2);
+    EXPECT_GE(p.longest_frame_ms, 0);
+    EXPECT_LT(p.longest_frame_ms, 1500) << "no frame waited for the child";
+}
+
+TEST_F(LauncherWindow, ListingsThatHangDoNotHoldTheWindowOrALaunch) {
+    fs::create_directories(root_ / "missions/m");
+    program("protekt-map", "sleep 5");
+    program("protekt-game",
+            "case \"$1\" in --list-times|--gpu) sleep 5;; esac; echo \"played: $*\" >&2");
+    const auto began = std::chrono::steady_clock::now();
+    const Played p
+        = play("show;until:the missions are not known;until:protekt-game did not answer;show;enter;"
+               "wait:500");
+    const auto took = std::chrono::steady_clock::now() - began;
+    EXPECT_EQ(p.code, 0) << p.err;
+    ASSERT_EQ(p.screens.size(), 2U);
+    EXPECT_TRUE(has(p.screens.at(0), "asking"))
+        << "up before anybody answered: " << p.screens.at(0);
+    EXPECT_TRUE(has(p.screens.at(1), "did not answer in")) << p.screens.at(1);
+    EXPECT_EQ(p.out, "protekt-launcher: running: ./protekt-game\n");
+    EXPECT_LT(p.longest_frame_ms, 1500);
+    EXPECT_LT(took, std::chrono::seconds(12)) << "asked side by side, not one after another";
+}
+
+/// The same limit for the text modes: the line is printed, and it says that nobody checked it.
+TEST_F(Launcher, PrintDoesNotWaitForAProgramThatHangs) {
+    write("missions/m/mission.toml", "[mission]\n");
+    program("protekt-map", "sleep 5");
+    program("protekt-game", "sleep 5");
+    const Ran r = rig("--print --scenario missions/m --time-of-day dusk");
+    EXPECT_EQ(r.code, 0) << r.err;
+    EXPECT_EQ(r.out, "./protekt-game --scenario missions/m --time-of-day dusk\n");
+    EXPECT_EQ(lines_with(r.err, "is not checked").size(), 2U) << r.err;
+    EXPECT_EQ(rig("--list-gpus").code, 1);
 }
 
 } // namespace

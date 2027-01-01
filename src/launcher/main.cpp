@@ -4,10 +4,11 @@
 //
 // SDL3 only, and no protekt library: a device picker that needs a working Vulkan is useless exactly
 // when Vulkan is what is broken. So what it knows of missions and devices it learns by RUNNING the
-// two binaries beside it -- `protekt-map missions DIR`, `protekt-game --gpu list` and
-// `protekt-game --list-times` -- and reading what they say. `--print`, `--list-missions` and
-// `--list-gpus` are the same answers as plain text, with no window, and are what the gate tests
-// (tests/test_launcher.cpp).
+// two binaries beside it -- `protekt-map missions DIR`, `protekt-game --gpu list`,
+// `protekt-game --list-times` and, for the V key, `protekt-game --gpu check` -- and reading what
+// they say. Each is a `Question` (G194): it has two seconds, and the window draws on meanwhile.
+// `--print`, `--list-missions` and `--list-gpus` are the same answers as plain text, with no
+// window. The gate tests both halves (tests/test_launcher.cpp).
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -236,34 +237,72 @@ struct Answer {
     std::string failure{}; ///< why there is no answer at all: it did not start, or did not end
 };
 
-/// Runs a program and hears it out. One that has not ended in `kPatienceMs` is stopped: a driver
-/// that hangs must not take the launcher with it.
-Answer ask(std::vector<std::string> words) {
-    constexpr std::uint64_t kPatienceMs = 30'000;
-    Answer answer;
-    const Command command{{}, std::move(words)};
-    const ProcessPtr process = start(command, true, answer.failure);
-    if (process == nullptr) {
-        return answer;
+/// How long a program is waited for (G194). Longer under a sanitizer, whose programs take ten times
+/// as long to say the same.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr std::uint64_t kPatienceMs = 4'000;
+#else
+constexpr std::uint64_t kPatienceMs = 2'000;
+#endif
+
+/// A program that was asked something. `poll` never waits for it; one that has not ended in
+/// `kPatienceMs` is stopped, for a driver that hangs must not take the launcher with it.
+class Question {
+public:
+    explicit Question(const Command& command)
+        : program_{command.words.front()}, process_{start(command, true, answer_.failure)} {}
+    Question(const Question&) = delete;
+    Question& operator=(const Question&) = delete;
+    Question(Question&&) = delete;
+    Question& operator=(Question&&) = delete;
+    ~Question() { stop(); }
+
+    /// The answer, once there is one or there will be none.
+    const Answer* poll() {
+        if (process_ == nullptr) {
+            return &answer_;
+        }
+        const bool over = SDL_WaitProcess(process_.get(), false, &answer_.code);
+        // After asking, so that nothing it said last is missed.
+        answer_.out += waiting_on(process_.get(), SDL_PROP_PROCESS_STDOUT_POINTER);
+        answer_.err += waiting_on(process_.get(), SDL_PROP_PROCESS_STDERR_POINTER);
+        if (over) {
+            process_.reset();
+            return &answer_;
+        }
+        if (SDL_GetTicks() - since_ > kPatienceMs) {
+            stop();
+            answer_.failure = program_ + " did not answer in " + std::to_string(kPatienceMs / 1000)
+                              + " seconds";
+            return &answer_;
+        }
+        return nullptr;
     }
-    const auto listen = [&] {
-        answer.out += waiting_on(process.get(), SDL_PROP_PROCESS_STDOUT_POINTER);
-        answer.err += waiting_on(process.get(), SDL_PROP_PROCESS_STDERR_POINTER);
-    };
-    const std::uint64_t since = SDL_GetTicks();
-    while (!SDL_WaitProcess(process.get(), false, &answer.code)) {
-        listen();
-        if (SDL_GetTicks() - since > kPatienceMs) {
-            SDL_KillProcess(process.get(), true);
-            SDL_WaitProcess(process.get(), true, nullptr);
-            answer.failure = command.words.front() + " did not answer in "
-                             + std::to_string(kPatienceMs / 1000) + " seconds";
-            return answer;
+
+private:
+    /// Does not wait for the end: a process stuck in a driver may not die even of this.
+    void stop() {
+        if (process_ != nullptr) {
+            SDL_KillProcess(process_.get(), true);
+            process_.reset();
+        }
+    }
+
+    std::string program_;
+    Answer answer_{};
+    ProcessPtr process_;
+    std::uint64_t since_ = SDL_GetTicks();
+};
+
+/// Polls until there is an answer, for the modes that have nothing else to do.
+Answer ask(const Command& command) {
+    Question question{command};
+    for (;;) {
+        if (const Answer* answer = question.poll(); answer != nullptr) {
+            return *answer;
         }
         SDL_Delay(1);
     }
-    listen();
-    return answer;
 }
 
 std::string first_line(const std::string& text) { return text.substr(0, text.find('\n')); }
@@ -291,17 +330,16 @@ std::string mission_text(const fs::path& directory, std::string_view listed) {
     return both.empty() ? plain(listed) : both;
 }
 
+Command missions_question(const fs::path& folder) {
+    return {{}, {near(beside() / "protekt-map"), "missions", near(folder)}};
+}
+
 /// The missions of `folder`, by name, as `protekt-map missions` has them: a row of its stdout,
 /// `NAME  ABOUT  watchable`, is one the game can play, and a line of its stderr,
 /// `protekt-map: FOLDER/NAME: WHY`, one that it refuses.
-Missions missions_in(const fs::path& folder) {
+Missions read_missions(const fs::path& folder, const Answer& answer) {
     constexpr std::string_view kGap = "  ";
     Missions found;
-    std::error_code ignored;
-    if (!fs::is_directory(folder, ignored)) {
-        return found;
-    }
-    const Answer answer = ask({near(beside() / "protekt-map"), "missions", near(folder)});
     if (!answer.failure.empty()) {
         found.failure = answer.failure;
         return found;
@@ -340,11 +378,55 @@ Missions missions_in(const fs::path& folder) {
     return found;
 }
 
-/// The missions of the working directory, else those next to the executable.
+/// Asks for the missions of the working directory, and for those next to the executable when it has
+/// none.
+class MissionSearch {
+public:
+    /// What there is, once it is known.
+    std::optional<Missions> poll() {
+        std::error_code ignored;
+        while (at_ < folders_.size()) {
+            const fs::path& folder = folders_.at(at_);
+            if (!question_.has_value()) {
+                if (!fs::is_directory(folder, ignored)) {
+                    ++at_;
+                    continue;
+                }
+                question_.emplace(missions_question(folder));
+            }
+            const Answer* answer = question_->poll();
+            if (answer == nullptr) {
+                return {};
+            }
+            Missions found = read_missions(folder, *answer);
+            question_.reset();
+            ++at_;
+            if (!found.list.empty() || !found.failure.empty()) {
+                return found;
+            }
+        }
+        return Missions{};
+    }
+
+private:
+    static fs::path here() {
+        std::error_code ignored;
+        return fs::current_path(ignored);
+    }
+
+    std::array<fs::path, 2> folders_{here() / "missions", beside() / "missions"};
+    std::size_t at_ = 0;
+    std::optional<Question> question_{};
+};
+
 Missions find_missions() {
-    std::error_code ignored;
-    Missions found = missions_in(fs::current_path(ignored) / "missions");
-    return found.list.empty() && found.failure.empty() ? missions_in(beside() / "missions") : found;
+    MissionSearch search;
+    for (;;) {
+        if (std::optional<Missions> found = search.poll(); found.has_value()) {
+            return *std::move(found);
+        }
+        SDL_Delay(1);
+    }
 }
 
 std::string no_missions(const Missions& missions) {
@@ -371,12 +453,13 @@ struct Times {
     std::string failure{}; ///< why the game could not be asked, when it could not
 };
 
-Times find_times() {
+Command times_question() { return {{}, {game_program(), "--list-times"}}; }
+
+Times read_times(const Answer& answer) {
     constexpr std::string_view kName = "--time-of-day ";
     constexpr std::string_view kDay = "--day-length ";
     constexpr std::string_view kTo = "..";
     Times times;
-    const Answer answer = ask({game_program(), "--list-times"});
     std::istringstream in(answer.out);
     std::string line;
     while (std::getline(in, line)) {
@@ -487,8 +570,9 @@ std::vector<Device> read_device_list(const std::string& text) {
     return found;
 }
 
-Devices find_devices() {
-    const Answer answer = ask({game_program(), "--gpu", "list"});
+Command devices_question() { return {{}, {game_program(), "--gpu", "list"}}; }
+
+Devices read_devices(const Answer& answer) {
     Devices devices;
     devices.code = answer.failure.empty() ? answer.code : 1;
     devices.list = read_device_list(answer.out);
@@ -507,6 +591,41 @@ Devices find_devices() {
 void choose(Choice& choice, const Device& device) {
     choice.gpu = device.name;
     choice.icd = device.icd;
+}
+
+/// Asks whether a window can be opened on the device this choice gets, in the environment the game
+/// would get: the driver that is pinned, and the client that is chosen.
+Command check_question(const std::string& game, const Choice& choice) {
+    Choice device_only;
+    device_only.gpu = choice.gpu;
+    device_only.icd = choice.icd;
+    device_only.x11 = choice.x11;
+    Command command = compose(game, device_only);
+    command.words = {game, "--gpu", "check"};
+    if (!choice.gpu.empty()) {
+        command.words.push_back(choice.gpu);
+    }
+    return command;
+}
+
+/// What the check said, in lines: the game's own words, and which key its advice is in here.
+std::vector<std::string> check_words(const Answer& answer) {
+    if (!answer.failure.empty()) {
+        return {plain("no answer: " + answer.failure + ". V asks again.")};
+    }
+    std::vector<std::string> lines;
+    std::istringstream in(answer.out.empty() ? answer.err : answer.out);
+    for (std::string line; std::getline(in, line);) {
+        lines.push_back(plain(line));
+    }
+    if (lines.empty()) {
+        lines.push_back("no answer: the check ended with " + std::to_string(answer.code)
+                        + " and said nothing");
+    }
+    if (answer.code != 0 && answer.out.find("SDL_VIDEO_DRIVER=x11") != std::string::npos) {
+        lines.emplace_back("In here: press X for the X11 client, then V to check again.");
+    }
+    return lines;
 }
 
 bool wayland_session() {
@@ -548,9 +667,10 @@ constexpr HelpPage kHelp{
     "window:\n"
     "arrows or J K move, Tab changes column, Left Right change an option, Enter launches, X is "
     "the\n"
-    "X11 client, C prints the command, Esc quits. It keeps no settings: every selection is a flag "
+    "X11 client, V checks that a window opens on the device, C prints the command, Esc quits.\n"
+    "It keeps no settings: every selection is a flag of the command it shows, and any other flag "
     "of\n"
-    "the command it shows, and any other flag of protekt-game is added by typing that command.\n"
+    "protekt-game is added by typing that command.\n"
     "Exit status: 0 success, 1 nothing to list, 2 a bad command line, 4 no window or no device.",
     kOptions};
 
@@ -574,7 +694,7 @@ int list_missions() {
 }
 
 int list_gpus() {
-    const Devices devices = find_devices();
+    const Devices devices = read_devices(ask(devices_question()));
     bool nvidia = false;
     for (const Device& device : devices.list) {
         if (!device.readable) {
@@ -734,7 +854,7 @@ int print_command(Choice choice) {
         }
     }
     if (!choice.time_of_day.empty() || choice.day_length != 0) {
-        const Times times = find_times();
+        const Times times = read_times(ask(times_question()));
         if (!times.failure.empty()) {
             unchecked("the light", times.failure);
         } else if (const std::string why = light_refusal(choice, times); !why.empty()) {
@@ -869,6 +989,9 @@ constexpr Colour blend(Colour a, Colour b) {
     return {static_cast<std::uint8_t>((a.r + b.r) / 2), static_cast<std::uint8_t>((a.g + b.g) / 2),
             static_cast<std::uint8_t>((a.b + b.b) / 2)};
 }
+
+/// What cannot be had: under `kDim`, and still to be read.
+constexpr Colour kOff = blend(kGrid, kDim);
 
 struct Box {
     int x;
@@ -1018,6 +1141,7 @@ struct Option {
     std::string_view name;
     std::vector<std::string> values;
     std::size_t at = 0;
+    std::string off{}; ///< why it has nothing to step through, when it has not
 };
 enum OptionRow : std::uint8_t { kSide, kFog, kLight, kDay, kFull, kX11, kOptionRows };
 enum class Column : std::uint8_t { Missions, Devices, Options };
@@ -1050,6 +1174,7 @@ std::vector<Option> make_options(const Times& times, const std::vector<int>& day
     for (const int minutes : days) {
         options.at(kDay).values.push_back(std::to_string(minutes) + " min");
     }
+    options.at(kLight).off = options.at(kDay).off = plain(times.failure);
     options.at(kFull) = {"FULLSCREEN", {"off", "on"}};
     options.at(kX11) = {"X11 CLIENT", {"off", "on"}};
     return options;
@@ -1064,10 +1189,8 @@ struct Failure {
 
 class Launcher {
 public:
-    Launcher(SDL_Window* window, SDL_Renderer* renderer, Missions missions, Devices devices,
-             Times times)
-        : window_{window}, renderer_{renderer}, canvas_{renderer}, missions_{std::move(missions)},
-          devices_{std::move(devices)}, times_{std::move(times)}, wayland_{wayland_session()} {}
+    Launcher(SDL_Window* window, SDL_Renderer* renderer)
+        : window_{window}, renderer_{renderer}, canvas_{renderer} {}
 
     int run() {
         if (!canvas_.ready()) {
@@ -1091,6 +1214,7 @@ public:
                 SDL_HideWindow(window_);
             }
             attend_game();
+            attend_questions();
             draw(began);
             const std::uint64_t frame = game_ == nullptr ? kFrameNs : kQuietFrameNs;
             const std::uint64_t took = SDL_GetTicksNS() - began;
@@ -1142,6 +1266,59 @@ private:
         return wayland_ && chosen != nullptr && chosen->nvidia;
     }
 
+    // ---- the questions ----
+
+    /// Takes the answers that have come. Until then the window shows that it is asking.
+    void attend_questions() {
+        if (mission_search_.has_value()) {
+            if (std::optional<Missions> found = mission_search_->poll(); found.has_value()) {
+                missions_ = *std::move(found);
+                mission_search_.reset();
+            }
+        }
+        if (const Answer* answer = heard(devices_asked_); answer != nullptr) {
+            devices_ = read_devices(*answer);
+            devices_asked_.reset();
+        }
+        if (const Answer* answer = heard(times_asked_); answer != nullptr) {
+            times_ = read_times(*answer);
+            times_asked_.reset();
+            days_ = day_lengths(times_);
+            std::vector<Option> fresh = make_options(times_, days_);
+            for (const OptionRow row : {kLight, kDay}) {
+                options_.at(row) = std::move(fresh.at(row));
+            }
+        }
+        if (const Answer* answer = heard(check_asked_); answer != nullptr) {
+            check_said_ = check_words(*answer);
+            check_asked_.reset();
+        }
+    }
+    static const Answer* heard(std::optional<Question>& question) {
+        return question.has_value() ? question->poll() : nullptr;
+    }
+
+    void check_device() {
+        const Command question = check_question(game_program_, choice());
+        const std::string line = line_of(question).whole();
+        if (check_asked_.has_value() && line == checked_) {
+            return; // it is being asked
+        }
+        checked_ = line;
+        const Device* chosen = device();
+        check_said_
+            = {"checking " + (chosen == nullptr ? "the game's own pick" : plain(chosen->name))
+               + " ..."};
+        check_asked_.emplace(question);
+    }
+
+    /// Whether the last check was of the device and the client that are chosen now: an answer about
+    /// another is not shown.
+    [[nodiscard]] bool check_stands() const {
+        return !checked_.empty()
+               && checked_ == line_of(check_question(game_program_, choice())).whole();
+    }
+
     // ---- the keys ----
 
     void press(SDL_Keycode key, bool repeat) {
@@ -1190,6 +1367,9 @@ private:
             break;
         case SDLK_X:
             options_.at(kX11).at ^= 1U;
+            break;
+        case SDLK_V:
+            check_device();
             break;
         case SDLK_C:
             std::cout << line_of(command()).whole() << '\n' << std::flush;
@@ -1240,6 +1420,9 @@ private:
     // ---- the game ----
 
     void launch() {
+        if (mission_search_.has_value()) {
+            return; // the line has no mission yet, and the notice says so
+        }
         const Command chosen = command();
         running_line_ = line_of(chosen).whole();
         // Flushed before the game writes to the same terminal.
@@ -1332,11 +1515,15 @@ private:
         draw_title(left, right);
         const int top = scale_.px(84);
         const int strip = height - scale_.px(184);
-        const int options = strip - scale_.px(222);
-        draw_missions({left, top, middle - gap - left, strip - scale_.px(40) - top});
+        // The answer of a check takes its room from the lists, while there is one.
+        const int answer
+            = check_stands() ? draw_check(left, strip - scale_.px(8), right - left) : 0;
+        const int floor = strip - answer;
+        const int options = floor - scale_.px(222);
+        draw_missions({left, top, middle - gap - left, floor - scale_.px(40) - top});
         draw_devices({middle + gap, top, right - middle - gap, options - scale_.px(14) - top});
         draw_options({middle + gap, options, right - middle - gap, scale_.px(182)});
-        draw_notice(left, strip - scale_.px(26), right - left);
+        draw_notice(left, floor - scale_.px(26), right - left);
         draw_strip({left, strip, right - left, scale_.px(100)}, now_ns);
         draw_footer(left, height - scale_.px(66), right - left);
         if (failure_.has_value()) {
@@ -1433,6 +1620,10 @@ private:
 
     void draw_missions(const Box& column) {
         const Box box = draw_heading(column, "MISSIONS", Column::Missions);
+        if (mission_search_.has_value()) {
+            draw_small(box.x, box.y, box.w, kDim, "asking protekt-map which there are ...", 1);
+            return;
+        }
         if (missions_.list.empty()) {
             draw_small(box.x, box.y, box.w, kInk, no_missions(missions_), 6);
             return;
@@ -1512,7 +1703,14 @@ private:
             if (here) {
                 draw_selection({box.x, y, box.w, height}, true);
             }
-            canvas_.text(box.x + scale_.px(16), text_y, size, kDim, option.name);
+            const bool off = !option.off.empty();
+            canvas_.text(box.x + scale_.px(16), text_y, size, off ? kOff : kDim, option.name);
+            if (off) {
+                const int small = scale_.font(1);
+                draw_small(box.x + scale_.px(230), y + (height - kCell * small) / 2,
+                           box.w - scale_.px(238), kDim, option.off, 1);
+                continue;
+            }
             const std::string value
                 = here ? "< " + option.values.at(option.at) + " >" : option.values.at(option.at);
             canvas_.text(box.x + scale_.px(230), text_y, size,
@@ -1525,8 +1723,12 @@ private:
         std::string text;
         if (game_ != nullptr) {
             text = "RUNNING. The launcher waits for the game to end.";
+        } else if (mission_search_.has_value()) {
+            text = "Asking which missions there are: ENTER waits for that.";
         } else if (printed_) {
             text = "The command is on stdout, to paste.";
+        } else if (column_ == Column::Options && !options_.at(option_row_).off.empty()) {
+            text = "Not to be had: " + options_.at(option_row_).off;
         } else if (nvidia_on_wayland()) {
             text = options_.at(kX11).at == 1
                        ? "X11 client: around NVIDIA's driver refusing Wayland."
@@ -1538,6 +1740,35 @@ private:
             text = "This mission scripts one side: the game will not watch it.";
         }
         draw_name(x, y, width, kInk, text);
+    }
+
+    /// What the check of the device said, in a box whose foot is at `foot`. Returns the height it
+    /// took, the gap under it too.
+    [[nodiscard]] int draw_check(int x, int foot, int width) const {
+        constexpr std::size_t kMost = 5;
+        const int pad = scale_.px(7);
+        const int inner = width - 2 * scale_.px(14);
+        const bool one_line = check_said_.size() == 1
+                              && check_said_.front().size() <= letters(inner, scale_.font(2));
+        const int size = one_line ? scale_.font(2) : scale_.font(1);
+        std::vector<std::string> lines;
+        for (const std::string& said : check_said_) {
+            std::ranges::move(wrapped(said, letters(inner, size)), std::back_inserter(lines));
+        }
+        if (lines.size() > kMost) {
+            lines.resize(kMost);
+            lines.back() = shortened(lines.back() + " ...", letters(inner, size));
+        }
+        const int step = kCell * size + scale_.px(4);
+        const int height = static_cast<int>(lines.size()) * step + 2 * pad;
+        canvas_.fill({x, foot - height, width, height}, kNight);
+        canvas_.outline({x, foot - height, width, height}, 1, kDim);
+        int y = foot - height + pad + scale_.px(2);
+        for (const std::string& line : lines) {
+            canvas_.text(x + scale_.px(14), y, size, kInk, line);
+            y += step;
+        }
+        return height + scale_.px(8);
     }
 
     /// The command, typed out: what is still right stays, and one letter a frame follows it.
@@ -1595,7 +1826,7 @@ private:
         canvas_.text(
             x, y + scale_.px(24), small, kDim,
             shortened("ENTER launch   TAB column   UP/DOWN J/K move   LEFT/RIGHT change an "
-                      "option   X x11   C print the command   ESC quit",
+                      "option   X x11   V check the device   C print the command   ESC quit",
                       letters(width, small)));
     }
 
@@ -1643,13 +1874,21 @@ private:
     Stars stars_{};
     Scale scale_{1.0};
 
-    Missions missions_;
-    Devices devices_;
-    Times times_;
+    // Asked side by side as the window opens; each is there until its answer has come.
+    std::optional<MissionSearch> mission_search_{std::in_place};
+    std::optional<Question> devices_asked_{devices_question()};
+    std::optional<Question> times_asked_{times_question()};
+    std::optional<Question> check_asked_{}; ///< the V key's
+    std::string checked_{};                 ///< the line of the last check, and what is to be shown
+    std::vector<std::string> check_said_{};
+
+    Missions missions_{};
+    Devices devices_{.complaint = "asking protekt-game which there are ..."};
+    Times times_{.failure = "asking protekt-game ..."};
     std::vector<int> days_ = day_lengths(times_);
     std::vector<Option> options_ = make_options(times_, days_);
     std::string game_program_ = game_program();
-    bool wayland_;
+    bool wayland_ = wayland_session();
 
     Column column_ = Column::Missions;
     std::size_t mission_row_ = 0;
@@ -1695,9 +1934,7 @@ int open_window() {
             code = no_window();
         } else {
             SDL_SetWindowMinimumSize(window.get(), 640, 360);
-            code = Launcher{window.get(), renderer.get(), find_missions(), find_devices(),
-                            find_times()}
-                       .run();
+            code = Launcher{window.get(), renderer.get()}.run();
         }
     }
     SDL_Quit();

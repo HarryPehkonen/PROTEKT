@@ -270,14 +270,22 @@ G191. It COMPOSES a `protekt-game` command line and runs it. It has no option of
 reads and writes no settings file, and starts the same every time. What it knows it learns by running the
 two binaries beside it (G192): `protekt-map missions` for the `missions/` of the working directory, else the
 one next to the executable; `protekt-game --gpu list`; and `protekt-game --list-times`. It links SDL3 and no
-Vulkan.
+Vulkan. G194: each of them has 2 seconds to answer, in the window and in the text modes alike; one that has
+not is stopped, and what it would have said is "not known". The window is up and takes keys meanwhile (`Enter`
+waits for the missions). With no list of times, TIME OF DAY and DAY LENGTH are grey and say why.
 
 **In the window**: up/down or `J`/`K` move, `Tab` goes from missions to devices to options, left/right
-change the option the keys are on, `Enter` launches, `X` turns the X11 client on and off, `C` prints the
-command on stdout, `Esc` quits. The command under the lists is the one `Enter` runs, and it is printed
+change the option the keys are on, `Enter` launches, `X` turns the X11 client on and off, `V` checks the
+device, `C` prints the command on stdout, `Esc` quits. The command under the lists is the one `Enter` runs, and it is printed
 first: `protekt-launcher: running: <the line>`. While the game runs the launcher takes no keys; told to
 quit, it goes when the game does. A game that ends with anything but 0 leaves its last ten lines of
 stderr on the screen under its command until a key is pressed (they are on the terminal too).
+
+**`V`** (G194) runs `protekt-game --gpu check NAME` for the device that is selected (no NAME for the game's own
+pick), with the driver that would be pinned and as an X11 client if that is on, and shows the answer in a strip
+over the command: `OK: ... can present`, or the driver's words and what to try. `no answer` means that it did
+not end in 2 seconds; a card that was asleep may answer the second time, and the same command typed in a
+terminal waits for longer. The strip goes when another device or client is chosen, for it says nothing of that one.
 
 **The X11 client** is `SDL_VIDEO_DRIVER=x11` in the game's environment, for NVIDIA's own driver, which can
 refuse to make a swapchain on Wayland. The launcher says so when the device it would get is that driver's

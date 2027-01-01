@@ -927,7 +927,8 @@ Then any of:
 ./build/protekt-game --seed 42 --alien            # play the alien side
 
 # the launcher (G191, needs SDL3): the missions, the devices and the options in a window, and the command
-# they make typed out under them; Enter runs it. It keeps no settings. --print gives the line without a window.
+# they make typed out under them; Enter runs it, and V says whether the selected device can open a window here.
+# It keeps no settings. --print gives the line without a window.
 ./build/protekt-launcher
 ./build/protekt-launcher --print --scenario missions/contest --watch
 
