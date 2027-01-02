@@ -183,6 +183,27 @@ TEST(Flashes, FiveShotsInOneFrameTakeThreePlacesAndLeaveFiveHeadlights) {
     EXPECT_EQ(persistent, game::kMaxSceneLights - game::kMaxFlashLamps);
 }
 
+TEST(Flashes, ARepairBeamsLightIsNotCrowdedOutByEightNearerHeadlights) {
+    // G198: a base at night is full of parked headlights. The two nearest beams keep their light,
+    // the nearest headlights take the rest, and a third beam takes no place from them.
+    std::vector<game::SceneLamp> lamps;
+    lamps.reserve(11);
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        lamps.push_back(headlamp(1.0F + static_cast<float>(i), 10 + i));
+    }
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        game::SceneLamp beam = headlamp(30.0F + static_cast<float>(i), 100 + i);
+        beam.beam = true;
+        lamps.push_back(beam);
+    }
+    std::vector<std::uint32_t> ids;
+    ids.reserve(game::kMaxSceneLights);
+    for (const game::SceneLamp& lamp : game::pick_lamps(lamps, {0, 0, 0}, {})) {
+        ids.push_back(lamp.id);
+    }
+    EXPECT_EQ(ids, (std::vector<std::uint32_t>{10, 11, 12, 13, 14, 15, 100, 101}));
+}
+
 TEST(Flashes, WithRoomToSpareAFlashEvictsNothing) {
     std::vector<game::SceneLamp> lamps;
     lamps.reserve(5);

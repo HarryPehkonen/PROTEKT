@@ -444,4 +444,109 @@ TEST(RepairBeam, NoRepairMeansNoSparks) {
                                   + (protekt::game::kRepairSparks * protekt::game::kSparkVertices));
 }
 
+// --- G198: THE BEAM IS A LIGHT
+// ---------------------
+
+/// The lamps the scene lists that are not there when nothing is mended. The rig is at noon, when no
+/// headlight is listed, so they are the beam's.
+std::vector<protekt::game::SceneLamp> lamps_of(const Sim& sim) {
+    return protekt::game::build_scene(sim, view()).lights;
+}
+
+TEST(RepairBeam, AMendingTruckLightsTheGroundAndAnIdleOneDoesNot) {
+    EXPECT_TRUE(lamps_of(rig(0)).empty()) << "no repair, no light";
+    const Sim sim = rig(1);
+    const auto lamps = lamps_of(sim);
+    ASSERT_EQ(lamps.size(), 1U) << "one light for one beam";
+    EXPECT_GT(lamps.at(0).intensity, 0.0F);
+    EXPECT_FALSE(lamps.at(0).transient) << "it stands as long as the repair does: no flash";
+    const std::array<float, 3> weld = weld_of(sim);
+    EXPECT_NEAR(lamps.at(0).position.at(0), weld.at(0), 0.01F) << "it starts at the patient";
+    EXPECT_NEAR(lamps.at(0).position.at(2), weld.at(2), 0.01F);
+}
+
+TEST(RepairBeam, TheBeadsAndNothingElseAreTheGlow) {
+    // The renderer draws a glow run as light: a spark or a hull in it would turn to haze, and a
+    // bead left out of it would be shaded and go dark at night again.
+    EXPECT_TRUE(protekt::game::build_scene(rig(0), view()).glows.empty());
+    const Scene scene = protekt::game::build_scene(rig(1), view());
+    ASSERT_EQ(scene.glows.size(), 1U);
+    const protekt::game::GlowRun run = scene.glows.at(0);
+    EXPECT_EQ(run.count, protekt::game::kRepairBeamBeads * protekt::game::kSphereVertices);
+    ASSERT_LE(run.first + run.count, scene.world_vertex_count);
+    for (std::size_t i = run.first; i < run.first + run.count; ++i) {
+        ASSERT_TRUE(is_beam_ink(scene.vertices.at(i))) << "vertex " << i;
+    }
+}
+
+/// The middle of each bead, in bead order.
+std::vector<std::array<float, 3>> beads_of(const std::vector<SceneVertex>& beam) {
+    constexpr std::size_t kEach = protekt::game::kSphereVertices;
+    std::vector<std::array<float, 3>> centres;
+    centres.reserve(beam.size() / kEach);
+    for (std::size_t first = 0; first + kEach <= beam.size(); first += kEach) {
+        std::array<float, 3> centre{};
+        for (std::size_t i = first; i < first + kEach; ++i) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                centre.at(axis) += beam.at(i).position.at(axis) / static_cast<float>(kEach);
+            }
+        }
+        centres.push_back(centre);
+    }
+    return centres;
+}
+
+TEST(RepairBeam, NoGapIsLeftBetweenOneBeadAndTheNext) {
+    // Two beads whose centres are nearer than two radii overlap from EVERY side, so a chain of them
+    // is one unbroken line whether the camera is above it, behind it or beside it. Forty ticks of
+    // tremble, on the longest beam there is.
+    protekt::sim::Scenario s;
+    s.seed = kSeed;
+    s.spawns = {spawn(UnitKind::Tank, Side::Player, kPatientX, 1),
+                spawn(UnitKind::ServiceTruck, Side::Player,
+                      kPatientX + protekt::sim::kServiceRepairRadiusTiles),
+                spawn(UnitKind::Factory, Side::Enemy, 200, 0)};
+    s.spawns.at(1).face_x = -1;
+    s.spawns.back().tile_y = 200;
+    Sim sim = Sim::create(s);
+    for (int tick = 0; tick < 40; ++tick) {
+        ASSERT_EQ(protekt::game::repair_links(sim).size(), 1U) << "tick " << tick;
+        const auto beads = beads_of(beam_of(protekt::game::build_scene(sim, view())));
+        ASSERT_GT(beads.size(), 1U);
+        for (std::size_t i = 1; i < beads.size(); ++i) {
+            const auto& a = beads.at(i - 1);
+            const auto& b = beads.at(i);
+            EXPECT_LT(std::hypot(a.at(0) - b.at(0), a.at(1) - b.at(1), a.at(2) - b.at(2)),
+                      2.0F * protekt::game::kRepairBeamBeadRadiusMetres)
+                << "a gap after bead " << (i - 1) << " at tick " << tick;
+        }
+        sim.step();
+    }
+}
+
+TEST(RepairBeam, TheSameBattleTwiceShowsTheSameBeamAndTheSameLight) {
+    Sim a = rig(1);
+    Sim b = rig(1);
+    for (int tick = 0; tick < 20; ++tick) {
+        const Scene first = protekt::game::build_scene(a, view());
+        const Scene second = protekt::game::build_scene(b, view());
+        const auto beam_a = beam_of(first);
+        const auto beam_b = beam_of(second);
+        ASSERT_FALSE(beam_a.empty());
+        ASSERT_EQ(beam_a.size(), beam_b.size());
+        for (std::size_t i = 0; i < beam_a.size(); ++i) {
+            ASSERT_EQ(beam_a.at(i).position, beam_b.at(i).position) << "tick " << tick;
+            ASSERT_EQ(beam_a.at(i).colour, beam_b.at(i).colour) << "tick " << tick;
+            ASSERT_EQ(beam_a.at(i).alpha, beam_b.at(i).alpha) << "tick " << tick;
+        }
+        ASSERT_EQ(first.lights.size(), second.lights.size());
+        for (std::size_t i = 0; i < first.lights.size(); ++i) {
+            EXPECT_EQ(first.lights.at(i).position, second.lights.at(i).position);
+            EXPECT_EQ(first.lights.at(i).intensity, second.lights.at(i).intensity);
+        }
+        a.step();
+        b.step();
+    }
+}
+
 } // namespace

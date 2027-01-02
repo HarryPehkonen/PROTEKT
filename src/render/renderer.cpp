@@ -100,8 +100,8 @@ struct FragmentPush {
 static_assert(sizeof(FragmentPush) == 64, "the fragment push constants fill the rest of 128 bytes");
 
 /// G52a: THE LIGHT LIST'S UNIFORM BLOCK, std140, as the fragment stage declares it (`Lamps` in
-/// scene.frag): the count, then `kMaxSceneLights` lamps of four vec4s. 16 + 8 x 64 = 528 bytes, a
-/// thirtieth of the 16 KiB Vulkan guarantees a uniform block.
+/// scene.frag): the count, `kMaxSceneLights` lamps of four vec4s, the eye. 32 + 8 x 64 = 544 bytes,
+/// a thirtieth of the 16 KiB Vulkan guarantees a uniform block.
 struct LampBlock {
     struct Lamp {
         std::array<float, 4> position_radius;
@@ -111,8 +111,55 @@ struct LampBlock {
     };
     std::array<std::uint32_t, 4> count;
     std::array<Lamp, game::kMaxSceneLights> lamps;
+    std::array<float, 4> eye; ///< G198: where the eye is, for the glow
 };
-static_assert(sizeof(LampBlock) == 16 + (64 * game::kMaxSceneLights), "std140: vec4 aligned");
+static_assert(sizeof(LampBlock) == 32 + (64 * game::kMaxSceneLights), "std140: vec4 aligned");
+
+/// G198: the glow's settings, as scene.frag's specialization constants 0 to 6: the beam's own block
+/// in scene.hpp is the one place they are tuned.
+struct GlowConstants {
+    VkBool32 glow;
+    float gain;
+    float core;
+    float softness;
+    float body;
+    float fog_share;
+    float core_tightness;
+};
+constexpr GlowConstants kGlow{VK_TRUE,
+                              game::kRepairBeamGain,
+                              game::kRepairBeamCore,
+                              game::kRepairBeamSoftness,
+                              game::kRepairBeamBody,
+                              game::kRepairBeamFogShare,
+                              game::kRepairBeamCoreTightness};
+
+/// G198: one glowing run as a draw call.
+struct GlowDraw {
+    std::uint32_t first;
+    std::uint32_t count;
+};
+
+/// The scene's glowing runs that are whole triangles inside the world's `world_count` vertices, in
+/// order; one that is not (a hand-built scene's mistake) is left to the world's draw.
+std::vector<GlowDraw> glow_draws(const game::Scene* scene, std::uint32_t world_count) {
+    std::vector<GlowDraw> draws;
+    if (scene == nullptr) {
+        return draws;
+    }
+    draws.reserve(scene->glows.size());
+    std::size_t from = 0;
+    for (const game::GlowRun& run : scene->glows) {
+        const bool whole = run.first % 3U == 0U && run.count % 3U == 0U && run.count > 0U;
+        if (whole && run.first >= from && run.first <= world_count
+            && run.count <= world_count - run.first) {
+            draws.push_back(
+                {static_cast<std::uint32_t>(run.first), static_cast<std::uint32_t>(run.count)});
+            from = run.first + run.count;
+        }
+    }
+    return draws;
+}
 
 constexpr std::uint32_t kUnitVertices = 36;
 constexpr std::uint32_t kGroundVertices = 6;
@@ -963,6 +1010,35 @@ private:
             != VK_SUCCESS) {
             pipeline_ = VK_NULL_HANDLE;
             error = "vkCreateGraphicsPipelines failed";
+            return false;
+        }
+
+        // G198: THE GLOW PIPELINE -- the same state, layout, pass and vertex stage, with the
+        // fragment stage's GLOW on. It ADDS light (the source is not scaled; its alpha is only how
+        // much of what is behind goes), it is hidden by what stands in front of it, and it writes
+        // no depth, so its beads never cut one another: where they overlap, both are there.
+        const std::array<VkSpecializationMapEntry, 7> glow_entries{{
+            {0, offsetof(GlowConstants, glow), sizeof(VkBool32)},
+            {1, offsetof(GlowConstants, gain), sizeof(float)},
+            {2, offsetof(GlowConstants, core), sizeof(float)},
+            {3, offsetof(GlowConstants, softness), sizeof(float)},
+            {4, offsetof(GlowConstants, body), sizeof(float)},
+            {5, offsetof(GlowConstants, fog_share), sizeof(float)},
+            {6, offsetof(GlowConstants, core_tightness), sizeof(float)},
+        }};
+        const VkSpecializationInfo glow_constants{static_cast<std::uint32_t>(glow_entries.size()),
+                                                  glow_entries.data(), sizeof(kGlow), &kGlow};
+        stages[1].pSpecializationInfo = &glow_constants;
+        depth.depthWriteEnable = VK_FALSE;
+        blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        const VkResult glow_made = vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info,
+                                                             nullptr, &glow_pipeline_);
+        stages[1].pSpecializationInfo = nullptr;
+        depth.depthWriteEnable = VK_TRUE;
+        blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        if (glow_made != VK_SUCCESS) {
+            glow_pipeline_ = VK_NULL_HANDLE;
+            error = "vkCreateGraphicsPipelines failed for the glow";
             return false;
         }
 
@@ -1854,6 +1930,10 @@ private:
             }
             LampBlock block{};
             block.count[0] = static_cast<std::uint32_t>(picked.size());
+            if (request.scene != nullptr) {
+                const std::array<float, 3>& eye = request.scene->eye;
+                block.eye = {eye[0], eye[1], eye[2], 1.0F};
+            }
             kept_lamps_.clear();
             for (std::size_t i = 0; i < picked.size(); ++i) {
                 const game::SceneLamp& lamp = picked[i];
@@ -1862,7 +1942,7 @@ private:
                     {lamp.position[0], lamp.position[1], lamp.position[2], lamp.radius},
                     {lamp.axis[0], lamp.axis[1], lamp.axis[2], lamp.cos_outer},
                     {lamp.colour[0], lamp.colour[1], lamp.colour[2], lamp.intensity},
-                    {lamp.cos_inner, 0.0F, 0.0F, 0.0F}};
+                    {lamp.cos_inner, lamp.length, 0.0F, 0.0F}};
                 kept_lamps_.push_back(lamp.id);
             }
             std::memcpy(lamp_mapped_, &block, sizeof(LampBlock));
@@ -1967,8 +2047,8 @@ private:
             vkCmdPushConstants(cmd_, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(Mat4),
                                sizeof(FragmentPush), &light);
         };
-        const auto draw_scene = [&](std::uint32_t first, std::uint32_t count) {
-            bind_scene(pipeline_);
+        const auto draw_run = [&](VkPipeline pipeline, std::uint32_t first, std::uint32_t count) {
+            bind_scene(pipeline);
             const VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(cmd_, 0, 1, &vertex_buffer_, &offset);
             vkCmdDraw(cmd_, count, 1, first, 0);
@@ -1980,8 +2060,17 @@ private:
         clears[0].color = {{kSky[0], kSky[1], kSky[2], 1.0F}};
         clears[1].depthStencil = {1.0F, 0};
         begin_pass(render_pass_, target_.scene_framebuffer, clears);
-        if (world_count > 0) {
-            draw_scene(0, world_count);
+        // G198: less the runs that glow, which are added once everything solid is there.
+        const std::vector<GlowDraw> glows = glow_draws(request.scene, world_count);
+        std::uint32_t drawn_to = 0;
+        for (const GlowDraw& glow : glows) {
+            if (glow.first > drawn_to) {
+                draw_run(pipeline_, drawn_to, glow.first - drawn_to);
+            }
+            drawn_to = glow.first + glow.count;
+        }
+        if (world_count > drawn_to) {
+            draw_run(pipeline_, drawn_to, world_count - drawn_to);
         }
         // G49a: the scenery, ONE instanced draw per kind, in this pass so it is depth-tested
         // against the world and smoothed by the filter with it.
@@ -1995,6 +2084,11 @@ private:
                 vkCmdDraw(cmd_, draw.vertices, draw.instances, 0, draw.first_instance);
                 ++stats.draw_calls;
             }
+        }
+        // G198: the light, after the scenery: a glow writes no depth, so a bush drawn later behind
+        // it would paint it out.
+        for (const GlowDraw& glow : glows) {
+            draw_run(glow_pipeline_, glow.first, glow.count);
         }
         vkCmdEndRenderPass(cmd_);
         stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
@@ -2016,7 +2110,7 @@ private:
         // 3. The HUD, over the filtered frame and against the world's depth.
         begin_pass(hud_pass_, target_.hud_framebuffers.at(image), {});
         if (vertex_count > world_count) {
-            draw_scene(world_count, vertex_count - world_count);
+            draw_run(pipeline_, world_count, vertex_count - world_count);
         }
         vkCmdEndRenderPass(cmd_);
         stamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
@@ -2168,6 +2262,7 @@ private:
             vkDestroyQueryPool(device_, timestamp_pool_, nullptr);
             vkDestroyCommandPool(device_, pool_, nullptr);
             vkDestroyPipeline(device_, scenery_pipeline_, nullptr);
+            vkDestroyPipeline(device_, glow_pipeline_, nullptr);
             vkDestroyPipeline(device_, pipeline_, nullptr);
             vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_, set_layout_, nullptr);
@@ -2238,6 +2333,7 @@ private:
     VkPipelineLayout pipeline_layout_{};
     VkPipeline pipeline_{};
     VkShaderModule scenery_vert_{};
+    VkPipeline glow_pipeline_{};    ///< G198: the scene's pipeline, for `Scene::glows`
     VkPipeline scenery_pipeline_{}; ///< G49a: the scene's pipeline with an instance-rate stream
     HostBuffer scenery_meshes_;     ///< every kind's mesh, packed, rewritten only when they change
     HostBuffer scenery_instances_;  ///< every plant of the frame, rewritten each frame

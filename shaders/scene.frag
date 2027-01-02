@@ -22,8 +22,8 @@ layout(set = 0, binding = 0) uniform sampler2D u_texture;
 //   position_radius   xyz the lamp in world metres, w the radius -- the light is EXACTLY zero from there out
 //   axis_cos_outer    xyz the unit axis a spot points along, w the cosine of its outer edge (<= -1: a point lamp)
 //   colour_intensity  rgb the colour, w the intensity, added to the surface's light (1 = as bright as noon)
-//   cone              x the cosine of the cone's inner edge (full strength inside it); yzw spare, for a
-//                     flicker or a flash the next callers will want
+//   cone              x the cosine of the cone's inner edge (full strength inside it); y the length of a
+//                     LINE of light (G198: it runs from the position along the axis; 0 is a point); zw spare
 // MAX_LIGHTS is kMaxSceneLights (scene_data.hpp); the two move together.
 const int MAX_LIGHTS = 8;
 struct Lamp {
@@ -35,7 +35,19 @@ struct Lamp {
 layout(set = 0, binding = 1, std140) uniform Lamps {
     uvec4 u_lamp_count; // x: how many of the lamps below are live
     Lamp u_lamps[MAX_LIGHTS];
+    vec4 u_eye;         // G198: xyz where the eye is, for the glow
 };
+
+// G198: THE GLOW. The same stage, built a second time with GLOW true, draws a run that is light and
+// not a surface (`Scene::glows`): the repair beam. The renderer fills these from the block of
+// `kRepairBeam...` constants in scene.hpp, which says what each does; nothing is tuned here.
+layout(constant_id = 0) const bool GLOW = false;
+layout(constant_id = 1) const float GLOW_GAIN = 1.0;
+layout(constant_id = 2) const float GLOW_CORE = 0.0;
+layout(constant_id = 3) const float GLOW_SOFTNESS = 1.0;
+layout(constant_id = 4) const float GLOW_BODY = 0.0;
+layout(constant_id = 5) const float GLOW_FOG_SHARE = 1.0;
+layout(constant_id = 6) const float GLOW_CORE_TIGHTNESS = 1.0;
 
 layout(push_constant) uniform Light {
     layout(offset = 64) vec3 u_fog_colour;
@@ -72,6 +84,10 @@ vec3 lamp_light(vec3 normal) {
     for (uint i = 0u; i < u_lamp_count.x; ++i) {
         Lamp lamp = u_lamps[i];
         vec3 to_lamp = lamp.position_radius.xyz - v_world;
+        if (lamp.cone.y > 0.0) { // a line: the nearest point of it is what lights this surface
+            to_lamp += lamp.axis_cos_outer.xyz
+                       * clamp(-dot(to_lamp, lamp.axis_cos_outer.xyz), 0.0, lamp.cone.y);
+        }
         float radius = lamp.position_radius.w;
         float distance_squared = dot(to_lamp, to_lamp);
         if (distance_squared >= radius * radius) {
@@ -110,7 +126,26 @@ vec3 surface_light() {
     return lit;
 }
 
+// G198: what a glowing surface gives, for the blend `out + behind * (1 - alpha)`. It is brightest
+// where the surface faces the eye and nothing at the rim, so a ball is a soft spot of light from
+// every side; its far side gives nothing. The ink, and a white-hot core in the middle of it. No sun,
+// no moon, no exposure: it is not lit, it lights. The fog dims it by GLOW_FOG_SHARE of its amount (a
+// light shows through haze that hides a hull) and never adds the horizon's colour to it. GLOW_BODY is
+// how much of what is BEHIND it goes: 0 is light purely added, which cannot be seen against noon
+// ground that is already white.
+vec4 glow() {
+    vec3 to_eye = normalize(u_eye.xyz - v_world);
+    float facing = max(dot(normalize(v_normal), to_eye), 0.0);
+    float soft = pow(facing, GLOW_SOFTNESS) * v_alpha * (1.0 - (GLOW_FOG_SHARE * v_fog));
+    vec3 light = (v_colour * GLOW_GAIN) + vec3(GLOW_CORE * pow(facing, GLOW_CORE_TIGHTNESS));
+    return vec4(light * soft, clamp(GLOW_BODY * soft, 0.0, 1.0));
+}
+
 void main() {
+    if (GLOW) {
+        out_colour = glow();
+        return;
+    }
     vec3 surface = texture(u_texture, v_uv).rgb * v_colour * surface_light();
     out_colour = vec4(mix(surface, u_fog_colour, v_fog), v_alpha);
 }

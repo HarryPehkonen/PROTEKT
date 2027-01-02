@@ -723,10 +723,17 @@ inline constexpr float kPoolSteamAlpha = 0.34F;
 /// beam always lands on the truck and on the patient. The ends sit `kRepairBeamLiftMetres` above
 /// the ground under each unit.
 ///
+/// G198, THE BEAM IS A LIGHT (Harri, 2027-01-01: "should emit light. It's now dark in my game").
+/// Its beads carried a normal, so they were SHADED like a hull and the night's exposure took them.
+/// They are a `Scene::glows` run now: unshaded, drawn as light over what is behind them, each a
+/// soft spot with a white-hot middle and its palette colour round it, standing so close that the
+/// chain has no gap from any side. And the beam lists one `SceneLamp`, a line of light over its
+/// whole length, which brightens the ground, the truck and the patient by the shader's own falloff.
+///
 /// A sphere is an icosahedron: `kSphereFaces` = 20 triangles, 60 vertices, twelve corners all one
 /// radius from the centre. It is the fewest faces that still read round: at the 10 m a player
-/// watches a repair from a bead is about 25 px across at 720 rows, and a second subdivision
-/// (80 faces, four times the vertices on 28 beads a beam) would add a silhouette nobody can tell.
+/// watches a repair from a bead is about 60 px across at 720 rows, and a second subdivision
+/// (80 faces, four times the vertices on 64 beads a beam) would add a silhouette nobody can tell.
 ///
 /// At the patient's end the weld throws `kRepairSparks` SPARKS (`Particle`), each living
 /// `kRepairSparkTicks` and restarted from the weld on a fresh seeded heading when it dies, so the
@@ -739,10 +746,30 @@ inline constexpr std::array<std::array<float, 3>, 6> kRepairBeamPalette{{{1.0F, 
                                                                          {0.2F, 1.0F, 0.3F},
                                                                          {0.1F, 0.9F, 1.0F},
                                                                          {0.85F, 0.3F, 1.0F}}};
-inline constexpr std::size_t kRepairBeamBeads = 28;
-inline constexpr float kRepairBeamBeadRadiusMetres = 0.2F;
-inline constexpr float kRepairBeamAlpha = 0.4F;
-inline constexpr float kRepairBeamTrembleMetres = 0.3F;
+/// G198, THE BEAM'S BRIGHTNESS, all of it: the glow (the renderer hands these to scene.frag's GLOW)
+/// and the light it throws (a `SceneLamp`, a line from the patient to the truck).
+inline constexpr std::size_t kRepairBeamBeads = 64; ///< how close the beads stand: no gaps
+inline constexpr float kRepairBeamBeadRadiusMetres
+    = 0.5F;                                         ///< how wide the glow is, to its soft rim
+inline constexpr float kRepairBeamMinPixels = 8.0F; ///< a far bead is never narrower, at 720 rows
+inline constexpr float kRepairBeamAlpha = 0.36F;    ///< how strong one bead is (they overlap)
+inline constexpr float kRepairBeamGain = 1.0F;      ///< how bright the palette's colour burns
+inline constexpr float kRepairBeamCore = 1.6F;      ///< how white-hot the middle is
+inline constexpr float kRepairBeamCoreTightness
+    = 10.0F; ///< how thin that middle is: more is thinner
+inline constexpr float kRepairBeamSoftness
+    = 1.5F; ///< how fast it fades to the rim: more is thinner
+inline constexpr float kRepairBeamBody
+    = 1.0F; ///< how much of a bright ground it covers: 0 only adds
+inline constexpr float kRepairBeamFogShare = 0.6F; ///< how much of the fog dims it: 1 is all of it
+inline constexpr float kRepairBeamTrembleMetres = 0.24F; ///< how far a bead is thrown off the line
+inline constexpr std::array<float, 3> kRepairBeamLightColour{0.70F, 0.90F, 1.0F}; ///< its light
+inline constexpr float kRepairBeamLightIntensity = 1.5F; ///< how bright that is, 1 being noon
+inline constexpr float kRepairBeamLightNoonShare
+    = 0.5F; ///< of that, under a full sun: no bleaching
+inline constexpr float kRepairBeamLightRadiusMetres = 7.0F; ///< where it has faded to nothing
+inline constexpr float kRepairBeamLightLiftMetres
+    = 2.2F; ///< over the ground: above the hulls' roofs
 inline constexpr float kRepairBeamLiftMetres = 1.0F;
 inline constexpr sim::Tick kRepairBeamFlowTicks = 2;
 inline constexpr std::size_t kRepairSparks = 8;

@@ -95,12 +95,28 @@ struct SceneLamp {
     std::array<float, 3> colour{1.0F, 1.0F, 1.0F};
     float intensity{1.0F}; ///< added to the surface's light (1 is a surface lit as bright as noon)
     float radius{10.0F};   ///< metres; the light is exactly zero from here out
+    /// G198: a LINE of light, when over 0 (point lamps only): it shines from every point between
+    /// `position` and `position + axis * length`, so a surface is lit by the nearest of them. 0 is
+    /// the lamp at `position` it always was.
+    float length{0.0F};
     /// Who owns it (a unit's id for a headlight), so the nearest-N pick can stay with the lamps
     /// it chose last frame rather than flicker between two at nearly the same distance.
     std::uint32_t id{};
     /// G69: a flash (a muzzle's, an impact's) rather than a lamp that stays. The pick gives these
     /// their own few places (`kMaxFlashLamps`, lamps.hpp) and never lets them crowd out the rest.
     bool transient{false};
+    /// G198: the light of a repair beam. The pick serves these first (`kMaxBeamLamps`, lamps.hpp),
+    /// or eight parked headlights nearer the eye would leave a beam that lights nothing.
+    bool beam{false};
+};
+
+/// G198: a run of `Scene::vertices` that GLOWS: `count` vertices from `first`, whole triangles.
+/// The renderer leaves it out of the world's draw and adds it afterwards as light: unshaded (the
+/// night does not dim it), brightest where the surface faces the eye, hidden by what stands in
+/// front of it and hiding nothing itself. Its normals are read as directions, never lit.
+struct GlowRun {
+    std::size_t first{};
+    std::size_t count{};
 };
 
 /// A frame's worth of geometry, already in world space, plus whose camera it is.
@@ -129,6 +145,9 @@ struct Scene {
     /// was before there were lamps.
     std::vector<SceneLamp> lights{};
     std::array<float, 3> eye{};
+    /// G198: the runs of the world's vertices that glow, in list order. Empty draws exactly the
+    /// frame there was before anything did.
+    std::vector<GlowRun> glows{};
 };
 
 /// The radar's wireframe grid pitch in tiles, for RADAR3D-2: 2 gives a 41x41 grid of tile corners

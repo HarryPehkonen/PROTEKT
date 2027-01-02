@@ -1416,3 +1416,142 @@ TEST_F(RenderTest, TheShaderIsGivenTheNearestEightLampsAndTheExtrasAreDropped) {
     EXPECT_EQ(lamps_lit(0), 0U) << "and a frame with none after a full one has none";
     EXPECT_EQ(renderer_->validation_errors(), 0U);
 }
+
+// ---------------------------------------------------------------- G198: the repair beam is a light
+
+namespace {
+
+/// A tank on `hp` hit points (0: whole) at tile (60, 60) and a friendly truck four tiles east of it
+/// that points at it, on open ground (seed 42, the rig of test_repair_beam.cpp).
+protekt::sim::Sim mending_rig(std::uint16_t hp) {
+    protekt::sim::Scenario s;
+    s.seed = 42;
+    protekt::sim::Spawn tank;
+    tank.kind = protekt::sim::UnitKind::Tank;
+    tank.side = protekt::sim::Side::Player;
+    tank.tile_x = 60;
+    tank.tile_y = 60;
+    tank.hp = hp;
+    protekt::sim::Spawn truck = tank;
+    truck.kind = protekt::sim::UnitKind::ServiceTruck;
+    truck.tile_x = 64;
+    truck.face_x = -1;
+    truck.hp = 0;
+    protekt::sim::Spawn far = truck;
+    far.kind = protekt::sim::UnitKind::Factory;
+    far.side = protekt::sim::Side::Enemy;
+    far.tile_x = 200;
+    far.tile_y = 200;
+    s.spawns = {tank, truck, far};
+    return protekt::sim::Sim::create(s);
+}
+
+constexpr float kBeamMiddleX = 62.0F * protekt::game::kMetresPerTile;
+constexpr float kBeamZ = 60.0F * protekt::game::kMetresPerTile;
+
+/// That battle from `back` metres south of the beam's middle and as far above it, looking at it.
+protekt::game::Scene mending_scene(const protekt::sim::Sim& sim, protekt::game::TimeOfDay time,
+                                   float back) {
+    namespace game = protekt::game;
+    game::SceneOptions o;
+    o.seed = 42;
+    o.extent = Extent{kWidth, kHeight};
+    o.radius_tiles = 30;
+    o.day_time = game::preset_time(time);
+    o.camera.x = kBeamMiddleX;
+    o.camera.z = kBeamZ - back;
+    o.camera.y = game::ground_metres(42, 62.0F, 60.0F) + back;
+    o.camera.pitch = -0.785F;
+    o.show_ship_gauge = false;
+    o.show_ledger = false;
+    return game::build_scene(sim, o, {});
+}
+
+struct Spot {
+    std::uint32_t x{};
+    std::uint32_t y{};
+};
+
+/// The pixel a point in the world is drawn at.
+Spot pixel_of(const protekt::game::Scene& scene, const std::array<float, 3>& p) {
+    const auto& m = scene.view_projection;
+    const auto row = [&](std::size_t r) {
+        return (m.at(r) * p.at(0)) + (m.at(4 + r) * p.at(1)) + (m.at(8 + r) * p.at(2))
+               + m.at(12 + r);
+    };
+    const float w = row(3);
+    return {static_cast<std::uint32_t>(((row(0) / w) + 1.0F) * 0.5F * kWidth),
+            static_cast<std::uint32_t>(((row(1) / w) + 1.0F) * 0.5F * kHeight)};
+}
+
+/// The sum of the three channels over the 3x3 pixels at `spot`.
+float light_at(const Frame& frame, Spot spot) {
+    float sum = 0.0F;
+    for (std::uint32_t y = spot.y - 1; y <= spot.y + 1; ++y) {
+        for (std::uint32_t x = spot.x - 1; x <= spot.x + 1; ++x) {
+            const std::uint32_t c = frame.rgb(x, y);
+            sum += static_cast<float>(((c >> 16U) & 0xFFU) + ((c >> 8U) & 0xFFU) + (c & 0xFFU));
+        }
+    }
+    return sum / 9.0F;
+}
+
+} // namespace
+
+TEST_F(EdgePassTest, TheRepairBeamAddsLightAtEveryTimeOfDay) {
+    // Along the beam, clear of both hulls and of the weld's sparks: every place on it is BRIGHTER
+    // than the same place with nothing mended. A wire, or a bead the night has dimmed, is not.
+    // Noon is the other case: this renderer has no atlas, so the noon ground is white already and
+    // nothing can be brighter than it. There the beam has to show by its colour instead.
+    namespace game = protekt::game;
+    const auto unfiltered = make(false);
+    ASSERT_NE(unfiltered, nullptr);
+    const protekt::sim::Sim mending = mending_rig(1);
+    const protekt::sim::Sim idle = mending_rig(0);
+    const float y = game::ground_metres(42, 62.0F, 60.0F) + game::kRepairBeamLiftMetres;
+    for (const game::TimeOfDay time :
+         {game::TimeOfDay::Noon, game::TimeOfDay::Dusk, game::TimeOfDay::Night}) {
+        const game::Scene with = mending_scene(mending, time, 15.0F);
+        const Frame lit = draw(*unfiltered, with);
+        const Frame dark = draw(*unfiltered, mending_scene(idle, time, 15.0F));
+        for (const float along : {-1.0F, 0.0F, 1.0F}) {
+            const Spot spot = pixel_of(with, {kBeamMiddleX + along, y, kBeamZ});
+            const float gain = light_at(lit, spot) - light_at(dark, spot);
+            if (time == game::TimeOfDay::Noon) {
+                ASSERT_GT(light_at(dark, spot), 750.0F) << "the noon ground is white";
+                EXPECT_GT(std::abs(gain), 20.0F) << "noon, " << along << " m along";
+            } else {
+                EXPECT_GT(gain, 60.0F)
+                    << game::time_of_day_name(time) << ", " << along << " m along";
+            }
+        }
+    }
+    EXPECT_EQ(unfiltered->validation_errors(), 0U);
+}
+
+TEST_F(EdgePassTest, TheGroundUnderTheRepairBeamIsLitAndMoreSoTheNearerItAndTheCameraAre) {
+    namespace game = protekt::game;
+    const auto unfiltered = make(false);
+    ASSERT_NE(unfiltered, nullptr);
+    const protekt::sim::Sim mending = mending_rig(1);
+    const protekt::sim::Sim idle = mending_rig(0);
+    // What the beam adds to the ground `aside` metres south of its middle, seen from `back`.
+    const auto pool = [&](float aside, float back) {
+        const game::Scene with = mending_scene(mending, game::TimeOfDay::Night, back);
+        const game::Scene without = mending_scene(idle, game::TimeOfDay::Night, back);
+        const float tile_y = (kBeamZ - aside) / game::kMetresPerTile;
+        const Spot spot = pixel_of(
+            with, {kBeamMiddleX, game::ground_metres(42, 62.0F, tile_y), kBeamZ - aside});
+        return light_at(draw(*unfiltered, with), spot) - light_at(draw(*unfiltered, without), spot);
+    };
+    const float near_beam = pool(2.0F, 15.0F);
+    EXPECT_GT(near_beam, 15.0F) << "two metres from the beam the ground is lit";
+    EXPECT_GT(near_beam, pool(4.0F, 15.0F)) << "dimmer farther from the beam";
+    EXPECT_EQ(pool(9.0F, 15.0F), 0.0F) << "and gone by a few metres";
+    // The fog takes the pool with everything else, so it brightens as the camera comes up to it.
+    const float far_off = pool(2.0F, 24.0F);
+    const float closer = pool(2.0F, 19.0F);
+    EXPECT_GT(far_off, 0.0F);
+    EXPECT_GT(closer, far_off);
+    EXPECT_GT(near_beam, closer);
+}

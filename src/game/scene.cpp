@@ -3689,15 +3689,46 @@ void append_build_beams(std::vector<SceneVertex>& out, const SceneOptions& optio
     }
 }
 
+/// G198: the light a beam throws, from its two ends: the line between them, lifted over the roofs
+/// of the two hulls (a lamp inside a hull would leave its own skin dark), from the patient's end.
+SceneLamp repair_beam_lamp(const std::array<float, 3>& patient, const std::array<float, 3>& truck,
+                           const DayLook& day, std::uint32_t pair) {
+    constexpr float kLift = kRepairBeamLightLiftMetres - kRepairBeamLiftMetres;
+    constexpr std::uint32_t kNotAUnit = 0x80000000U; // its own ids: never a headlight's
+    SceneLamp lamp;
+    lamp.position = {patient.at(0), patient.at(1) + kLift, patient.at(2)};
+    const std::array<float, 3> along{truck.at(0) - patient.at(0), truck.at(1) - patient.at(1),
+                                     truck.at(2) - patient.at(2)};
+    lamp.length = std::hypot(along.at(0), along.at(1), along.at(2));
+    if (lamp.length > 0.0F) {
+        lamp.axis
+            = {along.at(0) / lamp.length, along.at(1) / lamp.length, along.at(2) / lamp.length};
+    }
+    lamp.colour = kRepairBeamLightColour;
+    // The headlights' own darkness: none of it in full daylight, all of it once the sun has set.
+    lamp.intensity = kRepairBeamLightIntensity
+                     * (kRepairBeamLightNoonShare
+                        + ((1.0F - kRepairBeamLightNoonShare) * headlight_gain(day)));
+    lamp.radius = kRepairBeamLightRadiusMetres;
+    lamp.id = kNotAUnit | pair;
+    lamp.beam = true;
+    return lamp;
+}
+
 /// THE REPAIR BEAMS (see `kRepairBeamPalette`): per `repair_links` pair whose two ends the viewer
 /// could see, `kRepairBeamBeads` cubes strung from the truck to the patient. Bead `n` stands
 /// `n / (beads - 1)` of the way along, takes palette colour `n + tick / kRepairBeamFlowTicks`
 /// (so the colours pour along the beam), and is thrown off the line on each axis by a hash of
 /// (seed, tick, pair, bead, axis), times `sin(pi * fraction)` so the ends do not move. A pure
 /// function of the sim: it EMITS NOTHING when no repair is advancing.
-void append_repair_beams(std::vector<SceneVertex>& out, std::vector<VertexRun>& emissive,
-                         const SceneOptions& options, const sim::Sim& sim) {
+/// G198: the beads are a `Scene::glows` run (light, not a surface), none of them narrower on screen
+/// than `kRepairBeamMinPixels`, and each beam lists one LINE lamp over itself.
+void append_repair_beams(Scene& scene, std::vector<VertexRun>& emissive,
+                         const SceneOptions& options, const sim::Sim& sim, const DayLook& day) {
     constexpr float kPi = 3.14159265F;
+    constexpr float kFloorPerMetre
+        = 0.57735F * kRepairBeamMinPixels / static_cast<float>(kSparkReferenceRows);
+    std::vector<SceneVertex>& out = scene.vertices;
     const std::vector<RepairLink> links = repair_links(sim);
     if (links.empty()) {
         return;
@@ -3706,6 +3737,8 @@ void append_repair_beams(std::vector<SceneVertex>& out, std::vector<VertexRun>& 
                 + (links.size()
                    * ((kRepairBeamBeads * kSphereVertices) + (kRepairSparks * kSparkVertices))));
     emissive.reserve(emissive.size() + links.size());
+    scene.glows.reserve(scene.glows.size() + links.size());
+    scene.lights.reserve(scene.lights.size() + links.size());
     const auto tile = [](sim::Fixed v) { return static_cast<float>(v.raw) / sim::Fixed::kOne; };
     const std::size_t flow = static_cast<std::size_t>(sim.tick() / kRepairBeamFlowTicks);
     const Vec3 eye{options.camera.x, options.camera.y, options.camera.z};
@@ -3725,6 +3758,8 @@ void append_repair_beams(std::vector<SceneVertex>& out, std::vector<VertexRun>& 
                                           + kRepairBeamLiftMetres,
                                       tile(patient->y) * kMetresPerTile};
         const std::uint32_t pair = (truck->id.value * 977U) + patient->id.value;
+        scene.lights.push_back(repair_beam_lamp(to, from, day, pair));
+        const std::size_t beads_first = out.size();
         for (std::size_t bead = 0; bead < kRepairBeamBeads; ++bead) {
             const float along = static_cast<float>(bead) / static_cast<float>(kRepairBeamBeads - 1);
             const float shake = kRepairBeamTrembleMetres * std::sin(kPi * along);
@@ -3739,9 +3774,13 @@ void append_repair_beams(std::vector<SceneVertex>& out, std::vector<VertexRun>& 
             }
             const std::array<float, 3>& ink
                 = kRepairBeamPalette.at((bead + flow) % kRepairBeamPalette.size());
-            emit_sphere(out, at.at(0), at.at(1), at.at(2), kRepairBeamBeadRadiusMetres,
+            const float away
+                = std::hypot(at.at(0) - eye.at(0), at.at(1) - eye.at(1), at.at(2) - eye.at(2));
+            emit_sphere(out, at.at(0), at.at(1), at.at(2),
+                        std::max(kRepairBeamBeadRadiusMetres, kFloorPerMetre * away),
                         Vec3{ink.at(0), ink.at(1), ink.at(2)}, kRepairBeamAlpha);
         }
+        scene.glows.push_back({beads_first, out.size() - beads_first});
         // The weld's sparks, after the translucent beads: opaque, thrown from the patient's end.
         // Spark `n` is `n / kRepairSparks` of its life ahead of spark 0, so one is always being
         // born; each life gets its own seeded heading from the cycle it is in. They are one run of
@@ -8514,7 +8553,7 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     append_scrap(scene.vertices, options, sim);
     append_pools(scene.vertices, options, sim);
     std::vector<VertexRun> emissive; // the sparks: the fog leaves these runs alone
-    append_repair_beams(scene.vertices, emissive, options, sim);
+    append_repair_beams(scene, emissive, options, sim, day);
     append_build_beams(scene.vertices, options, sim, site_cuts);
     append_effects(scene.vertices, emissive, options, sim);
     append_shell_bursts(scene.vertices, emissive, options, sim.tick());

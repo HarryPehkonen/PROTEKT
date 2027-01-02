@@ -49,6 +49,13 @@ inline constexpr float kKeptLampScore = 0.81F;
 /// flash leaves empty go back to the lamps, so a frame with no flash is the frame there was.
 inline constexpr std::size_t kMaxFlashLamps = 3;
 
+/// G198: HOW MANY OF THE PLACES THE REPAIR BEAMS HAVE. A beam's light (`SceneLamp::beam`) is part
+/// of the beam: without it the truck and the patient stand dark beside a bright line, which is what
+/// eight parked headlights nearer the eye would do to it at night. So the nearest `kMaxBeamLamps`
+/// beams are served before the headlights are ranked. A beam past that takes no place, and a frame
+/// with no beam is the frame there was.
+inline constexpr std::size_t kMaxBeamLamps = 2;
+
 /// G52a: HOW A FRAME CHOOSES ITS LAMPS. The game may list any number; the shader reads at most
 /// `capacity` (`kMaxSceneLights`). The rule, all of it:
 ///   1. "Nearest" is the straight-line distance from `eye` to the lamp's POSITION, in metres.
@@ -75,6 +82,7 @@ inline constexpr std::size_t kMaxFlashLamps = 3;
     std::vector<Ranked> ranked;
     ranked.reserve(lamps.size());
     std::vector<Ranked> flashes;
+    std::vector<Ranked> beams;
     for (std::size_t i = 0; i < lamps.size(); ++i) {
         const SceneLamp& lamp = lamps[i];
         const float dx = lamp.position[0] - eye[0];
@@ -84,7 +92,7 @@ inline constexpr std::size_t kMaxFlashLamps = 3;
         if (lamp.id != 0 && std::find(kept.begin(), kept.end(), lamp.id) != kept.end()) {
             score *= kKeptLampScore;
         }
-        (lamp.transient ? flashes : ranked).push_back({score, lamp.id, i});
+        (lamp.beam ? beams : lamp.transient ? flashes : ranked).push_back({score, lamp.id, i});
     }
     const auto before = [](const Ranked& a, const Ranked& b) {
         if (a.score != b.score) {
@@ -95,20 +103,19 @@ inline constexpr std::size_t kMaxFlashLamps = 3;
         }
         return a.place < b.place;
     };
-    const std::size_t flash_places = std::min({flashes.size(), kMaxFlashLamps, capacity});
-    if (flashes.size() > flash_places) {
-        std::partial_sort(flashes.begin(),
-                          flashes.begin() + static_cast<std::ptrdiff_t>(flash_places),
-                          flashes.end(), before);
-        flashes.resize(flash_places);
-    }
-    const std::size_t places = capacity - flash_places;
-    if (ranked.size() > places) {
-        std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(places),
-                          ranked.end(), before);
-        ranked.resize(places);
-    }
+    const auto keep_nearest = [&before](std::vector<Ranked>& lamps_of_a_kind, std::size_t places) {
+        if (lamps_of_a_kind.size() > places) {
+            std::partial_sort(lamps_of_a_kind.begin(),
+                              lamps_of_a_kind.begin() + static_cast<std::ptrdiff_t>(places),
+                              lamps_of_a_kind.end(), before);
+            lamps_of_a_kind.resize(places);
+        }
+    };
+    keep_nearest(flashes, std::min(kMaxFlashLamps, capacity));
+    keep_nearest(beams, std::min(kMaxBeamLamps, capacity - flashes.size()));
+    keep_nearest(ranked, capacity - flashes.size() - beams.size());
     ranked.insert(ranked.end(), flashes.begin(), flashes.end());
+    ranked.insert(ranked.end(), beams.begin(), beams.end());
     std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
         return a.id != b.id ? a.id < b.id : a.place < b.place;
     });

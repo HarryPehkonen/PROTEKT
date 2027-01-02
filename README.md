@@ -396,6 +396,15 @@ view's FXAA pulls a lone bright speck toward its neighbours, so each is kept abo
 any distance rather than turning FXAA down for everything. The blast, the smoke and the sparks are
 all drawn by one extracted spawn (`game::Particle`). Presentation only; no recorded battle moved.
 
+**The repair beam is a light** (2027-01-01; Harri: "should emit light. It's now dark in my game, and I can't
+really see it except for the sparks"). The beads were shaded like a hull, so the night dimmed them, and at
+any hour they made the ground behind them darker. The beam is now drawn as LIGHT: 64 soft beads, each white in
+the middle with its palette colour round it, standing so close that the beam has no gap from above, behind
+or beside. It also lights what it touches: a soft pool on the ground under the whole beam, and the truck and
+the patient, fading to nothing seven metres away. It is brightest at night, and seen at noon. At most two
+beams light the ground at once (the nearest two; every beam glows). How bright, wide, white and far-reaching
+it is are the `kRepairBeam...` constants in `include/protekt/game/scene.hpp`. Presentation only.
+
 **Smoke is round, puffs roll, and there are motes in the air** (2026-11-06; Harri: "I would eventually
 like particles floating in the air for effect", and, of the eight-sided puff, "It's not what I had in
 mind"). A puff of the explosion and of a wreck's smoke is now an ICOSPHERE (20 equal triangles, 12
