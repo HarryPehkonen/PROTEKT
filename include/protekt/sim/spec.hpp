@@ -237,6 +237,44 @@ inline constexpr std::int32_t kRocketCarriedTravelRaw = 20 << 16;
 inline constexpr std::uint16_t kRocketCarriedDamage = kTankDamage * 3;
 inline constexpr std::uint16_t kRocketCarriedReloadTicks = kTankCooldownTicks * 5;
 
+/// G201: HOW A SHOT LOOKS: three names on the weapon's row, each a row of a table of looks the
+/// scene draws by (`game/shot_looks.hpp`, which has the sizes and the colours). Names only: the sim
+/// reads none of them, and a new weapon gets its look by writing three of them here.
+enum class MuzzleLook : std::uint8_t {
+    None,       ///< no flash, and the smallest shell
+    Crack,      ///< a flat white crack and a thin fast tracer: the tank's gun
+    HeavyCrack, ///< the same family, heavier, with a flame to either side: the turret's
+    Stutter,    ///< a small flash gone before the next: a minigun's
+    Thump,      ///< little fire and a ball of grey smoke: a mortar's
+    Backblast,  ///< fire and smoke BEHIND the launcher: a rocket's
+    Scatter,    ///< a wide fan of short flames: a shotgun's
+    Blaze,      ///< the biggest, the brightest and the slowest to go: the walker's and the tower's
+    Pop,        ///< a green puff of light: the bouncer's
+};
+inline constexpr std::size_t kMuzzleLookCount = 9;
+/// What follows the shell.
+enum class TrailLook : std::uint8_t {
+    None,      ///< nothing
+    Smoke,     ///< smoke along the arc it flew
+    Exhaust,   ///< a flame and a straight plume
+    Corkscrew, ///< the exhaust, wound round the line of flight
+    Dulling,   ///< the shell's own colour, which goes grey as its bounces spend it
+};
+inline constexpr std::size_t kTrailLookCount = 5;
+/// The burst where it lands.
+enum class ImpactLook : std::uint8_t {
+    None,    ///< nothing
+    Spark,   ///< a minigun's: a speck of light
+    Small,   ///< the tank gun's
+    Medium,  ///< the turret gun's
+    Heavy,   ///< the walker's and the tower's
+    Splash,  ///< the mortar's: a fireball, a cloud of thrown earth and sparks
+    Fire,    ///< the rocket's: a ball of fire and black smoke
+    Spatter, ///< one pellet's: low, wide and short
+    Flare,   ///< the bouncer's: green light and a low cloud
+};
+inline constexpr std::size_t kImpactLookCount = 9;
+
 /// ONE WEAPON: its reach, its shot, its price, and how it kicks. Indexed by the value of
 /// `WeaponId`.
 ///
@@ -289,52 +327,64 @@ struct WeaponSpec {
     /// G199: WHAT IT COSTS, in scrap: a unit is priced by the gun on it (`price_of`). Zero for the
     /// shotgun, which is carried by the driven craft and never built.
     std::uint16_t cost{};
+    // G201: what it looks like: the flash at the barrel, what follows the shell, where it lands.
+    MuzzleLook muzzle{};
+    TrailLook trail{};
+    ImpactLook impact{};
     /// G200: how its shell bounces; none for every weapon but the bouncer.
     BounceSpec bounce{};
 };
 inline constexpr std::array<WeaponSpec, kWeaponCount> kWeaponSpecs{{
     {WeaponId::None, "none", Fixed::zero(), Kick::Light, 0, 0, Fixed::zero(), Fixed::zero(),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 0},
+     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 0, MuzzleLook::None,
+     TrailLook::None, ImpactLook::None},
     {WeaponId::TankGun, "tankgun", Fixed::from_raw(kTankRangeRaw), Kick::Light, kTankDamage,
      kTankCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 55},
+     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 55, MuzzleLook::Crack,
+     TrailLook::None, ImpactLook::Small},
     {WeaponId::TurretGun, "turretgun", Fixed::from_raw(kTurretRangeRaw), Kick::Light, kTurretDamage,
      kTurretCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 40},
+     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 40, MuzzleLook::HeavyCrack,
+     TrailLook::None, ImpactLook::Medium},
     {WeaponId::Minigun, "minigun", Fixed::from_raw(kMinigunRangeRaw), Kick::Light,
      (kTankDamage + 1) / 2, kTankCooldownTicks / 3, Fixed::from_raw(kProjectileSpeedRaw),
-     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 50},
+     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 50,
+     MuzzleLook::Stutter, TrailLook::None, ImpactLook::Spark},
     {WeaponId::Mortar, "mortar", Fixed::from_raw(kMortarRangeRaw), Kick::Light, kTankDamage * 2,
      kTankCooldownTicks * 3, Fixed::from_raw(kMortarMuzzleSpeedRaw), Fixed::from_raw(kMortarArcRaw),
      kBoltTravel, Fixed::from_raw(kMortarSplashRaw), Fixed::from_raw(kMortarGravityRaw), 0,
-     Fixed::zero(), 45},
+     Fixed::zero(), 45, MuzzleLook::Thump, TrailLook::Smoke, ImpactLook::Splash},
     {WeaponId::Rocket, "rocket", Fixed::from_raw(kRocketRangeRaw), Kick::Light,
      kRocketCarriedDamage, kRocketCarriedReloadTicks, Fixed::from_raw(kProjectileSpeedRaw * 3 / 4),
      Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kRocketCarriedTravelRaw), Fixed::zero(),
-     Fixed::zero(), 0, Fixed::zero(), 45},
+     Fixed::zero(), 0, Fixed::zero(), 45, MuzzleLook::Backblast, TrailLook::Corkscrew,
+     ImpactLook::Fire},
     {WeaponId::Shotgun, "shotgun", Fixed::from_raw(kShotgunRangeRaw), Kick::Light,
      kShotgunPelletDamage, kShotgunReloadTicks, Fixed::from_raw(kProjectileSpeedRaw),
      Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kShotgunTravelRaw), Fixed::zero(), Fixed::zero(),
-     kShotgunPellets, Fixed::from_raw(kShotgunConeRaw), 0},
+     kShotgunPellets, Fixed::from_raw(kShotgunConeRaw), 0, MuzzleLook::Scatter, TrailLook::None,
+     ImpactLook::Spatter},
     {WeaponId::WalkerGun, "walkergun", Fixed::from_raw(kWalkerGunRangeRaw), Kick::Heavy,
      kTankDamage * 2, kTankCooldownTicks * 2, Fixed::from_raw(kProjectileSpeedRaw),
      Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kWalkerGunTravelRaw), Fixed::zero(),
-     Fixed::zero(), 0, Fixed::zero(), 100},
+     Fixed::zero(), 0, Fixed::zero(), 100, MuzzleLook::Blaze, TrailLook::None, ImpactLook::Heavy},
     {WeaponId::TowerGun, "towergun", Fixed::from_raw(kTowerGunRangeRaw), Kick::Light,
      kTowerGunDamage, kTowerGunCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw),
      Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kTowerGunTravelRaw), Fixed::zero(),
-     Fixed::zero(), 0, Fixed::zero(), 50},
+     Fixed::zero(), 0, Fixed::zero(), 50, MuzzleLook::Blaze, TrailLook::None, ImpactLook::Heavy},
     {WeaponId::TankGunHeavy, "tankgun", Fixed::from_raw(kTankRangeRaw), Kick::Light,
      kTankDamage * 3 / 2, kTankCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw),
-     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 70},
+     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 70,
+     MuzzleLook::Crack, TrailLook::None, ImpactLook::Small},
     {WeaponId::MinigunApc, "minigun", Fixed::from_raw(kMinigunRangeRaw), Kick::Light,
      kTankDamage / 2, kTankCooldownTicks / 2, Fixed::from_raw(kProjectileSpeedRaw),
-     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 50},
+     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 50,
+     MuzzleLook::Stutter, TrailLook::None, ImpactLook::Spark},
     {WeaponId::Bouncer, "bouncer", Fixed::from_raw(kBouncerGunRangeRaw), Kick::Light,
      kTankDamage * 3 / 2, kTankCooldownTicks * 3, Fixed::from_raw(kBouncerGunSpeedRaw),
      Fixed::from_raw(kMortarArcRaw), Fixed::from_raw(kBouncerGunTravelRaw),
      Fixed::from_raw(Fixed::kOne), Fixed::from_raw(kMortarGravityRaw), 0, Fixed::zero(), 45,
-     kBouncerGunBounce},
+     MuzzleLook::Pop, TrailLook::Dulling, ImpactLook::Flare, kBouncerGunBounce},
 }};
 
 /// Each row sits at its own id, and no weapon's bolt fizzles short of the reach it engages at.
@@ -350,8 +400,9 @@ inline constexpr std::array<WeaponSpec, kWeaponCount> kWeaponSpecs{{
 static_assert(weapon_rows_are_sound(),
               "a weapon's row is out of its id's place, or its bolt fizzles short of its range");
 
-/// G200: a shell in the air says THAT it skips (`Round::Skip`), not whose it is, so one row has the
-/// numbers; a second bouncing weapon has to put its id on the shell first. And what bounces falls.
+/// G200: a shell in the air says THAT it skips (`Round::Skip`), and the flight reads the bouncer's
+/// row for the numbers; the weapon it carries since G201 is for the eye alone and not hashed. A
+/// second bouncing weapon has to be read from the shell first. And what bounces falls.
 [[nodiscard]] constexpr bool only_the_bouncer_bounces() noexcept {
     for (const WeaponSpec& row : kWeaponSpecs) {
         if ((row.bounce.count > 0) != (row.id == WeaponId::Bouncer)

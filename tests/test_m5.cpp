@@ -15,6 +15,7 @@
 #include "protekt/game/interaction.hpp"
 #include "protekt/game/pick.hpp"
 #include "protekt/game/scene.hpp"
+#include "protekt/game/shot_looks.hpp"
 #include "protekt/game/weapon.hpp"
 #include "protekt/input/input.hpp"
 #include "protekt/sim/scenario.hpp"
@@ -534,7 +535,13 @@ TEST(ShellTrail, AMortarShellDrawsThreeTrailBoxesBehindItAndAGunBoltDrawsNone) {
         frame(rig, false);
         ASSERT_EQ(rig.sim.projectiles().size(), 1U);
         const std::size_t flying = build_scene(rig.sim, rig.options).vertices.size();
-        EXPECT_EQ(flying - bare, weapon == Weapon::Mortar ? 4 * kBoxVertices : kBoxVertices);
+        // G201: the three boxes are still there, and with them the smoke and the embers its row
+        // asks for.
+        const TrailShape& trail = shape_of(sim::weapon_spec(sim::WeaponId::Mortar).trail);
+        const std::size_t smoke = (trail.puffs + trail.hot) * kSphereVertices;
+        EXPECT_GT(smoke, 0U);
+        EXPECT_EQ(flying - bare,
+                  weapon == Weapon::Mortar ? (4 * kBoxVertices) + smoke : kBoxVertices);
     }
 }
 

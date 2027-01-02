@@ -13,6 +13,7 @@
 #include "protekt/game/pick.hpp"
 #include "protekt/game/radar.hpp"
 #include "protekt/game/row.hpp"
+#include "protekt/game/shot_effects.hpp"
 #include "protekt/game/site_ground.hpp"
 #include "protekt/game/store_gauge.hpp"
 #include "protekt/game/terrain_bake.hpp"
@@ -333,16 +334,10 @@ void fog_range(std::vector<SceneVertex>& vertices, std::size_t first, std::size_
     }
 }
 
-/// A run [first, last) of the vertex list that the fog must leave alone: EMISSIVE geometry, which
-/// is to say a spark (AH). A hot thing does not fade into the horizon, and Harri asked for sparks
-/// he can see from farther away -- the distance fog is what was taking them, not their size.
-struct VertexRun {
-    std::size_t first{};
-    std::size_t last{};
-};
-
 /// `fog_range` over [first, last) EXCEPT the `emissive` runs, which are in list order. Their
-/// vertices keep the fog amount they were built with, which is none.
+/// vertices keep the fog amount they were built with, which is none. EMISSIVE geometry is to say a
+/// spark (AH): a hot thing does not fade into the horizon, and Harri asked for sparks he can see
+/// from farther away -- the distance fog is what was taking them, not their size.
 void fog_world(std::vector<SceneVertex>& vertices, std::size_t first, std::size_t last,
                const std::vector<VertexRun>& emissive, const Camera& camera, float far) {
     std::size_t at = first;
@@ -3091,108 +3086,6 @@ void build_defense_turret(std::vector<SceneVertex>& out, std::uint64_t seed, con
                    ground + ((kTurretBarrelBottom + kTurretBarrelTop) * 0.5F), pitch);
 }
 
-/// A tracer is brighter than anything it flies over: a unit colour is a thing standing on the
-/// ground, but a bolt is a few decimetres wide and must not be lost against grass, rock or a
-/// side's own tanks. Two hues, so incoming fire and outgoing fire read apart at a glance --
-/// a bright cyan for the viewer's side, a bright orange-yellow for the other.
-constexpr Vec3 kOwnBoltColour{0.30F, 1.0F, 1.0F};
-constexpr Vec3 kHostileBoltColour{1.0F, 0.85F, 0.10F};
-/// G200: the bouncer weapon's shell, whoever fired it: a bright green no tracer has. Its trail
-/// keeps the side's hue above, so whose it is can still be read.
-constexpr Vec3 kBouncerShellColour{0.45F, 1.0F, 0.15F};
-/// A tracer's half-width (not a tank-sized cube). Its height is the bolt's own: the sim says how
-/// high it is, and it is drawn there, not at some height re-derived from the ground it is over.
-constexpr float kBoltHalfWidthMetres = 0.12F;
-
-/// One small box per projectile the sim has in the air, at the units' tile-to-metre conversion and
-/// with the six faces, in the winding, that `emit_shaded_solid` gives a unit part. A shell with
-/// gravity (the mortar's) also trails three dimmer, smaller boxes at the places it was one, two and
-/// three ticks ago, so its arc reads as a streak against the sky.
-void emit_bolt_box(std::vector<SceneVertex>& out, float x, float centre, float z, float half,
-                   const Vec3& colour, float alpha = 1.0F) {
-    const float x0 = x - half;
-    const float x1 = x + half;
-    const float z0 = z - half;
-    const float z1 = z + half;
-    const float y0 = centre - half;
-    const float y1 = centre + half;
-    const std::array<Vec3, 8> p{{{x0, y0, z0},
-                                 {x1, y0, z0},
-                                 {x1, y1, z0},
-                                 {x0, y1, z0},
-                                 {x0, y0, z1},
-                                 {x1, y0, z1},
-                                 {x1, y1, z1},
-                                 {x0, y1, z1}}};
-    emit_quad(out, p[0], p[1], p[2], p[3], colour, alpha); // near
-    emit_quad(out, p[5], p[4], p[7], p[6], colour, alpha); // far
-    emit_quad(out, p[4], p[0], p[3], p[7], colour, alpha); // left
-    emit_quad(out, p[1], p[5], p[6], p[2], colour, alpha); // right
-    emit_quad(out, p[3], p[2], p[6], p[7], colour, alpha); // top
-    emit_quad(out, p[4], p[5], p[1], p[0], colour, alpha); // bottom
-}
-
-constexpr std::size_t kShellTrailPuffs = 3;
-constexpr float kShellTrailShade = 0.55F;
-
-/// A resting bouncer (M3): a fat core with four spokes turning as it spins, and eight shrapnel
-/// chips flying out to the pulse radius over every pulse interval, so the damage reach is on
-/// screen.
-constexpr Vec3 kShrapnelColour{1.0F, 0.45F, 0.05F};
-constexpr float kSpinPerTick = 0.35F;
-
-void emit_resting_bouncer(std::vector<SceneVertex>& out, const sim::Projectile& bolt, float x,
-                          float centre, float z, const Vec3& colour) {
-    constexpr float kTau = 6.2831853F;
-    emit_bolt_box(out, x, centre, z, kBoltHalfWidthMetres * 2.0F, colour);
-    const float spin = static_cast<float>(bolt.rested) * kSpinPerTick;
-    for (int spoke = 0; spoke < 4; ++spoke) {
-        const float a = spin + (static_cast<float>(spoke) * kTau / 4.0F);
-        emit_bolt_box(out, x + (std::cos(a) * 0.45F), centre, z + (std::sin(a) * 0.45F),
-                      kBoltHalfWidthMetres, colour);
-    }
-    const float phase = static_cast<float>(bolt.rested % sim::kBouncer.pulse_interval)
-                        / static_cast<float>(sim::kBouncer.pulse_interval);
-    const float reach = static_cast<float>(sim::kBouncer.pulse_radius.raw)
-                        / static_cast<float>(sim::Fixed::kOne) * kMetresPerTile * phase;
-    for (int chip = 0; chip < 8; ++chip) {
-        const float a = static_cast<float>(chip) * kTau / 8.0F;
-        emit_bolt_box(out, x + (std::cos(a) * reach), centre, z + (std::sin(a) * reach),
-                      kBoltHalfWidthMetres * 1.3F, kShrapnelColour);
-    }
-}
-
-void append_projectiles(std::vector<SceneVertex>& out, const SceneOptions& options,
-                        const sim::Sim& sim) {
-    constexpr float kOne = static_cast<float>(sim::Fixed::kOne);
-    for (const sim::Projectile& bolt : sim.projectiles()) {
-        const float x = static_cast<float>(bolt.x.raw) / kOne * kMetresPerTile;
-        const float z = static_cast<float>(bolt.y.raw) / kOne * kMetresPerTile;
-        const float centre = static_cast<float>(bolt.z.raw) / kOne * kMetresPerHeightUnit;
-        const Vec3 colour = bolt.side == options.viewer_side ? kOwnBoltColour : kHostileBoltColour;
-        if (bolt.resting) {
-            emit_resting_bouncer(out, bolt, x, centre, z, colour);
-            continue;
-        }
-        emit_bolt_box(out, x, centre, z, kBoltHalfWidthMetres,
-                      bolt.round == sim::Round::Skip ? kBouncerShellColour : colour);
-        if (bolt.gravity.raw <= 0) {
-            continue;
-        }
-        const Vec3 dim{colour[0] * kShellTrailShade, colour[1] * kShellTrailShade,
-                       colour[2] * kShellTrailShade};
-        for (std::size_t puff = 1; puff <= kShellTrailPuffs; ++puff) {
-            const float back = static_cast<float>(puff);
-            const float shrink = 1.0F - (0.2F * back);
-            emit_bolt_box(
-                out, x - (static_cast<float>(bolt.vx.raw) / kOne * kMetresPerTile * back),
-                centre - (static_cast<float>(bolt.vz.raw) / kOne * kMetresPerHeightUnit * back),
-                z - (static_cast<float>(bolt.vy.raw) / kOne * kMetresPerTile * back),
-                kBoltHalfWidthMetres * shrink, dim);
-        }
-    }
-}
-
 /// THE WRECKAGE ON THE GROUND (C5). C1 scatters four pieces of a dead unit's hull around it and
 /// settles each onto ground a vehicle can stand on; until this layer existed nothing drew them, so
 /// the litter the sim has been keeping was invisible to the player. Each piece is a small dark
@@ -3255,6 +3148,8 @@ void append_unit_shadows(std::vector<SceneVertex>& out, const SceneOptions& opti
     }
 }
 
+} // namespace
+
 /// D4: a wake's own numbers. splitmix64 over the pair, as `hull_variant` does, so two wrecks do not
 /// get the same picture and one wreck's puffs are not a regular ring: sequential ids and sequential
 /// puffs both land far apart before the fraction is taken.
@@ -3272,6 +3167,8 @@ float wake_fraction(std::uint64_t seed, std::uint32_t wreck, std::uint32_t salt)
 float puff_roll_rate(std::uint64_t seed, std::uint32_t owner, std::uint32_t salt) noexcept {
     return ((wake_fraction(seed, owner, salt) * 2.0F) - 1.0F) * kPuffRollRadiansPerTick;
 }
+
+namespace {
 
 /// One puff: a `kPuffSides`-cornered prism centred on (x, centre, z), `half` from the centre to
 /// each flat and to each cap, so it is as wide and as tall as the box it replaced. Corners sit
@@ -3383,13 +3280,13 @@ Particle spark_spawn(const Vec3& origin, const Vec3& velocity, sim::Tick lifetim
     return spark;
 }
 
+} // namespace
+
 /// A BURST OF SPARKS (AI; G11): `count` sparks out of `origin`, each on its own heading hashed from
 /// (`seed`, `owner`), at up to `speed` metres a tick outward and `lift` up, drawn `age` ticks after
 /// the burst, and ONE emissive run of the list (the fog leaves it alone). THE ONE SPARK BURST: a
 /// wreck's blast and a mortar shell's touchdown both call this -- the same sparks, fired at
-/// different places (and the repair weld throws the same `spark_spawn` spark one at a time). There
-/// are no muzzle sparks yet (A3 deferred them on the muzzle's position); when they come, they are
-/// a third caller, not a second particle path.
+/// different places (and the repair weld throws the same `spark_spawn` spark one at a time).
 void emit_spark_burst(std::vector<SceneVertex>& out, std::vector<VertexRun>& emissive,
                       std::uint64_t seed, std::uint32_t owner, const Vec3& origin,
                       std::size_t count, float speed, float lift, sim::Tick lifetime, float half,
@@ -3411,6 +3308,8 @@ void emit_spark_burst(std::vector<SceneVertex>& out, std::vector<VertexRun>& emi
         emissive.push_back({sparks_first, out.size()});
     }
 }
+
+namespace {
 
 /// THE WAKE A WRECK LEAVES (D4): a burnt-out unit throws a burst of hot puffs for `kBlastTicks`,
 /// and then smokes for `kSmokeTicks`. Both are DERIVED from what the sim already knows -- the death
@@ -3522,84 +3421,6 @@ void append_effects(std::vector<SceneVertex>& out, std::vector<VertexRun>& emiss
             smoke.roll_rate = puff_roll_rate(options.seed, id, puff + 384U);
             emit_particle(out, smoke, since, eye);
         }
-    }
-}
-
-/// G11, THE SHELL'S BURST (see `kShellBurstTicks`), one per touchdown still in `shell_bursts`, at
-/// the centre of the tile the sim says it came down on: the flash first, then the cloud blended
-/// over it, then the sparks (`emit_spark_burst`, the wreck blast's own). Every number is hashed
-/// from the frame's seed and the burst's own (tick, tile), so a burst is the same picture every
-/// frame of its life and two bursts are not copies. Skipped beyond the meshed radius, as a wreck
-/// is. Null or empty draws nothing, so a frame with no shell down is byte-identical to before.
-void append_shell_bursts(std::vector<SceneVertex>& out, std::vector<VertexRun>& emissive,
-                         const SceneOptions& options, sim::Tick now) {
-    if (options.shell_bursts == nullptr) {
-        return;
-    }
-    constexpr float kTau = 6.2831853F;
-    const Vec3 eye{options.camera.x, options.camera.y, options.camera.z};
-    for (const ShellBursts::Burst& burst : options.shell_bursts->active(now)) {
-        const int dx
-            = burst.tile_x - static_cast<int>(std::floor(options.camera.x / kMetresPerTile));
-        const int dy
-            = burst.tile_y - static_cast<int>(std::floor(options.camera.z / kMetresPerTile));
-        if (std::abs(dx) > options.radius_tiles || std::abs(dy) > options.radius_tiles) {
-            continue;
-        }
-        const float tile_x = static_cast<float>(burst.tile_x) + 0.5F;
-        const float tile_y = static_cast<float>(burst.tile_y) + 0.5F;
-        const float cx = tile_x * kMetresPerTile;
-        const float cz = tile_y * kMetresPerTile;
-        const float ground = ground_metres(options.seed, tile_x, tile_y);
-        const std::uint32_t owner = (static_cast<std::uint32_t>(burst.at) * 0x9E3779B1U)
-                                    ^ (static_cast<std::uint32_t>(burst.tile_x) * 0x85EBCA77U)
-                                    ^ (static_cast<std::uint32_t>(burst.tile_y) * 0xC2B2AE3DU);
-        // The flash: hot, close in, and gone in a quarter of a second.
-        for (std::uint32_t puff = 0; puff < kShellFlashPuffs; ++puff) {
-            const float heading = wake_fraction(options.seed, owner, puff) * kTau;
-            const float reach = 0.5F * wake_fraction(options.seed, owner, puff + 32U);
-            Particle flash;
-            flash.origin = {cx + (std::cos(heading) * reach), ground + kShellFlashHalfMetres,
-                            cz + (std::sin(heading) * reach)};
-            flash.lifetime = kShellFlashTicks;
-            flash.half_from = kShellFlashHalfMetres;
-            flash.half_to = kShellFlashLastHalfMetres;
-            flash.colour_from = kBlastHotColour;
-            flash.colour_to = kBlastCoolColour;
-            flash.alpha_from = kShellFlashAlpha;
-            flash.alpha_to = 0.3F;
-            flash.roll = wake_fraction(options.seed, owner, puff + 96U) * kTau;
-            emit_particle(out, flash, burst.age, eye);
-        }
-        // The cloud: thrown out and up from the crater, growing and thinning for the whole burst.
-        const float ticks = static_cast<float>(kShellBurstTicks);
-        for (std::uint32_t puff = 0; puff < kShellCloudPuffs; ++puff) {
-            const float heading = wake_fraction(options.seed, owner, puff + 128U) * kTau;
-            const float out_at = 0.3F + (0.7F * wake_fraction(options.seed, owner, puff + 160U));
-            const float up_at = 0.5F + (0.5F * wake_fraction(options.seed, owner, puff + 192U));
-            const float reach = kShellCloudSpreadMetres * out_at;
-            Particle cloud;
-            cloud.origin
-                = {cx + (std::cos(heading) * reach * 0.25F), ground + kShellCloudHalfMetres,
-                   cz + (std::sin(heading) * reach * 0.25F)};
-            cloud.velocity
-                = {std::cos(heading) * reach * 0.75F / ticks, kShellCloudRiseMetres * up_at / ticks,
-                   std::sin(heading) * reach * 0.75F / ticks};
-            cloud.lifetime = kShellBurstTicks;
-            cloud.half_from = kShellCloudHalfMetres;
-            cloud.half_to = kShellCloudLastHalfMetres;
-            cloud.colour_from = kShellCloudColour;
-            cloud.colour_to = kShellCloudLastColour;
-            cloud.alpha_from = kShellCloudAlpha;
-            cloud.alpha_to = 0.0F;
-            cloud.roll = wake_fraction(options.seed, owner, puff + 224U) * kTau;
-            cloud.roll_rate = puff_roll_rate(options.seed, owner, puff + 256U);
-            emit_particle(out, cloud, burst.age, eye);
-        }
-        // The sparks: the wreck blast's, fired from the crater.
-        emit_spark_burst(out, emissive, options.seed, owner, {cx, ground + 0.3F, cz}, kShellSparks,
-                         kShellSparkSpeedMetres, kShellSparkLiftMetres, kShellSparkTicks,
-                         kShellSparkHalfMetres, burst.age, eye);
     }
 }
 
@@ -7661,24 +7482,6 @@ void WakeLog::after_frame(const sim::UnitSnapshot& before, const sim::Sim& sim, 
     }
 }
 
-void ShellBursts::land(sim::Tick landed_at, std::int32_t tile_x, std::int32_t tile_y) {
-    // What has run out by now is gone for good: the list never grows past what is showing.
-    std::erase_if(entries_,
-                  [&](const Entry& entry) { return landed_at - entry.at >= kShellBurstTicks; });
-    entries_.push_back(Entry{landed_at, tile_x, tile_y});
-}
-
-std::vector<ShellBursts::Burst> ShellBursts::active(sim::Tick now) const {
-    std::vector<Burst> showing;
-    for (const Entry& entry : entries_) {
-        if (now < entry.at || now - entry.at >= kShellBurstTicks) {
-            continue;
-        }
-        showing.push_back(Burst{entry.at, entry.tile_x, entry.tile_y, now - entry.at});
-    }
-    return showing;
-}
-
 float HitMark::level(sim::Tick now) const noexcept {
     if (!armed_ || now < hit_at_) {
         return 0.0F;
@@ -8298,6 +8101,52 @@ SiteGroundMap sites_in_view(const sim::Sim& sim, const SceneOptions& options) {
     return sites;
 }
 
+/// G201: the muzzles still showing something, where their barrels are drawn NOW: the driven gun's
+/// where the player points it, every other along the line its shot left by. Only a unit the viewer
+/// may be shown has one, as its lamp does.
+std::vector<MuzzleFlare> muzzle_flares(const SceneOptions& options, const sim::Sim& sim) {
+    std::vector<MuzzleFlare> out;
+    if (options.flashes == nullptr) {
+        return out;
+    }
+    const std::vector<LightFlashes::Flare> showing = options.flashes->flares(sim.tick());
+    out.reserve(showing.size());
+    for (const LightFlashes::Flare& flash : showing) {
+        const sim::Unit* unit = sim.find(flash.shooter);
+        if (unit == nullptr || !unit->alive || !available_to_viewer(sim, options, *unit)) {
+            continue;
+        }
+        const bool faced = options.facing.has_value() && options.facing->unit == unit->id;
+        const bool hovering = options.hover.has_value() && options.hover->unit == unit->id;
+        const float ground
+            = hovering ? options.hover->z : ground_metres(options.seed, unit->x, unit->y);
+        MuzzleFlare flare;
+        flare.yaw = faced ? options.facing->heading + options.facing->turret : flash.yaw;
+        flare.pitch = faced ? options.facing->pitch : 0.0F;
+        flare.look = flash.look;
+        flare.age = flash.age;
+        flare.shot = (unit->id.value * 0x9E3779B1U) ^ static_cast<std::uint32_t>(flash.at);
+        const Vec3 centre{static_cast<float>(unit->x.raw) / sim::Fixed::kOne * kMetresPerTile,
+                          ground,
+                          static_cast<float>(unit->y.raw) / sim::Fixed::kOne * kMetresPerTile};
+        const ShapeExtent extent = shape_extent(unit->kind);
+        flare.at = muzzle_position(*unit, ground, flare.yaw, flare.pitch);
+        flare.breech = {centre[0] + (std::sin(flare.yaw) * extent.along_min),
+                        ground + (extent.up_max * 0.7F),
+                        centre[2] + (std::cos(flare.yaw) * extent.along_min)};
+        // A placed building's model is drawn bigger than it is authored (L1): so is where its gun
+        // ends.
+        const float scale = sim::is_scaled_model(*unit) ? kBuildingModelScale : 1.0F;
+        for (std::size_t axis = 0; axis < centre.size(); ++axis) {
+            flare.at.at(axis) = centre.at(axis) + ((flare.at.at(axis) - centre.at(axis)) * scale);
+            flare.breech.at(axis)
+                = centre.at(axis) + ((flare.breech.at(axis) - centre.at(axis)) * scale);
+        }
+        out.push_back(flare);
+    }
+    return out;
+}
+
 } // namespace
 
 Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
@@ -8553,14 +8402,13 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
         options.buildings->end_frame(); // what this frame did not draw is gone: it is not held
     }
     lap(&FrameTimings::units_ms);
-    append_projectiles(scene.vertices, options, sim);
     append_scrap(scene.vertices, options, sim);
     append_pools(scene.vertices, options, sim);
     std::vector<VertexRun> emissive; // the sparks: the fog leaves these runs alone
     append_repair_beams(scene, emissive, options, sim, day);
     append_build_beams(scene.vertices, options, sim, site_cuts);
     append_effects(scene.vertices, emissive, options, sim);
-    append_shell_bursts(scene.vertices, emissive, options, sim.tick());
+    append_shot_effects(scene, emissive, options, sim, muzzle_flares(options, sim));
     append_motes(scene.vertices, options, sim);
     append_nav_beacons(scene.vertices, options);
     append_deploy_preview(scene.vertices, options);

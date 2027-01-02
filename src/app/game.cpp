@@ -1458,11 +1458,11 @@ public:
         if (result.trigger_refused) {
             session_.trigger_refused(sim_);
         }
-        for (const AdvanceResult::Touchdown& down : result.touchdowns) {
-            shell_bursts_.land(down.tick, down.landing.tile_x, down.landing.tile_y);
+        for (const AdvanceResult::Touchdown& down : result.impacts) {
+            shell_bursts_.land(down.tick, down.landing);
         }
         for (const AdvanceResult::Muzzle& shot : result.muzzles) {
-            light_flashes_.muzzle(shot.tick, shot.shooter, shot.kick);
+            light_flashes_.muzzle(shot.tick, shot.shooter, shot.kick, shot.weapon, shot.yaw);
         }
         for (const AdvanceResult::Touchdown& down : result.blasts) {
             light_flashes_.blast(down.tick, down.landing.tile_x, down.landing.tile_y);
@@ -1657,7 +1657,7 @@ private:
     game::ViewKick view_kick_; ///< A3: the view's heave and the muzzle's flash; never the sim's
     game::RadarActivity radar_activity_; ///< who moved or fired lately: the radar's tail
     game::LightFlashes light_flashes_;   ///< G69: the muzzle and impact lamps alight
-    game::ShellBursts shell_bursts_;     ///< G11: where the player's shells are bursting
+    game::ShellBursts shell_bursts_;     ///< G11, G201: where anybody's shells are bursting
     game::NavMarks nav_marks_;
     game::NavMenu nav_menu_; ///< `top menu -> n` and `top menu -> ~`: app-side, like the marks
     game::Headings headings_;

@@ -97,6 +97,9 @@ struct Projectile {
     /// Tiles (raw) it has flown across the map, a bouncer's only: its bounces carry it on past the
     /// first landing, and `max_travel` bounds the total.
     std::int32_t flown{};
+    /// G201: WHICH WEAPON FIRED IT, for the eye alone: the scene picks the shell and its trail by
+    /// it. The flight never reads it, and it is not hashed: every number it flies by is above.
+    WeaponId weapon{};
 };
 [[nodiscard]] bool operator==(const Projectile& a, const Projectile& b) noexcept;
 
@@ -121,6 +124,14 @@ struct Landing {
     /// G200: it touched down and WENT ON, a bouncer's: a contact and not an end. `lob` and `hit`
     /// are then false, so whoever asks for shells that burst does not get this one.
     bool bounced{};
+    // G201: what the burst is drawn by: whose it is, the very point, and how the shell was flying.
+    WeaponId weapon{};
+    Fixed x{};
+    Fixed y{};
+    Fixed z{};  ///< height units above the terrain datum, as `Projectile::z`
+    Fixed vx{}; ///< tiles per tick
+    Fixed vy{};
+    Fixed vz{}; ///< height units per tick
 };
 
 /// floor(sqrt(n)) for n >= 0, by the bitwise method: no floating point, no loop-count surprises.

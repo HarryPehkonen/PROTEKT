@@ -871,11 +871,12 @@ private:
 
 /// G11, THE SHELL'S BURST -- in the place of the M5 landing marker, which is DELETED (Harri,
 /// 2026-11-26: "One thing we really need to get rid of is the Xs that mortar leaves.  Can those be
-/// removed?  There should be an explosion instead.  A nice one with sparks and a cloud."). Where
-/// the player's own lob touched down, a burst: a flash, a dust cloud that rises, grows and thins
-/// away, and sparks thrown outward that fall. Fed from the sim's own `Landing` record (through the
-/// pipeline's touchdowns), never re-derived; drawing only, and the app owns the record, like
-/// `HitMark`.
+/// removed?  There should be an explosion instead.  A nice one with sparks and a cloud."). Where a
+/// lob touched down (the player's own, until G201; anybody's since), a burst: a flash, a dust cloud
+/// that rises, grows and thins away, and sparks thrown outward that fall. Fed from the sim's own
+/// `Landing` record (through the pipeline's `impacts`), never re-derived; drawing only, and the app
+/// owns the record, like `HitMark`. G201: these are the numbers of the mortar's row (`Splash`,
+/// `kImpactShapes` in shot_looks.hpp); every other weapon's burst has a row of its own there.
 ///
 /// A PUFF, NOT AN OBJECT: `kShellBurstTicks` = 45, a second and a half at 30 Hz, and then there is
 /// nothing on that tile. Long enough to read in a fight (the cloud is still standing a second after
@@ -916,32 +917,41 @@ inline constexpr float kShellSparkHalfMetres = 0.08F;
 inline constexpr float kShellSparkSpeedMetres = 0.20F;
 inline constexpr float kShellSparkLiftMetres = 0.18F;
 
+/// How far back along its flight a burst on a HULL is drawn from the point the sim struck.
+inline constexpr float kBurstStandOffMetres = 1.5F;
+
 class LightFlashes;
 class NavMarks;
 class RadarActivity;
 struct RowState;
 
 /// The touchdowns still bursting: `land` records one (the tick it came down on and its tile, both
-/// the sim's), `active` gives the ones younger than `kShellBurstTicks` at `now`, oldest first.
+/// the sim's), `active` gives the ones with something left to show at `now`, oldest first.
+///
+/// G201: every weapon's shell, whoever fired it. A `Landing` bursts as its weapon's row says
+/// (`WeaponSpec::impact`) and where the shell really was: on a hull, `kBurstStandOffMetres` back
+/// along its flight, because the sim's point is inside the body it struck. A bare tile is the
+/// mortar's burst on the ground at the tile's middle, as G11 had it.
 class ShellBursts {
 public:
     struct Burst {
         sim::Tick at{}; ///< the tick it came down on: with the tile, the burst's own seed
         std::int32_t tile_x{};
         std::int32_t tile_y{};
-        sim::Tick age{}; ///< ticks since `at`, in [0, kShellBurstTicks)
+        sim::Tick age{}; ///< ticks since `at`, less than its look lasts
+        sim::ImpactLook look{sim::ImpactLook::Splash};
+        bool placed{};                ///< `point` is where; else the ground at the tile's middle
+        std::array<float, 3> point{}; ///< world metres
+        std::uint32_t owner{};        ///< the burst's own number, which it is scattered by
     };
 
     void land(sim::Tick landed_at, std::int32_t tile_x, std::int32_t tile_y);
+    void land(sim::Tick landed_at, const sim::Landing& landing);
     [[nodiscard]] std::vector<Burst> active(sim::Tick now) const;
 
 private:
-    struct Entry {
-        sim::Tick at{};
-        std::int32_t tile_x{};
-        std::int32_t tile_y{};
-    };
-    std::vector<Entry> entries_{};
+    void keep(const Burst& burst);
+    std::vector<Burst> entries_{}; ///< `age` is not kept: `active` works it out
 };
 
 /// True when one of `events` is a `HitTaken` whose bolt came from `shooter` and landed on a unit
@@ -1705,7 +1715,7 @@ struct SceneOptions {
     /// mounted): the reticle is drawn spent (a dim ghost of itself) until it is ready again. False
     /// draws it as it always was.
     bool reloading{false};
-    /// G11: the player's shells bursting at their touchdown tiles. Null draws none. Not owned.
+    /// G11, G201: the shells bursting where they came down. Null draws none. Not owned.
     const ShellBursts* shell_bursts{nullptr};
     /// The player's navigational marks (N1), drawn as a slim beacon at each tile. Null draws none.
     /// Not owned.

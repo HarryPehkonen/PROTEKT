@@ -112,9 +112,14 @@ struct AdvanceResult {
         sim::Tick tick{};
         sim::UnitId shooter{};
         sim::Kick kick{};
+        sim::WeaponId weapon{}; ///< G201: whose row names the flash
+        float yaw{};            ///< the line it left along, in the `Headings` yaw
     };
     std::vector<Muzzle> muzzles{};
     std::vector<Touchdown> blasts{};
+    /// G201: every shell of anybody's that ENDED on something, flat or lobbed, for its burst. (One
+    /// that bounced and went on is not here, nor one that ran out of travel in the air.)
+    std::vector<Touchdown> impacts{};
 };
 
 /// Advances the sim and derives sound from it.

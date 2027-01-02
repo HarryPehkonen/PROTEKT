@@ -288,7 +288,7 @@ bool operator==(const Projectile& a, const Projectile& b) noexcept {
            && a.learns == b.learns && a.closest_d2 == b.closest_d2 && a.miss_x == b.miss_x
            && a.miss_y == b.miss_y && a.round == b.round && a.bounces == b.bounces
            && a.resting == b.resting && a.rested == b.rested && a.bounced_off == b.bounced_off
-           && a.flown == b.flown;
+           && a.flown == b.flown && a.weapon == b.weapon;
 }
 
 std::int64_t isqrt(std::int64_t n) noexcept {
@@ -437,6 +437,7 @@ Projectile launch_under(const Unit& shooter, const Unit& target, std::uint16_t d
         = static_cast<std::int64_t>(target.y.raw) - shooter.y.raw + shooter.aim_y.raw;
     const std::int64_t dist = isqrt(dx * dx + dy * dy);
     Projectile bolt{};
+    bolt.weapon = weapon.id;
     bolt.x = shooter.x;
     bolt.y = shooter.y;
     bolt.z = Fixed::from_raw(ground_height(seed, shooter.x, shooter.y).raw + kMuzzleHeight.raw);
@@ -689,6 +690,7 @@ Projectile launch_towards(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed d
     bolt.aimed_at = aimed_at; // intent only: the velocity above never looked at it
     bolt.damage = damage;
     bolt.round = round_of(spec);
+    bolt.weapon = spec.id;
     return bolt;
 }
 
@@ -783,6 +785,7 @@ Projectile launch_lob(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed dir_z
     bolt.side = shooter.side;
     bolt.aimed_at = aimed_at;
     bolt.damage = damage;
+    bolt.weapon = mortar.id;
     if (round == Round::Bounce) {
         // The bouncer bursts nowhere: no splash, and its damage is the pulse's, from the spec.
         bolt.round = Round::Bounce;
@@ -874,12 +877,15 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
                        .count();
         }
     };
-    const auto land
-        = [&](const Projectile& shell, std::int64_t raw_x, std::int64_t raw_y, bool hit) {
-              landings.push_back(Landing{shell.shooter, static_cast<std::int32_t>(raw_x >> 16),
-                                         static_cast<std::int32_t>(raw_y >> 16), hit,
-                                         shell.gravity.raw > 0});
-          };
+    const auto land = [&](const Projectile& shell, std::int64_t raw_x, std::int64_t raw_y,
+                          std::int64_t raw_z, bool hit) {
+        landings.push_back(Landing{
+            shell.shooter, static_cast<std::int32_t>(raw_x >> 16),
+            static_cast<std::int32_t>(raw_y >> 16), hit, shell.gravity.raw > 0, false, shell.weapon,
+            Fixed::from_raw(static_cast<std::int32_t>(raw_x)),
+            Fixed::from_raw(static_cast<std::int32_t>(raw_y)),
+            Fixed::from_raw(static_cast<std::int32_t>(raw_z)), shell.vx, shell.vy, shell.vz});
+    };
     const std::int64_t radius2
         = static_cast<std::int64_t>(kProjectileHitRadius.raw) * kProjectileHitRadius.raw;
     std::size_t kept = 0;
@@ -1115,7 +1121,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
             const std::int64_t wall_x = from_x + step_x * wall_when.num / wall_when.den;
             const std::int64_t wall_y = from_y + step_y * wall_when.num / wall_when.den;
             splash(bolt, wall_x, wall_y, nullptr, units, impacts);
-            land(bolt, wall_x, wall_y, false);
+            land(bolt, wall_x, wall_y, from_z + step_z * wall_when.num / wall_when.den, false);
             continue;
         }
         if (hit != nullptr && bolt.round == Round::Bounce) {
@@ -1138,7 +1144,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
             impacts.push_back(Impact{bolt.shooter, hit->id, hit->hp});
             // The shell bursts where its path met the body it hit.
             splash(bolt, strike_x, strike_y, hit, units, impacts);
-            land(bolt, strike_x, strike_y, true);
+            land(bolt, strike_x, strike_y, strike_z, true);
             continue; // a hit teaches nothing: there was nothing to correct
         }
         if (passed) {
@@ -1148,7 +1154,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
         if (bolt.round == Round::Skip && (spent || (grounded && !rebound_of(bolt).bounces))) {
             // G200: no travel, no bounce or no speed left: it bursts where it stops.
             splash(bolt, from_x + step_x, from_y + step_y, nullptr, units, impacts);
-            land(bolt, from_x + step_x, from_y + step_y, false);
+            land(bolt, from_x + step_x, from_y + step_y, from_z + step_z, false);
             continue;
         }
         if (spent) {
@@ -1177,7 +1183,8 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
                 ++bolt.bounces;
                 if (bolt.round == Round::Skip) {
                     landings.push_back(Landing{bolt.shooter, bolt.x.raw >> 16, bolt.y.raw >> 16,
-                                               false, false, true});
+                                               false, false, true, bolt.weapon, bolt.x, bolt.y,
+                                               bolt.z, bolt.vx, bolt.vy, bolt.vz});
                 }
             } else {
                 bolt.vx = Fixed::zero();
@@ -1193,7 +1200,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
             // Gone where it met the ground: no direct damage, no mark, no lesson -- but a shell
             // bursts there.
             splash(bolt, from_x + step_x, from_y + step_y, nullptr, units, impacts);
-            land(bolt, from_x + step_x, from_y + step_y, false);
+            land(bolt, from_x + step_x, from_y + step_y, from_z + step_z, false);
             continue;
         }
 

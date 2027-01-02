@@ -1,5 +1,6 @@
 #include "protekt/app/audio_pipeline.hpp"
 
+#include <cmath>
 #include <optional>
 #include <ostream>
 #include <vector>
@@ -86,8 +87,9 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         // which BANG a mortar shot makes, so it is chosen here, per shot.
         bool player_shot_now = false;
         for (const sim::Sim::Shot& shot : sim.shots()) {
-            result.muzzles.push_back(AdvanceResult::Muzzle{sim.tick(), shot.shooter,
-                                                           sim::weapon_spec(shot.weapon).kick});
+            result.muzzles.push_back(AdvanceResult::Muzzle{
+                sim.tick(), shot.shooter, sim::weapon_spec(shot.weapon).kick, shot.weapon,
+                std::atan2(static_cast<float>(shot.line_x), static_cast<float>(shot.line_y))});
             if (shot.shooter != frame.player) {
                 continue;
             }
@@ -110,6 +112,8 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         for (const sim::Landing& landing : sim.landings()) {
             if (landing.bounced) { // G200: a contact, not an end: heard, and lights nothing
                 bangs.push_back(landing);
+            } else {
+                result.impacts.push_back(AdvanceResult::Touchdown{sim.tick(), landing});
             }
             if (landing.lob) {
                 result.blasts.push_back(AdvanceResult::Touchdown{sim.tick(), landing});

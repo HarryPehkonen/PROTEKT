@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "level_ground.hpp"
 #include "protekt/app/render.hpp"
 #include "protekt/game/atlas.hpp"
 #include "protekt/game/radar.hpp"
@@ -35,6 +36,7 @@
 #include "protekt/sim/orders.hpp"
 #include "protekt/sim/scenario.hpp"
 #include "protekt/world/world.hpp"
+#include "shot_rig.hpp"
 
 namespace {
 
@@ -1554,4 +1556,55 @@ TEST_F(EdgePassTest, TheGroundUnderTheRepairBeamIsLitAndMoreSoTheNearerItAndTheC
     EXPECT_GT(far_off, 0.0F);
     EXPECT_GT(closer, far_off);
     EXPECT_GT(near_beam, closer);
+}
+
+TEST_F(EdgePassTest, TwoWeaponsFiredAtOneMomentAreTwoPictures) {
+    // G201: the same place, the same tick after the trigger, the same camera: what differs is the
+    // shot. Each weapon is measured against its OWN hull with nothing fired, so the hulls cancel:
+    // the pixels a shot changes, and the colours it changes them to, are its look.
+    namespace game = protekt::game;
+    namespace sim = protekt::sim;
+    const protekt::world::ScopedGround level(protekt::testing::level_ground());
+    const auto unfiltered = make(false);
+    ASSERT_NE(unfiltered, nullptr);
+    for (const game::TimeOfDay time : {game::TimeOfDay::Noon, game::TimeOfDay::Night}) {
+        const auto shot_pixels = [&](sim::WeaponId weapon) {
+            sim::Sim battle = protekt::testing::loaded_gun(weapon);
+            protekt::testing::ShotEyes eyes;
+            protekt::testing::pull_trigger(battle, eyes, weapon, sim::Fixed::zero());
+            game::SceneOptions view = protekt::testing::side_view(4.0F, 10.0F, 5.0F, -0.3F);
+            view.extent = Extent{kWidth, kHeight};
+            view.day_time = game::preset_time(time);
+            const Frame before = draw(
+                *unfiltered, game::build_scene(protekt::testing::loaded_gun(weapon), view, {}));
+            view.flashes = &eyes.flashes;
+            view.shell_bursts = &eyes.bursts;
+            const Frame after = draw(*unfiltered, game::build_scene(battle, view, {}));
+            std::map<std::uint32_t, std::uint32_t> changed; // the place, and its colour now
+            for (std::uint32_t y = 0; y < kHeight; ++y) {
+                for (std::uint32_t x = 0; x < kWidth; ++x) {
+                    if (after.rgb(x, y) != before.rgb(x, y)) {
+                        changed[(y * kWidth) + x] = after.rgb(x, y);
+                    }
+                }
+            }
+            return changed;
+        };
+        const auto tank = shot_pixels(sim::WeaponId::TankGun);
+        const auto shotgun = shot_pixels(sim::WeaponId::Shotgun); // the same hull, another gun
+        const auto rocket = shot_pixels(sim::WeaponId::Rocket);
+        EXPECT_GT(tank.size(), 20U) << game::time_of_day_name(time);
+        const auto apart = [](const auto& a, const auto& b) {
+            std::size_t count = 0;
+            for (const auto& [place, colour] : a) {
+                const auto there = b.find(place);
+                count += there == b.end() || there->second != colour ? 1U : 0U;
+            }
+            return count;
+        };
+        EXPECT_GT(apart(shotgun, tank), 40U) << game::time_of_day_name(time);
+        EXPECT_GT(apart(rocket, tank), 40U) << game::time_of_day_name(time);
+        EXPECT_GT(apart(rocket, shotgun), 40U) << game::time_of_day_name(time);
+    }
+    EXPECT_EQ(unfiltered->validation_errors(), 0U);
 }

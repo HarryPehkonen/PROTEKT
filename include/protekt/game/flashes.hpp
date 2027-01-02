@@ -52,16 +52,30 @@ public:
         std::int32_t tile_y{};
         float level{};
     };
-    void muzzle(sim::Tick at, sim::UnitId shooter, sim::Kick kick);
+    /// G201: one shot's flash as it is DRAWN, for as long as its weapon's row gives it something to
+    /// show (`MuzzleShape`), which is not how long its lamp burns.
+    struct Flare {
+        sim::UnitId shooter{};
+        sim::MuzzleLook look{};
+        float yaw{}; ///< the line it was fired along, in the `Headings` yaw
+        sim::Tick at{};
+        sim::Tick age{};
+    };
+    /// `weapon` names the flash that is drawn (none: a lamp and no more); `yaw` is the shot's line.
+    void muzzle(sim::Tick at, sim::UnitId shooter, sim::Kick kick, sim::WeaponId weapon = {},
+                float yaw = 0.0F);
     void blast(sim::Tick at, std::int32_t tile_x, std::int32_t tile_y);
     [[nodiscard]] std::vector<Muzzle> muzzles(sim::Tick now) const;
     [[nodiscard]] std::vector<Blast> blasts(sim::Tick now) const;
+    [[nodiscard]] std::vector<Flare> flares(sim::Tick now) const;
 
 private:
     struct MuzzleEntry {
         sim::Tick at{};
         sim::UnitId shooter{};
         sim::Kick kick{};
+        sim::MuzzleLook look{};
+        float yaw{};
     };
     struct BlastEntry {
         sim::Tick at{};

@@ -5,6 +5,7 @@
 #include <cstddef>
 
 #include "protekt/game/scene.hpp"
+#include "protekt/game/shot_looks.hpp"
 #include "protekt/game/vehicle_shape.hpp"
 
 namespace protekt::game {
@@ -42,9 +43,12 @@ struct Barrel {
 
 } // namespace
 
-void LightFlashes::muzzle(sim::Tick at, sim::UnitId shooter, sim::Kick kick) {
-    std::erase_if(muzzles_, [&](const MuzzleEntry& e) { return at - e.at >= kMuzzleFlashTicks; });
-    muzzles_.push_back(MuzzleEntry{at, shooter, kick});
+void LightFlashes::muzzle(sim::Tick at, sim::UnitId shooter, sim::Kick kick, sim::WeaponId weapon,
+                          float yaw) {
+    std::erase_if(muzzles_, [&](const MuzzleEntry& e) {
+        return at - e.at >= std::max(kMuzzleFlashTicks, life_of(shape_of(e.look)));
+    });
+    muzzles_.push_back(MuzzleEntry{at, shooter, kick, sim::weapon_spec(weapon).muzzle, yaw});
 }
 
 void LightFlashes::blast(sim::Tick at, std::int32_t tile_x, std::int32_t tile_y) {
@@ -67,6 +71,16 @@ std::vector<LightFlashes::Blast> LightFlashes::blasts(sim::Tick now) const {
     for (const BlastEntry& e : blasts_) {
         if (const float level = level_of(e.at, now, kBlastFlashTicks); level > 0.0F) {
             out.push_back(Blast{e.tile_x, e.tile_y, level});
+        }
+    }
+    return out;
+}
+
+std::vector<LightFlashes::Flare> LightFlashes::flares(sim::Tick now) const {
+    std::vector<Flare> out;
+    for (const MuzzleEntry& e : muzzles_) {
+        if (now >= e.at && now - e.at < life_of(shape_of(e.look))) {
+            out.push_back(Flare{e.shooter, e.look, e.yaw, e.at, now - e.at});
         }
     }
     return out;

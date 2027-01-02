@@ -822,6 +822,24 @@ meets, friend or foe, and where it stops. On flat ground (every number is one to
 - It is NOT the `BOUNCER` the right button brings up on any craft: that one glances off hulls, comes to rest, spins and
   pulses. It is unchanged. The factory's menu has no row for a bouncer bike yet.
 
+**EVERY WEAPON LOOKS LIKE ITSELF (G201, Harri: "It would be nice if there was more animations for different weapons").** What
+fired can be told from the flash, the shell and the burst, by day and by night, whoever fired it:
+
+| weapon | at the barrel | behind the shell | where it lands |
+|---|---|---|---|
+| tank gun | a flat white crack | nothing: a long thin tracer | a small burst |
+| turret gun | the same, heavier, with a flame to either side | nothing: a thicker tracer | a bigger one |
+| minigun | a small flash, gone before the next | nothing: a short thin tracer | a speck of light |
+| mortar | a little fire and a ball of smoke | smoke and embers along its arc | a fireball, thrown earth, sparks |
+| rocket | fire out of the BACK, smoke in front | flame and smoke in a corkscrew | a ball of fire and black smoke |
+| shotgun | a wide fan of short flames | nothing: a fan of pellets | a row of low, short bursts |
+| walker's gun, tower's gun | the biggest and brightest, slow to go | nothing: the fattest tracer | a big white burst and dust |
+| bouncer | a green puff of light | green, duller with every bounce | green light and a low cloud |
+
+The shell is still cyan for your side and yellow for the other (the bouncer's is green, with its side's boxes behind it).
+A weapon's look is three names on its row in `spec.hpp` (`muzzle`, `trail`, `impact`); what each name looks like is a row
+of `shot_looks.hpp`. Every number there is one to argue with.
+
 **SETTING A STANCE IN PLAY (G126).** Select any unit of yours that can drive (a tank, a
 scavenger, a truck, a Constructor, an undeployed recycler; not a turret, G187) and its menu has **`8 Stance`**, its right
 column naming the stance it is on now (`STAND`, `HUNT`, ...) or **`MIXED`** when the selected units are not
