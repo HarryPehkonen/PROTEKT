@@ -5,7 +5,8 @@
 // SDL3 only, and no protekt library: a device picker that needs a working Vulkan is useless exactly
 // when Vulkan is what is broken. So what it knows of missions and devices it learns by RUNNING the
 // two binaries beside it -- `protekt-map missions DIR`, `protekt-game --gpu list`,
-// `protekt-game --list-times` and, for the V key, `protekt-game --gpu check` -- and reading what
+// `protekt-game --options` (G197: the OPTIONS list IS that table), the lists it names, such as
+// `protekt-game --list-times`, and, for the V key, `protekt-game --gpu check` -- and reading what
 // they say. Each is a `Question` (G194): it has two seconds, and the window draws on meanwhile.
 // `--print`, `--list-missions` and `--list-gpus` are the same answers as plain text, with no
 // window. The gate tests both halves (tests/test_launcher.cpp).
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -33,6 +35,7 @@
 #include <vector>
 
 #include "protekt/app/args.hpp"
+#include "protekt/app/cli_schema.hpp"
 #include "protekt/app/help.hpp"
 #include "protekt/app/mission_text.hpp"
 #include "protekt/rng.hpp"
@@ -41,6 +44,7 @@
 namespace {
 
 namespace fs = std::filesystem;
+namespace cli = protekt::app::cli;
 using protekt::app::HelpPage;
 using protekt::app::OptionSpec;
 using protekt::app::plain;
@@ -48,20 +52,31 @@ using protekt::app::quoted_value;
 
 // ================================ the command line ================================
 
-enum class Side : std::uint8_t { Human, Alien, Watch };
-enum class Fog : std::uint8_t { Mission, On, Off };
+/// A flag of the game and its value, which is empty when it takes none.
+struct Word {
+    std::string flag{};
+    std::string value{};
+};
 
-/// Everything the launcher can say. A member left as it is adds no word to the line.
+/// Everything the launcher can say. Nothing chosen adds no word to the line.
 struct Choice {
-    std::string mission{}; ///< as the game is to be given it: a directory
-    Side side = Side::Human;
-    Fog fog = Fog::Mission;
-    std::string gpu{};
+    std::vector<Word> words{}; ///< in the order of the line, each flag once
     std::string icd{}; ///< the driver manifest to pin, for a device `--gpu` alone cannot reach
-    std::string time_of_day{};
-    int day_length = 0;
-    bool fullscreen = false;
     bool x11 = false;
+
+    void set(std::string_view flag, const std::string& value) {
+        std::erase_if(words, [flag](const Word& word) { return word.flag == flag; });
+        words.push_back({std::string{flag}, value});
+    }
+    [[nodiscard]] const Word* find(std::string_view flag) const {
+        const auto found = std::ranges::find(words, flag, &Word::flag);
+        return found == words.end() ? nullptr : &*found;
+    }
+    /// What `flag` was given; empty when it was not.
+    [[nodiscard]] std::string value(std::string_view flag) const {
+        const Word* word = find(flag);
+        return word == nullptr ? std::string{} : word->value;
+    }
 };
 
 /// A command as it is run, and (`line`) as it is typed.
@@ -78,32 +93,12 @@ Command compose(const std::string& game, const Choice& choice) {
     if (choice.x11) {
         command.environment.emplace_back("SDL_VIDEO_DRIVER", "x11");
     }
-    std::vector<std::string>& words = command.words;
-    words.push_back(game);
-    const auto add = [&words](std::string_view flag, const std::string& value) {
-        words.emplace_back(flag);
-        words.push_back(value);
-    };
-    if (!choice.mission.empty()) {
-        add("--scenario", choice.mission);
-    }
-    if (choice.side != Side::Human) {
-        words.emplace_back(choice.side == Side::Alien ? "--alien" : "--watch");
-    }
-    if (choice.fog != Fog::Mission) {
-        words.emplace_back(choice.fog == Fog::On ? "--fog" : "--no-fog");
-    }
-    if (!choice.gpu.empty()) {
-        add("--gpu", choice.gpu);
-    }
-    if (!choice.time_of_day.empty()) {
-        add("--time-of-day", choice.time_of_day);
-    }
-    if (choice.day_length != 0) {
-        add("--day-length", std::to_string(choice.day_length));
-    }
-    if (choice.fullscreen) {
-        words.emplace_back("--fullscreen");
+    command.words.push_back(game);
+    for (const Word& word : choice.words) {
+        command.words.push_back(word.flag);
+        if (!word.value.empty()) {
+            command.words.push_back(word.value);
+        }
     }
     return command;
 }
@@ -443,64 +438,193 @@ std::string_view verdict_text(const Mission& mission) {
     return mission.watchable ? "checks clean, watchable" : "checks clean, not watchable";
 }
 
-// ================================ times ================================
+// ================================ the game's table ================================
 
-/// What `--time-of-day` and `--day-length` take, as `protekt-game --list-times` says.
-struct Times {
-    std::vector<std::string> names{};
-    int shortest_day = 1;
-    int longest_day = 0;
-    std::string failure{}; ///< why the game could not be asked, when it could not
+/// What a listing of the game says: `--list-times`, or any that a row of the table names.
+struct Listing {
+    std::vector<Word> lines{}; ///< `FLAG VALUE` each, as it would be typed
+    std::string failure{};     ///< why the game could not be asked, when it could not
+
+    [[nodiscard]] std::vector<std::string> values_of(std::string_view flag) const {
+        std::vector<std::string> values;
+        for (const Word& line : lines) {
+            if (line.flag == flag) {
+                values.push_back(line.value);
+            }
+        }
+        return values;
+    }
 };
 
-Command times_question() { return {{}, {game_program(), "--list-times"}}; }
+constexpr std::string_view kListTimes = "--list-times";
 
-Times read_times(const Answer& answer) {
-    constexpr std::string_view kName = "--time-of-day ";
-    constexpr std::string_view kDay = "--day-length ";
-    constexpr std::string_view kTo = "..";
-    Times times;
+Command listing_question(const std::string& source) {
+    Command command{{}, {game_program()}};
+    std::istringstream in(source);
+    for (std::string word; in >> word;) {
+        command.words.push_back(word);
+    }
+    return command;
+}
+
+Listing read_listing(const std::string& source, const Answer& answer) {
+    Listing listing;
     std::istringstream in(answer.out);
-    std::string line;
-    while (std::getline(in, line)) {
-        const std::string_view row{line};
-        if (row.starts_with(kName)) {
-            times.names.emplace_back(row.substr(kName.size()));
-        } else if (const std::size_t to = row.find(kTo);
-                   row.starts_with(kDay) && to != std::string_view::npos
-                   && (!protekt::app::parse_number(row.substr(kDay.size(), to - kDay.size()),
-                                                   times.shortest_day)
-                       || !protekt::app::parse_number(row.substr(to + kTo.size()),
-                                                      times.longest_day))) {
-            times.longest_day = 0;
+    for (std::string line; std::getline(in, line);) {
+        const std::size_t space = line.find(' ');
+        if (line.starts_with("--") && space != std::string::npos) {
+            listing.lines.push_back({line.substr(0, space), line.substr(space + 1)});
         }
     }
     if (!answer.failure.empty()) {
-        times.failure = answer.failure;
-    } else if (answer.code != 0 || times.names.empty() || times.longest_day < times.shortest_day) {
-        times.failure = game_program() + " --list-times: exit " + std::to_string(answer.code)
-                        + ", and no list";
+        listing.failure = answer.failure;
+    } else if (answer.code != 0 || listing.lines.empty()) {
+        listing.failure = game_program() + " " + source + ": exit " + std::to_string(answer.code)
+                          + ", and no list";
     }
-    return times;
+    return listing;
+}
+
+/// Whole numbers from `least` to `most`, which a listing writes `1..1440`.
+struct Bounds {
+    int least = 0;
+    int most = 0;
+};
+
+std::optional<Bounds> bounds_of(const std::vector<std::string>& values) {
+    constexpr std::string_view kTo = "..";
+    if (values.size() != 1) {
+        return {};
+    }
+    const std::string_view text{values.front()};
+    const std::size_t to = text.find(kTo);
+    Bounds bounds;
+    if (to == std::string_view::npos
+        || !protekt::app::parse_number(text.substr(0, to), bounds.least)
+        || !protekt::app::parse_number(text.substr(to + kTo.size()), bounds.most)
+        || bounds.most < bounds.least) {
+        return {};
+    }
+    return bounds;
 }
 
 /// Why the game would refuse the light that is chosen; empty when it would not.
-std::string light_refusal(const Choice& choice, const Times& times) {
-    if (!choice.time_of_day.empty()
-        && std::ranges::find(times.names, choice.time_of_day) == times.names.end()) {
-        std::string names;
-        for (const std::string& name : times.names) {
-            names += (names.empty() ? "" : ", ") + name;
+std::string light_refusal(const Choice& choice, const Listing& times) {
+    const std::string time = choice.value("--time-of-day");
+    const std::vector<std::string> names = times.values_of("--time-of-day");
+    if (!time.empty() && std::ranges::find(names, time) == names.end()) {
+        std::string all;
+        for (const std::string& name : names) {
+            all += (all.empty() ? "" : ", ") + name;
         }
-        return "--time-of-day wants one of " + names + ", got '" + choice.time_of_day + "'";
+        return "--time-of-day wants one of " + all + ", got '" + time + "'";
     }
-    if (choice.day_length != 0
-        && (choice.day_length < times.shortest_day || choice.day_length > times.longest_day)) {
-        return "--day-length wants whole minutes from " + std::to_string(times.shortest_day)
-               + " to " + std::to_string(times.longest_day) + ", got '"
-               + std::to_string(choice.day_length) + "'";
+    const std::string day = choice.value("--day-length");
+    const Bounds bounds = bounds_of(times.values_of("--day-length")).value_or(Bounds{});
+    int minutes = 0;
+    if (!day.empty()
+        && (!protekt::app::parse_number(day, minutes) || minutes < bounds.least
+            || minutes > bounds.most)) {
+        return "--day-length wants whole minutes from " + std::to_string(bounds.least) + " to "
+               + std::to_string(bounds.most) + ", got '" + day + "'";
     }
     return {};
+}
+
+/// A row of `protekt-game --options`, which is a `cli::Row` in text.
+struct TableRow {
+    std::string name{};
+    bool takes_value = false;
+    std::vector<std::string> values{};
+    std::string values_from{};
+    std::string group{};
+    std::string fallback{};
+};
+
+struct Table {
+    std::vector<TableRow> rows{};
+    std::map<std::string, cli::Kind> groups{}; ///< the rule of each group of rows
+    std::string failure{};                     ///< why there is no table, when there is none
+};
+
+Command table_question() { return {{}, {game_program(), "--options"}}; }
+
+std::vector<std::string> split(const std::string& text, char between) {
+    std::vector<std::string> parts;
+    std::istringstream in(text);
+    for (std::string part; std::getline(in, part, between);) {
+        parts.push_back(part);
+    }
+    return parts;
+}
+
+/// Takes one line of the table. Returns what is wrong with it, or nothing.
+std::string read_table_line(const std::string& line, Table& table) {
+    constexpr std::string_view kFrom = "from ";
+    constexpr std::size_t kRowFields = 6;
+    constexpr std::size_t kRuleFields = 4;
+    std::vector<std::string> fields = split(line, '\t');
+    if (!line.starts_with("--")) {
+        const std::optional<cli::Kind> kind = cli::kind_named(fields.front());
+        if (!kind.has_value()) {
+            return "'" + fields.front() + "' is no kind of rule";
+        }
+        if (fields.size() != kRuleFields) {
+            return "a rule has " + std::to_string(kRuleFields) + " fields";
+        }
+        if (cli::is_group(*kind)) {
+            table.groups[fields.at(1)] = *kind;
+        }
+        return {};
+    }
+    if (fields.size() != kRowFields) {
+        return fields.front() + " has not " + std::to_string(kRowFields) + " fields";
+    }
+    for (std::string& field : fields) {
+        field = field == "-" ? "" : field;
+    }
+    TableRow row{.name = fields.at(0),
+                 .takes_value = fields.at(1) == "yes",
+                 .group = fields.at(3),
+                 .fallback = fields.at(4)};
+    if (fields.at(2).starts_with(kFrom)) {
+        row.values_from = fields.at(2).substr(kFrom.size());
+    } else {
+        row.values = split(fields.at(2), ',');
+    }
+    if (!row.group.empty() && (row.takes_value || row.values.size() != 1)) {
+        return row.name + " is in a group, and takes a value: no row here shows that";
+    }
+    table.rows.push_back(std::move(row));
+    return {};
+}
+
+Table read_table(const Answer& answer) {
+    const std::string asked = game_program() + " --options: ";
+    Table table;
+    if (!answer.failure.empty()) {
+        table.failure = answer.failure;
+        return table;
+    }
+    std::istringstream in(answer.out);
+    std::string wrong;
+    for (std::string line; wrong.empty() && std::getline(in, line);) {
+        if (!line.empty()) {
+            wrong = read_table_line(line, table);
+        }
+    }
+    for (const TableRow& row : table.rows) {
+        if (wrong.empty() && !row.group.empty() && !table.groups.contains(row.group)) {
+            wrong = "'" + row.group + "' has no rule";
+        }
+    }
+    if (answer.code != 0 || (wrong.empty() && table.rows.empty())) {
+        wrong = "exit " + std::to_string(answer.code) + ", and no table";
+    }
+    if (!wrong.empty()) {
+        table = Table{.failure = asked + wrong};
+    }
+    return table;
 }
 
 // ================================ devices ================================
@@ -589,7 +713,7 @@ Devices read_devices(const Answer& answer) {
 
 /// A device's part of the choice.
 void choose(Choice& choice, const Device& device) {
-    choice.gpu = device.name;
+    choice.set("--gpu", device.name);
     choice.icd = device.icd;
 }
 
@@ -597,13 +721,12 @@ void choose(Choice& choice, const Device& device) {
 /// would get: the driver that is pinned, and the client that is chosen.
 Command check_question(const std::string& game, const Choice& choice) {
     Choice device_only;
-    device_only.gpu = choice.gpu;
     device_only.icd = choice.icd;
     device_only.x11 = choice.x11;
     Command command = compose(game, device_only);
     command.words = {game, "--gpu", "check"};
-    if (!choice.gpu.empty()) {
-        command.words.push_back(choice.gpu);
+    if (const std::string gpu = choice.value("--gpu"); !gpu.empty()) {
+        command.words.push_back(gpu);
     }
     return command;
 }
@@ -736,42 +859,43 @@ struct Request {
 
 /// Takes one flag that has a value.
 void read_value(std::string_view flag, std::string_view value, Request& request) {
-    Choice& choice = request.choice;
-    if (flag == "--scenario") {
-        choice.mission = std::string{value};
-    } else if (flag == "--gpu") {
-        choice.gpu = std::string{value};
+    std::string word{value};
+    if (flag == "--gpu") {
         if (value.empty() || value == "list" || value == "check") {
             request.error = "--gpu wants a device's name; --list-gpus prints them";
         }
     } else if (flag == "--time-of-day") {
-        choice.time_of_day = std::string{value};
         if (value.empty()) {
             request.error = "--time-of-day wants a name; protekt-game --list-times prints them";
         }
-    } else if (!protekt::app::parse_number(value, choice.day_length) || choice.day_length == 0) {
-        request.error = "--day-length wants whole minutes, got '" + std::string{value} + "'";
+    } else if (flag == "--day-length") {
+        int minutes = 0;
+        if (!protekt::app::parse_number(value, minutes) || minutes == 0) {
+            request.error = "--day-length wants whole minutes, got '" + word + "'";
+        }
+        word = std::to_string(minutes);
+    }
+    request.choice.set(flag, word);
+    if (word.empty()) {
+        request.choice.words.pop_back(); // a mission that is none
     }
 }
 
 /// Takes one flag that stands alone.
 void read_switch(std::string_view flag, Request& request) {
-    Choice& choice = request.choice;
-    if (flag == "--alien" || flag == "--watch") {
-        if (choice.side != Side::Human) {
-            request.error = "--alien and --watch are one choice, and may be given once";
-        }
-        choice.side = flag == "--alien" ? Side::Alien : Side::Watch;
-    } else if (flag == "--fog" || flag == "--no-fog") {
-        if (choice.fog != Fog::Mission) {
-            request.error = "--fog and --no-fog are one choice, and may be given once";
-        }
-        choice.fog = flag == "--fog" ? Fog::On : Fog::Off;
-    } else if (flag == "--fullscreen") {
-        choice.fullscreen = true;
-    } else {
-        choice.x11 = true;
+    if (flag == "--x11") {
+        request.choice.x11 = true;
+        return;
     }
+    const cli::Row* row = cli::find_row(flag);
+    const std::string_view group = row == nullptr ? std::string_view{} : row->group;
+    for (const std::string_view other : cli::members(group)) {
+        if (!group.empty() && request.choice.find(other) != nullptr) {
+            const cli::Rule once{cli::Kind::AtMostOne, group, {}, cli::kOneChoice, ""};
+            request.error = cli::sentence(once, cli::members(group));
+        }
+    }
+    request.choice.set(flag, "");
 }
 
 Request read_words(std::span<char* const> words) {
@@ -811,9 +935,14 @@ Request read_words(std::span<char* const> words) {
     } else if (request.selected && !request.print) {
         request.error = "selections on the command line need --print; in the window they are made "
                         "in the window";
-    } else if (request.choice.side == Side::Watch && request.choice.mission.empty()) {
+    } else if (request.choice.find("--watch") != nullptr
+               && request.choice.find("--scenario") == nullptr) {
         request.error = "--watch watches a mission's scripts, and no --scenario was given";
     }
+    // One order of the words, whatever order they were given in.
+    std::ranges::sort(request.choice.words, {}, [](const Word& word) {
+        return protekt::app::find_option(kOptions, word.flag) - kOptions.data();
+    });
     return request;
 }
 
@@ -824,37 +953,40 @@ int print_command(Choice choice) {
     const auto unchecked = [](std::string_view flag, const std::string& why) {
         std::cerr << kName << flag << " is not checked: " << why << '\n';
     };
-    if (!choice.mission.empty()) {
-        fs::path wanted = fs::path{choice.mission}.lexically_normal();
+    const auto replace_mission = [&choice](const std::string& path) {
+        std::ranges::find(choice.words, "--scenario", &Word::flag)->value = path; // in its place
+    };
+    if (const std::string mission = choice.value("--scenario"); !mission.empty()) {
+        fs::path wanted = fs::path{mission}.lexically_normal();
         if (!wanted.has_filename()) {
             wanted = wanted.parent_path(); // `missions/easy/`
         }
         const Missions missions = find_missions();
-        const auto found = std::ranges::find_if(missions.list, [&](const Mission& mission) {
-            return fs::path{mission.path}.lexically_normal() == wanted
-                   || near(wanted) == mission.path;
+        const auto found = std::ranges::find_if(missions.list, [&](const Mission& one) {
+            return fs::path{one.path}.lexically_normal() == wanted || near(wanted) == one.path;
         });
         if (found != missions.list.end()) {
-            choice.mission = found->path;
+            replace_mission(found->path);
         } else if (!missions.failure.empty()) {
             unchecked("--scenario", missions.failure);
-            choice.mission = wanted.string();
+            replace_mission(wanted.string());
         } else {
-            std::cerr << kName << "no mission '" << choice.mission << "'; ";
+            std::cerr << kName << "no mission '" << mission << "'; ";
             if (missions.list.empty()) {
                 std::cerr << no_missions(missions);
             } else {
                 std::cerr << "there are:";
-                for (const Mission& mission : missions.list) {
-                    std::cerr << ' ' << mission.path;
+                for (const Mission& one : missions.list) {
+                    std::cerr << ' ' << one.path;
                 }
             }
             std::cerr << '\n';
             return 2;
         }
     }
-    if (!choice.time_of_day.empty() || choice.day_length != 0) {
-        const Times times = read_times(ask(times_question()));
+    if (choice.find("--time-of-day") != nullptr || choice.find("--day-length") != nullptr) {
+        const std::string source{kListTimes};
+        const Listing times = read_listing(source, ask(listing_question(source)));
         if (!times.failure.empty()) {
             unchecked("the light", times.failure);
         } else if (const std::string why = light_refusal(choice, times); !why.empty()) {
@@ -1138,46 +1270,107 @@ struct Scale {
 
 /// One row of the OPTIONS list: a name and the values it steps through, the first adding no flag.
 struct Option {
-    std::string_view name;
-    std::vector<std::string> values;
+    std::string name{};
+    std::vector<std::string> values{};
+    std::vector<Word> words{}; ///< what each value after the first adds to the line
     std::size_t at = 0;
     std::string off{};    ///< why it has nothing to step through, when it has not
     bool abreast = false; ///< all its values are on the row at once, the chosen one marked
+
+    /// What it adds to the line now, or null.
+    [[nodiscard]] const Word* chosen() const {
+        return at == 0 || at > words.size() ? nullptr : &words.at(at - 1);
+    }
+    void add(const std::string& value, const Word& word) {
+        values.push_back(value);
+        words.push_back(word);
+    }
 };
-enum OptionRow : std::uint8_t { kMode, kFog, kLight, kDay, kFull, kX11, kOptionRows };
 enum class Column : std::uint8_t { Missions, Devices, Options };
 
-/// The day lengths offered: a few, because the row is stepped through, and the longest there is.
-/// The command line takes any. None when the game did not say what it takes.
-std::vector<int> day_lengths(const Times& times) {
-    std::vector<int> days;
-    if (!times.failure.empty()) {
-        return days;
-    }
-    for (const int minutes : {1, 5, 10, 20, 30, 60, 120}) {
-        if (minutes >= times.shortest_day && minutes < times.longest_day) {
-            days.push_back(minutes);
-        }
-    }
-    days.push_back(times.longest_day);
-    return days;
+constexpr std::string_view kX11Row = "X11 CLIENT"; // no flag of the game's, so not in its table
+
+/// The rows of the table that have a column of their own.
+bool has_a_column(std::string_view flag) { return flag == "--scenario" || flag == "--gpu"; }
+
+/// `--time-of-day` as the name of a row.
+std::string row_name(std::string_view flag) {
+    std::string name{flag.substr(std::min(flag.find_first_not_of('-'), flag.size()))};
+    std::ranges::transform(name, name.begin(), [](char c) {
+        return c == '-' ? ' ' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    });
+    return name;
 }
 
-std::vector<Option> make_options(const Times& times, const std::vector<int>& days) {
-    std::vector<Option> options(kOptionRows);
-    options.at(kMode) = {.name = "MODE", .values = {"human", "alien", "watch"}, .abreast = true};
-    options.at(kFog) = {"FOG", {"the mission's", "on", "off"}};
-    options.at(kLight) = {"TIME OF DAY", {"the map's"}};
-    for (const std::string& name : times.names) {
-        options.at(kLight).values.push_back(plain(name));
+/// What is offered of `bounds`: a few, because the row is stepped through, and the most there is.
+/// The command line takes any.
+std::vector<int> steps_in(const Bounds& bounds) {
+    std::vector<int> steps;
+    for (const int step : {1, 5, 10, 20, 30, 60, 120}) {
+        if (step >= bounds.least && step < bounds.most) {
+            steps.push_back(step);
+        }
     }
-    options.at(kDay) = {"DAY LENGTH", {"the map's"}};
-    for (const int minutes : days) {
-        options.at(kDay).values.push_back(std::to_string(minutes) + " min");
+    steps.push_back(bounds.most);
+    return steps;
+}
+
+using Listings = std::map<std::string, Listing>; ///< by the words that ask for each
+
+/// The values of a row that takes one.
+void offer_values(const TableRow& row, const Listings& listings, Option& option) {
+    std::vector<std::string> values = row.values;
+    if (!row.values_from.empty()) {
+        const auto listing = listings.find(row.values_from);
+        if (listing == listings.end()) {
+            option.off = "asking protekt-game ...";
+            return;
+        }
+        values = listing->second.values_of(row.name);
+        option.off = plain(listing->second.failure);
     }
-    options.at(kLight).off = options.at(kDay).off = plain(times.failure);
-    options.at(kFull) = {"FULLSCREEN", {"off", "on"}};
-    options.at(kX11) = {"X11 CLIENT", {"off", "on"}};
+    if (const std::optional<Bounds> bounds = bounds_of(values); bounds.has_value()) {
+        for (const int step : steps_in(*bounds)) {
+            option.add(std::to_string(step) + (row.name == "--day-length" ? " min" : ""),
+                       {row.name, std::to_string(step)});
+        }
+    } else {
+        for (const std::string& value : values) {
+            option.add(plain(value), {row.name, value});
+        }
+    }
+    if (values.empty() && option.off.empty()) {
+        option.off = row.values_from.empty()
+                         ? "type it: " + row.name + " takes any"
+                         : "no value for " + row.name + " in " + plain(row.values_from);
+    }
+}
+
+/// The OPTIONS list: a row for each flag of the game's table, and for each group of them, and ours.
+std::vector<Option> make_options(const Table& table, const Listings& listings) {
+    std::vector<Option> options;
+    if (!table.failure.empty()) {
+        options.push_back({.name = "THE GAME'S", .values = {""}, .off = plain(table.failure)});
+    }
+    std::string group; // the one the last row is of
+    for (const TableRow& row : table.rows) {
+        if (has_a_column(row.name)) {
+            continue;
+        }
+        if (row.group.empty() || row.group != group) {
+            options.push_back({.name = row_name(row.group.empty() ? row.name : row.group),
+                               .values = {row.fallback},
+                               .abreast = !row.group.empty()
+                                          && table.groups.at(row.group) == cli::Kind::ExactlyOne});
+        }
+        group = row.group;
+        if (row.takes_value) {
+            offer_values(row, listings, options.back());
+        } else {
+            options.back().add(row.values.empty() ? "on" : row.values.front(), {row.name, ""});
+        }
+    }
+    options.push_back({.name = std::string{kX11Row}, .values = {"off", "on"}});
     return options;
 }
 
@@ -1234,25 +1427,48 @@ private:
         return device_row_ == 0 ? nullptr : &devices_.list.at(device_row_ - 1);
     }
 
+    /// The mission, then the rest in the table's order, the device where its row is there.
     [[nodiscard]] Choice choice() const {
         Choice choice;
         if (!missions_.list.empty()) {
-            choice.mission = missions_.list.at(mission_row_).path;
+            choice.set("--scenario", missions_.list.at(mission_row_).path);
         }
-        choice.side = static_cast<Side>(options_.at(kMode).at);
-        choice.fog = static_cast<Fog>(options_.at(kFog).at);
-        if (const Device* chosen = device(); chosen != nullptr) {
-            choose(choice, *chosen);
+        const Device* chosen = device();
+        for (const TableRow& row : table_.rows) {
+            if (row.name == "--gpu" && chosen != nullptr) {
+                choose(choice, *chosen);
+            }
+            for (const Option& option : options_) {
+                if (const Word* word = option.chosen(); word != nullptr && word->flag == row.name) {
+                    choice.set(word->flag, word->value);
+                }
+            }
         }
-        if (const std::size_t at = options_.at(kLight).at; at > 0) {
-            choice.time_of_day = times_.names.at(at - 1);
+        if (chosen != nullptr && choice.find("--gpu") == nullptr) {
+            choose(choice, *chosen); // there is no table to say where
         }
-        if (const std::size_t at = options_.at(kDay).at; at > 0) {
-            choice.day_length = days_.at(at - 1);
-        }
-        choice.fullscreen = options_.at(kFull).at == 1;
-        choice.x11 = options_.at(kX11).at == 1;
+        choice.x11 = x11();
         return choice;
+    }
+
+    [[nodiscard]] bool x11() const { return options_.back().at == 1; }
+
+    /// Makes the OPTIONS list again from what is known now, leaving what was chosen and where the
+    /// keys are.
+    void renew_options() {
+        const std::vector<Option> before = std::exchange(options_, make_options(table_, listings_));
+        std::size_t keys_on = 0;
+        for (std::size_t i = 0; i < options_.size(); ++i) {
+            Option& option = options_.at(i);
+            const auto old = std::ranges::find(before, option.name, &Option::name);
+            if (old != before.end()) {
+                option.at = old->at < option.values.size() ? old->at : 0;
+                keys_on = old - before.begin() == static_cast<std::ptrdiff_t>(option_row_)
+                              ? i
+                              : keys_on;
+            }
+        }
+        option_row_ = keys_on;
     }
 
     [[nodiscard]] Command command() const { return compose(game_program_, choice()); }
@@ -1281,13 +1497,23 @@ private:
             devices_ = read_devices(*answer);
             devices_asked_.reset();
         }
-        if (const Answer* answer = heard(times_asked_); answer != nullptr) {
-            times_ = read_times(*answer);
-            times_asked_.reset();
-            days_ = day_lengths(times_);
-            std::vector<Option> fresh = make_options(times_, days_);
-            for (const OptionRow row : {kLight, kDay}) {
-                options_.at(row) = std::move(fresh.at(row));
+        if (const Answer* answer = heard(table_asked_); answer != nullptr) {
+            table_ = read_table(*answer);
+            table_asked_.reset();
+            for (const TableRow& row : table_.rows) {
+                if (!has_a_column(row.name) && !row.values_from.empty()) {
+                    listings_asked_.try_emplace(row.values_from, listing_question(row.values_from));
+                }
+            }
+            renew_options();
+        }
+        for (auto asked = listings_asked_.begin(); asked != listings_asked_.end();) {
+            if (const Answer* answer = asked->second.poll(); answer != nullptr) {
+                listings_[asked->first] = read_listing(asked->first, *answer);
+                asked = listings_asked_.erase(asked);
+                renew_options();
+            } else {
+                ++asked;
             }
         }
         if (const Answer* answer = heard(check_asked_); answer != nullptr) {
@@ -1367,7 +1593,7 @@ private:
             launch();
             break;
         case SDLK_X:
-            options_.at(kX11).at ^= 1U;
+            options_.back().at ^= 1U;
             break;
         case SDLK_V:
             check_device();
@@ -1695,7 +1921,8 @@ private:
     void draw_options(const Box& column) const {
         const Box box = draw_heading(column, "OPTIONS", Column::Options);
         const int size = scale_.font(2);
-        const int height = box.h / static_cast<int>(options_.size());
+        constexpr std::size_t kRoomFor = 6; // fewer rows are no taller
+        const int height = box.h / static_cast<int>(std::max(kRoomFor, options_.size()));
         for (std::size_t i = 0; i < options_.size(); ++i) {
             const Option& option = options_.at(i);
             const int y = box.y + static_cast<int>(i) * height;
@@ -1712,7 +1939,7 @@ private:
                            box.w - scale_.px(238), kDim, option.off, 1);
                 continue;
             }
-            if (option.abreast) {
+            if (option.abreast && abreast_width(option, size) <= box.w - scale_.px(238)) {
                 draw_abreast(box.x + scale_.px(230), text_y, size, option, here);
                 continue;
             }
@@ -1721,6 +1948,14 @@ private:
             canvas_.text(box.x + scale_.px(230), text_y, size,
                          option.at == 0 && !here ? kDim : kInk, value);
         }
+    }
+
+    static int abreast_width(const Option& option, int size) {
+        std::size_t cells = 0;
+        for (const std::string& value : option.values) {
+            cells += value.size() + 2; // and the brackets
+        }
+        return static_cast<int>(cells) * kCell * size;
     }
 
     /// Every value of a row: the chosen one bright and in brackets, which point where the keys are
@@ -1749,13 +1984,12 @@ private:
         } else if (column_ == Column::Options && !options_.at(option_row_).off.empty()) {
             text = "Not to be had: " + options_.at(option_row_).off;
         } else if (nvidia_on_wayland()) {
-            text = options_.at(kX11).at == 1
-                       ? "X11 client: around NVIDIA's driver refusing Wayland."
-                       : "NVIDIA's driver may refuse this Wayland session: X = X11 client.";
+            text = x11() ? "X11 client: around NVIDIA's driver refusing Wayland."
+                         : "NVIDIA's driver may refuse this Wayland session: X = X11 client.";
         } else if (!missions_.list.empty() && !missions_.list.at(mission_row_).complaint.empty()) {
             text = "This mission is REFUSED: the game will not start it.";
         } else if (!missions_.list.empty() && !missions_.list.at(mission_row_).watchable
-                   && options_.at(kMode).at == static_cast<std::size_t>(Side::Watch)) {
+                   && choice().find("--watch") != nullptr) {
             text = "This mission scripts one side: the game will not watch it.";
         }
         draw_name(x, y, width, kInk, text);
@@ -1896,16 +2130,17 @@ private:
     // Asked side by side as the window opens; each is there until its answer has come.
     std::optional<MissionSearch> mission_search_{std::in_place};
     std::optional<Question> devices_asked_{devices_question()};
-    std::optional<Question> times_asked_{times_question()};
-    std::optional<Question> check_asked_{}; ///< the V key's
-    std::string checked_{};                 ///< the line of the last check, and what is to be shown
+    std::optional<Question> table_asked_{table_question()};
+    std::map<std::string, Question> listings_asked_{}; ///< those the table names, once it has come
+    std::optional<Question> check_asked_{};            ///< the V key's
+    std::string checked_{}; ///< the line of the last check, and what is to be shown
     std::vector<std::string> check_said_{};
 
     Missions missions_{};
     Devices devices_{.complaint = "asking protekt-game which there are ..."};
-    Times times_{.failure = "asking protekt-game ..."};
-    std::vector<int> days_ = day_lengths(times_);
-    std::vector<Option> options_ = make_options(times_, days_);
+    Table table_{.failure = "asking protekt-game ..."};
+    Listings listings_{};
+    std::vector<Option> options_ = make_options(table_, listings_); ///< the X11 client's row last
     std::string game_program_ = game_program();
     bool wayland_ = wayland_session();
 

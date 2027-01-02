@@ -290,7 +290,7 @@ endif()
 # protekt_render or sees PROTEKT_HAVE_WINDOW. Defined AFTER the render section because
 # PROTEKT_WINDOW is computed there -- wiring it earlier made the condition always false and silently
 # built a binary with no window in it, which `nm` showed.
-set(PROTEKT_APP_SOURCES src/app/cli.cpp src/app/dump.cpp src/app/load.cpp src/app/think_along.cpp src/app/side_manager.cpp src/app/script_reload.cpp src/app/situation_report.cpp src/app/scenario_toml.cpp src/app/mission.cpp src/app/mission_text.cpp src/app/doctrine.cpp src/app/objectives.cpp src/app/map_file.cpp src/app/map_edit.cpp src/app/fly_camera.cpp src/app/inspect.cpp src/app/afterlife.cpp src/app/order_gate.cpp src/app/watch.cpp src/app/map_editor.cpp src/app/map_draw.cpp src/app/audio.cpp src/app/audio_pipeline.cpp src/app/player_view.cpp src/app/game_presenter.cpp src/app/slow_frame.cpp src/app/game.cpp)
+set(PROTEKT_APP_SOURCES src/app/cli.cpp src/app/cli_schema.cpp src/app/dump.cpp src/app/load.cpp src/app/think_along.cpp src/app/side_manager.cpp src/app/script_reload.cpp src/app/situation_report.cpp src/app/scenario_toml.cpp src/app/mission.cpp src/app/mission_text.cpp src/app/doctrine.cpp src/app/objectives.cpp src/app/map_file.cpp src/app/map_edit.cpp src/app/fly_camera.cpp src/app/inspect.cpp src/app/afterlife.cpp src/app/order_gate.cpp src/app/watch.cpp src/app/map_editor.cpp src/app/map_draw.cpp src/app/audio.cpp src/app/audio_pipeline.cpp src/app/player_view.cpp src/app/game_presenter.cpp src/app/slow_frame.cpp src/app/game.cpp)
 if(PROTEKT_RENDER)
     list(APPEND PROTEKT_APP_SOURCES src/app/render.cpp)
 endif()
@@ -321,11 +321,11 @@ endif()
 
 # ================================ launcher ================================
 # G191: a window that composes a protekt-game command line. SDL3 AND NOTHING ELSE: it must come up on
-# the machine whose Vulkan does not, so it links no protekt library at all and compiles the three
-# small sources it shares (the version stamp, the seeded generator, a mission's prose) itself. It learns missions and devices
-# by RUNNING protekt-map and protekt-game. tests/test_launcher.cpp holds it to that.
+# the machine whose Vulkan does not, so it links no protekt library at all and compiles the four
+# small sources it shares (the version stamp, the seeded generator, a mission's prose, and G197's table of
+# flags) itself. It learns missions and devices by RUNNING protekt-map and protekt-game. tests/test_launcher.cpp holds it to that.
 if(SDL3_FOUND OR TARGET PkgConfig::SDL3)
-    add_executable(protekt-launcher src/launcher/main.cpp src/app/mission_text.cpp src/version.cpp src/rng.cpp)
+    add_executable(protekt-launcher src/launcher/main.cpp src/app/cli_schema.cpp src/app/mission_text.cpp src/version.cpp src/rng.cpp)
     target_include_directories(protekt-launcher PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${CMAKE_BINARY_DIR}/generated
@@ -516,6 +516,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_commander.cpp
         tests/test_cli.cpp
         tests/test_help.cpp
+        tests/test_cli_schema.cpp
         tests/test_args.cpp
         tests/test_fuzz_entry.cpp
         fuzz/replay_entry.cpp

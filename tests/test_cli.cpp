@@ -231,8 +231,9 @@ TEST(CliDoc, EveryFlagAParserAcceptsIsInTheDocumentAndNothingElseIs) {
     for (const auto& [binary, source] : parser_sources()) {
         std::set<std::string> accepted = accepted_flags(root / source);
         if (binary == "protekt-launcher") {
-            accepted.erase(
-                "--list-times"); // it says this to protekt-game, and takes it from nobody
+            // It says these to protekt-game, and takes them from nobody.
+            accepted.erase("--list-times");
+            accepted.erase("--options");
         }
         ASSERT_FALSE(accepted.empty()) << "found no flags in " << source << ": the scan is broken";
         everything.insert(accepted.begin(), accepted.end());

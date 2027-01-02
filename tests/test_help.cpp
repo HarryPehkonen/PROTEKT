@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -164,7 +165,8 @@ TEST(Help, TheHelpNamesEveryOptionTheParserAccepts) {
         }
         vocabulary.erase("--help");
         if (tool.name == "protekt-launcher") {
-            vocabulary.erase("--list-times"); // it says this to protekt-game (G192)
+            vocabulary.erase("--list-times"); // it says these to protekt-game (G192, G197)
+            vocabulary.erase("--options");
         }
         for (const std::string& option : vocabulary) {
             EXPECT_TRUE(names.contains(option))
@@ -222,6 +224,29 @@ TEST(Help, TheGameHelpSaysThatAlienAndWatchAreOneChoice) {
             << *entry;
     }
     EXPECT_EQ(watch - alien, 1) << "--watch is the entry after --alien:\n" << out;
+}
+
+// G197: the flags of a group stand together, and under the last of them is the group's rule.
+TEST(Help, TheGameHelpPutsTheRuleOfAGroupUnderItsFlags) {
+    const std::string out = run_tool(PROTEKT_GAME, {"--help"}).out;
+    std::vector<std::string> lines;
+    std::istringstream in{out};
+    for (std::string line; std::getline(in, line);) {
+        lines.push_back(line);
+    }
+    const auto at = [&](const std::string& flag) {
+        return std::find_if(lines.begin(), lines.end(), [&](const std::string& line) {
+            return line.starts_with("  " + flag + " ");
+        });
+    };
+    for (const auto& [first, last, rule] : std::vector<std::array<std::string, 3>>{
+             {"--alien", "--watch", "--alien and --watch are one choice, and may be given once"},
+             {"--fog", "--no-fog", "--fog and --no-fog contradict each other: give one"}}) {
+        ASSERT_EQ(at(last) - at(first), 1) << out;
+        ASSERT_LT(at(last) - lines.begin() + 1, std::ssize(lines));
+        const std::string under = *(at(last) + 1);
+        EXPECT_EQ(under.substr(under.find_first_not_of(' ')), rule);
+    }
 }
 
 } // namespace

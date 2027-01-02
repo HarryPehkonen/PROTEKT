@@ -219,6 +219,11 @@ TEST_F(Launcher, ASelectionTheGameWouldRefuseIsRefusedHere) {
         EXPECT_EQ(r.out, "") << words;
         EXPECT_FALSE(r.err.empty()) << words;
     }
+    // G197: in the words of the table, with every flag of the group.
+    EXPECT_EQ(launcher("--print --watch --alien --scenario missions/contest").err,
+              "protekt-launcher: --alien and --watch are one choice, and may be given once\n");
+    EXPECT_EQ(launcher("--print --no-fog --no-fog").err,
+              "protekt-launcher: --fog and --no-fog are one choice, and may be given once\n");
     const Ran r = launcher("--watch --scenario missions/contest");
     EXPECT_EQ(r.code, 2) << "in the window the choices are made in the window";
     EXPECT_TRUE(has(r.err, "--print")) << r.err;
@@ -494,10 +499,12 @@ protected:
     }
 
     /// A game that answers what it is asked: `times` and `check` are shell, run for those two.
-    void game_that(const std::string& times, const std::string& check = "exit 9") const {
-        program("protekt-game", "case \"$1 $2\" in\n'--list-times '*) " + times
-                                    + ";;\n'--gpu list')\n" + std::string(kLaptop)
-                                    + ";;\n'--gpu check') " + check
+    /// Its table of options is the real game's, or `table`.
+    void game_that(const std::string& times, const std::string& check = "exit 9",
+                   const std::string& table = "'" PROTEKT_GAME "' --options") const {
+        program("protekt-game", "case \"$1 $2\" in\n'--options '*) " + table
+                                    + "\n;;\n'--list-times '*) " + times + ";;\n'--gpu list')\n"
+                                    + std::string(kLaptop) + ";;\n'--gpu check') " + check
                                     + ";;\n*) echo \"played: $*\" >&2;;\nesac\n");
     }
     void one_mission() const {
@@ -557,6 +564,132 @@ TEST_F(LauncherWindow, TheModeRowShowsItsThreeValuesAndMarksTheOneChosen) {
             EXPECT_EQ(has(screen, flag), flags.at(i) == flag) << i << ": " << screen;
         }
     }
+}
+
+/// The lines under the heading of the OPTIONS list on a screen, down to its last row.
+std::vector<std::string> option_rows(const std::string& screen) {
+    std::vector<std::string> rows;
+    bool under = false;
+    for (const std::string& line : lines_with(screen, "")) {
+        if (under) {
+            rows.push_back(line);
+        }
+        under = (under || has(line, "OPTIONS")) && !has(line, "X11 CLIENT");
+    }
+    return rows;
+}
+
+/// A line of `protekt-game --options`, as a shell writes it.
+std::string table_line(const std::string& fields) { return "echo '" + fields + "';"; }
+
+/// G197: the panel is the game's table, whatever is in it: nothing is missing, nothing is added but
+/// the X11 client, and a flag that joins a group is a value of its row.
+TEST_F(LauncherWindow, ThePanelListsExactlyTheRowsOfTheTable) {
+    one_mission();
+    game_that(kTimes, "exit 9",
+              table_line("--scenario\tyes\tfrom protekt-map missions\t-\tnone\tx")
+                  + table_line("--north\tno\tup\tway\tstill\tx")
+                  + table_line("--south\tno\tdown\tway\tstill\tx")
+                  + table_line("--west\tno\tleft\tway\tstill\tx")
+                  + table_line("--tea-time\tyes\tfive,six\t-\tnever\tx")
+                  + table_line("--loud\tno\ton\t-\toff\tx") + table_line("")
+                  + table_line("at_most_one\tway\t--north,--south,--west\tone way"));
+    const Played p
+        = play("until:TEA TIME;until:duel;show;tab;tab;right;right;right;down;right;right;"
+               "down;right;wait:1500;show");
+    EXPECT_EQ(p.code, 0) << p.err;
+    ASSERT_EQ(p.screens.size(), 2U);
+    const std::vector<std::string> rows = option_rows(p.screens.front());
+    const std::vector<std::string> wanted{"WAY", "TEA TIME", "LOUD", "X11 CLIENT"};
+    std::string seen;
+    for (const std::string& name : wanted) {
+        EXPECT_EQ(lines_with(p.screens.front(), name).size(), 1U) << name << p.screens.front();
+    }
+    for (const std::string& line : rows) {
+        seen += std::any_of(wanted.begin(), wanted.end(),
+                            [&](const std::string& name) { return has(line, name); })
+                    ? "r"
+                    : "";
+    }
+    EXPECT_EQ(seen, "rrrr") << p.screens.front();
+    for (const char* ours : {"MODE", "FOG", "TIME OF DAY", "DAY LENGTH", "FULLSCREEN"}) {
+        EXPECT_FALSE(has(p.screens.front(), ours)) << "no list of its own: " << ours;
+    }
+    EXPECT_TRUE(has(p.screens.back(), "--scenario missions/duel --west --tea-time six --loud"))
+        << p.screens.back();
+}
+
+/// With the game's own table: its rows, in its order.
+TEST_F(LauncherWindow, TheGamesTableIsTheSixRowsThereWere) {
+    one_mission();
+    game_that(kTimes);
+    const Played p = play("until:TIME OF DAY  the map's;until:duel;show");
+    ASSERT_EQ(p.screens.size(), 1U) << p.err;
+    const std::string& screen = p.screens.front();
+    std::size_t last = 0;
+    for (const char* name :
+         {"MODE", "FOG", "TIME OF DAY", "DAY LENGTH", "FULLSCREEN", "X11 CLIENT"}) {
+        const std::size_t at = screen.find(name);
+        ASSERT_NE(at, std::string::npos) << name << " in\n" << screen;
+        EXPECT_GT(at, last) << name << " in\n" << screen;
+        last = at;
+    }
+    const std::string source = slurp(fs::path(PROTEKT_SOURCE_DIR) / "src/launcher/main.cpp");
+    for (const char* copy : {"\"human\"", "\"alien\"", "\"watch\"", "the mission's", "the map's"}) {
+        EXPECT_FALSE(has(source, copy)) << "a copy of " << copy;
+    }
+}
+
+/// A table that cannot be read is no table: the list is off and says why, and the rest goes on.
+TEST_F(LauncherWindow, WithNoTableThePanelIsOffAndSaysWhy) {
+    one_mission();
+    const std::string row = table_line("--loud\tno\ton\t-\toff\tx");
+    for (const auto& [table, why] : std::vector<std::pair<std::string, std::string>>{
+             {"exit 2", "--options: exit 2, and no table"},
+             {"true", "--options: exit 0, and no table"},
+             {row + table_line("whichever\tx\t--loud\tno"), "'whichever' is no kind of rule"},
+             {table_line("--loud\tno"), "--loud has not 6 fields"},
+             {table_line("--loud\tno\ton\tnoise\toff\tx"), "'noise' has no rule"}}) {
+        game_that(kTimes, "exit 9", table);
+        const Played p
+            = play("until:NVK GP106;until:--options: ;until:duel;tab;tab;right;wait:300;show;x;"
+                   "wait:1500;show;enter;wait:500");
+        EXPECT_EQ(p.code, 0) << p.err;
+        ASSERT_EQ(p.screens.size(), 2U);
+        EXPECT_TRUE(has(p.screens.front(), why)) << why << " in\n" << p.screens.front();
+        EXPECT_FALSE(has(p.screens.front(), "LOUD")) << p.screens.front();
+        EXPECT_TRUE(has(p.screens.back(), "SDL_VIDEO_DRIVER=x11")) << p.screens.back();
+        EXPECT_TRUE(has(p.err, "played: --scenario missions/duel")) << p.err;
+    }
+}
+
+/// A row may leave its values to a listing (G203's `--list-kinds` will be one). One that lists none
+/// is no row to step through.
+TEST_F(LauncherWindow, ARowWhoseListIsEmptyIsOffAndSaysWhoWasAsked) {
+    one_mission();
+    const std::string table = table_line("--hull\tyes\tfrom --list-kinds\t-\tnone\tx")
+                              + table_line("--dusk\tyes\tfrom --list-times\t-\tnone\tx");
+    game_that("echo '--tea four'", "exit 9", table);
+    std::string game = slurp(root_ / "protekt-game");
+    const std::string from = "case \"$1 $2\" in\n";
+    const auto with_kinds = [&](const std::string& answer) {
+        std::string body = game.substr(game.find('\n') + 1);
+        body.replace(body.find(from), from.size(), from + "'--list-kinds '*) " + answer + ";;\n");
+        program("protekt-game", body);
+    };
+    with_kinds("true");
+    const Played none = play("until:no list;until:duel;tab;tab;right;wait:1000;show");
+    ASSERT_EQ(none.screens.size(), 1U) << none.err;
+    EXPECT_TRUE(has(none.screens.front(), "--list-kinds: exit 0, and no list"))
+        << none.screens.front();
+    EXPECT_FALSE(has(none.screens.front(), "--hull ")) << none.screens.front();
+    EXPECT_TRUE(has(none.screens.front(), "no value for --dusk in --list-times"))
+        << none.screens.front();
+
+    with_kinds("echo '--hull tank'; echo '--hull bike'");
+    const Played two = play("until:HULL  none;until:duel;tab;tab;right;right;wait:1500;show");
+    ASSERT_EQ(two.screens.size(), 1U) << two.err;
+    EXPECT_TRUE(has(two.screens.front(), "--hull bike")) << two.screens.front();
 }
 
 TEST_F(LauncherWindow, WithNoListOfTimesTheRowsAreOffAndSayWhy) {
@@ -666,7 +799,7 @@ TEST_F(LauncherWindow, ListingsThatHangDoNotHoldTheWindowOrALaunch) {
     fs::create_directories(root_ / "missions/m");
     program("protekt-map", "sleep 5");
     program("protekt-game",
-            "case \"$1\" in --list-times|--gpu) sleep 5;; esac; echo \"played: $*\" >&2");
+            "case \"$1\" in --options|--list-times|--gpu) sleep 5;; esac; echo \"played: $*\" >&2");
     const auto began = std::chrono::steady_clock::now();
     const Played p
         = play("show;until:the missions are not known;until:protekt-game did not answer;show;enter;"

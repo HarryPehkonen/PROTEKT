@@ -945,6 +945,7 @@ Then any of:
 # there, which missions, and can this one be watched (and which layouts has it)
 ./build/protekt-game --gpu check
 ./build/protekt-game --list-times
+./build/protekt-game --options          # the flags the launcher offers, and which exclude which (G197)
 ./build/protekt-map missions
 ./build/protekt-map check missions/contest
 

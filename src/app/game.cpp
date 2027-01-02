@@ -24,6 +24,7 @@
 #include "protekt/app/args.hpp"
 #include "protekt/app/audio.hpp"
 #include "protekt/app/audio_pipeline.hpp"
+#include "protekt/app/cli_schema.hpp"
 #include "protekt/app/dump.hpp"
 #include "protekt/app/game_presenter.hpp"
 #include "protekt/app/help.hpp"
@@ -89,8 +90,12 @@ struct Options {
     std::uint32_t ticks_per_frame{1};
     std::string capture{};
     std::string gpu{};
-    bool gpu_check{false};  ///< G192 `--gpu check [NAME]`: `gpu` is the device to try
-    bool list_times{false}; ///< G192 `--list-times`
+    bool gpu_check{false};    ///< G192 `--gpu check [NAME]`: `gpu` is the device to try
+    bool list_times{false};   ///< G192 `--list-times`
+    bool list_options{false}; ///< G197 `--options`
+    /// G197: the flags that were given, for the rules about flags given together. One whose value
+    /// is empty is as good as not given.
+    std::vector<std::string_view> given{};
     bool headless{false};
     /// Holds W for the whole run. For verifying that the world moves under the hull on a machine
     /// with no keyboard -- the window itself needs a pair of hands.
@@ -346,24 +351,22 @@ bool parse_key_name(std::string_view name, std::int32_t& scancode, bool& ctrl) {
 }
 
 /// The vocabulary (G28): `--help` prints it and `parse_args` refuses any word not in it, so an
-/// option the parser takes is an option the help names. FRAME is 1-based throughout.
-constexpr std::array<OptionSpec, 52> kGameOptions{{
+/// option the parser takes is an option the help names. FRAME is 1-based throughout. An entry that
+/// other programs need too is in the table of `cli_schema.hpp` (G197).
+constexpr std::array<OptionSpec, 53> kGameOptions{{
     {"--seed", "N", "the world's seed (default 42; a --mapfile's own seed unless this is given)"},
     {"--mapfile", "FILE", "play on this map document (make one with protekt-map)"},
-    {"--time-of-day", "NAME",
-     "look at the map at dawn|morning|noon|afternoon|dusk|night instead of its own (never saved)"},
-    {"--day-length", "MINUTES",
-     "let the day pass: MINUTES of play (1..1440) for midnight to midnight, starting from the "
-     "map's time of day or --time-of-day (default: the map's day_length_minutes, 0 = fixed)"},
+    cli::help_entry("--time-of-day"),
+    cli::help_entry("--day-length"),
     {"--list-times", "",
      "G192: print every --time-of-day there is, in order, and the least and the greatest "
      "--day-length, a line each, and exit"},
-    {"--scenario", "FILE",
-     "play the composition in this TOML file instead of the built-in one (make a template with "
-     "protekt-map scenario --out FILE). A [script] in it is the side you are NOT driving; a "
-     "wave's to = \"enemy\" is the side its script is against. G161: a DIRECTORY is a mission: its "
-     "map.map is the ground (so no --mapfile), its plan is active.toml, else the one .toml in "
-     "scenarios/; a [doctrine.SIDE] in its mission.toml gives a scripted side a manager (G176)"},
+    {"--options", "",
+     "G197: print the flags protekt-launcher offers, a line each with tabs between name, whether "
+     "it "
+     "takes a value, values, group, default and description; then the rules about flags given "
+     "together; and exit"},
+    cli::help_entry("--scenario"),
     {"--load", "FILE",
      "G149: play on from a dump (the P key's file): its commands are replayed to its tick first, "
      "with a line of progress; one saved by another build warns and plays anyway. The file carries "
@@ -380,21 +383,10 @@ constexpr std::array<OptionSpec, 52> kGameOptions{{
     {"--script-trace", "FILE",
      "G90: one plain line per script wave/hold/economy thing per think, saying what it waits for "
      "(- is stderr; costs about one short line per thing per 30 ticks, nothing when off)"},
-    {"--fog", "",
-     "G86: fog of war ON (the default since G116): you see only what your units' radars reach; "
-     "forces it on over a scenario's [fog] enabled = false"},
-    {"--no-fog", "",
-     "G116: fog of war OFF for this battle: every enemy is seen and known, as before G86 (the "
-     "scenario's [fog] enabled = false, from the command line)"},
-    // G196: one choice, so nothing goes between these two. Human is the default and has no flag.
-    {"--alien", "",
-     "(one of: human, alien, watch -- one only; the choice is the side you drive, or none) "
-     "play the alien side: names, build lists and kit follow; its own units, base and "
-     "script if the scenario names the sides (neither flag: human)"},
-    {"--watch", "",
-     "(one of: human, alien, watch -- one only; the choice is the side you drive, or none) "
-     "G98: watch --scenario's [script.alien] and [script.human] fight each other: no orders, no "
-     "fog for you, a free camera (WASD, Q/E, Shift, mouse; Esc leaves); G176: P writes a dump"},
+    cli::help_entry("--fog"),
+    cli::help_entry("--no-fog"),
+    cli::help_entry("--alien"),
+    cli::help_entry("--watch"),
     {"--edit", "",
      "start in the map editor on --mapfile (F12 saves and plays, Esc discards and plays)"},
     {"--inspect", "",
@@ -410,12 +402,9 @@ constexpr std::array<OptionSpec, 52> kGameOptions{{
     {"--frames", "N", "run exactly N frames, unpaced (default 0: until the window closes)"},
     {"--width", "N", "window or frame width in pixels (default 1280)"},
     {"--height", "N", "window or frame height in pixels (default 720)"},
-    {"--fullscreen", "", "start in full screen"},
+    cli::help_entry("--fullscreen"),
     {"--ticks-per-frame", "N", "sim ticks per frame (default 1)"},
-    {"--gpu", "NAME|list|check [NAME]",
-     "the Vulkan device, by name: its driver is chosen first (list shows them; your "
-     "VK_ICD_FILENAMES wins; no such device is an error). check says whether that device, or the "
-     "one a run with no --gpu gets, can present here: it opens a hidden window, and no game"},
+    cli::help_entry("--gpu"),
     {"--capture", "FILE", "write the last frame as a binary PPM"},
     {"--no-fxaa", "", "edge smoothing off"},
     {"--no-radar", "", "no radar"},
@@ -493,7 +482,8 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             options.help = true;
             return 0;
         }
-        if (find_option(kGameOptions, arg) == nullptr) {
+        const OptionSpec* spec = find_option(kGameOptions, arg);
+        if (spec == nullptr) {
             err << "protekt-game: unknown option '" << arg << "'\n";
             return 2;
         }
@@ -613,6 +603,8 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             }
         } else if (arg == "--list-times") {
             options.list_times = true;
+        } else if (arg == "--options") {
+            options.list_options = true;
         } else if (arg == "--day-length") {
             if (!next(value)) {
                 return 2;
@@ -700,10 +692,6 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             options.script_trace = std::string(value);
         } else if (arg == "--fog" || arg == "--no-fog") {
             (arg == "--fog" ? options.fog : options.no_fog) = true;
-            if (options.fog && options.no_fog) {
-                err << "protekt-game: --fog and --no-fog contradict each other: give one\n";
-                return 2;
-            }
         } else if (arg == "--watch-script") {
             options.watch_script = true;
         } else if (arg == "--mapfile") {
@@ -793,6 +781,15 @@ int parse_args(std::span<const std::string_view> args, Options& options, std::os
             options.gpu = std::string(value);
         } else {
             err << "protekt-game: unknown option '" << arg << "'\n";
+            return 2;
+        }
+        std::erase(options.given, arg); // the last value is the one that counts
+        if (spec->operands.empty() || !value.empty()) {
+            options.given.push_back(arg);
+        }
+        if (const std::string refusal = cli::group_conflict("fog", options.given);
+            !refusal.empty()) {
+            err << "protekt-game: " << refusal << '\n';
             return 2;
         }
     }
@@ -2222,40 +2219,11 @@ std::string mission_refusal(const Options& options, const std::string& why) {
            + (std::filesystem::path(options.mission) / "mission.toml").string() + ": " + why + "\n";
 }
 
-/// The flags a `--watch` does not take, each with why, and whether it was given.
-std::array<std::pair<bool, std::string_view>, 5> not_in_a_watch(const Options& options) {
-    return {{{options.edit, "--edit"},
-             {options.afterlife, "--afterlife (nobody is driven in a watch, so no seat can die)"},
-             {options.inspect, "--inspect (a watch already sees every unit, with no fog for you)"},
-             {options.alien, "--alien (nobody is driven in a watch: [script.human] is the player "
-                             "side's, [script.alien] the enemy's)"},
-             {!options.script_trace.empty(), "--script-trace"}}};
-}
-
-/// G149: the flag given beside `--load` that says what the dump says already, or empty.
-std::string_view load_conflict(const Options& options) {
-    const std::array<std::pair<bool, std::string_view>, 10> carried
-        = {{{options.seed_given, "--seed"},
-            {!options.mapfile.empty(), "--mapfile"},
-            {!options.scenario.empty(), "--scenario"},
-            {!options.layout.empty(), "--layout"},
-            {options.alien, "--alien"},
-            {options.fog, "--fog"},
-            {options.no_fog, "--no-fog"},
-            {options.edit, "--edit"},
-            {options.watch, "--watch"},
-            {options.watch_script, "--watch-script"}}};
-    const auto* const given
-        = std::find_if(carried.begin(), carried.end(), [](const auto& flag) { return flag.first; });
-    return given == carried.end() ? std::string_view{} : given->second;
-}
-
 /// G149: reads the `--load` dump into `options` (its seed, side and layout are the battle's) and
 /// returns it; nothing, the reason on `err`, when it cannot be.
 std::optional<Dump> read_save(Options& options, std::ostream& err) {
-    if (const std::string_view flag = load_conflict(options); !flag.empty()) {
-        err << "protekt-game: --load takes no " << flag
-            << ": the dump carries its own map, scenario, seed, side and fog\n";
+    if (const std::string refusal = cli::group_conflict("load", options.given); !refusal.empty()) {
+        err << "protekt-game: " << refusal << '\n';
         return std::nullopt;
     }
     std::string text;
@@ -2275,12 +2243,13 @@ std::optional<Dump> read_save(Options& options, std::ostream& err) {
     options.alien = dump->alien;
     options.layout = dump->layout;
     if (dump->watch) { // G176: a watch goes on as a watch
-        for (const auto& [given, flag] : not_in_a_watch(options)) {
-            if (given) {
-                err << "protekt-game: --load " << options.load
-                    << " is a watch's dump, and --watch takes no " << flag << '\n';
-                return std::nullopt;
-            }
+        options.given.emplace_back("--watch");
+        constexpr bool kWithWhy = false;
+        if (const std::string refusal = cli::group_conflict("mode", options.given, kWithWhy);
+            !refusal.empty()) {
+            err << "protekt-game: --load " << options.load << " is a watch's dump, and " << refusal
+                << '\n';
+            return std::nullopt;
         }
         options.watch = true;
     }
@@ -2342,7 +2311,11 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
         return code;
     }
     if (options.help) {
-        print_help(out, kGameHelp);
+        HelpPage page = kGameHelp;
+        std::vector<std::string> rules;
+        const std::vector<OptionSpec> entries = cli::with_group_rules(page.options, rules);
+        page.options = entries;
+        print_help(out, page);
         out << "\nKeys on what you see (README.md has them all):\n" << look_keys_help("  ");
         // G124: THE STANCE TABLE, from the one table the parser reads (`sim::kPostures`).
         out << "\nStances (a --scenario file's `stance` key, in [human] / [alien] or a group; "
@@ -2354,6 +2327,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
     if (options.list_times) { // G192: each line but the last is an argument to paste
         out << time_names("--time-of-day ", "\n") << "\n--day-length " << kMinDayLengthMinutes
             << ".." << game::kMaxDayLengthMinutes << '\n';
+        return 0;
+    }
+    if (options.list_options) { // G197: what the launcher builds its panel from
+        cli::print_options(out);
         return 0;
     }
     if (const std::optional<int> code = answer_from_the_build(options, out, err);
@@ -2415,13 +2392,10 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             err << "protekt-game: --scenario " << options.scenario << ": " << refusal << "\n";
             return 2;
         }
-        for (const auto& [given, name] : not_in_a_watch(options)) {
-            if (given) {
-                err << "protekt-game: --watch takes no " << name
-                    << ": a watch has no one to drive and two commanders to report on\n";
-                return 2;
-            }
-        }
+    }
+    if (const std::string refusal = cli::group_conflict("mode", options.given); !refusal.empty()) {
+        err << "protekt-game: " << refusal << '\n';
+        return 2;
     }
     // The edit mode edits a FILE and saves to it, so it needs one; there is no new-map verb here
     // (`protekt-map gen` makes one).
@@ -2482,8 +2456,9 @@ int run_game_cli(std::span<const std::string_view> args, std::ostream& out, std:
             return 0;
         }
         shape_checked = true;
-        if (options.headless && options.fullscreen) {
-            err << "protekt-game: --fullscreen needs a window; --headless has none\n";
+        if (const std::string refusal = cli::group_conflict("window", options.given);
+            !refusal.empty()) {
+            err << "protekt-game: " << refusal << '\n';
             return 2;
         }
         if (options.frames == 0 && !extra) { // (G150: hands from outside can quit a windowless run)
