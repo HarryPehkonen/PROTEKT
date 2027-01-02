@@ -16,6 +16,14 @@ float clamp_gain(float gain) noexcept {
 
 float clamp_pan(float pan) noexcept { return !(pan > -1.0F) ? -1.0F : std::min(pan, 1.0F); }
 
+/// How loud a voice is in each ear: equal power, a quarter turn swept by the pan. 0 turns is hard
+/// left (all cosine), 0.25 hard right.
+std::array<float, 2> ears_of(const Voice& voice) noexcept {
+    const float swept = (clamp_pan(voice.pan) + 1.0F) * 0.125F;
+    const float gain = clamp_gain(voice.gain);
+    return {gain * sine_turns(0.25F - swept), gain * sine_turns(swept)};
+}
+
 /// Every kind, made once. A function-local static: built on first use, safely, and never again.
 const std::array<std::vector<float>, kSoundKindCount>& sound_table() {
     static const std::array<std::vector<float>, kSoundKindCount> table = [] {
@@ -55,13 +63,47 @@ void Timeline::add(std::span<const float> stereo) {
 }
 
 std::vector<float> Timeline::take(std::size_t frames) {
+    const bool looping = std::max(loop_level_[0], loop_level_[1]) > 0.0F
+                         || std::max(loop_target_[0], loop_target_[1]) > 0.0F;
     const std::size_t n = std::min(frames * 2, pending_.size());
     std::vector<float> out(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(n));
+    if (looping) {
+        out.resize(frames * 2, 0.0F);
+        add_loop(out);
+    }
     pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(n));
     for (float& s : out) {
         s = soften(s);
     }
     return out;
+}
+
+void Timeline::loop(std::span<const Voice> voices) noexcept {
+    loop_target_ = {};
+    for (const Voice& voice : voices) {
+        const std::array<float, 2> ears = ears_of(voice);
+        loop_target_[0] = std::min(loop_target_[0] + ears[0], 1.0F);
+        loop_target_[1] = std::min(loop_target_[1] + ears[1], 1.0F);
+        loop_kind_ = voice.kind;
+    }
+}
+
+bool Timeline::sounding() const noexcept {
+    return !pending_.empty() || std::max(loop_level_[0], loop_level_[1]) > 0.0F
+           || std::max(loop_target_[0], loop_target_[1]) > 0.0F;
+}
+
+void Timeline::add_loop(std::span<float> stereo) {
+    constexpr float kStep = 1.0F / (kLoopRampSeconds * static_cast<float>(kSampleRate));
+    const std::vector<float>& sound = sound_table().at(static_cast<std::size_t>(loop_kind_));
+    for (std::size_t i = 0; i + 1 < stereo.size(); i += 2) {
+        for (std::size_t ear = 0; ear < 2; ++ear) {
+            float& level = loop_level_.at(ear);
+            level += std::clamp(loop_target_.at(ear) - level, -kStep, kStep);
+            stereo[i + ear] += sound[loop_at_] * level;
+        }
+        loop_at_ = loop_at_ + 1 < sound.size() ? loop_at_ + 1 : 0;
+    }
 }
 
 std::size_t frames_to_play(std::span<const Voice> voices, int sample_rate) noexcept {
@@ -86,11 +128,7 @@ std::vector<float> mix(std::span<const Voice> voices, std::size_t frames,
         if (sample_rate != kSampleRate && cache[slot].empty()) {
             cache[slot] = synthesise(voice.kind, sample_rate);
         }
-        // A quarter turn swept by the pan: 0 turns is hard left (all cosine), 0.25 hard right.
-        const float swept = (clamp_pan(voice.pan) + 1.0F) * 0.125F;
-        const float gain = clamp_gain(voice.gain);
-        const float left = gain * sine_turns(0.25F - swept);
-        const float right = gain * sine_turns(swept);
+        const auto [left, right] = ears_of(voice);
         const std::vector<float>& samples
             = sample_rate == kSampleRate ? sound_table().at(slot) : cache.at(slot);
         const std::size_t n = std::min(samples.size(), frames);

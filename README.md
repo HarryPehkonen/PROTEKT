@@ -405,6 +405,17 @@ the patient, fading to nothing seven metres away. It is brightest at night, and 
 beams light the ground at once (the nearest two; every beam glows). How bright, wide, white and far-reaching
 it is are the `kRepairBeam...` constants in `include/protekt/game/scene.hpp`. Presentation only.
 
+**The weld has a source, a flicker and a sound** (2027-01-02; Harri: "I like that there's light, but I feel
+like something is missing"). A small white-hot NOZZLE burns where the beam leaves the truck's skin, and a
+wider one where it meets the patient. They and the beam FLICKER like an arc, a few times a second: the
+flicker comes from the battle's seed and its tick, so the same battle flickers the same way twice and a paused
+one holds still. While a truck mends, a weld BUZZES AND CRACKLES: it loops for as long as the repair lasts,
+fades with distance to nothing at 50 metres, and comes from the truck's side. A pause silences it, and so does
+`--no-sound`, which changes nothing you see. The sound is synthesised, like every other in the game.
+How big and bright the two ends are is `kRepairNozzle` and `kRepairBloom` in `include/protekt/game/scene.hpp`;
+how loud the weld is and how far it carries are `kWeldGain` and `kWeldEarshotTiles` in `sounds.hpp`.
+Presentation only.
+
 **Smoke is round, puffs roll, and there are motes in the air** (2026-11-06; Harri: "I would eventually
 like particles floating in the air for effect", and, of the eight-sided puff, "It's not what I had in
 mind"). A puff of the explosion and of a wreck's smoke is now an ICOSPHERE (20 equal triangles, 12
@@ -929,6 +940,8 @@ What you hear:
   nothing else.
 - **something dying** — a roar. Yours is at full volume; anyone else's is quieter with distance and
   placed like a gun, and carries 90 tiles where a shot carries 60.
+- **a repair going on** — an arc's buzz and crackle, for as long as the truck is mending, quieter with
+  distance, from the truck's side, and gone at 25 tiles.
 
 What you do not hear: **anything beyond earshot — not quiet, not there.** It is the radar's promise
 made to the ears: a battle you cannot perceive must not be audible, or the ears become a map of

@@ -7,6 +7,7 @@
 
 #include "protekt/game/kick.hpp"
 #include "protekt/game/scene.hpp"
+#include "protekt/sim/sim.hpp"
 #include "protekt/sim/spec.hpp"
 
 namespace protekt::game {
@@ -159,6 +160,23 @@ std::vector<Voice> sounds_for(std::span<const sim::BattleEvent> events, const Li
                              voices);
             break;
         }
+        }
+    }
+    return voices;
+}
+
+std::vector<Voice> weld_voices(const sim::Sim& sim, const Listener& listener) {
+    std::vector<Voice> voices;
+    std::vector<sim::UnitId> heard;
+    for (const RepairLink& link : repair_links(sim)) {
+        if (std::ranges::find(heard, link.truck) != heard.end()) {
+            continue;
+        }
+        heard.push_back(link.truck);
+        const sim::Unit* truck = sim.find(link.truck);
+        if (truck != nullptr
+            && positioned(SoundKind::Weld, listener, *truck, kWeldEarshotTiles, voices)) {
+            voices.back().gain *= kWeldGain;
         }
     }
     return voices;

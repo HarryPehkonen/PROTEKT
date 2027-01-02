@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <span>
 #include <vector>
@@ -33,8 +34,9 @@ struct Voice {
                                      int sample_rate = kSampleRate) noexcept;
 
 /// Makes every sound once, now, so that the first shot of a battle costs the same as the hundredth.
-/// `mix` at the default rate reads these tables and never synthesises: they are 1.68 s of mono at
-/// 48 kHz, about 320 KB for all five kinds. Safe to call again and from any thread.
+/// `mix` at the default rate reads these tables and never synthesises: they are 3.84 s of mono at
+/// 48 kHz, about 740 KB for all seven kinds (the weld's two seconds are half of it). Safe to call
+/// again and from any thread.
 void prepare_sounds();
 
 /// THE SOUNDS THAT ARE PLAYING, as one stretch of stereo that the device is fed from.
@@ -53,11 +55,29 @@ public:
     /// The next `frames` frames (fewer if less is waiting), removed. Where overlapping sounds sum
     /// past 0.8 they are rounded off smoothly toward 1; nothing below 0.8 is touched, and nothing
     /// ever leaves [-1, 1].
+    /// While a loop is sounding it is always all `frames`: a loop has no end to run out at.
     [[nodiscard]] std::vector<float> take(std::size_t frames);
     [[nodiscard]] std::size_t pending_frames() const noexcept { return pending_.size() / 2; }
 
+    /// G202: THE LOOP. From the next frame taken, `voices` (all of one kind) go round and round
+    /// under everything `add`ed, until the next call says otherwise; none of them ends it. It is a
+    /// LEVEL and not an event, so it is safe to say the same thing every frame. Each ear's level
+    /// is the sum of the voices' (`mix`'s equal-power pan), at most 1, and moves to a new one over
+    /// `kLoopRampSeconds`, so a truck driving past, or a weld that stops, never clicks.
+    void loop(std::span<const Voice> voices) noexcept;
+    /// Whether `take` still has anything to give: a sound waiting, or a loop not yet faded out.
+    [[nodiscard]] bool sounding() const noexcept;
+
+    static constexpr float kLoopRampSeconds = 0.03F;
+
 private:
+    void add_loop(std::span<float> stereo);
+
     std::vector<float> pending_;
+    SoundKind loop_kind_{};
+    std::size_t loop_at_{0};             ///< the next frame of the loop's own sound
+    std::array<float, 2> loop_level_{};  ///< left and right, as they are
+    std::array<float, 2> loop_target_{}; ///< and as they are going to be
 };
 
 /// The frames needed to hear every voice to its end: the longest of them, 0 for none.

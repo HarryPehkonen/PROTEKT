@@ -12,6 +12,7 @@ namespace {
 constexpr float kAttackSeconds = 0.001F; ///< long enough to start at 0, short enough to be a snap
 constexpr float kReleaseSeconds
     = 0.005F; ///< the tail is folded to 0 over this, so the end is silent
+constexpr float kWeldReleaseSeconds = 0.0005F; ///< a loop's: its end is already at 0, so no dip
 
 struct Spec {
     float seconds;
@@ -33,6 +34,8 @@ Spec spec_of(SoundKind kind) noexcept {
         return Spec{0.35F, 0.8F, 0x3C6EF372U};
     case SoundKind::Bounce:
         return Spec{0.16F, 0.7F, 0x510E527FU};
+    case SoundKind::Weld:
+        return Spec{2.0F, 0.5F, 0x1F83D9ABU};
     }
     return Spec{0.25F, 0.8F, 1U};
 }
@@ -74,9 +77,10 @@ std::size_t frames_of(float seconds, int rate) noexcept {
 /// generators' own attack ramp; this folds the tail to zero, normalises, and pins both end frames
 /// to an exact +0.0F (a multiplication by zero can leave -0.0F, which compares equal but is not the
 /// same bytes).
-void finish(std::vector<float>& samples, float target_peak, int rate) noexcept {
+void finish(std::vector<float>& samples, float target_peak, float release_seconds,
+            int rate) noexcept {
     const std::size_t n = samples.size();
-    const std::size_t release = std::max<std::size_t>(frames_of(kReleaseSeconds, rate), 1);
+    const std::size_t release = std::max<std::size_t>(frames_of(release_seconds, rate), 1);
     for (std::size_t i = 0; i < release && i < n; ++i) {
         samples[n - 1 - i] *= static_cast<float>(i) / static_cast<float>(release);
     }
@@ -221,6 +225,40 @@ void bounce(std::vector<float>& out, int rate, Noise& noise) noexcept {
     }
 }
 
+/// G202, an arc weld: mains buzz with a crackle in it. The arc strikes again on every half cycle of
+/// the mains, 100 times a second, so everything here is under one envelope that touches 0 that
+/// often: a hiss with the lows taken out, a 100 Hz hum with an edge on it, and pops, thrown at
+/// random about 45 times a second, that die in 4 ms. Each strike has its own loudness, drawn at
+/// random, which is what makes it spit rather than drone. The buffer is a whole number of strikes,
+/// so the last one ends at 0 where the first begins: it loops with no click and no gap.
+void weld(std::vector<float>& out, int rate, Noise& noise) noexcept {
+    constexpr float kStrikeHz = 100.0F;
+    const float pop_decay = decay_factor(0.004F, rate);
+    const float pops_per_frame = 45.0F / static_cast<float>(rate);
+    const std::size_t strike = frames_of(1.0F / kStrikeHz, rate);
+    float low = 0.0F;
+    float pop = 0.0F;
+    float loudness = 1.0F;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const std::size_t into = i % std::max<std::size_t>(strike, 1);
+        if (into == 0) {
+            loudness = 0.55F + (0.45F * std::fabs(noise.next()));
+        }
+        const float phase = static_cast<float>(into) / static_cast<float>(strike);
+        const float envelope = sine_turns(0.5F * phase); // 0 at both ends of the strike
+        const float white = noise.next();
+        low += 0.25F * (white - low);
+        if (std::fabs(noise.next()) < pops_per_frame) {
+            pop = 1.0F;
+        }
+        const float hum = sine_turns(phase) + (0.5F * sine_turns(3.0F * phase));
+        out[i] = envelope
+                 * ((loudness * ((0.5F * (white - low)) + (0.3F * hum)))
+                    + (0.6F * pop * noise.next()));
+        pop *= pop_decay;
+    }
+}
+
 } // namespace
 
 float sine_turns(float turns) noexcept {
@@ -271,8 +309,12 @@ std::vector<float> synthesise(SoundKind kind, int sample_rate) noexcept {
     case SoundKind::Bounce:
         bounce(samples, sample_rate, noise);
         break;
+    case SoundKind::Weld:
+        weld(samples, sample_rate, noise);
+        break;
     }
-    finish(samples, spec.target_peak, sample_rate);
+    finish(samples, spec.target_peak,
+           kind == SoundKind::Weld ? kWeldReleaseSeconds : kReleaseSeconds, sample_rate);
     return samples;
 }
 

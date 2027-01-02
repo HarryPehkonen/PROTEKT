@@ -230,9 +230,9 @@ TEST(RepairBeam, ALinkMeansTheSimIsAdvancingThatRepair) {
 // ---------------------
 
 /// The repair's sparks, picked out of the frame by WHERE they are: the weld's sparks are emitted
-/// straight after the beam's last bead, so they are the `kRepairSparks` boxes that follow the last
-/// vertex in a beam ink. (Colour alone cannot pick them: a lit patch of ground can be any warm
-/// colour.) Empty when there is no beam.
+/// straight after the beam's run of light (its beads, then G202's two emitters), so they are the
+/// `kRepairSparks` boxes that follow the last vertex in a beam ink. (Colour alone cannot pick them:
+/// a lit patch of ground can be any warm colour.) Empty when there is no beam.
 std::vector<SceneVertex> sparks_of(const Scene& scene) {
     std::size_t after_beam = 0;
     for (std::size_t i = 0; i < scene.vertices.size(); ++i) {
@@ -244,6 +244,7 @@ std::vector<SceneVertex> sparks_of(const Scene& scene) {
     if (after_beam == 0) {
         return found;
     }
+    after_beam += protekt::game::kRepairEmitterVertices; // G202: the run's last balls
     const std::size_t count = protekt::game::kRepairSparks * protekt::game::kSparkVertices;
     for (std::size_t i = after_beam; i < after_beam + count && i < scene.vertices.size(); ++i) {
         found.push_back(scene.vertices.at(i));
@@ -282,7 +283,10 @@ TEST(RepairBeam, ItsShapesAreFairlyTransparent) {
     for (const SceneVertex& v : beam) {
         EXPECT_LT(v.alpha, 0.6F) << "fairly transparent";
         EXPECT_GT(v.alpha, 0.1F) << "but it must still be seen";
-        EXPECT_EQ(v.alpha, protekt::game::kRepairBeamAlpha);
+        // G202: the arc flickers, so it is the bead's strength times this tick's share of it.
+        EXPECT_EQ(v.alpha, protekt::game::kRepairBeamAlpha
+                               * protekt::game::repair_flicker(kSeed, sim.tick(),
+                                                               protekt::game::kRepairBeamFlicker));
     }
 }
 
@@ -436,12 +440,15 @@ TEST(RepairBeam, TheWeldsSparksAreExemptFromTheFogAndTheBeamIsNot) {
 }
 
 TEST(RepairBeam, NoRepairMeansNoSparks) {
-    // The repairing frame is bigger than the idle one by the beam and the sparks, and by nothing
-    // else: the sparks are part of the beam's layer, not a standing decoration.
+    // The repairing frame is bigger than the idle one by the beam, its two emitters (G202) and the
+    // sparks, and by nothing else: the sparks are part of the beam's layer, not a standing
+    // decoration.
     const std::size_t idle = protekt::game::build_scene(rig(0), view()).vertices.size();
     const std::size_t mending = protekt::game::build_scene(rig(1), view()).vertices.size();
-    EXPECT_EQ(mending - idle, (protekt::game::kRepairBeamBeads * protekt::game::kSphereVertices)
-                                  + (protekt::game::kRepairSparks * protekt::game::kSparkVertices));
+    EXPECT_EQ(mending - idle,
+              protekt::game::kRepairEmitterVertices
+                  + (protekt::game::kRepairBeamBeads * protekt::game::kSphereVertices)
+                  + (protekt::game::kRepairSparks * protekt::game::kSparkVertices));
 }
 
 // --- G198: THE BEAM IS A LIGHT
@@ -467,15 +474,19 @@ TEST(RepairBeam, AMendingTruckLightsTheGroundAndAnIdleOneDoesNot) {
 
 TEST(RepairBeam, TheBeadsAndNothingElseAreTheGlow) {
     // The renderer draws a glow run as light: a spark or a hull in it would turn to haze, and a
-    // bead left out of it would be shaded and go dark at night again.
+    // bead left out of it would be shaded and go dark at night again. G202: the run ends with the
+    // two emitters, which are the same light (test_weld.cpp); every vertex before them is a bead's.
     EXPECT_TRUE(protekt::game::build_scene(rig(0), view()).glows.empty());
     const Scene scene = protekt::game::build_scene(rig(1), view());
     ASSERT_EQ(scene.glows.size(), 1U);
     const protekt::game::GlowRun run = scene.glows.at(0);
-    EXPECT_EQ(run.count, protekt::game::kRepairBeamBeads * protekt::game::kSphereVertices);
+    constexpr std::size_t kEmitters = protekt::game::kRepairEmitterVertices;
+    EXPECT_EQ(run.count,
+              kEmitters + (protekt::game::kRepairBeamBeads * protekt::game::kSphereVertices));
     ASSERT_LE(run.first + run.count, scene.world_vertex_count);
     for (std::size_t i = run.first; i < run.first + run.count; ++i) {
-        ASSERT_TRUE(is_beam_ink(scene.vertices.at(i))) << "vertex " << i;
+        ASSERT_EQ(is_beam_ink(scene.vertices.at(i)), i < run.first + run.count - kEmitters)
+            << "vertex " << i;
     }
 }
 

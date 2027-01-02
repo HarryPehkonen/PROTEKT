@@ -3540,6 +3540,80 @@ SceneLamp repair_beam_lamp(const std::array<float, 3>& patient, const std::array
     return lamp;
 }
 
+/// G202: where a unit's body stands in the frame's vertex list, for the beams that touch it.
+struct DrawnBody {
+    sim::UnitId unit{};
+    std::size_t first{};
+    std::size_t end{};
+};
+
+/// How far along the line from `inside` to `outside` (0 to 1) it crosses the LAST of the triangles
+/// `body` was drawn with: where the beam leaves the skin. 0 when it crosses none -- a hull lower
+/// than the beam -- and then nothing hides the end of the line either.
+float skin_crossing(std::span<const SceneVertex> body, const Vec3& inside, const Vec3& outside) {
+    const Vec3 along{outside[0] - inside[0], outside[1] - inside[1], outside[2] - inside[2]};
+    const auto minus = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return Vec3{a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    };
+    const auto cross = [](const Vec3& a, const Vec3& b) {
+        return Vec3{(a[1] * b[2]) - (a[2] * b[1]), (a[2] * b[0]) - (a[0] * b[2]),
+                    (a[0] * b[1]) - (a[1] * b[0])};
+    };
+    const auto dot = [](const Vec3& a, const Vec3& b) {
+        return (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]);
+    };
+    float last = 0.0F;
+    for (std::size_t tri = 0; tri + 2 < body.size(); tri += 3) {
+        const std::array<float, 3>& corner = body[tri].position;
+        const Vec3 edge1 = minus(body[tri + 1].position, corner);
+        const Vec3 edge2 = minus(body[tri + 2].position, corner);
+        const Vec3 p = cross(along, edge2);
+        const float det = dot(edge1, p);
+        if (std::abs(det) < 1e-9F) {
+            continue; // the line runs in the triangle's own plane
+        }
+        const Vec3 s{inside[0] - corner[0], inside[1] - corner[1], inside[2] - corner[2]};
+        const float u = dot(s, p) / det;
+        const Vec3 q = cross(s, edge1);
+        const float v = dot(along, q) / det;
+        const float t = dot(edge2, q) / det;
+        if (u >= 0.0F && v >= 0.0F && u + v <= 1.0F && t <= 1.0F) {
+            last = std::max(last, t);
+        }
+    }
+    return last;
+}
+
+/// G202: one end's light, where the beam from `inside` (the middle of `unit`) to `outside` comes
+/// through its skin: the soft ball, then the white-hot one in it, as bright as the arc is now.
+void append_repair_emitter(std::vector<SceneVertex>& out, std::span<const DrawnBody> bodies,
+                           sim::UnitId unit, const Vec3& inside, const Vec3& outside,
+                           const RepairEmitter& look, float brightness, const Vec3& eye) {
+    constexpr float kFloorPerMetre
+        = 0.57735F * kRepairEmitterMinPixels / static_cast<float>(kSparkReferenceRows);
+    const float length
+        = std::hypot(outside[0] - inside[0], outside[1] - inside[1], outside[2] - inside[2]);
+    const auto body = std::ranges::find(bodies, unit, &DrawnBody::unit);
+    float at = 0.0F;
+    if (body != bodies.end() && length > 0.0F) {
+        at = skin_crossing(std::span(out).subspan(body->first, body->end - body->first), inside,
+                           outside);
+        // Two hulls that touch: neither end's light goes past the middle of the beam.
+        at = std::min(at > 0.0F ? at + (kRepairEmitterStandoffMetres / length) : 0.0F, 0.5F);
+    }
+    const Vec3 middle{inside[0] + ((outside[0] - inside[0]) * at),
+                      inside[1] + ((outside[1] - inside[1]) * at),
+                      inside[2] + ((outside[2] - inside[2]) * at)};
+    const float away = std::hypot(middle[0] - eye[0], middle[1] - eye[1], middle[2] - eye[2]);
+    const float core = std::max(look.core_radius, kFloorPerMetre * away);
+    const auto ball = [&](float radius, const std::array<float, 3>& ink, float alpha) {
+        emit_sphere(out, middle[0], middle[1], middle[2], radius, Vec3{ink[0], ink[1], ink[2]},
+                    alpha * brightness);
+    };
+    ball(look.halo_radius * (core / look.core_radius), kRepairEmitterHaloInk, look.halo_alpha);
+    ball(core, kRepairEmitterCoreInk, look.core_alpha);
+}
+
 /// THE REPAIR BEAMS (see `kRepairBeamPalette`): per `repair_links` pair whose two ends the viewer
 /// could see, `kRepairBeamBeads` cubes strung from the truck to the patient. Bead `n` stands
 /// `n / (beads - 1)` of the way along, takes palette colour `n + tick / kRepairBeamFlowTicks`
@@ -3548,19 +3622,25 @@ SceneLamp repair_beam_lamp(const std::array<float, 3>& patient, const std::array
 /// function of the sim: it EMITS NOTHING when no repair is advancing.
 /// G198: the beads are a `Scene::glows` run (light, not a surface), none of them narrower on screen
 /// than `kRepairBeamMinPixels`, and each beam lists one LINE lamp over itself.
+/// G202: the run ends with the two emitters (`RepairEmitter`), and it all flickers
+/// (`repair_flicker`). `links` is `repair_links(sim)`; `bodies` is where its units were drawn.
 void append_repair_beams(Scene& scene, std::vector<VertexRun>& emissive,
-                         const SceneOptions& options, const sim::Sim& sim, const DayLook& day) {
+                         const SceneOptions& options, const sim::Sim& sim, const DayLook& day,
+                         std::span<const RepairLink> links, std::span<const DrawnBody> bodies) {
     constexpr float kPi = 3.14159265F;
     constexpr float kFloorPerMetre
         = 0.57735F * kRepairBeamMinPixels / static_cast<float>(kSparkReferenceRows);
     std::vector<SceneVertex>& out = scene.vertices;
-    const std::vector<RepairLink> links = repair_links(sim);
     if (links.empty()) {
         return;
     }
+    const float arc = repair_flicker(options.seed, sim.tick(), kRepairEmitterFlicker);
+    const float bead_alpha
+        = kRepairBeamAlpha * repair_flicker(options.seed, sim.tick(), kRepairBeamFlicker);
     out.reserve(out.size()
                 + (links.size()
-                   * ((kRepairBeamBeads * kSphereVertices) + (kRepairSparks * kSparkVertices))));
+                   * (kRepairEmitterVertices + (kRepairBeamBeads * kSphereVertices)
+                      + (kRepairSparks * kSparkVertices))));
     emissive.reserve(emissive.size() + links.size());
     scene.glows.reserve(scene.glows.size() + links.size());
     scene.lights.reserve(scene.lights.size() + links.size());
@@ -3584,7 +3664,7 @@ void append_repair_beams(Scene& scene, std::vector<VertexRun>& emissive,
                                       tile(patient->y) * kMetresPerTile};
         const std::uint32_t pair = (truck->id.value * 977U) + patient->id.value;
         scene.lights.push_back(repair_beam_lamp(to, from, day, pair));
-        const std::size_t beads_first = out.size();
+        const std::size_t glow_first = out.size();
         for (std::size_t bead = 0; bead < kRepairBeamBeads; ++bead) {
             const float along = static_cast<float>(bead) / static_cast<float>(kRepairBeamBeads - 1);
             const float shake = kRepairBeamTrembleMetres * std::sin(kPi * along);
@@ -3603,9 +3683,12 @@ void append_repair_beams(Scene& scene, std::vector<VertexRun>& emissive,
                 = std::hypot(at.at(0) - eye.at(0), at.at(1) - eye.at(1), at.at(2) - eye.at(2));
             emit_sphere(out, at.at(0), at.at(1), at.at(2),
                         std::max(kRepairBeamBeadRadiusMetres, kFloorPerMetre * away),
-                        Vec3{ink.at(0), ink.at(1), ink.at(2)}, kRepairBeamAlpha);
+                        Vec3{ink.at(0), ink.at(1), ink.at(2)}, bead_alpha);
         }
-        scene.glows.push_back({beads_first, out.size() - beads_first});
+        // Last in the run, so over the beads: a bead's colour would tint the white of the arc.
+        append_repair_emitter(out, bodies, truck->id, from, to, kRepairNozzle, arc, eye);
+        append_repair_emitter(out, bodies, patient->id, to, from, kRepairBloom, arc, eye);
+        scene.glows.push_back({glow_first, out.size() - glow_first});
         // The weld's sparks, after the translucent beads: opaque, thrown from the patient's end.
         // Spark `n` is `n / kRepairSparks` of its life ahead of spark 0, so one is always being
         // born; each life gets its own seeded heading from the cycle it is in. They are one run of
@@ -7205,6 +7288,12 @@ int hull_variant(std::uint64_t seed, std::uint32_t unit_id) noexcept {
     return static_cast<int>(z % static_cast<std::uint64_t>(kHullVariantCount));
 }
 
+float repair_flicker(std::uint64_t seed, sim::Tick tick, float depth) noexcept {
+    constexpr std::uint32_t kArc = 0x57454C44U; // no unit's id, so no other effect's numbers
+    const auto thrown = static_cast<std::uint32_t>(tick / kRepairFlickerTicks);
+    return 1.0F - (depth * wake_fraction(seed, kArc, thrown));
+}
+
 std::vector<RepairLink> repair_links(const sim::Sim& sim) {
     std::vector<RepairLink> links;
     for (const sim::Unit& patient : sim.units()) {
@@ -8233,6 +8322,9 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     lap(&FrameTimings::sky_and_shadows_ms);
 
     std::vector<SiteCut> site_cuts; // the sites drawn this frame, and the height each was cut at
+    // G202: the repairs going on, and where the bodies at the ends of their beams were drawn.
+    const std::vector<RepairLink> links = repair_links(sim);
+    std::vector<DrawnBody> beam_bodies;
     // N8: the runs of the list that came out of the building cache. Their normals are final, so
     // the smoothing pass steps over them.
     std::vector<VertexRange> cached_runs;
@@ -8261,6 +8353,14 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
                 mark = unit.side == options.viewer_side ? Mark::AimedOwn : Mark::AimedHostile;
             }
             const std::size_t body_first = scene.vertices.size();
+            if (!beam_bodies.empty() && beam_bodies.back().end == 0) {
+                beam_bodies.back().end = body_first;
+            }
+            if (std::ranges::any_of(links, [&](const RepairLink& link) {
+                    return link.truck == unit.id || link.patient == unit.id;
+                })) {
+                beam_bodies.push_back(DrawnBody{unit.id, body_first, 0});
+            }
             const bool hovering = options.hover.has_value() && options.hover->unit == unit.id;
             const float lift_z = hovering ? options.hover->z : 0.0F;
             if (options.buildings != nullptr && mark == Mark::None && !hovering
@@ -8398,6 +8498,9 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
         }
     }
 
+    if (!beam_bodies.empty() && beam_bodies.back().end == 0) {
+        beam_bodies.back().end = scene.vertices.size();
+    }
     if (options.buildings != nullptr) {
         options.buildings->end_frame(); // what this frame did not draw is gone: it is not held
     }
@@ -8405,7 +8508,7 @@ Scene build_scene(const sim::Sim& sim, const SceneOptions& options,
     append_scrap(scene.vertices, options, sim);
     append_pools(scene.vertices, options, sim);
     std::vector<VertexRun> emissive; // the sparks: the fog leaves these runs alone
-    append_repair_beams(scene, emissive, options, sim, day);
+    append_repair_beams(scene, emissive, options, sim, day, links, beam_bodies);
     append_build_beams(scene.vertices, options, sim, site_cuts);
     append_effects(scene.vertices, emissive, options, sim);
     append_shot_effects(scene, emissive, options, sim, muzzle_flares(options, sim));

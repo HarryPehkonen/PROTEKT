@@ -17,9 +17,9 @@ using protekt::audio::kSoundKindCount;
 using protekt::audio::SoundKind;
 using protekt::audio::synthesise;
 
-const std::vector<SoundKind> kKinds{SoundKind::YourShot,    SoundKind::HitTaken,
-                                    SoundKind::Explosion,   SoundKind::RadarBlip,
-                                    SoundKind::BouncerBang, SoundKind::Bounce};
+const std::vector<SoundKind> kKinds{
+    SoundKind::YourShot,    SoundKind::HitTaken, SoundKind::Explosion, SoundKind::RadarBlip,
+    SoundKind::BouncerBang, SoundKind::Bounce,   SoundKind::Weld};
 
 float peak_of(const std::vector<float>& samples) {
     float peak = 0.0F;

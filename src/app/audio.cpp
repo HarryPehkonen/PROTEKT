@@ -129,6 +129,12 @@ void AudioOut::play(std::span<const float> interleaved_stereo, int sample_rate) 
     pump();
 }
 
+void AudioOut::loop(std::span<const audio::Voice> voices) noexcept {
+    if (ok()) {
+        impl_->timeline.loop(voices);
+    }
+}
+
 void AudioOut::pump() noexcept {
     if (!ok()) {
         return;
@@ -151,14 +157,14 @@ void AudioOut::pump() noexcept {
     }
     const auto lead_frames
         = static_cast<std::size_t>(AudioOut::kLeadSeconds * static_cast<float>(impl_->rate));
-    if (queued_frames < lead_frames && impl_->timeline.pending_frames() > 0) {
+    if (queued_frames < lead_frames && impl_->timeline.sounding()) {
         const std::vector<float> next = impl_->timeline.take(lead_frames - queued_frames);
         if (!SDL_PutAudioStreamData(impl_->stream, next.data(),
                                     static_cast<int>(next.size() * sizeof(float)))) {
             impl_->healthy = false;
         }
     }
-    impl_->continuing = impl_->timeline.pending_frames() > 0;
+    impl_->continuing = impl_->timeline.sounding();
 }
 
 std::uint32_t AudioOut::starved() const noexcept { return impl_ != nullptr ? impl_->starved : 0U; }
@@ -198,6 +204,8 @@ bool AudioOut::ok() const noexcept { return false; }
 float AudioOut::queued_seconds() const noexcept { return 0.0F; }
 
 void AudioOut::play(std::span<const float> /*interleaved_stereo*/, int /*sample_rate*/) noexcept {}
+
+void AudioOut::loop(std::span<const audio::Voice> /*voices*/) noexcept {}
 
 void AudioOut::pump() noexcept {}
 

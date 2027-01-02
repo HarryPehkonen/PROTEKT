@@ -17,6 +17,10 @@
 /// BEYOND EARSHOT, NOTHING. Not quiet: not there. It is the promise the radar makes about what is
 /// out of range, and for the same reason -- a file of enemy assets the player cannot perceive must
 /// not be audible either, or the radius is decoration and the ears are a map.
+namespace protekt::sim {
+class Sim;
+} // namespace protekt::sim
+
 namespace protekt::game {
 
 /// Where the player is listening from. Metres, because that is what the camera is in.
@@ -57,6 +61,15 @@ inline constexpr float kExplosionEarshotTiles = 90.0F;
 [[nodiscard]] std::optional<audio::Voice>
 impact_voice(const Listener& listener, std::int32_t tile_x, std::int32_t tile_y,
              audio::SoundKind kind = audio::SoundKind::Explosion) noexcept;
+
+/// G202: the weld carries a good deal less far than a gun: it is a tool, not a report.
+inline constexpr float kWeldEarshotTiles = 25.0F;
+inline constexpr float kWeldGain = 0.8F; ///< beside the truck; it goes on, so it sits under a shot
+
+/// G202: THE WELDS that can be heard as the battle stands: one `Weld` per TRUCK in `repair_links`
+/// (a truck mending three has one torch), fading with distance and panned to the truck like any
+/// other sound of the world, absent beyond `kWeldEarshotTiles`. Meant to be LOOPED while they last.
+[[nodiscard]] std::vector<audio::Voice> weld_voices(const sim::Sim& sim, const Listener& listener);
 
 /// The radar's sweep: one soft ping, dead centre -- it is your own instrument, with no place in
 /// the world to come from. Made on the tick the radar sweeps (`radar_sweeping`), by the pipeline.

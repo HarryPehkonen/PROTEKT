@@ -5,6 +5,8 @@
 #include <span>
 #include <string>
 
+#include "protekt/audio/mixer.hpp"
+
 namespace protekt::app {
 
 /// An audio output that can always fail and never blocks the game loop.
@@ -29,6 +31,10 @@ public:
     /// Starts a sound now, over whatever is playing. Interleaved stereo float. Never blocks and
     /// never refuses: what it costs is the lead, not a drop.
     void play(std::span<const float> interleaved_stereo, int sample_rate) noexcept;
+
+    /// G202: what goes round and round from now on (`audio::Timeline::loop`); none ends it. Heard
+    /// at the next `pump`.
+    void loop(std::span<const audio::Voice> voices) noexcept;
 
     /// Tops the device up to `kLeadSeconds` from what is playing. Called by `play` and once per
     /// frame by the pipeline: the tail of a sound only reaches the device if somebody calls this.

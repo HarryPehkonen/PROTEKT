@@ -24,8 +24,9 @@ enum class SoundKind : std::uint8_t {
     RadarBlip = 3,   ///< a short, soft, high ping: the radar's sweep
     BouncerBang = 4, ///< YourShot's crack over a lower, longer, heavier thump: the bouncer leaving
     Bounce = 5,      ///< G200: a short, hollow knock that springs UP in pitch: a shell bouncing
+    Weld = 6,        ///< G202: an arc's buzz and crackle. Made to LOOP: its end runs into its start
 };
-inline constexpr int kSoundKindCount = 6;
+inline constexpr int kSoundKindCount = 7;
 
 /// One channel of samples, K frames. Deterministic: same kind, same bytes, everywhere. The first
 /// and last frame are exactly 0.0F (a sample that starts or ends off zero clicks), and the peak is

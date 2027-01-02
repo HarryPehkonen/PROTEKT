@@ -33,6 +33,9 @@ public:
     virtual void play_own(std::span<const float> interleaved_stereo, int sample_rate) noexcept {
         play(interleaved_stereo, sample_rate);
     }
+    /// G202: the sounds that go on for as long as something in the battle does (the welds), said
+    /// afresh on every frame; none of them is silence.
+    virtual void loop(std::span<const audio::Voice> /*voices*/) noexcept {}
     /// Once per frame, whether or not anything was played: feeds the tail of the sounds playing.
     virtual void pump() noexcept {}
 };
@@ -49,6 +52,7 @@ public:
         out_->play(interleaved_stereo, sample_rate);
         note_starved();
     }
+    void loop(std::span<const audio::Voice> voices) noexcept override { out_->loop(voices); }
     void pump() noexcept override {
         out_->pump();
         note_starved();

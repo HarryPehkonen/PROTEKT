@@ -151,6 +151,13 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
             = game::sounds_for(events, frame.listener, before, health);
         voices.insert(voices.end(), heard.begin(), heard.end());
     }
+    // G202: the welds are a STATE of the battle and not an event in it, so they are read off the
+    // sim as it stands, on every frame: a frame that stepped nothing does not stop them, a pause
+    // does.
+    if (sink_ != nullptr && sink_->ok()) {
+        sink_->loop(listening && !frame.paused ? game::weld_voices(sim, frame.listener)
+                                               : std::vector<audio::Voice>{});
+    }
     if (!own.empty() && sink_ != nullptr && sink_->ok()) {
         sink_->play_own(audio::mix(own, audio::frames_to_play(own), audio::kSampleRate),
                         audio::kSampleRate);

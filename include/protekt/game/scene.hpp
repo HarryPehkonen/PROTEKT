@@ -772,6 +772,29 @@ inline constexpr float kRepairBeamLightLiftMetres
     = 2.2F; ///< over the ground: above the hulls' roofs
 inline constexpr float kRepairBeamLiftMetres = 1.0F;
 inline constexpr sim::Tick kRepairBeamFlowTicks = 2;
+/// G202, WHERE THE LIGHT COMES FROM: a NOZZLE where the beam leaves the truck's skin and a BLOOM
+/// where it enters the patient's, each a small white-hot ball in a wider soft one. They are the
+/// last balls of the beam's own `Scene::glows` run, so they are light exactly as its beads are.
+/// The place is measured on the triangles the two bodies were drawn with, because the beam itself
+/// runs centre to centre and a ball at its end would be inside the hull.
+struct RepairEmitter {
+    float core_radius; ///< metres, of the white-hot ball
+    float halo_radius; ///< metres, of the soft one round it
+    float core_alpha;  ///< at full brightness; the flicker takes its share off
+    float halo_alpha;
+};
+inline constexpr RepairEmitter kRepairNozzle{0.55F, 1.15F, 0.95F, 0.5F};
+inline constexpr RepairEmitter kRepairBloom{0.75F, 1.7F, 0.95F, 0.55F};
+inline constexpr std::array<float, 3> kRepairEmitterCoreInk{1.0F, 0.98F, 0.94F};
+inline constexpr std::array<float, 3> kRepairEmitterHaloInk{0.45F, 0.75F, 1.0F}; ///< arc blue
+inline constexpr float kRepairEmitterStandoffMetres = 0.15F; ///< how far its middle is off the skin
+inline constexpr float kRepairEmitterMinPixels = 12.0F; ///< a far core is never narrower, 720 rows
+inline constexpr std::size_t kRepairEmitterVertices = 4 * kSphereVertices; ///< a beam: both ends
+/// G202, THE FLICKER: one hash of (seed, tick), held `kRepairFlickerTicks` (7.5 throws a second at
+/// 30 ticks), takes up to this share off the emitters' brightness and off the beads' alpha.
+inline constexpr sim::Tick kRepairFlickerTicks = 4;
+inline constexpr float kRepairEmitterFlicker = 0.55F;
+inline constexpr float kRepairBeamFlicker = 0.4F;
 inline constexpr std::size_t kRepairSparks = 8;
 inline constexpr sim::Tick kRepairSparkTicks = 12;
 inline constexpr float kRepairSparkHalfMetres = 0.05F;
@@ -812,6 +835,11 @@ struct RepairLink {
 /// state, read-only -- a unit at full health is nobody's patient, so a truck beside one has no
 /// link. Ascending patient id, then truck id.
 [[nodiscard]] std::vector<RepairLink> repair_links(const sim::Sim& sim);
+
+/// G202: how bright an arc is at `tick`, as a share of its full brightness: 1 less up to `depth`.
+/// A function of the seed and the tick and of NOTHING else (no clock, no unit), so the same battle
+/// flickers the same way twice, every beam in it together, and a paused one holds still.
+[[nodiscard]] float repair_flicker(std::uint64_t seed, sim::Tick tick, float depth) noexcept;
 
 /// THE KILLS A WAKE IS DRAWN FROM. The scene derives a wreck's burst and its column from
 /// `now - event.tick`, so the `Killed` event has to reach the scene on every frame of the wreck's
