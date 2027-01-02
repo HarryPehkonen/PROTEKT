@@ -476,7 +476,7 @@ void Interaction::handle(const input::InputFrame& frame, const sim::Sim& sim,
             if (const std::optional<DeployOffer> offer
                 = deploy_offer(sim, options, selection_.units(), driven_);
                 offer.has_value()) {
-                deploy_at(*offer);
+                deploy_at(sim, *offer);
                 continue;
             }
             // Then GO HERE, offered where the mark is on bare ground (`go_here_offer`, the function
@@ -1284,7 +1284,7 @@ void Interaction::arm_deploy() {
     deploy_armed_ = true;
 }
 
-void Interaction::deploy_at(const DeployOffer& offer) {
+void Interaction::deploy_at(const sim::Sim& sim, const DeployOffer& offer) {
     std::vector<sim::UnitId> roster = orderable();
     if (roster.empty()) {
         refuse("You are driving that one; select another unit to give orders.");
@@ -1297,7 +1297,7 @@ void Interaction::deploy_at(const DeployOffer& offer) {
     }
     remember(orders);
     pending_.insert(pending_.end(), orders.begin(), orders.end());
-    message_ = "deploying.";
+    refuse_owned(deploying_message(sim, roster)); // no refusal: a composed text it must own (G199)
     selection_.clear(); // the sequence is complete: the menu closes (see `menu_digit`)
 }
 
@@ -1873,7 +1873,7 @@ void Interaction::construct_row(const sim::Sim& sim, const SceneOptions& options
         const bool kept_turn = placing_.has_value() && placing_.value_or(Placing{}).kind == row_kind
                                && placing_.value_or(Placing{}).turned;
         const sim::FootprintSize base = sim::footprint_of(row_kind);
-        placing_ = Placing{row_kind, kept_turn, sim::spec_of(row_kind).cost,
+        placing_ = Placing{row_kind, kept_turn, sim::spec_of(row_kind).cost(),
                            kept_turn ? sim::FootprintSize{base.height, base.width} : base};
         message_ = "SPACE places it, ~ turns it.";
         return;

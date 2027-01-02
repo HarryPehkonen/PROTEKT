@@ -234,17 +234,17 @@ TEST(AlienBuildings, TheSixKindsAreAppendedAfterBomberBayAndNothingBeforeThemMov
 TEST(AlienBuildings, EachHasASpecRowAndNoneOfThemDoesAnything) {
     for (const Want& w : kSix) {
         const sim::UnitSpec& row = sim::spec_of(w.kind);
-        EXPECT_EQ(static_cast<int>(row.cost), w.cost) << w.name;
+        EXPECT_EQ(static_cast<int>(row.cost()), w.cost) << w.name;
         EXPECT_EQ(static_cast<int>(row.build_ticks), w.ticks) << w.name;
         EXPECT_GT(row.hp, 0U) << w.name;
         // THE FUNCTIONS ARE NOT BUILT, but the Gun Spire's (N3: it shoots now, so there is a gun
         // for its Lung to switch off -- the tower's gun, 36 damage, PROVISIONAL). Every other row
         // is still unarmed. Before N3 this asserted the Spire unarmed too.
         if (w.kind == UnitKind::GunSpire) {
-            EXPECT_EQ(row.damage, 36) << w.name;
+            EXPECT_EQ(row.gun().damage, 36) << w.name;
             EXPECT_EQ(row.weapon, sim::WeaponId::TowerGun) << w.name;
         } else {
-            EXPECT_EQ(row.damage, 0) << w.name << ": unarmed -- its function is not built";
+            EXPECT_EQ(row.gun().damage, 0) << w.name << ": unarmed -- its function is not built";
             EXPECT_EQ(row.weapon, sim::WeaponId::None) << w.name;
         }
         EXPECT_EQ(row.max_speed.raw, 0) << w.name << ": it never moves";

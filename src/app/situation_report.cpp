@@ -116,8 +116,8 @@ std::string situation_report(const sim::Observation& observation,
     line(out, "economy deploy_tries " + num(plan.deploy_tries) + " gave_up "
                   + flag(plan.deploy_gave_up));
     for (const auto& minimum : plan.maintain) {
-        line(out, std::string("maintain ") + sim::to_string(minimum.kind) + " have "
-                      + num(minimum.have) + " want " + num(minimum.want));
+        line(out, std::string("maintain ") + sim::mounted_name(minimum.kind, minimum.weapon)
+                      + " have " + num(minimum.have) + " want " + num(minimum.want));
     }
 
     for (std::size_t i = 0; i < plan.waves.size(); ++i) {

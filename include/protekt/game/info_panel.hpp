@@ -19,7 +19,9 @@ inline constexpr sim::Tick kInfoLingerTicks = 5 * sim::kTicksPerSecond;
 /// whose it is (`own`), its hull, its weapon, damage and reload, a fixed gun's reach, its top
 /// speed, its price, and a building's build time. Every number is read off the sim's own tables,
 /// and a fact the kind has not got (a gun, a price) is a line left out, never a zero. G190: a
-/// producer of his with a finished unit and nowhere to put it says `WAITING FOR ROOM`.
+/// producer of his with a finished unit and nowhere to put it says `WAITING FOR ROOM`. G199: the
+/// weapon, its numbers and the price are those of the gun ON THIS UNIT (`sim::gun_of`), and a
+/// turret of his told to deploy says `WILL RAISE ROCKET` until the gun is up.
 [[nodiscard]] std::vector<std::string> unit_facts(const sim::Unit& unit, Faction faction, bool own);
 
 /// THE INFO PANEL (G183). Harri, 2026-12-28: "in BZ2, I can point at something, hit the i key, and

@@ -354,7 +354,7 @@ TEST(Kick, EveryArmedMovingKindIsKickedByItsWeaponsRowAndNothingElse) {
     for (std::size_t k = 0; k < kUnitSpecs.size(); ++k) {
         const auto kind = static_cast<UnitKind>(k);
         const UnitSpec& spec = kUnitSpecs.at(k);
-        if (spec.range().raw <= 0 || spec.damage == 0 || spec.max_speed.raw <= 0
+        if (spec.range().raw <= 0 || spec.gun().damage == 0 || spec.max_speed.raw <= 0
             || kind == UnitKind::Turret) {
             continue; // unarmed, a building, or a turret that must mount before it fires
         }

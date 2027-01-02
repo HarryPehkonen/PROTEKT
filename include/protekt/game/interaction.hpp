@@ -396,7 +396,7 @@ private:
     void arm_deploy();
     /// SPACE with a deploy OFFERED (`deploy_offer`): the orderable selection drives to the offered
     /// tile and deploys there, and the command is done.
-    void deploy_at(const DeployOffer& offer);
+    void deploy_at(const sim::Sim& sim, const DeployOffer& offer);
     /// SPACE with a GO HERE OFFERED (`go_here_offer`): every orderable selected unit -- one vehicle
     /// or a whole function-key group -- gets a MoveTo the offered tile, and the command is done.
     void go_here(const GoHereOffer& offer);

@@ -351,6 +351,15 @@ const char* to_string(UnitKind kind) noexcept {
     return spec_of(kind).name;
 }
 
+std::string mounted_name(UnitKind kind, WeaponId mount) {
+    std::string out = to_string(kind);
+    if (mount != WeaponId::None) {
+        out += ':';
+        out += weapon_spec(mount).name;
+    }
+    return out;
+}
+
 const char* to_string(Side side) noexcept {
     switch (side) {
     case Side::Player:
@@ -504,9 +513,11 @@ Observation observe(const Sim& sim, Side side) {
             observation.own.push_back(view);
             observation.own.back().posture = unit.posture; // G124: its own side's, nobody else's
             observation.own.back().target_choice = unit.target_choice; // G163: likewise
+            observation.own.back().weapon = unit.weapon;               // G199: likewise
             if (is_producer(unit.kind)) {                              // G169
                 for (std::size_t i = 0; i < unit.queue.count; ++i) {
                     observation.own.back().queue.at(i) = unit.queue.entries.at(i).kind;
+                    observation.own.back().queue_weapons.at(i) = unit.queue.entries.at(i).weapon;
                 }
                 observation.own.back().queue_started = unit.queue.left != 0;
             }

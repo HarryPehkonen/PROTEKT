@@ -23,8 +23,24 @@ UnitProfile profile(UnitKind kind) noexcept {
         return UnitProfile{};
     }
     const UnitSpec& spec = spec_of(kind);
-    return UnitProfile{spec.hp,       spec.max_speed,         spec.range(),         spec.damage,
-                       spec.cooldown, spec.max_speed.raw > 0, spec.turn_decidegrees};
+    return UnitProfile{spec.hp,
+                       spec.max_speed,
+                       spec.range(),
+                       spec.gun().damage,
+                       spec.gun().cooldown,
+                       spec.max_speed.raw > 0,
+                       spec.turn_decidegrees};
+}
+
+UnitProfile profile(const Unit& unit) noexcept {
+    UnitProfile out = profile(unit.kind);
+    if (unit.weapon != WeaponId::None) { // G199: the gun on it, not its kind's
+        const WeaponSpec& gun = weapon_spec(unit.weapon);
+        out.weapon_range = gun.range;
+        out.damage = gun.damage;
+        out.cooldown_ticks = gun.cooldown;
+    }
+    return out;
 }
 
 Fixed tallest_body() noexcept {
@@ -127,12 +143,15 @@ const UnitId* order_target(const Order& order) noexcept {
 /// token; after that only the same kind under the same token joins, up to the cap -- which is the
 /// batch's own, not a pool shared with any other. A lone build's id lies above every token an order
 /// can carry, so no order matches it: it closes the queue to everything until it is done.
-bool build_fits(const BuildQueue& queue, UnitKind kind, std::uint32_t batch) noexcept {
+/// G199: and the same gun on it (`mount`, none for the kind's own): one batch is one thing built.
+bool build_fits(const BuildQueue& queue, UnitKind kind, std::uint32_t batch,
+                WeaponId mount) noexcept {
     if (queue.count == 0) {
         return true;
     }
     const BuildEntry& front = queue.entries.at(0);
-    return queue.count < kBuildQueueDepth && front.kind == kind && front.batch == batch;
+    return queue.count < kBuildQueueDepth && front.kind == kind && front.batch == batch
+           && front.weapon == mount;
 }
 
 bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& pools,
@@ -237,10 +256,13 @@ bool order_is_valid(const std::vector<Unit>& units, const std::vector<Pool>& poo
         // or already holds this very batch (`build_fits`). The same check runs when the order is
         // applied; `Sim::enqueue` additionally weighs the builds already pending this tick.
         // A factory still being BUILT (K3) is a site, not a producer: it takes no queue yet.
+        // G199: with a gun its hull may carry, or none named.
         // G132: and not from a side at its unit cap (`at_unit_cap`): the entry would only wait.
         return is_producer(unit->kind) && !under_construction(*unit) && is_queueable(build->kind)
+               && (build->weapon == WeaponId::None || may_mount(build->kind, build->weapon))
                && build->batch <= kMaxBatchToken
-               && build_fits(unit->queue, build->kind, build->batch)
+               && build_fits(unit->queue, build->kind, build->batch,
+                             mount_of(build->kind, build->weapon))
                && !at_unit_cap(side_unit_count(units, unit->side));
     }
     // CANCELLING A SITE (G114) is the site's own: the order addresses the building under
@@ -381,7 +403,7 @@ void apply_posted(Unit& unit, Stance stance, Fixed x, Fixed y, Fixed x2, Fixed y
 /// unit's speed, as it always did -- which is why a commander that sends one (the AI) behaves
 /// exactly as before. Integer parts only, and a zero length returns before any division.
 void apply_strafe(Unit& unit, const orders::Strafe& strafe, const WorldGround& ground) noexcept {
-    const UnitProfile prof = profile(unit.kind);
+    const UnitProfile prof = profile(unit);
     const std::int64_t length = isqrt(static_cast<std::int64_t>(strafe.dx.raw) * strafe.dx.raw
                                       + static_cast<std::int64_t>(strafe.dy.raw) * strafe.dy.raw);
     // A FALLING unit is driven by nothing (G8): a strafe is the engine's, and its speed across the
@@ -688,8 +710,8 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         if (const auto* o = std::get_if<orders::FireLob>(&order.payload)) {
             // The player's mortar: FireTowards' rules (armed, reloaded, mounted, no naming
             // oneself, no Fired event) with the MORTAR's shell, damage and reload.
-            const UnitProfile prof = profile(unit.kind);
-            const UnitProfile shell = profile(UnitKind::MortarBike);
+            const UnitProfile prof = profile(unit);
+            const WeaponSpec& shell = weapon_spec(WeaponId::Mortar);
             if (prof.weapon_range.raw > 0 && prof.damage > 0 && unit.cooldown == 0
                 && is_mounted(unit)) {
                 const UnitId aimed_at = o->aimed_at == unit.id ? UnitId{} : o->aimed_at;
@@ -697,7 +719,7 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
                                                  shell.damage, seed, o->round));
                 shots.push_back(
                     Sim::Shot{unit.id, UnitId{}, WeaponId::Mortar, o->dir_x.raw, o->dir_y.raw});
-                unit.cooldown = shell.cooldown_ticks;
+                unit.cooldown = shell.cooldown;
             }
         }
         break;
@@ -708,19 +730,19 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
             // none, fires nothing. The bolt flies on through this tick's step 3, along the
             // direction and nowhere else. `aimed_at` only says whose miss the bolt measures.
             // A unit may not name itself: its own bolt starts on top of it.
-            const UnitProfile prof = profile(unit.kind);
+            const UnitProfile prof = profile(unit);
             if (prof.weapon_range.raw > 0 && prof.damage > 0 && unit.cooldown == 0
                 && is_mounted(unit)) {
                 const UnitId aimed_at = o->aimed_at == unit.id ? UnitId{} : o->aimed_at;
                 fan_out(
                     launch_towards(unit, o->dir_x, o->dir_y, o->dir_z, aimed_at, prof.damage, seed),
-                    spec_of(unit.kind).pellets, spec_of(unit.kind).cone_half_tan, projectiles);
+                    gun_of(unit).pellets, gun_of(unit).cone_half_tan, projectiles);
                 // The rule: the sim reports `Fired` for the shots it decided to make (gun fire); a
                 // player's manual shot is the app's to announce, with its own sound. So the Shot is
                 // recorded with NO target whatever `aimed_at` says -- a valid target here is what
                 // the observer turns into a Fired event, and the player would hear it twice.
-                shots.push_back(Sim::Shot{unit.id, UnitId{}, spec_of(unit.kind).weapon,
-                                          o->dir_x.raw, o->dir_y.raw});
+                shots.push_back(
+                    Sim::Shot{unit.id, UnitId{}, weapon_of(unit), o->dir_x.raw, o->dir_y.raw});
                 unit.cooldown = prof.cooldown_ticks;
             }
         }
@@ -733,14 +755,13 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
             // The order carries the aim only; the balance numbers are the spec row's, so retuning
             // the gun does not change what a recorded battle meant (as with FireLob and the
             // mortar).
-            const UnitSpec& gun = kShotgunSpec;
+            const WeaponSpec& gun = kShotgunSpec;
             if (gun.damage > 0 && gun.pellets > 1 && unit.cooldown == 0 && is_mounted(unit)) {
                 const UnitId aimed_at = o->aimed_at == unit.id ? UnitId{} : o->aimed_at;
                 fan_out(launch_towards(unit, o->dir_x, o->dir_y, o->dir_z, aimed_at, gun.damage,
                                        seed, gun),
                         gun.pellets, gun.cone_half_tan, projectiles);
-                shots.push_back(
-                    Sim::Shot{unit.id, UnitId{}, gun.weapon, o->dir_x.raw, o->dir_y.raw});
+                shots.push_back(Sim::Shot{unit.id, UnitId{}, gun.id, o->dir_x.raw, o->dir_y.raw});
                 unit.cooldown = gun.cooldown;
             }
         }
@@ -752,13 +773,12 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
             // its long reach, its triple damage, its quintuple reload and its three-quarter bolt
             // speed. ONE bolt: `pellets` is zero, so there is no fan to spread (the hull's gun
             // fires through FireTowards, which still reads the shooter's kind).
-            const UnitSpec& gun = kRocketSpec;
-            if (gun.range().raw > 0 && gun.damage > 0 && unit.cooldown == 0 && is_mounted(unit)) {
+            const WeaponSpec& gun = kRocketSpec;
+            if (gun.range.raw > 0 && gun.damage > 0 && unit.cooldown == 0 && is_mounted(unit)) {
                 const UnitId aimed_at = o->aimed_at == unit.id ? UnitId{} : o->aimed_at;
                 projectiles.push_back(launch_towards(unit, o->dir_x, o->dir_y, o->dir_z, aimed_at,
                                                      gun.damage, seed, gun));
-                shots.push_back(
-                    Sim::Shot{unit.id, UnitId{}, gun.weapon, o->dir_x.raw, o->dir_y.raw});
+                shots.push_back(Sim::Shot{unit.id, UnitId{}, gun.id, o->dir_x.raw, o->dir_y.raw});
                 unit.cooldown = gun.cooldown;
             }
         }
@@ -768,7 +788,8 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
             // Joins the back of the producer's queue. A lone build (batch 0) takes the next id of
             // the sim's own, above every token an order can carry; a shift run keeps its token.
             const std::uint32_t batch = o->batch != 0 ? o->batch : kFirstLoneBatch + lone_batches++;
-            unit.queue.entries.at(unit.queue.count) = BuildEntry{o->kind, batch};
+            unit.queue.entries.at(unit.queue.count)
+                = BuildEntry{o->kind, batch, mount_of(o->kind, o->weapon)};
             ++unit.queue.count;
         }
         break;
@@ -780,7 +801,8 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         // bank the refund pushed past its store.
         if (unit.queue.count > 0 && unit.queue.left > 0) {
             std::uint16_t& bank = ore.at(static_cast<std::size_t>(unit.side));
-            bank = static_cast<std::uint16_t>(bank + spec_of(unit.queue.entries.at(0).kind).cost);
+            const BuildEntry& front = unit.queue.entries.at(0);
+            bank = static_cast<std::uint16_t>(bank + price_of(front.kind, front.weapon));
         }
         unit.queue = BuildQueue{};
         break;
@@ -818,7 +840,7 @@ void apply_order(std::vector<Unit>& units, std::vector<Projectile>& projectiles,
         // holds NOW: the capacity of THIS tick (`store_capacity`, scavengers included), not the
         // one the site was placed under. What does not fit is lost (`store_credit`).
         std::uint16_t& bank = ore.at(static_cast<std::size_t>(unit.side));
-        bank = store_credit(bank, spec_of(unit.kind).cost,
+        bank = store_credit(bank, spec_of(unit.kind).cost(),
                             store_capacity(units, unit.side, base_capacity));
         unit.alive = false;
         unit.hp = 0;
@@ -979,7 +1001,7 @@ constexpr std::int64_t kWaypointArriveRaw = 1 << 15; ///< half a tile
 
 std::optional<ScootSpot> scoot_spot(std::uint64_t seed, std::span<const Unit> units,
                                     const Unit& bike, const Unit& target, Tick tick) noexcept {
-    const std::int64_t range = spec_of(bike.kind).range().raw;
+    const std::int64_t range = gun_of(bike).range.raw;
     const std::int64_t reach = range - kScootMarginRaw;
     if (reach <= 0) {
         return std::nullopt;
@@ -1027,7 +1049,7 @@ std::optional<ScootSpot> scoot_spot(std::uint64_t seed, std::span<const Unit> un
 
 std::optional<ScootSpot> firing_spot(std::uint64_t seed, std::span<const Unit> units,
                                      const Unit& shooter, const Unit& target) noexcept {
-    const std::int64_t range = profile(shooter.kind).weapon_range.raw;
+    const std::int64_t range = profile(shooter).weapon_range.raw;
     if (!profile(shooter.kind).mobile || range <= 0) {
         return std::nullopt;
     }
@@ -1577,11 +1599,15 @@ Coord builder_spot(std::uint64_t seed, const std::vector<Unit>& units, UnitKind 
 
 /// A unit as `create` makes one, for the one path that adds a unit after the battle has started:
 /// a producer's finished build. The tile is a whole tile, as a spawn's is.
-Unit fresh_unit(std::uint32_t id, UnitKind kind, Side side, Coord tile) noexcept {
-    const UnitProfile prof = profile(kind);
+/// G199: `weapon` is the gun on it, and the kind's own is stored as none, so a gun spelled out is
+/// the same unit as one left unsaid.
+Unit fresh_unit(std::uint32_t id, UnitKind kind, Side side, Coord tile,
+                WeaponId weapon = WeaponId::None) noexcept {
     Unit unit{};
     unit.id = UnitId{id};
     unit.kind = kind;
+    unit.weapon = mount_of(kind, weapon);
+    const UnitProfile prof = profile(unit);
     unit.side = side;
     unit.x = Fixed::from_int(tile.x);
     unit.y = Fixed::from_int(tile.y);
@@ -1600,7 +1626,7 @@ void place_building(std::vector<Unit>& units, std::vector<Scrap>& scraps, std::u
                     const orders::Place& order) noexcept {
     const Side side = find_const(units, builder)->side;
     std::uint16_t& bank = ore.at(static_cast<std::size_t>(side));
-    const std::uint16_t cost = spec_of(order.kind).cost;
+    const std::uint16_t cost = spec_of(order.kind).cost();
     if (bank < cost) {
         return; // short of scrap: refused whole, nothing charged
     }
@@ -1834,15 +1860,15 @@ void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore
         return;
     }
     const BuildEntry front = queue.entries.at(0);
-    const UnitSpec& spec = spec_of(front.kind);
+    const std::uint16_t price = price_of(front.kind, front.weapon);
     const Side side = units.at(index).side;
     std::uint16_t& bank = ore.at(static_cast<std::size_t>(side));
     if (queue.left == 0) {
-        if (bank < spec.cost || at_unit_cap(side_unit_count(units, side))) {
+        if (bank < price || at_unit_cap(side_unit_count(units, side))) {
             return; // paused: the bank is short (or the side is full), so nothing is spent
         }
-        bank = static_cast<std::uint16_t>(bank - spec.cost);
-        queue.left = spec.build_ticks;
+        bank = static_cast<std::uint16_t>(bank - price);
+        queue.left = spec_of(front.kind).build_ticks;
         return;
     }
     if (--queue.left > 0) {
@@ -1868,7 +1894,7 @@ void production_step(std::vector<Unit>& units, std::array<std::uint16_t, 2>& ore
     queue.waits = false;
     queue.tries = 0;
     queue.refused = false;
-    Unit made = fresh_unit(next_id++, front.kind, side, spot);
+    Unit made = fresh_unit(next_id++, front.kind, side, spot, front.weapon);
     made.batch = front.batch;
     units.push_back(made);
 }
@@ -2957,9 +2983,9 @@ void deploy_ground_gone(Unit& unit, UnitId builder, bool steep, std::uint32_t ti
 ///
 /// A plain `Turret` under a `Deploy` order drives to its spot (the tile's middle, within the
 /// MoveTo's arrive radius) and counts `kTurretDeployTicks` there; under a `Defend` order it drives
-/// at its enemy until it is within its own WEAPON RANGE of it (`profile(Turret).weapon_range`,
-/// `kTurretRangeRaw`: 16 tiles) and counts from there. On the last tick it is the SAME unit as a
-/// `DeployedTurret`, where it stands: the gun is up and it takes no step.
+/// at its enemy until it is within its own WEAPON RANGE of it (`profile(unit).weapon_range`:
+/// 16 tiles with the turret's gun, 18 with the rocket) and counts from there. On the last tick it
+/// is the SAME unit as a `DeployedTurret`, where it stands: the gun is up and it takes no step.
 ///
 /// A `DeployedTurret` counts `kTurretUndeployTicks` once it has been told to leave -- by an
 /// `Undeploy` order or by any order that goes somewhere (`wants_to_leave`) -- and then is a plain
@@ -2978,7 +3004,7 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
         if (unit.deploy_ticks == 0 && unit.stance == Stance::Defend) {
             // Already up, and the enemy is already in range: there is nothing to take down.
             const Unit* enemy = find_const(units, unit.target);
-            const std::int64_t range = profile(UnitKind::Turret).weapon_range.raw;
+            const std::int64_t range = profile(unit).weapon_range.raw;
             if (enemy != nullptr && enemy->alive
                 && dist2(unit.x, unit.y, enemy->x, enemy->y) < range * range) {
                 unit.stance = Stance::Idle;
@@ -3022,7 +3048,7 @@ bool turret_deploy_step(const std::vector<Unit>& units, std::vector<Scrap>& scra
         }
         unit.guard_x = enemy->x; // steered at like a MoveTo, re-aimed every tick
         unit.guard_y = enemy->y;
-        radius = profile(UnitKind::Turret).weapon_range.raw;
+        radius = profile(unit).weapon_range.raw;
     } else if (!tile_passable(seed, unit.guard_x.floor_int(), unit.guard_y.floor_int())
                || building_blocks(units, unit.guard_x.floor_int(), unit.guard_y.floor_int())) {
         // The spot stopped being ground: the order ends whole, and says why.
@@ -3197,7 +3223,7 @@ bool recycle_step(std::vector<Unit>& units, std::vector<Scrap>& scraps, Unit& un
     // destroyed and nothing is blocked, and it is the rule a destroyed building already follows --
     // `scatter` -- one piece to the unit of refund. Do not turn this back into a clamp: a silent
     // clamp is invisible, and the capacity design depends on the economy staying legible.
-    const int refund = static_cast<int>(recycle_refund(unit.kind));
+    const int refund = static_cast<int>(recycle_refund(unit.kind, unit.weapon));
     const int room = std::max(0, static_cast<int>(store_capacity(units, unit.side, base))
                                      - static_cast<int>(ore.at(side)));
     const int banked = std::min(room, static_cast<int>(refund));
@@ -4889,7 +4915,7 @@ constexpr int kLaneProbeTicks = 10 * kTicksPerSecond;
     if (target.side == shooter.side) {
         return false;
     }
-    const UnitSpec& weapon = spec_of(shooter.kind);
+    const WeaponSpec& weapon = gun_of(shooter);
     // The aim estimate is about one target: judge the shot the gun would make at THIS one, not
     // the belief it holds about another. A copy, so the real gun's belief is not thrown away.
     Unit gun = shooter;
@@ -5506,7 +5532,7 @@ void approach_step(std::vector<Unit>& units, Unit& unit, const PostureRow& row, 
     }
     if (contact != nullptr && (triggered || on_errand)) {
         unit.alarm = false; // a contact answers the alarm
-        const std::int64_t range = profile(unit.kind).weapon_range.raw;
+        const std::int64_t range = profile(unit).weapon_range.raw;
         if (best_d2 <= range * range && has_line(unit, *contact, seed)) {
             if (unit.stance == Stance::MoveTo) {
                 posture_halt(unit); // in reach: the gun engages it from here
@@ -6306,7 +6332,8 @@ Sim Sim::create(const Scenario& scenario) {
         } else {
             tile = nearest_passable(scenario.seed, placed, x, y);
         }
-        sim.units_.push_back(fresh_unit(sim.next_id_++, spawn.kind, spawn.side, tile));
+        sim.units_.push_back(
+            fresh_unit(sim.next_id_++, spawn.kind, spawn.side, tile, spawn.weapon));
         sim.units_.back().leash_raw = spawn.leash_raw; // G125, the scenario's, like the posture
         take_flee_on(sim.units_.back(), spawn.flee_on.value_or(default_flee_on(spawn.kind)));
         sim.units_.back().target_choice = spawn.target_choice;
@@ -6395,7 +6422,7 @@ void Sim::enqueue(const Order& order) {
     // scrap -- the replay applies the same rule, so the battle is the same.)
     if (const auto* placed = std::get_if<orders::Place>(&order.payload)) {
         const Side side = find_const(units_, order.unit)->side;
-        if (ore_.at(static_cast<std::size_t>(side)) < spec_of(placed->kind).cost) {
+        if (ore_.at(static_cast<std::size_t>(side)) < spec_of(placed->kind).cost()) {
             return;
         }
         // G156: a placement this builder was given earlier in the tick makes it busy, though the
@@ -6416,14 +6443,16 @@ void Sim::enqueue(const Order& order) {
         for (const Order& earlier : pending_) {
             const auto* before = std::get_if<orders::Build>(&earlier.payload);
             if (before != nullptr && earlier.unit == order.unit
-                && build_fits(queue, before->kind, before->batch)) {
+                && build_fits(queue, before->kind, before->batch,
+                              mount_of(before->kind, before->weapon))) {
                 // A lone build's id is above every token, so any stand-in above them matches none.
-                queue.entries.at(queue.count) = BuildEntry{
-                    before->kind, before->batch != 0 ? before->batch : kFirstLoneBatch};
+                queue.entries.at(queue.count)
+                    = BuildEntry{before->kind, before->batch != 0 ? before->batch : kFirstLoneBatch,
+                                 mount_of(before->kind, before->weapon)};
                 ++queue.count;
             }
         }
-        if (!build_fits(queue, build->kind, build->batch)) {
+        if (!build_fits(queue, build->kind, build->batch, mount_of(build->kind, build->weapon))) {
             return;
         }
     }
@@ -6535,7 +6564,7 @@ void Sim::step(StepTimings* timings) {
         // told, a count of its own included. (A deployed turret comes down first, just below.)
         if (unit.aside.walking && unit.kind != UnitKind::DeployedTurret && !airborne(unit)
             && step_aside(units_, ground_of(seed, units_, scenario_.volumes, unit, Fixed::zero()),
-                          profile(unit.kind), unit, unit.id == driven_)) {
+                          profile(unit), unit, unit.id == driven_)) {
             held(unit);
             continue;
         }
@@ -6575,7 +6604,7 @@ void Sim::step(StepTimings* timings) {
         // otherwise try to jump, and one in the air plans nothing (`steer`).
         const WorldGround& ground = plain;
         const WorldGround flight = ground_of(seed, units_, scenario_.volumes, unit, unit.lift);
-        const UnitProfile prof = profile(unit.kind);
+        const UnitProfile prof = profile(unit);
         // Scavenging, before the mover: it takes from where the unit stands and sets no goal (C2).
         if (unit.kind == UnitKind::Scavenger) {
             // G168: THE RULE (`work_from`). Only a scavenger whose work is its own to find chooses
@@ -6729,7 +6758,7 @@ void Sim::step(StepTimings* timings) {
         if (!unit.alive) {
             continue;
         }
-        const UnitProfile prof = profile(unit.kind);
+        const UnitProfile prof = profile(unit);
         if (prof.weapon_range.raw <= 0 || prof.damage == 0) {
             continue;
         }
@@ -6837,10 +6866,10 @@ void Sim::step(StepTimings* timings) {
             continue;
         }
         retarget_aim(unit, best->id);
-        fan_out(launch(unit, *best, prof.damage, seed), spec_of(unit.kind).pellets,
-                spec_of(unit.kind).cone_half_tan, projectiles_);
-        shots_.push_back(Shot{unit.id, best->id, spec_of(unit.kind).weapon,
-                              best->x.raw - unit.x.raw, best->y.raw - unit.y.raw});
+        fan_out(launch(unit, *best, prof.damage, seed), gun_of(unit).pellets,
+                gun_of(unit).cone_half_tan, projectiles_);
+        shots_.push_back(Shot{unit.id, best->id, weapon_of(unit), best->x.raw - unit.x.raw,
+                              best->y.raw - unit.y.raw});
         unit.cooldown = prof.cooldown_ticks;
         // The bike scoots the moment it has fired: the spot it will reload at, for `steer`. Only
         // an engaging bike (an Attack stance) does; one on a guard post fires from it.
@@ -7477,6 +7506,9 @@ std::uint64_t Sim::state_hash() const noexcept {
         if (u.repair_frac != 0) {
             h.u64(u.repair_frac); // only when set: a battle no truck mends in hashes as before
         }
+        if (u.weapon != WeaponId::None) {
+            h.u64(static_cast<std::uint64_t>(u.weapon)); // G199: likewise, a gun not its kind's
+        }
         if (u.face_x != 0 || u.face_y != 0) {
             h.i32(u.face_x); // a truck that has moved: no other unit's is ever set
             h.i32(u.face_y);
@@ -7575,6 +7607,9 @@ std::uint64_t Sim::state_hash() const noexcept {
             for (std::size_t i = 0; i < u.queue.count; ++i) {
                 h.u64(static_cast<std::uint64_t>(u.queue.entries.at(i).kind));
                 h.u64(u.queue.entries.at(i).batch);
+                if (u.queue.entries.at(i).weapon != WeaponId::None) {
+                    h.u64(static_cast<std::uint64_t>(u.queue.entries.at(i).weapon)); // G199
+                }
             }
             if (u.queue.waits) { // G190: a finished unit with no room
                 h.u64(5);

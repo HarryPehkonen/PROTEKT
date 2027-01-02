@@ -146,8 +146,8 @@ std::optional<AssistShot> assist_shot(const SceneOptions& options, Weapon weapon
     const std::uint64_t seed = options.seed;
     const Point from = muzzle_of(seed, shooter);
     const bool lob = weapon == Weapon::Mortar || weapon == Weapon::Bouncer;
-    const sim::UnitSpec& mortar = sim::spec_of(sim::UnitKind::MortarBike);
-    const sim::UnitSpec* flat = &sim::spec_of(shooter.kind);
+    const sim::WeaponSpec& mortar = sim::weapon_spec(sim::WeaponId::Mortar);
+    const sim::WeaponSpec* flat = &sim::gun_of(shooter);
     if (weapon == Weapon::Rocket) {
         flat = &sim::kRocketSpec;
     } else if (weapon == Weapon::Shotgun) {

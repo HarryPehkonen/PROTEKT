@@ -53,6 +53,9 @@ struct Spawn {
     bool posture_written{};
     /// G163: the unit's `target`, resolved like `posture` (its group's, else its side's).
     TargetChoice target_choice{};
+    /// G199: the gun on it (`Unit::weapon`); none is the kind's own, and so is one its hull may not
+    /// carry (the parser refuses that by name).
+    WeaponId weapon{};
 };
 
 /// A battle is a seed plus its starting units. Everything else is derived.

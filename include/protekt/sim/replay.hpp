@@ -39,7 +39,7 @@ struct Replay {
 ///       strafe <unit> <dx> <dy>
 ///       firetowards <unit> <dir_x> <dir_y> <dir_z> <aimed_at>
 ///       firelob <unit> <dir_x> <dir_y> <dir_z> <round> <aimed_at>
-///       build <unit> <kind> <batch>
+///       build <unit> <kind> <batch> [<weapon>]   (G199: only when it is not the kind's own)
 ///       stepaside <unit> <x> <y> <site_x> <site_y>  (a site's size is the raw fraction)
 ///       boost <unit> <held>            (`<held>` a whole-tile position: 65536 held, 0 let go)
 ///     (`<round>` is a raw number: 0 a contact round, 1 the bouncer's. The positions are

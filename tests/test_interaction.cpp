@@ -1846,7 +1846,7 @@ TEST(Interaction, APlainBuildKeyOrdersOneLoneBuildWhenTheBankCoversIt) {
     // scrap pauses). The owner ruled a dimmed row inert, so the press must be affordable; the empty
     // bank is `AnUnaffordableBuildPressQueuesNothing`. Row 1 is the Harvester, a scavenger.
     BuildRig rig = make_build_rig();
-    ASSERT_GE(rig.sim.ore(Side::Player), sim::spec_of(UnitKind::Scavenger).cost);
+    ASSERT_GE(rig.sim.ore(Side::Player), sim::spec_of(UnitKind::Scavenger).cost());
     ASSERT_EQ(selected(rig.player), (std::vector<sim::UnitId>{rig.producer}));
     const std::vector<Order> orders = press(rig, 1, false);
     ASSERT_EQ(orders.size(), 1U);
@@ -1972,7 +1972,7 @@ TEST(Interaction, ABuildRowTheMenuDimsIsRefusedAndOneItDoesNotDimIsQueued) {
 
 TEST(Interaction, AnAffordableBuildPressStillQueues) {
     BuildRig rig = make_funded_build_rig(400, 0);
-    ASSERT_TRUE(bank_up(rig, sim::spec_of(UnitKind::Scavenger).cost));
+    ASSERT_TRUE(bank_up(rig, sim::spec_of(UnitKind::Scavenger).cost()));
     const std::vector<Order> orders = press(rig, 1, false);
     ASSERT_EQ(orders.size(), 1U);
     EXPECT_EQ(build_of(orders.front())->kind, UnitKind::Scavenger);
@@ -1992,7 +1992,7 @@ TEST(Interaction, AnUnaffordableShiftBatchIsRefusedWholeAndNothingOfItIsQueued) 
 
 TEST(Interaction, AnAffordableShiftBatchStillQueuesWhole) {
     BuildRig rig = make_funded_build_rig(400, 0);
-    ASSERT_TRUE(bank_up(rig, sim::spec_of(UnitKind::Scavenger).cost));
+    ASSERT_TRUE(bank_up(rig, sim::spec_of(UnitKind::Scavenger).cost()));
     for (int n = 0; n < 3; ++n) {
         EXPECT_TRUE(press(rig, 1, true).empty()) << "held until shift comes up";
     }
@@ -2213,7 +2213,8 @@ TEST(Interaction, AFactoryBuildsATankThroughTheBuildKeyAtTheTanksOwnPriceAndTime
 
     ASSERT_TRUE(run_batch_out(rig)) << "the factory never finished its tank";
     EXPECT_EQ(player_tanks(rig.sim), before + 1) << "the queue emptied and a tank stands";
-    EXPECT_EQ(sim::spec_of(UnitKind::Tank).cost, 55) << "Harri's price (it was 40), not a new one";
+    EXPECT_EQ(sim::spec_of(UnitKind::Tank).cost(), 55)
+        << "Harri's price (it was 40), not a new one";
     EXPECT_EQ(sim::spec_of(UnitKind::Tank).build_ticks, 900) << "the ruled time, not a new one";
 }
 

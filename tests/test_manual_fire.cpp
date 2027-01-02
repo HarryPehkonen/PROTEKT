@@ -295,7 +295,7 @@ constexpr double kDegreesPerRadian = 180.0 / 3.14159265358979323846;
 
 TEST(MortarLob, TheMuzzleSpeedIsCalibratedSoFortyFiveDegreesPeaksAtTheMortarsRange) {
     // v = sqrt(range * gravity): 14 tiles, 2.25 height units (2.25/64 tile) a tick squared.
-    const sim::UnitSpec& mortar = sim::spec_of(UnitKind::MortarBike);
+    const sim::WeaponSpec& mortar = sim::weapon_spec(sim::WeaponId::Mortar);
     EXPECT_EQ(mortar.bolt_speed.raw, 45977);
     const double v = static_cast<double>(mortar.bolt_speed.raw) / 65536.0;
     const double g = static_cast<double>(mortar.gravity.raw) / 65536.0 / sim::kHeightUnitsPerTile;
@@ -306,7 +306,7 @@ TEST(MortarLob, ALevelAimIsFlat) {
     // The lift is gone: a mortar at zero elevation is a gun. All of the speed is across the map.
     const sim::MortarSplit split = split_at(0.0F);
     EXPECT_EQ(split.climb, 0);
-    EXPECT_EQ(split.across, sim::spec_of(UnitKind::MortarBike).bolt_speed.raw);
+    EXPECT_EQ(split.across, sim::spec_of(UnitKind::MortarBike).gun().bolt_speed.raw);
 }
 
 TEST(MortarLob, TheShellLeavesExactlyAsSteepAsTheBarrelPointsAtEveryPitch) {
@@ -316,7 +316,8 @@ TEST(MortarLob, TheShellLeavesExactlyAsSteepAsTheBarrelPointsAtEveryPitch) {
 }
 
 TEST(MortarLob, TheSpeedAlongTheBarrelIsTheMuzzleSpeedAtEveryPitch) {
-    const double muzzle = static_cast<double>(sim::spec_of(UnitKind::MortarBike).bolt_speed.raw);
+    const double muzzle
+        = static_cast<double>(sim::spec_of(UnitKind::MortarBike).gun().bolt_speed.raw);
     for (const float pitch : kFlightPitches) {
         EXPECT_NEAR(muzzle_speed(pitch), muzzle, 2.0) << "pitch " << pitch;
     }
@@ -328,7 +329,7 @@ TEST(MortarLob, TheSpeedAlongTheBarrelIsTheMuzzleSpeedAtEveryPitch) {
 }
 
 TEST(MortarLob, TheArcCapClampsTheElevationAtAboutSeventySixDegrees) {
-    const sim::UnitSpec& mortar = sim::spec_of(UnitKind::MortarBike);
+    const sim::WeaponSpec& mortar = sim::weapon_spec(sim::WeaponId::Mortar);
     const double cap = std::atan(static_cast<double>(mortar.arc.raw) / 65536.0) * kDegreesPerRadian;
     EXPECT_NEAR(cap, 75.96, 0.01);
     // Steeper than the cap, and straight up or down, are held at it.
@@ -374,7 +375,7 @@ TEST(ManualFire, TheMortarOrdersALobAlongTheBarrelNotAFireTowards) {
 TEST(ManualFire, TheShellLeavesWithTheMirrorsOwnClimbAndTheMortarsOwnSpeed) {
     // The no-lying-sight proof, exactly: the shell's velocity is the one `mortar_landing_tiles`
     // flies for that pitch -- both go through sim::mortar_climb.
-    const sim::UnitSpec& mortar = sim::spec_of(UnitKind::MortarBike);
+    const sim::WeaponSpec& mortar = sim::weapon_spec(sim::WeaponId::Mortar);
     for (const float pitch : kFlightPitches) {
         Rig rig = make_rig();
         const Flight flight = fire_along_x(rig, Weapon::Mortar, pitch);
@@ -484,7 +485,7 @@ TEST(ManualFire, TheGunKeepsTheAutoAssistedShotItAlwaysWas) {
     ASSERT_EQ(flight.orders.size(), 1U);
     EXPECT_EQ(flight.orders.front().kind(), sim::OrderKind::FireTowards);
     ASSERT_TRUE(flight.launched);
-    EXPECT_EQ(flight.first.damage, sim::spec_of(UnitKind::Tank).damage);
+    EXPECT_EQ(flight.first.damage, sim::spec_of(UnitKind::Tank).gun().damage);
     EXPECT_EQ(flight.first.gravity.raw, 0);
     EXPECT_EQ(flight.first.splash_radius.raw, 0);
 }
@@ -601,7 +602,8 @@ TEST(ManualFire, TheMortarShellGoesThroughTheSameProjectilePathAsAnyShot) {
     ASSERT_EQ(rig.sim.projectiles().size(), 1U);
     EXPECT_NE(rig.sim.state_hash(), before);
     EXPECT_EQ(rig.sim.shots().size(), 1U);
-    EXPECT_EQ(rig.sim.find(rig.tank)->cooldown + 1U, sim::spec_of(UnitKind::MortarBike).cooldown)
+    EXPECT_EQ(rig.sim.find(rig.tank)->cooldown + 1U,
+              sim::spec_of(UnitKind::MortarBike).gun().cooldown)
         << "the mortar reloads like a mortar";
 }
 
@@ -678,7 +680,7 @@ TEST(HeldTrigger, AHeldSlowWeaponFiresOncePerReloadWithoutAnotherClick) {
     Interaction player{rig.tank};
     switch_to(rig, player, Weapon::Mortar);
     look(rig, kHalfPi, 1.1F);
-    const int reload = sim::spec_of(UnitKind::MortarBike).cooldown;
+    const int reload = sim::spec_of(UnitKind::MortarBike).gun().cooldown;
     const HeldRun run = hold_trigger(rig, player, 3 * reload + 1, false);
     EXPECT_EQ(run.orders, 4);
     EXPECT_EQ(run.launched, 4);

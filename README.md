@@ -774,6 +774,31 @@ reach: no unit goes anywhere for it, and a target that is NAMED (an attack order
 side's `target` is also its wave units' and what its factory makes. The scripted commander, which names a
 target for every unit it sends, names it by the unit's own `target`. There is no menu row for it.
 
+**A UNIT MAY CARRY ANOTHER GUN THAN ITS KIND'S (G199).** The reach, damage, reload and ballistics are the WEAPON's, the
+hull and the speed the kind's, and a hull lists what it may carry. Today one hull has a choice: **a turret carries its
+turret gun or a rocket**; every other armed kind carries its own gun. A battery of two and two:
+
+```toml
+[[human.group]]          # two with the turret gun: 12 damage, 16 tiles, 40 scrap each in a factory
+kind = "turret"
+count = 2
+dx = 6
+dy = 0
+[[human.group]]          # two with rockets: 24 damage, 18 tiles, a slower reload, 45 scrap each
+kind = "turret"
+count = 2
+dx = 6
+dy = 6
+weapon = "rocket"
+```
+
+- `weapon` is a key of `[[human.group]]` and `[[alien.group]]`. A plan asks for them with `turret:rocket = 2` in
+  `[script.maintain]`. A gun the hull cannot carry is refused when the file is read, naming what it can.
+- **The price follows the weapon.** No price of today moved.
+- **`i`** on a turret names its gun, and `WILL RAISE ROCKET` on one of yours that is on its way to deploy. Ordering a
+  deploy says it too: `deploying the turretgun and the rocket.`
+- A turret keeps its gun when it goes up and comes down. The factory's menu has no row for a rocket turret yet.
+
 **SETTING A STANCE IN PLAY (G126).** Select any unit of yours that can drive (a tank, a
 scavenger, a truck, a Constructor, an undeployed recycler; not a turret, G187) and its menu has **`8 Stance`**, its right
 column naming the stance it is on now (`STAND`, `HUNT`, ...) or **`MIXED`** when the selected units are not

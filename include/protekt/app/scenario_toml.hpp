@@ -34,6 +34,9 @@ struct ScenarioParse {
 ///     both sides;
 ///   * the keys `kind` (a double-quoted string, no escapes), and `count`, `dx`, `dy` (bare integers
 ///     with an optional leading `-`), one per line as `key = value`, each exactly once per group;
+///   * G199: `weapon = "rocket"` in a `[[human.group]]` or `[[alien.group]]`: the gun on its units
+///     when it is not the kind's own. One the hull may not carry (`UnitSpec::mounts`) is refused
+///     with its line, naming what the hull does carry;
 ///   * `kind` is a UnitKind in lower case with underscores: tank, turret, factory, hover_tank,
 ///     mortar_bike, rocket_tank, scavenger, recycler,
 ///     deployed_recycler or scout;
@@ -59,9 +62,9 @@ struct ScenarioParse {
 /// composition has it: a file with neither is the scenario it was before N4.
 ///
 /// Anything else is refused with the line it is on: an unknown table or key, a missing or doubled
-/// key, a value of the wrong type, a nested table or an array. `weapon` and `key` are refused with
-/// their reason, not as misspellings: a weapon is a property of the kind (a per-unit loadout is not
-/// built), and the function key follows the order of the groups. Nothing is skipped, guessed or
+/// key, a value of the wrong type, a nested table or an array. `weapon` (in a SHARED `[[group]]`)
+/// and `key` are refused with their reason, not as misspellings: a shared group carries its kind's
+/// own gun, and the function key follows the order of the groups. Nothing is skipped, guessed or
 /// defaulted.
 ///
 /// G109, NEUTRAL SCRAP: `[[scrap]]` (repeated, one pile an entry) with `x` and `y` (ABSOLUTE map
@@ -82,7 +85,8 @@ struct ScenarioParse {
 ///
 /// G169, THE MINIMUMS: a `[script.maintain]` table (once) of `KIND = COUNT` lines, whose ORDER is
 /// their priority. Refused by name: a kind no queue takes, a kind twice, a count below 1, and a
-/// total over `kMaxSideUnits`.
+/// total over `kMaxSideUnits`. G199: `KIND:WEAPON = COUNT` (`turret:rocket = 2`) is a minimum of
+/// its own, of that kind with that gun; refused by name for a gun the hull may not carry.
 ///
 /// G170, TASK GROUPS: `[script.groups.NAME]` (once a name) with `units` (armed kinds that drive, at
 /// least one) and `home` (a point; optional), and on a wave `who = "NAME"` INSTEAD of `units` and
@@ -170,7 +174,8 @@ enum class Shape : std::uint8_t {
     Stance,       ///< a side's or a group's `stance` (G124): a row of `sim::kPostures`
     Leash,        ///< a group's `leash` (G125): whole metres
     FleeOn,       ///< a group's `flee_on` (G125): a whole per cent
-    Target        ///< a side's or a group's `target` (G163): a row of `sim::kTargetChoices`
+    Target,       ///< a side's or a group's `target` (G163): a row of `sim::kTargetChoices`
+    Weapon        ///< a side's own group's `weapon` (G199): a gun its hull may carry
 };
 
 /// Which of a repeated table's example instances (1, 2, 3 -- bit 0, 1, 2) say a key.

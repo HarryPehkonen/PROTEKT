@@ -840,10 +840,10 @@ TEST(BuildQueue, AnEntryPaysItsKindsCostWhenItStartsAndTakesItsKindsTicks) {
         }
         return started;
     })) << "an affordable entry never started";
-    EXPECT_EQ(before, spec.cost - 1)
+    EXPECT_EQ(before, spec.cost() - 1)
         << "it must start on the very tick the bank reached its cost, not before and not later";
     EXPECT_EQ(sim.ore(Side::Player), 0)
-        << "it pays its cost when it STARTS: the whole " << spec.cost << " leaves the one bank";
+        << "it pays its cost when it STARTS: the whole " << spec.cost() << " leaves the one bank";
 
     // And it takes exactly its kind's ticks: nothing is built before, a hauler is built on the
     // tick the countdown ends.
@@ -894,7 +894,7 @@ TEST(BuildQueue, AnEntryWithNoScrapPausesAndResumesTheTickTheScrapReturns) {
     // on the very step the twentieth load lands.
     Sim sim = Sim::create(queue_battle(30));
     const UnitId factory = factory_of(sim);
-    const auto cost = sim::spec_of(UnitKind::Scavenger).cost;
+    const auto cost = sim::spec_of(UnitKind::Scavenger).cost();
     sim.enqueue(build(factory, UnitKind::Scavenger));
 
     std::uint16_t held_at = 0;
@@ -929,7 +929,7 @@ TEST(BuildQueue, ABatchIsQueuedOnADryBankAndEachUnitPaysOnItsOwnStart) {
     // drains as the scavengers take it, which is the state this clause is about.
     Sim sim = Sim::create(queue_battle(90));
     const UnitId factory = factory_of(sim);
-    const auto cost = sim::spec_of(UnitKind::Scavenger).cost;
+    const auto cost = sim::spec_of(UnitKind::Scavenger).cost();
     const UnitId before = last_id(sim);
     const std::size_t on_the_ground = sim.scraps().size();
     ASSERT_EQ(sim.ore(Side::Player), 0)
@@ -1143,7 +1143,7 @@ TEST(BuildQueue, TwoProducersEachRunTheirOwnBatchAndBothDrainInTheSameTicks) {
     ASSERT_TRUE(recycler.valid());
     // Let the haulers fill the bank first, so that scrap is not what paces the two queues and
     // their countdowns can overlap.
-    const auto cost = sim::spec_of(UnitKind::Scavenger).cost;
+    const auto cost = sim::spec_of(UnitKind::Scavenger).cost();
     ASSERT_TRUE(step_until(sim, kQueueLimit, [](const Sim& s) {
         return s.ore(Side::Player) >= 4 * cost;
     })) << "the bank never held four haulers' price";

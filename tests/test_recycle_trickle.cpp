@@ -233,7 +233,7 @@ TEST(Trickle, TheRecoveryCaseFromZeroWaitingAffordsAScavenger) {
     // THE SOFT-LOCK: no scavenger, no scrap. Waiting must be enough, and the number is the proof:
     // a scavenger costs 20, one scrap comes every 600 ticks, so 12000 ticks -- 400 s -- it is
     // there.
-    const int cost = spec_of(UnitKind::Scavenger).cost;
+    const int cost = spec_of(UnitKind::Scavenger).cost();
     ASSERT_EQ(cost, 20);
     Sim sim = bare_base();
     int affordable_at = -1;

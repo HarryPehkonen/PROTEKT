@@ -51,24 +51,24 @@ TEST(WeaponRange, TwoKindsMountingTheSameWeaponReportTheSameRange) {
     EXPECT_EQ(spec_of(UnitKind::RocketTank).weapon, WeaponId::Rocket);
     EXPECT_EQ(spec_of(UnitKind::MslScout).weapon, WeaponId::Rocket);
     EXPECT_EQ(spec_of(UnitKind::RocketTank).range().raw, spec_of(UnitKind::MslScout).range().raw);
-    EXPECT_EQ(spec_of(UnitKind::RocketTank).range().raw, kRocketSpec.range().raw)
+    EXPECT_EQ(spec_of(UnitKind::RocketTank).range().raw, kRocketSpec.range.raw)
         << "the rocket carried by any hull is the same rocket";
     // The turret and its deployed form carry one gun; the bike and the bomber one shell.
     EXPECT_EQ(spec_of(UnitKind::Turret).range().raw, spec_of(UnitKind::DeployedTurret).range().raw);
     EXPECT_EQ(spec_of(UnitKind::MortarBike).range().raw, spec_of(UnitKind::Bomber).range().raw);
-    EXPECT_EQ(kShotgunSpec.weapon, WeaponId::Shotgun);
+    EXPECT_EQ(kShotgunSpec.id, WeaponId::Shotgun);
 }
 
 TEST(WeaponRange, TheHullDecidesNothingAboutReach) {
-    // Take the tank's whole row, change every number that is a hull's or a gun's own, keep the
-    // weapon: the range does not move. Change only the weapon: it follows.
+    // Take the tank's whole row, change every number that is a hull's own, keep the weapon: the
+    // range does not move. Change only the weapon: it follows. (G199: the damage, the reload and
+    // the travel are the weapon's row too, so a hull has none of its own to change.)
     UnitSpec row = spec_of(UnitKind::Tank);
     const std::int32_t before = row.range().raw;
     row.hp = 1;
     row.max_speed = protekt::sim::Fixed::from_raw(1);
-    row.damage = 250;
-    row.cooldown = 1;
-    row.max_travel = protekt::sim::Fixed::from_raw(1);
+    row.hull_cost = 250;
+    row.build_ticks = 1;
     EXPECT_EQ(row.range().raw, before);
     row.weapon = WeaponId::Rocket;
     EXPECT_EQ(row.range().raw, weapon_spec(WeaponId::Rocket).range.raw);
@@ -92,7 +92,7 @@ TEST(WeaponRange, UnarmedKindsMountNoWeapon) {
 
 TEST(WeaponRange, ABoltFliesAtLeastAsFarAsItsWeaponReaches) {
     for (const UnitSpec& row : kUnitSpecs) {
-        EXPECT_GE(row.max_travel.raw, row.range().raw) << row.name;
+        EXPECT_GE(row.gun().max_travel.raw, row.range().raw) << row.name;
     }
 }
 

@@ -66,6 +66,10 @@ struct UnitView {
     /// default, so a hand-built view names nothing.
     std::array<UnitKind, kBuildQueueDepth> queue{};
     bool queue_started{};
+    /// G199: THE GUN ON IT (`Unit::weapon`: none is its kind's own) and the guns its queue's
+    /// entries are built with -- for an OWN unit only, like `posture`.
+    WeaponId weapon{};
+    std::array<WeaponId, kBuildQueueDepth> queue_weapons{};
 };
 
 struct Observation {

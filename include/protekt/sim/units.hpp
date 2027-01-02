@@ -365,10 +365,16 @@ inline constexpr std::uint32_t kMaxBatchToken = 32767;
 /// `kMaxBatchToken`, so it can never be a token an order carried.
 inline constexpr std::uint32_t kFirstLoneBatch = kMaxBatchToken + 1;
 
+/// A weapon, by name (`kWeaponSpecs`, spec.hpp, which defines it); zero is none.
+enum class WeaponId : std::uint8_t;
+
 /// What one entry of a queue names: the kind to build and the batch it will arrive in.
 struct BuildEntry {
     UnitKind kind{};
     std::uint32_t batch{};
+    /// G199: the gun it is built with (`Unit::weapon`); none is the kind's own. Hashed and dumped
+    /// only when set.
+    WeaponId weapon{};
 };
 
 /// A producer's queue: the entries in order, and the front entry's countdown. `left` is zero while
@@ -516,6 +522,12 @@ struct Unit {
     /// when set, so a battle with no Walker that has turned hashes as before.
     std::int32_t heading_x{};
     std::int32_t heading_y{};
+    /// G199: THE WEAPON ON THIS ONE, when it is not its kind's own (`UnitSpec::weapon`); none means
+    /// the kind's, which is every unit of every battle before it. Read it through `weapon_of` or
+    /// `gun_of` (spec.hpp), never alone. Set when the unit is made, from the scenario's `weapon` or
+    /// its queue entry's, and kept through a turret's deploy and un-deploy: it is the same unit.
+    /// Hashed and dumped only when set, so a battle with none hashes and dumps as before.
+    WeaponId weapon{};
     /// This unit's build queue, if it is a producer (see `is_producer`). Hashed only when it holds
     /// an entry, for the same reason.
     BuildQueue queue{};
@@ -938,13 +950,13 @@ inline constexpr std::int64_t kServiceConeStep = 256;
 inline constexpr std::int64_t kServiceRepairHitPoint = kServiceRepairTicks * kServiceRepairFull;
 /// RECYCLE. What one recycled unit returns to its side's scrap reserve, in the same delivered loads
 /// the ledger counts. PROVISIONAL: one flat number is refunded for every kind, chosen to be tunable
-/// in one place, not a designed economy; a refund that follows each kind's own `spec_of(kind).cost`
-/// would replace it. A recycled unit leaves NO wreckage -- its value goes to the ledger instead of
-/// onto the ground -- so a recycle is not a second harvest of the same hull.
+/// in one place, not a designed economy; a refund that follows each kind's own
+/// `spec_of(kind).cost()` would replace it. A recycled unit leaves NO wreckage -- its value goes to
+/// the ledger instead of onto the ground -- so a recycle is not a second harvest of the same hull.
 inline constexpr std::uint16_t kRecycleOre = 2;
 /// WHAT A RECYCLED UNIT IS WORTH (G3, Harri: "they should get un-built and increment the amount of
-/// scrap in the stores"): HALF of what it cost to build, `spec_of(kind).cost / 2`, so a recycle is
-/// never a free undo -- a tank (55) returns 27, a turret (40) 20, a scavenger (20) 10. A kind
+/// scrap in the stores"): HALF of what it cost to build, `spec_of(kind).cost() / 2`, so a recycle
+/// is never a free undo -- a tank (55) returns 27, a turret (40) 20, a scavenger (20) 10. A kind
 /// with no price (cost 0) still returns `kRecycleOre`, the old flat floor. The value is declared
 /// in `spec.hpp` as `recycle_refund`; this line says WHY half, and the one place to change it is
 /// `kRecycleRefundDivisor`.
@@ -1088,7 +1100,7 @@ inline constexpr int kFiringSpotReachTiles = 6;
 inline constexpr int kScootSectors = 16;
 /// A relocation moves one or two sectors, either way round -- on the 13-tile circle that is a
 /// 5-tile or a 10-tile hop, which the bike's speed covers inside its 45-tick reload. The SPOT is
-/// the hop; the INTERVAL is the reload itself (`UnitSpec::cooldown`), because a new spot is
+/// the hop; the INTERVAL is the reload itself (`WeaponSpec::cooldown`), because a new spot is
 /// chosen exactly when a shot is fired and not otherwise.
 inline constexpr std::array<int, 4> kScootSectorSteps{-2, -1, 1, 2};
 
@@ -1933,7 +1945,8 @@ constexpr void for_each_solid_rect(const Unit& unit, const Visitor& visit) {
 }
 
 /// Per-kind constants, exposed so that the tests (and later the balance pass) can assert on
-/// them instead of restating them.
+/// them instead of restating them. The weapon's three are the kind's OWN gun's for a kind and,
+/// G199, the gun's that is on it for a unit.
 struct UnitProfile {
     std::uint16_t hp{};
     Fixed max_speed{};    ///< tiles per tick
@@ -1944,6 +1957,7 @@ struct UnitProfile {
     std::uint16_t turn_decidegrees{}; ///< tenths of a degree a tick; zero turns at once
 };
 [[nodiscard]] UnitProfile profile(UnitKind kind) noexcept;
+[[nodiscard]] UnitProfile profile(const Unit& unit) noexcept;
 
 /// 1 = full speed on Flat, 0 = cannot enter. Craters are impassable, ridges are slow.
 [[nodiscard]] Fixed terrain_speed_factor(world::Terrain terrain) noexcept;

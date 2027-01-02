@@ -57,16 +57,19 @@ sim::UnitId under_crosshair(const sim::Sim& sim, const SceneOptions& options) {
 
 std::vector<std::string> unit_facts(const sim::Unit& unit, Faction faction, bool own) {
     const sim::UnitSpec& spec = sim::spec_of(unit.kind);
+    const sim::WeaponSpec& gun
+        = sim::gun_of(unit); // G199: the one on it, which may not be its kind's
+    const int price = sim::price_of(unit.kind, unit.weapon);
     const bool building = spec.max_speed.raw == 0;
     std::vector<std::string> lines{
         std::string{kind_label(unit.kind, faction)}, own ? "YOURS" : "THEIRS",
         "HULL " + std::to_string(std::min(unit.hp, spec.hp)) + "/" + std::to_string(spec.hp)};
     if (sim::is_armed(unit.kind)) {
-        lines.push_back("WEAPON " + capitals(sim::weapon_spec(spec.weapon).name));
-        lines.push_back("DAMAGE " + std::to_string(spec.damage));
-        lines.push_back("RELOAD " + ticks_and_seconds(spec.cooldown));
+        lines.push_back("WEAPON " + capitals(gun.name));
+        lines.push_back("DAMAGE " + std::to_string(gun.damage));
+        lines.push_back("RELOAD " + ticks_and_seconds(gun.cooldown));
         if (building || sim::is_turret(unit.kind)) {
-            lines.push_back("REACH " + decimal(metres(spec.range())) + " M");
+            lines.push_back("REACH " + decimal(metres(gun.range)) + " M");
         }
     }
     if (!building) {
@@ -74,11 +77,15 @@ std::vector<std::string> unit_facts(const sim::Unit& unit, Faction faction, bool
         const double speed = metres(spec.max_speed) * static_cast<double>(sim::kTicksPerSecond);
         lines.push_back("TOP SPEED " + decimal(std::round(speed * 10.0) / 10.0) + " M/S");
     }
-    if (spec.cost > 0) {
-        lines.push_back("COST " + std::to_string(spec.cost) + " SCRAP");
+    if (price > 0) {
+        lines.push_back("COST " + std::to_string(price) + " SCRAP");
     }
     if (building && spec.build_ticks > 0) {
         lines.push_back("BUILD TIME " + ticks_and_seconds(spec.build_ticks));
+    }
+    if (own && unit.kind == sim::UnitKind::Turret
+        && (unit.stance == sim::Stance::Deploy || unit.stance == sim::Stance::Defend)) {
+        lines.push_back("WILL RAISE " + capitals(gun.name)); // G199: told to deploy, not up yet
     }
     if (own && unit.queue.waits) {
         lines.emplace_back("WAITING FOR ROOM"); // G190: a unit is built and has nowhere to stand

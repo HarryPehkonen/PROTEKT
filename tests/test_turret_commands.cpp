@@ -399,6 +399,20 @@ TEST(TurretCommands, SpaceSendsEveryTurretToTheSpotAndEndsTheCommand) {
     EXPECT_TRUE(player.selection().empty());
 }
 
+// G199: what he reads on the order is the gun each turret will raise; any other kind as before.
+TEST(TurretCommands, SpaceSaysWhichGunTheTurretWillRaise) {
+    Field f = make_field();
+    look_at_ground(f);
+    Interaction player = select(f, f.turret_a);
+    player.handle(key_frame(input::kKeySpace), f.sim, f.options);
+    EXPECT_EQ(player.message(), "deploying the turretgun.");
+
+    Field g = make_field();
+    Interaction other = select(g, g.scav_a);
+    other.handle(key_frame(input::kKeySpace), g.sim, g.options);
+    EXPECT_EQ(other.message(), "deploying.");
+}
+
 TEST(TurretCommands, TheMenuOffersSpaceDeployOverGroundAndTheAttackWinsOverIt) {
     Field f = make_field();
     look_at_ground(f);

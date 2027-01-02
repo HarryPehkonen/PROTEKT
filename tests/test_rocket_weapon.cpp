@@ -33,11 +33,10 @@ namespace {
 
 TEST(RocketWeapon, TheCarriedRocketOutreachesTheHullAndEveryGunInTheGame) {
     const UnitSpec& gun = spec_of(UnitKind::Tank);
-    EXPECT_GT(kRocketSpec.range().raw, gun.range().raw)
+    EXPECT_GT(kRocketSpec.range.raw, gun.range().raw)
         << "the ask: further than the gun that fires it";
-    EXPECT_GT(kRocketSpec.range().raw, kTurretRangeRaw)
-        << "the longest reach there is, past turrets";
-    EXPECT_GT(kRocketSpec.max_travel.raw, gun.max_travel.raw)
+    EXPECT_GT(kRocketSpec.range.raw, kTurretRangeRaw) << "the longest reach there is, past turrets";
+    EXPECT_GT(kRocketSpec.max_travel.raw, gun.gun().max_travel.raw)
         << "and the bolt actually flies there";
 }
 
@@ -45,9 +44,9 @@ TEST(RocketWeapon, TheRocketKeepsItsOwnRoundRatherThanTheHulls) {
     // A rocket is not a gun: three times the tank's damage at a fifth of its rate, and a slower
     // bolt. If these ever equal the hull's, the rocket has quietly become a second gun.
     const UnitSpec& gun = spec_of(UnitKind::Tank);
-    EXPECT_EQ(kRocketSpec.damage, gun.damage * 3);
-    EXPECT_EQ(kRocketSpec.cooldown, gun.cooldown * 5);
-    EXPECT_LT(kRocketSpec.bolt_speed.raw, gun.bolt_speed.raw);
+    EXPECT_EQ(kRocketSpec.damage, gun.gun().damage * 3);
+    EXPECT_EQ(kRocketSpec.cooldown, gun.gun().cooldown * 5);
+    EXPECT_LT(kRocketSpec.bolt_speed.raw, gun.gun().bolt_speed.raw);
     EXPECT_EQ(kRocketSpec.pellets, 0) << "one bolt, no fan";
     EXPECT_EQ(kRocketSpec.splash_radius.raw, 0) << "single target";
     EXPECT_EQ(kRocketSpec.gravity.raw, 0) << "a straight flight";
@@ -82,7 +81,7 @@ TEST(RocketWeapon, TheRocketDeclinesASecondShotAndAnswersWhenTheReloadIsDone) {
     // is read from the sim's own SHOT record for the step, not from the bolt list: the first bolt
     // is still in the air here, and a list that fizzles bolts would make the count ambiguous.
     const std::uint16_t after_firing = sim.find(mine)->cooldown;
-    EXPECT_GT(after_firing, spec_of(UnitKind::Tank).cooldown)
+    EXPECT_GT(after_firing, spec_of(UnitKind::Tank).gun().cooldown)
         << "a much longer reload than the gun";
     for (int t = 0; t < 10; ++t) {
         sim.step();

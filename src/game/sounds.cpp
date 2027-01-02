@@ -111,8 +111,8 @@ std::vector<Voice> sounds_for(std::span<const sim::BattleEvent> events, const Li
                 break;
             }
             // A3: the gun's own sound, from its weapon's row (`kFireSounds`). A gun the sim fires
-            // on its own fires the hull's weapon, so the actor's kind names it.
-            const std::optional<SoundKind> report = fire_sound(sim::spec_of(actor->kind).weapon);
+            // on its own fires the hull's weapon, so the actor's own gun names it.
+            const std::optional<SoundKind> report = fire_sound(sim::weapon_of(*actor));
             if (!report.has_value()) {
                 break;
             }

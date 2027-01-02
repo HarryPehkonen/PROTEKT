@@ -125,13 +125,13 @@ constexpr std::uint64_t kSeed = 42;
 TEST(Shotgun, TheWeaponSpecIsAFlatShortRangedFan) {
     // A is the carried weapon's row: `kShotgunSpec`, NOT a row in `kUnitSpecs`. It is not a kind,
     // so there is no index to pin; the numbers are the tank's hull around a scatter gun's shot.
-    const UnitSpec& s = kShotgunSpec;
+    const WeaponSpec& s = kShotgunSpec;
     EXPECT_EQ(s.gravity.raw, 0) << "flat, or a hill cannot eat its pellets";
     EXPECT_GT(s.pellets, 1);
     EXPECT_LE(s.pellets, kMaxPellets);
     EXPECT_GT(s.cone_half_tan.raw, 0);
-    EXPECT_GT(s.max_travel.raw, s.range().raw) << "a stray pellet outlives the aim, as a bolt does";
-    EXPECT_LT(s.max_travel.raw, spec_of(UnitKind::Tank).max_travel.raw) << "short of reach";
+    EXPECT_GT(s.max_travel.raw, s.range.raw) << "a stray pellet outlives the aim, as a bolt does";
+    EXPECT_LT(s.max_travel.raw, spec_of(UnitKind::Tank).gun().max_travel.raw) << "short of reach";
     EXPECT_EQ(s.damage, static_cast<std::uint16_t>(kShotgunPelletDamage))
         << "damage is PER PELLET, not the hull's 8";
 }

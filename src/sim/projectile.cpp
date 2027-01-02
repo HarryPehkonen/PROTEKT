@@ -382,7 +382,7 @@ std::int64_t lob_rise_at(std::int64_t slope, std::int64_t dist, std::int64_t alo
 ///    the cap finds the steepest slope that still reaches it.
 std::int64_t lob_slope_to(std::int64_t dist, std::int64_t rise, std::int64_t along,
                           std::int64_t gravity) noexcept {
-    const std::int64_t cap = spec_of(UnitKind::MortarBike).arc.raw;
+    const std::int64_t cap = weapon_spec(WeaponId::Mortar).arc.raw;
     const std::int64_t farthest = Fixed::kOne; // 45 degrees
     if (lob_rise_at(farthest, dist, along, gravity) < rise) {
         return farthest;
@@ -420,7 +420,7 @@ std::int64_t lob_slope_to(std::int64_t dist, std::int64_t rise, std::int64_t alo
 
 Projectile launch(const Unit& shooter, const Unit& target, std::uint16_t damage,
                   std::uint64_t seed) noexcept {
-    const UnitSpec& weapon = spec_of(shooter.kind);
+    const WeaponSpec& weapon = gun_of(shooter);
     const bool lob = weapon.gravity.raw > 0;
     // Aim at where the target IS, plus what this gun has learned about how far to lead it.
     const std::int64_t dx
@@ -532,7 +532,7 @@ bool has_line_from(const Unit& shooter, Fixed from_x, Fixed from_y, const Unit& 
     // The aim point `launch` uses: where the target is plus what this gun has learned of the lead.
     const std::int64_t point_x = static_cast<std::int64_t>(target.x.raw) + shooter.aim_x.raw;
     const std::int64_t point_y = static_cast<std::int64_t>(target.y.raw) + shooter.aim_y.raw;
-    if (spec_of(shooter.kind).gravity.raw > 0) {
+    if (gun_of(shooter).gravity.raw > 0) {
         // THE LOB'S RULE: the ground is tested against the ARC the shell will really fly, not a
         // straight line -- so a lob that clears a ridge is allowed (Harri's ruling) and one whose
         // arc comes down in the hill is declined.
@@ -549,7 +549,7 @@ bool friend_in_lane(const Unit& shooter, Fixed from_x, Fixed from_y, const Unit&
                     std::span<const Unit> units) noexcept {
     // A lob flies over the friends under its arc; a deliberate shot at a friend is not second-
     // guessed (the same two exemptions `shot_hurts_friend` makes).
-    if (spec_of(shooter.kind).gravity.raw > 0 || target.side == shooter.side) {
+    if (gun_of(shooter).gravity.raw > 0 || target.side == shooter.side) {
         return false;
     }
     // The segment the flat bolt flies: from the muzzle to the aim point `has_line_from` uses.
@@ -592,13 +592,12 @@ bool has_open_lane_from(const Unit& shooter, Fixed from_x, Fixed from_y, const U
 
 Projectile launch_towards(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed dir_z,
                           UnitId aimed_at, std::uint16_t damage, std::uint64_t seed) noexcept {
-    return launch_towards(shooter, dir_x, dir_y, dir_z, aimed_at, damage, seed,
-                          spec_of(shooter.kind));
+    return launch_towards(shooter, dir_x, dir_y, dir_z, aimed_at, damage, seed, gun_of(shooter));
 }
 
 Projectile launch_towards(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed dir_z,
                           UnitId aimed_at, std::uint16_t damage, std::uint64_t seed,
-                          const UnitSpec& spec) noexcept {
+                          const WeaponSpec& spec) noexcept {
     const std::int64_t bolt_speed = spec.bolt_speed.raw;
     std::int64_t dx = dir_x.raw;
     std::int64_t dy = dir_y.raw;
@@ -641,7 +640,7 @@ Projectile launch_towards(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed d
 namespace {
 
 constexpr bool pellet_counts_fit() noexcept {
-    for (const UnitSpec& spec : kUnitSpecs) {
+    for (const WeaponSpec& spec : kWeaponSpecs) {
         if (spec.pellets > kMaxPellets) {
             return false;
         }
@@ -674,7 +673,7 @@ void fan_out(const Projectile& bolt, std::uint8_t pellets, Fixed cone_half_tan,
 }
 
 MortarSplit mortar_climb(std::int64_t run, std::int64_t rise) noexcept {
-    const UnitSpec& mortar = spec_of(UnitKind::MortarBike);
+    const WeaponSpec& mortar = weapon_spec(WeaponId::Mortar);
     const std::int64_t muzzle = mortar.bolt_speed.raw;
     // The aim as a slope, clamped to the cap BEFORE the elevation is taken. Straight up or down is
     // the cap itself, over a run of one tile.
@@ -694,7 +693,7 @@ MortarSplit mortar_climb(std::int64_t run, std::int64_t rise) noexcept {
 
 Projectile launch_lob(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed dir_z, UnitId aimed_at,
                       std::uint16_t damage, std::uint64_t seed, Round round) noexcept {
-    const UnitSpec& mortar = spec_of(UnitKind::MortarBike);
+    const WeaponSpec& mortar = weapon_spec(WeaponId::Mortar);
     std::int64_t dx = dir_x.raw;
     std::int64_t dy = dir_y.raw;
     std::int64_t dz = dir_z.raw;

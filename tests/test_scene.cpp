@@ -1071,7 +1071,7 @@ TEST(MortarLanding, TheMirrorsDistancesAreTheSimsOwnFlightOnLevelGround) {
     // ONE source of truth: the shell is built from the mortar's spec row and flown by the sim's
     // own `advance_projectiles`; the mirror's distance must fall inside the last step it took.
     namespace sim = protekt::sim;
-    const sim::UnitSpec& mortar = sim::spec_of(sim::UnitKind::MortarBike);
+    const sim::WeaponSpec& mortar = sim::weapon_spec(sim::WeaponId::Mortar);
     const LevelRow row = find_level_row(16);
     ASSERT_TRUE(row.found);
     const sim::Fixed start_x = sim::Fixed::from_int(row.x);

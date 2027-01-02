@@ -165,16 +165,20 @@ struct Recycle {
 
 /// QUEUE one unit of `kind` at the producer this order addresses: a living `Factory` or
 /// `DeployedRecycler`, with room in its queue (`kBuildQueueDepth`), and a kind that has a price and
-/// a build time (`spec_of(kind).cost` and `.build_ticks`, both non-zero -- that is what buildable
+/// a build time (`spec_of(kind).cost()` and `.build_ticks`, both non-zero -- that is what buildable
 /// means). It carries a kind and a batch rather than coordinates or a target.
 ///
 /// `batch` is chosen by whoever ISSUES the order, never by the sim, so it is part of the replayed
 /// command log: zero is a lone build, for which the sim assigns a fresh id of its own; a non-zero
 /// token, at most `kMaxBatchToken`, is shared by the presses of one shift gesture and rides every
 /// unit of that run to the one function key.
+///
+/// G199: `weapon` is the gun to build it with; none is the kind's own. Refused for one the hull may
+/// not carry (`may_mount`). The log writes it only when it is set.
 struct Build {
     UnitKind kind{};
     std::uint32_t batch{};
+    WeaponId weapon{};
 };
 
 /// UN-DEPLOY a deployed turret, at will: the gun comes off its mount over `kTurretUndeployTicks`
@@ -498,6 +502,10 @@ struct OrderFields {
         out.positions[0] = Fixed::from_int(static_cast<std::int32_t>(p->kind));
         out.positions[1] = Fixed::from_int(static_cast<std::int32_t>(p->batch));
         out.position_count = 2;
+        if (static_cast<std::uint8_t>(p->weapon) != 0) { // G199: a third, the gun, only when set
+            out.positions[2] = Fixed::from_int(static_cast<std::int32_t>(p->weapon));
+            out.position_count = 3;
+        }
     } else if (const auto* p = std::get_if<orders::Defend>(&payload)) {
         out.has_target = true;
         out.target = p->target;

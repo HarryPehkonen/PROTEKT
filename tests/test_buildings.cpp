@@ -159,13 +159,13 @@ TEST(Buildings, TheEightKindsAreAppendedNeverInsertedAndTheCountMovedDeliberatel
 TEST(Buildings, EachHasASpecRowWithItsOwnersCostAndABuildTimeAndNoProducerQueuesIt) {
     for (const Want& w : kEight) {
         const sim::UnitSpec& row = sim::spec_of(w.kind);
-        EXPECT_EQ(static_cast<int>(row.cost), w.cost) << w.name;
+        EXPECT_EQ(static_cast<int>(row.cost()), w.cost) << w.name;
         EXPECT_GT(row.build_ticks, 0U) << w.name;
         EXPECT_GT(row.hp, 0U) << w.name;
         if (w.kind == UnitKind::GunTower) {
-            EXPECT_GT(row.damage, 0) << w.name << ": the one armed building (K5)";
+            EXPECT_GT(row.gun().damage, 0) << w.name << ": the one armed building (K5)";
         } else {
-            EXPECT_EQ(row.damage, 0) << w.name << ": unarmed -- its function is not built";
+            EXPECT_EQ(row.gun().damage, 0) << w.name << ": unarmed -- its function is not built";
         }
         EXPECT_TRUE(sim::is_placeable(w.kind)) << w.name;
         EXPECT_FALSE(sim::is_queueable(w.kind)) << w.name << ": a Constructor places it";

@@ -176,7 +176,7 @@ TEST(PowerLung, ACompletedStructureOfEveryNeedyKindComesWithOneLungAndNoCostLine
         // ...and it cost nothing: the bank is as the scenario left it.
         EXPECT_EQ(s.ore(Side::Player), 100U) << sim::spec_of(kind).name;
         EXPECT_FALSE(sim::structure_disabled(s.units(), *host));
-        EXPECT_EQ(sim::spec_of(UnitKind::PowerLung).cost, 0) << "no cost line of its own";
+        EXPECT_EQ(sim::spec_of(UnitKind::PowerLung).cost(), 0) << "no cost line of its own";
     }
 }
 
@@ -212,7 +212,7 @@ TEST(PowerLung, ARaisedStructureIsCompletedWithItsLungOnTheTickItStandsAndNotBef
         EXPECT_EQ(count_of(s, UnitKind::PowerLung), 1U);
         // The structure's price was its price: the Lung added nothing to the bill.
         EXPECT_EQ(static_cast<int>(s.ore(Side::Player)),
-                  100 - static_cast<int>(sim::spec_of(kind).cost))
+                  100 - static_cast<int>(sim::spec_of(kind).cost()))
             << sim::spec_of(kind).name;
     }
 }
@@ -565,14 +565,14 @@ TEST(PowerLung, RestoringALungIsCheapAgainstRebuildingTheStructure) {
     // Spire.) His rule 4: "easy to repair" -- the counter-play is a raid, not a demolition.
     for (const UnitKind kind : kNeedy) {
         const sim::UnitSpec& row = sim::spec_of(kind);
-        EXPECT_LE(sim::kLungRestoreCost * 10, row.cost) << row.name;
+        EXPECT_LE(sim::kLungRestoreCost * 10, row.cost()) << row.name;
         EXPECT_LE(sim::kLungRestoreTicks * 10, row.build_ticks) << row.name;
         EXPECT_GT(sim::kLungRestoreCost, 0) << "cheap, not free: the raid has to cost a little";
     }
     EXPECT_EQ(sim::kLungRestoreCost, kRestoreCost);
     EXPECT_EQ(sim::kLungRestoreTicks, kRestoreTicks);
     EXPECT_EQ(sim::kLungHp, kLungHitPoints);
-    EXPECT_EQ(sim::spec_of(UnitKind::GunSpire).cost, kSpireCost);
+    EXPECT_EQ(sim::spec_of(UnitKind::GunSpire).cost(), kSpireCost);
     EXPECT_EQ(sim::spec_of(UnitKind::GunSpire).build_ticks, kSpireBuildTicks);
     // And a Lung dies to a handful of tank bolts, the structure to many more: a raid is cheap too.
     EXPECT_LT(kLungHitPoints * 3, static_cast<int>(sim::spec_of(UnitKind::GunSpire).hp));

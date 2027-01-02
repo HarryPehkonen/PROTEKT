@@ -52,6 +52,7 @@ struct SituationRules {
 ///   economy build KIND...|none
 ///   economy deploy_tries N gave_up 0|1
 ///   maintain KIND have N want M  one per minimum, in the script's order; `have` is what stands
+///                                (G199: KIND is `turret:rocket` for one with another gun)
 ///   wave I due TICK|unknown sent 0|1 built 0|1 units N to DEST after NAME|- [who GROUP]
 ///        name NAME... [why "..."]                                      (one line)
 ///   hold at NAME slots N filled N active 0|1 from NAME|-

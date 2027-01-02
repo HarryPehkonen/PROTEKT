@@ -147,9 +147,10 @@ constexpr std::array<KeySpec, 9> kGroupKeys{{
 
 /// G99: the keys of `[[human.group]]` and `[[alien.group]]`: the same keys as `[[group]]`, in the
 /// same order (the parser reads both by `kGroupKeys`; `same_key_names` below holds them together),
-/// with their own words -- an offset here is from THE SIDE'S OWN base and is not mirrored -- and
+/// G199: and then `weapon`, which a shared group does not take; with their own words -- an offset
+/// here is from THE SIDE'S OWN base and is not mirrored -- and
 /// their own examples.
-constexpr std::array<KeySpec, 9> kSideGroupKeys{{
+constexpr std::array<KeySpec, 10> kSideGroupKeys{{
     {"kind", Shape::Kind, "what the group is made of", {"\"hover_tank\"", "\"factory\"", ""}},
     {"count", Shape::Count, "how many of it (a seat is one unit: leave it out)", {"", "1", ""}},
     {"dx",
@@ -187,6 +188,12 @@ constexpr std::array<KeySpec, 9> kSideGroupKeys{{
      "G163: who this group's guns shoot FIRST among the enemies they can see and reach; outranks "
      "this side's [human]/[alien] target",
      {"\"armed first\"", "", ""}},
+    {"weapon",
+     Shape::Weapon,
+     "G199: the gun on this group's units, when it is not their kind's own (left out: the kind's). "
+     "The reach, the damage, the reload and the price are the weapon's, the hull and the speed the "
+     "kind's: `kind = \"turret\"` with `weapon = \"rocket\"` is a rocket turret",
+     {"\"tankgun\"", "", ""}},
 }};
 
 /// G108: `litter` is what LIES ON THE GROUND (it was called `scrap`, which a file may no longer
@@ -501,6 +508,7 @@ constexpr bool same_key_names() {
     return true;
 }
 static_assert(same_key_names(), "a side's own group takes the keys a [[group]] does, in order");
+static_assert(kSideGroupKeys.size() == kGroupKeys.size() + 1, "and `weapon` after them (G199)");
 
 /// A wave's `from` values (G82). The one list; the parser reads it and the template lists it.
 constexpr std::array<std::string_view, 2> kFromNames{"start", "built"};
@@ -545,7 +553,8 @@ constexpr std::size_t kLeash = 6;  ///< G125: metres; left out, `kDefaultLeashMe
 constexpr std::size_t kFleeOn = 7; ///< G125: whole per cent; left out, `kDefaultFleeOn`
 constexpr std::size_t kTarget = 8; ///< G163: a group's `target`; left out, the side's
 /// kind, count, dx, dy and player. `dy` is never compared, so it needs no index.
-constexpr std::size_t kKeyCount = kGroupKeys.size();
+constexpr std::size_t kWeapon = 9; ///< G199: the gun; only a side's own group may say it
+constexpr std::size_t kKeyCount = kSideGroupKeys.size();
 
 /// G127: every cause `when` accepts, quoted, with what it means, in the table's order:
 /// `"alien_seen" (the first time ...) or "attacked" (the first time ...)`.
@@ -688,13 +697,54 @@ std::string kind_names() {
     return out;
 }
 
+/// G199: the gun called `name` on a `kind`, as a unit stores it (the kind's own is none) -- or why
+/// not, naming what that hull may carry.
+std::string read_mount(UnitKind kind, std::string_view name, sim::WeaponId& mount) {
+    if (const std::optional<sim::WeaponId> named = sim::mount_named(kind, name)) {
+        mount = sim::mount_of(kind, *named);
+        return {};
+    }
+    std::string out
+        = "'" + std::string(unit_kind_name(kind)) + "' cannot carry '" + std::string(name) + "': ";
+    const sim::WeaponId own = sim::spec_of(kind).weapon;
+    if (own == sim::WeaponId::None) {
+        return out + "it carries no weapon";
+    }
+    out += "it may carry " + std::string(sim::weapon_spec(own).name) + " (its own)";
+    for (const sim::WeaponSpec& weapon : sim::kWeaponSpecs) {
+        if (weapon.id != own && sim::may_mount(kind, weapon.id)) {
+            out += " or " + std::string(weapon.name);
+        }
+    }
+    return out;
+}
+
+/// G199: `turretgun, tankgun, ...`: every gun some hull carries, each name once.
+std::string weapon_names() {
+    std::string out;
+    std::vector<std::string_view> said;
+    for (const sim::UnitSpec& hull : sim::kUnitSpecs) {
+        for (const sim::WeaponSpec& weapon : sim::kWeaponSpecs) {
+            const std::string_view name = weapon.name;
+            if ((hull.mounts & sim::mounts_of(weapon.id)) != 0
+                && std::find(said.begin(), said.end(), name) == said.end()) {
+                said.push_back(name);
+                out += (out.empty() ? "" : ", ") + std::string(name);
+            }
+        }
+    }
+    return out;
+}
+
 /// One group being read: what it has said so far, and where it opened.
 struct Pending {
     Group group{};
     std::array<bool, kKeyCount> seen{};
     int header_line{0};
-    int count_line{0};  ///< G99: where `count` was said
-    int player_line{0}; ///< G99: where `player = true` was said
+    int count_line{0};    ///< G99: where `count` was said
+    int player_line{0};   ///< G99: where `player = true` was said
+    std::string weapon{}; ///< G199: what `weapon` said; asked of the kind when the group closes
+    int weapon_line{0};
     std::size_t side{
         0}; ///< G99: whose: 0 `[[group]]` (both), 1 `[[human.group]]`, 2 `[[alien.group]]`
 };
@@ -1156,7 +1206,7 @@ std::string Reader::assignment(int number, std::string_view text) {
     if (open_ != Open::Group) {
         return side_assignment(number, key, text.substr(equals + 1));
     }
-    if (key == "weapon") {
+    if (key == "weapon" && pending_.side == 0) {
         return at_line(number, "'weapon' is not a field: a weapon is a property of the kind, and "
                                "a per-unit loadout is not built yet");
     }
@@ -1164,10 +1214,13 @@ std::string Reader::assignment(int number, std::string_view text) {
         return at_line(number, "'key' is not a field: a group's function key follows its order in "
                                "the file");
     }
-    const std::size_t index = key_index(kGroupKeys, key);
-    if (index == kKeyCount) {
-        return at_line(number, "unknown key '" + std::string(key) + "': a group has "
-                                   + key_list(kGroupKeys));
+    const std::span<const KeySpec> keys = pending_.side == 0
+                                              ? std::span<const KeySpec>(kGroupKeys)
+                                              : std::span<const KeySpec>(kSideGroupKeys);
+    const std::size_t index = key_index(keys, key);
+    if (index == keys.size()) {
+        return at_line(number,
+                       "unknown key '" + std::string(key) + "': a group has " + key_list(keys));
     }
     if (pending_.seen.at(index)) {
         return at_line(number, "'" + std::string(key) + "' is given twice in one group");
@@ -1329,11 +1382,14 @@ std::string Reader::economy_assignment(int number, std::string_view key, std::st
 }
 
 /// G169: `KIND = COUNT` under `[script.maintain]`. The order of the lines is the priority, so it is
-/// the order they are kept in; there is no key that says it a second time.
+/// the order they are kept in; there is no key that says it a second time. G199: `KIND:WEAPON`
+/// keeps that many with THAT gun, and `turret = 2` beside `turret:rocket = 2` is four turrets.
 std::string Reader::maintain_assignment(int number, std::string_view key, std::string_view raw) {
     const std::string who = "'" + std::string(key) + "'";
+    const std::size_t colon = key.find(':');
+    const std::string_view kind = key.substr(0, colon);
     const auto found = std::find_if(kKindNames.begin(), kKindNames.end(),
-                                    [&](const KindName& entry) { return entry.name == key; });
+                                    [&](const KindName& entry) { return entry.name == kind; });
     if (found == kKindNames.end()) {
         return at_line(number, "unknown kind " + who
                                    + " in [script.maintain]: each line is KIND = COUNT, and the "
@@ -1343,10 +1399,17 @@ std::string Reader::maintain_assignment(int number, std::string_view key, std::s
     if (!sim::is_queueable(found->kind)) {
         return at_line(number, who + kCannotBeBuilt);
     }
+    sim::WeaponId weapon{};
+    if (colon != std::string_view::npos) {
+        if (const std::string error = read_mount(found->kind, key.substr(colon + 1), weapon);
+            !error.empty()) {
+            return at_line(number, error);
+        }
+    }
     std::vector<sim::ScriptMinimum>& lines = script().maintain;
     int total = 0;
     for (const sim::ScriptMinimum& line : lines) {
-        if (line.kind == found->kind) {
+        if (line.kind == found->kind && line.weapon == weapon) {
             return at_line(number, who + " is given twice in [script.maintain]");
         }
         total += line.count;
@@ -1366,7 +1429,7 @@ std::string Reader::maintain_assignment(int number, std::string_view key, std::s
                                    + " units, and the most a side may have is "
                                    + std::to_string(sim::kMaxSideUnits));
     }
-    lines.push_back(sim::ScriptMinimum{found->kind, count});
+    lines.push_back(sim::ScriptMinimum{found->kind, count, weapon});
     return {};
 }
 
@@ -2287,7 +2350,16 @@ std::string Reader::standing(int number, const Value& value, sim::SideStart& sta
 }
 
 std::string Reader::store(int number, std::size_t key, const Value& value) {
-    const std::string name(kGroupKeys.at(key).key);
+    const std::string name(kSideGroupKeys.at(key).key);
+    if (key == kWeapon) { // G199: the kind may be written after it, so `close_group` judges it
+        if (!value.quoted) {
+            return at_line(number, "'weapon' wants a double-quoted string, got " + describe(value));
+        }
+        pending_.weapon = std::string(value.text);
+        pending_.weapon_line = number;
+        pending_.seen.at(key) = true;
+        return {};
+    }
     if (key == kKind) {
         if (!value.quoted) {
             return at_line(number, "'kind' wants a double-quoted string, got " + describe(value));
@@ -2374,6 +2446,13 @@ std::string Reader::close_group() {
     if (pending_.group.player) {
         if (std::string error = check_seat(); !error.empty()) {
             return error;
+        }
+    }
+    if (pending_.seen.at(kWeapon)) {
+        const std::string error
+            = read_mount(pending_.group.kind, pending_.weapon, pending_.group.weapon);
+        if (!error.empty()) {
+            return at_line(pending_.weapon_line, error);
         }
     }
     int& total = pending_.side == 0 ? side_units_ : own_units_.at(pending_.side - 1);
@@ -2811,6 +2890,11 @@ std::string accepts(Shape shape) {
         out.resize(out.size() - 2);
         return out + ". Any other word is refused, naming these";
     }
+    case Shape::Weapon:
+        return "a double-quoted weapon THIS HULL MAY CARRY: a turret its turretgun or a rocket, "
+               "every other armed kind its own gun and no other. Anything else is refused, naming "
+               "what the hull carries. The weapons: "
+               + weapon_names();
     case Shape::FromMode:
         return "\"" + std::string(kFromNames.front()) + "\" (units standing at the base) or \""
                + std::string(kFromNames.back())
@@ -2893,9 +2977,11 @@ std::string preamble() {
               "and nothing "
               "else, so it cannot contain '@'. A wave's name is any double-quoted text, "
               "different for every wave.");
-    comment(out, "#   ",
-            "`weapon` and `key` are refused in a [[group]] with their reason: a weapon belongs to "
-            "the kind, and a group's function key follows its order in the file.");
+    comment(
+        out, "#   ",
+        "`weapon` and `key` are refused in a [[group]] with their reason: a shared group has its "
+        "kind's own gun (only [[human.group]] and [[alien.group]] take `weapon`), and a group's "
+        "function key follows its order in the file.");
     out += "#\n# UNIT KINDS\n";
     const auto list = [&out](std::string_view label, bool (*keep)(sim::UnitKind)) {
         out += "#   " + std::string(label) + "\n";
@@ -3043,16 +3129,20 @@ std::string scenario_template() {
                 continue;
             }
             if (table.header == kMaintainHeader) { // G169
-                comment(out, "# ",
-                        "KIND = COUNT: THE ORDER OF THE LINES IS THE PRIORITY -- the first one "
-                        "short is built first, one that is lost is built again, and when all are "
-                        "kept it stops. A deployed scavenger or turret counts, and so does one "
-                        "already in a queue. A line that waits for scrap is waited for; a kind "
-                        "that costs more than the store can hold is passed over. With a `build` "
-                        "list as well the minimums come first, and the list (which has no end) "
-                        "runs only while none is short; leave `build` out and the side stops "
-                        "here. At a reload an empty table means STOP; leave the whole table out "
-                        "to keep the minimums that are running.");
+                comment(
+                    out, "# ",
+                    "KIND = COUNT: THE ORDER OF THE LINES IS THE PRIORITY -- the first one "
+                    "short is built first, one that is lost is built again, and when all are "
+                    "kept it stops. A deployed scavenger or turret counts, and so does one "
+                    "already in a queue. A line that waits for scrap is waited for; a kind "
+                    "that costs more than the store can hold is passed over. With a `build` "
+                    "list as well the minimums come first, and the list (which has no end) "
+                    "runs only while none is short; leave `build` out and the side stops "
+                    "here. At a reload an empty table means STOP; leave the whole table out "
+                    "to keep the minimums that are running. KIND:WEAPON = COUNT keeps that many "
+                    "with another gun than the kind's own, and is counted apart: `turret = 2` "
+                    "and `turret:rocket = 2` are four turrets, two with rockets. Each costs "
+                    "what its weapon costs.");
                 comment(out, "#   takes: ",
                         "a kind a factory can build (listed above), each at most once, and an "
                         "integer, 1 or more; together at most "

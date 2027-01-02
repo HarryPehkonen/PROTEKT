@@ -43,7 +43,7 @@ constexpr std::uint64_t kSeed = 42;
 constexpr int kBlockW = 16;
 constexpr int kBlockH = 14;
 const std::uint16_t kPowerTicks = sim::spec_of(UnitKind::Power).build_ticks;
-const std::uint16_t kPowerCost = sim::spec_of(UnitKind::Power).cost;
+const std::uint16_t kPowerCost = sim::spec_of(UnitKind::Power).cost();
 
 struct Block {
     int x{};

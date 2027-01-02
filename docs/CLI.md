@@ -717,6 +717,12 @@ hold, so two factories never both fill one gap. One that is lost is built again.
 - A wave `from = "built"` may ask for a kind a minimum makes. What it sends still counts while it lives.
 - Refused by name and line: a kind no factory's queue takes (`factory`), a kind twice, a count below 1,
   a total over 100.
+- **Another gun (G199)**: `turret:rocket = 2` keeps two turrets that carry a ROCKET, at the rocket's price (45, where the
+  turret gun's is 40). It is a line of its own, counted apart: beside `turret = 2` it makes four turrets, and a rocket
+  turret is never one of the `turret = 2`. Only a turret has a choice today (`turretgun`, its own, or `rocket`);
+  any other is refused by name and line: `'turret' cannot carry 'mortar': it may carry turretgun (its own) or rocket`.
+  The trace and the situation report (`maintain turret:rocket have 1 want 2`) name the line as written. To START with them,
+  write `weapon = "rocket"` in a `[[human.group]]` or `[[alien.group]]`; a shared `[[group]]` does not take it.
 
 `--script-trace` says where it stands, on change only: `maintain: scavenger 1 of 3, building`, then
 `maintain: all kept`. The first number is how many STAND. Instead of `building` it may say

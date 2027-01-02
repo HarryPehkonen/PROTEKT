@@ -177,7 +177,7 @@ TEST(MortarBikeScoot, AfterFiringTheBikeMovesToADifferentSpotBeforeItFiresAgain)
     ASSERT_TRUE(fired) << "it never fired";
     at_shot = *sim.find(bike);
     // The reload is 45 ticks; the bike must be somewhere else well before it is over.
-    const std::uint16_t reload = spec_of(UnitKind::MortarBike).cooldown;
+    const std::uint16_t reload = spec_of(UnitKind::MortarBike).gun().cooldown;
     for (std::uint16_t t = 0; t + 2 < reload; ++t) {
         sim.step();
         const std::int64_t d2 = raw_distance_squared(at_shot, *sim.find(bike));

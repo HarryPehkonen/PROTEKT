@@ -282,6 +282,7 @@ public:
         sim::UnitKind kind{};
         int have{};
         int want{};
+        sim::WeaponId weapon{}; ///< G199: the gun they carry, none the kind's own
     };
     struct Plan {
         bool scripted{false};
@@ -487,10 +488,13 @@ private:
     void think_economy(const sim::Observation& observation, std::vector<sim::Order>& out);
     void think_build(const sim::Observation& observation, std::vector<sim::Order>& out);
     /// G169: what the side has of each kind (`asset_kind`), by kind.
+    /// G199: by kind AND gun (`slot_of`), so a rocket turret is never one of the two with guns.
+    static constexpr std::size_t kStockSlots
+        = static_cast<std::size_t>(sim::kUnitKindCount) * sim::kWeaponCount;
     struct Stock {
-        std::array<int, sim::kUnitKindCount> living{};
-        std::array<int, sim::kUnitKindCount> queued{}; ///< in its queues, this think's included
-        std::array<int, sim::kUnitKindCount> unpaid{}; ///< of those, still waiting for their scrap
+        std::array<int, kStockSlots> living{};
+        std::array<int, kStockSlots> queued{}; ///< in its queues, this think's included
+        std::array<int, kStockSlots> unpaid{}; ///< of those, still waiting for their scrap
     };
     [[nodiscard]] static Stock stock_of(const sim::Observation& observation);
     /// G169: what the minimums ask of one idle producer.
@@ -498,10 +502,10 @@ private:
         enum class What : std::uint8_t {
             Kept, ///< no line is short: the list may run
             Wait, ///< an earlier line is waiting for scrap: nothing may be ordered
-            Build ///< `kind`
+            Build ///< a unit of `line`
         };
         What what{What::Kept};
-        sim::UnitKind kind{};
+        sim::ScriptMinimum line{};
     };
     [[nodiscard]] Ask ask_minimums(const sim::Observation& observation, const Stock& stock) const;
     /// G169: notes for the trace which line is not kept yet, and what it waits for.
@@ -651,9 +655,9 @@ private:
     MinimumWhy minimum_why_{MinimumWhy::Kept};
     sim::ScriptMinimum minimum_{};
     int minimum_living_{0};
-    bool build_withheld_{false};               ///< the list had a producer and waited for a minimum
-    std::string told_minimum_{};               ///< the last line said: said again only on change
-    std::vector<sim::UnitKind> told_passed_{}; ///< kinds said to be dearer than the store
+    bool build_withheld_{false};             ///< the list had a producer and waited for a minimum
+    std::string told_minimum_{};             ///< the last line said: said again only on change
+    std::vector<std::size_t> told_passed_{}; ///< slots said to be dearer than the store
 };
 
 } // namespace protekt::ai

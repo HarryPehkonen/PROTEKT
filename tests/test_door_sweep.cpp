@@ -108,7 +108,7 @@ struct Rig {
 };
 
 const int kTankTicks = int{sim::spec_of(UnitKind::Tank).build_ticks};
-const int kTankCost = int{sim::spec_of(UnitKind::Tank).cost};
+const int kTankCost = int{sim::spec_of(UnitKind::Tank).cost()};
 
 [[nodiscard]] Spawn at_door(UnitKind kind, Side side = Side::Player) {
     return Spawn{kind, side, kDoorX, kDoorY};

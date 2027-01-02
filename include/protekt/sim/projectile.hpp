@@ -14,7 +14,7 @@ namespace protekt::sim {
 /// Forward-declared: a launch may take a WEAPON's spec row (`spec.hpp`) instead of its shooter's
 /// kind's. Declared here as an incomplete type so this header does not have to include the spec
 /// table, which includes this header.
-struct UnitSpec;
+struct WeaponSpec;
 
 /// Whole tiles per second. Chosen so that a shot at the outer edge of the longest weapon range (a
 /// turret's 16 tiles) takes one second to arrive; a tank's 12 tiles takes three quarters of one.
@@ -220,10 +220,10 @@ void retarget_aim(Unit& shooter, UnitId target) noexcept;
 /// The same launch with the WEAPON's spec instead of the shooter's kind's: the ballistics, gravity,
 /// splash and travel all come from `spec`, so a carried weapon's shot does not inherit the hull's
 /// numbers. This is what `orders::FireFan` fires with (`kShotgunSpec`); the overload above is the
-/// old path, `spec_of(shooter.kind)`.
+/// old path, `gun_of(shooter)`.
 [[nodiscard]] Projectile launch_towards(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed dir_z,
                                         UnitId aimed_at, std::uint16_t damage, std::uint64_t seed,
-                                        const UnitSpec& spec) noexcept;
+                                        const WeaponSpec& spec) noexcept;
 
 /// Appends the pellets of one shot to `into`: when `pellets` is more than one, the aimed `bolt` is
 /// replaced by that many copies of it, each turned about the map plane to its place in the cone

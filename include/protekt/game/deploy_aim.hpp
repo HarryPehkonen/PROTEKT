@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "protekt/game/interaction.hpp"
@@ -52,6 +53,11 @@ struct DeployOffer {
                                                       const SceneOptions& options,
                                                       std::span<const sim::UnitId> selected,
                                                       sim::UnitId driven) noexcept;
+
+/// What he is told when `roster` is sent to deploy: `deploying.`, and G199, of turrets, the guns
+/// they will raise: `deploying the turretgun and the rocket.`, each once, in the roster's order.
+[[nodiscard]] std::string deploying_message(const sim::Sim& sim,
+                                            std::span<const sim::UnitId> roster);
 
 /// EVERY BUILDING MUST BE CONNECTED BY TOUCHING (round 19, L5; supersedes K4's power-only rule).
 /// A spot is connected when it touches a hub (the deployed recycler or a relay bunker) or a

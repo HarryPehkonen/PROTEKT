@@ -1,5 +1,6 @@
 #include "protekt/game/deploy_aim.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -7,6 +8,7 @@
 #include "protekt/game/menu.hpp"
 #include "protekt/game/radar.hpp"
 #include "protekt/sim/pool.hpp"
+#include "protekt/sim/spec.hpp"
 
 namespace protekt::game {
 namespace {
@@ -49,6 +51,23 @@ namespace {
 }
 
 } // namespace
+
+std::string deploying_message(const sim::Sim& sim, std::span<const sim::UnitId> roster) {
+    std::vector<sim::WeaponId> guns;
+    for (const sim::UnitId id : roster) {
+        const sim::Unit* unit = sim.find(id);
+        if (unit != nullptr && unit->kind == sim::UnitKind::Turret
+            && std::find(guns.begin(), guns.end(), sim::weapon_of(*unit)) == guns.end()) {
+            guns.push_back(sim::weapon_of(*unit));
+        }
+    }
+    std::string out = "deploying";
+    for (std::size_t i = 0; i < guns.size(); ++i) {
+        out += i == 0 ? " the " : (i + 1 == guns.size() ? " and the " : ", the ");
+        out += sim::weapon_spec(guns.at(i)).name;
+    }
+    return out + ".";
+}
 
 std::optional<DeployOffer> deploy_offer(const sim::Sim& sim, const SceneOptions& options,
                                         std::span<const sim::UnitId> selected,

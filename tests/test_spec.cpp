@@ -30,8 +30,8 @@ TEST(Spec, TankStats) {
     EXPECT_EQ(s.hp, kTankHp);
     EXPECT_EQ(s.max_speed.raw, kTankSpeedRaw);
     EXPECT_EQ(s.range().raw, kTankRangeRaw);
-    EXPECT_EQ(s.damage, kTankDamage);
-    EXPECT_EQ(s.cooldown, kTankCooldownTicks);
+    EXPECT_EQ(s.gun().damage, kTankDamage);
+    EXPECT_EQ(s.gun().cooldown, kTankCooldownTicks);
 }
 
 TEST(Spec, HoverTankHasTheTanksNumbers) {
@@ -40,8 +40,8 @@ TEST(Spec, HoverTankHasTheTanksNumbers) {
     EXPECT_EQ(s.hp, kTankHp);
     EXPECT_EQ(s.max_speed.raw, kTankSpeedRaw);
     EXPECT_EQ(s.range().raw, kTankRangeRaw);
-    EXPECT_EQ(s.damage, kTankDamage);
-    EXPECT_EQ(s.cooldown, kTankCooldownTicks);
+    EXPECT_EQ(s.gun().damage, kTankDamage);
+    EXPECT_EQ(s.gun().cooldown, kTankCooldownTicks);
 }
 
 TEST(Spec, TurretStats) {
@@ -50,8 +50,8 @@ TEST(Spec, TurretStats) {
     EXPECT_EQ(s.hp, kTurretHp);
     EXPECT_EQ(s.max_speed.raw, kTurretSpeedRaw);
     EXPECT_EQ(s.range().raw, kTurretRangeRaw);
-    EXPECT_EQ(s.damage, kTurretDamage);
-    EXPECT_EQ(s.cooldown, kTurretCooldownTicks);
+    EXPECT_EQ(s.gun().damage, kTurretDamage);
+    EXPECT_EQ(s.gun().cooldown, kTurretCooldownTicks);
 }
 
 TEST(Spec, FactoryStats) {
@@ -60,8 +60,8 @@ TEST(Spec, FactoryStats) {
     EXPECT_EQ(s.hp, kFactoryHp);
     EXPECT_EQ(s.max_speed.raw, 0);
     EXPECT_EQ(s.range().raw, 0);
-    EXPECT_EQ(s.damage, 0);
-    EXPECT_EQ(s.cooldown, 0);
+    EXPECT_EQ(s.gun().damage, 0);
+    EXPECT_EQ(s.gun().cooldown, 0);
 }
 
 TEST(Spec, IndexedByTheUnchangedEnumValues) {
@@ -80,8 +80,8 @@ TEST(Spec, ProfileIsTheTableRead) {
         EXPECT_EQ(p.hp, s.hp) << s.name;
         EXPECT_EQ(p.max_speed.raw, s.max_speed.raw) << s.name;
         EXPECT_EQ(p.weapon_range.raw, s.range().raw) << s.name;
-        EXPECT_EQ(p.damage, s.damage) << s.name;
-        EXPECT_EQ(p.cooldown_ticks, s.cooldown) << s.name;
+        EXPECT_EQ(p.damage, s.gun().damage) << s.name;
+        EXPECT_EQ(p.cooldown_ticks, s.gun().cooldown) << s.name;
         EXPECT_EQ(p.mobile, s.max_speed.raw > 0) << s.name;
     }
 }
@@ -93,18 +93,18 @@ constexpr std::int32_t kTodaysArcRaw = 2 * Fixed::kOne;
 TEST(SpecWeapon, EveryArmedKindKeepsTodaysBoltSpeedAndArc) {
     for (const UnitKind kind : {UnitKind::Tank, UnitKind::Turret, UnitKind::HoverTank}) {
         const UnitSpec& s = spec_of(kind);
-        EXPECT_EQ(s.bolt_speed.raw, kProjectileSpeedRaw) << s.name;
-        EXPECT_EQ(s.arc.raw, kTodaysArcRaw) << s.name;
+        EXPECT_EQ(s.gun().bolt_speed.raw, kProjectileSpeedRaw) << s.name;
+        EXPECT_EQ(s.gun().arc.raw, kTodaysArcRaw) << s.name;
     }
 }
 
 TEST(SpecWeapon, FactoryWeaponColumnsAreAllZero) {
     const UnitSpec& s = spec_of(UnitKind::Factory);
-    EXPECT_EQ(s.bolt_speed.raw, 0);
-    EXPECT_EQ(s.arc.raw, 0);
+    EXPECT_EQ(s.gun().bolt_speed.raw, 0);
+    EXPECT_EQ(s.gun().arc.raw, 0);
     EXPECT_EQ(s.range().raw, 0);
-    EXPECT_EQ(s.damage, 0);
-    EXPECT_EQ(s.cooldown, 0);
+    EXPECT_EQ(s.gun().damage, 0);
+    EXPECT_EQ(s.gun().cooldown, 0);
 }
 
 namespace {
@@ -128,7 +128,7 @@ TEST(SpecWeapon, LaunchSpeedComesFromTheShootersSpec) {
     target.x = Fixed::from_int(112);
     for (const UnitKind kind : {UnitKind::Tank, UnitKind::Turret, UnitKind::HoverTank}) {
         const Projectile bolt = launch(gun_of(kind), target, 8, kSeed);
-        EXPECT_EQ(bolt.vx.raw, spec_of(kind).bolt_speed.raw) << spec_of(kind).name;
+        EXPECT_EQ(bolt.vx.raw, spec_of(kind).gun().bolt_speed.raw) << spec_of(kind).name;
     }
 }
 
@@ -136,7 +136,7 @@ TEST(SpecWeapon, LaunchTowardsStraightUpIsTheSpecSpeedInHeightUnits) {
     for (const UnitKind kind : {UnitKind::Tank, UnitKind::Turret, UnitKind::HoverTank}) {
         const Projectile bolt = launch_towards(gun_of(kind), Fixed::zero(), Fixed::zero(),
                                                Fixed::from_int(1), UnitId{}, 8, kSeed);
-        EXPECT_EQ(bolt.vz.raw, spec_of(kind).bolt_speed.raw * kHeightUnitsPerTile)
+        EXPECT_EQ(bolt.vz.raw, spec_of(kind).gun().bolt_speed.raw * kHeightUnitsPerTile)
             << spec_of(kind).name;
     }
 }
@@ -149,8 +149,8 @@ TEST(SpecWeapon, LaunchClampsTheClimbToTheSpecArc) {
     target.x = Fixed::from_raw(Fixed::from_int(100).raw + 1);
     const UnitSpec& s = spec_of(UnitKind::Tank);
     const Projectile bolt = launch(gun_of(UnitKind::Tank), target, 8, kSeed);
-    const std::int64_t steepest = static_cast<std::int64_t>(s.arc.raw) * s.bolt_speed.raw
-                                  / Fixed::kOne * kHeightUnitsPerTile;
+    const std::int64_t steepest = static_cast<std::int64_t>(s.gun().arc.raw)
+                                  * s.gun().bolt_speed.raw / Fixed::kOne * kHeightUnitsPerTile;
     EXPECT_EQ(bolt.vz.raw, steepest);
 }
 
@@ -163,11 +163,11 @@ TEST(SpecFactoryKinds, TheAssaultTankIsTheTanksGunOnThreeHalvesTheHull) {
     EXPECT_EQ(s.hp, 150);
     EXPECT_EQ(s.max_speed.raw, 13107);
     EXPECT_EQ(s.range().raw, 12 << 16);
-    EXPECT_EQ(s.damage, 12);
-    EXPECT_EQ(s.cooldown, 15);
-    EXPECT_EQ(s.splash_radius.raw, 0);
-    EXPECT_EQ(s.gravity.raw, 0) << "a straight bolt";
-    EXPECT_EQ(s.cost, 70);
+    EXPECT_EQ(s.gun().damage, 12);
+    EXPECT_EQ(s.gun().cooldown, 15);
+    EXPECT_EQ(s.gun().splash_radius.raw, 0);
+    EXPECT_EQ(s.gun().gravity.raw, 0) << "a straight bolt";
+    EXPECT_EQ(s.cost(), 70);
     EXPECT_EQ(s.build_ticks, 1400);
 }
 
@@ -176,11 +176,11 @@ TEST(SpecFactoryKinds, TheWalkerIsSlowHeavyAndTwiceTheTanksHitAndReload) {
     EXPECT_EQ(s.hp, 200);
     EXPECT_EQ(s.max_speed.raw, 13107 / 2);
     EXPECT_EQ(s.range().raw, 20 << 16) << "its OWN gun now (was the tank's 12), H2";
-    EXPECT_EQ(s.damage, 16);
-    EXPECT_EQ(s.cooldown, 30);
-    EXPECT_EQ(s.splash_radius.raw, 0);
-    EXPECT_EQ(s.gravity.raw, 0) << "a straight bolt";
-    EXPECT_EQ(s.cost, 100);
+    EXPECT_EQ(s.gun().damage, 16);
+    EXPECT_EQ(s.gun().cooldown, 30);
+    EXPECT_EQ(s.gun().splash_radius.raw, 0);
+    EXPECT_EQ(s.gun().gravity.raw, 0) << "a straight bolt";
+    EXPECT_EQ(s.cost(), 100);
     EXPECT_EQ(s.build_ticks, 2000);
 }
 
@@ -189,41 +189,41 @@ TEST(SpecFactoryKinds, TheApcIsTheFastestGroundVehicleWithALightGun) {
     EXPECT_EQ(s.hp, 100);
     EXPECT_EQ(s.max_speed.raw, 13107 * 3 / 2);
     EXPECT_EQ(s.range().raw, spec_of(UnitKind::Scout).range().raw) << "the scout's 10 tiles";
-    EXPECT_EQ(s.damage, 4);
-    EXPECT_EQ(s.cooldown, 7);
-    EXPECT_EQ(s.splash_radius.raw, 0);
-    EXPECT_EQ(s.gravity.raw, 0) << "a straight bolt";
-    EXPECT_EQ(s.cost, 50);
+    EXPECT_EQ(s.gun().damage, 4);
+    EXPECT_EQ(s.gun().cooldown, 7);
+    EXPECT_EQ(s.gun().splash_radius.raw, 0);
+    EXPECT_EQ(s.gun().gravity.raw, 0) << "a straight bolt";
+    EXPECT_EQ(s.cost(), 50);
     EXPECT_EQ(s.build_ticks, 1000);
     EXPECT_GT(s.range().raw, 0) << "armed: it has no troops to carry yet, so it must fight";
 }
 
 TEST(SpecFactoryKinds, TheBomberDropsTheMortarsLobbedShellWithAOneAndAHalfTileSplash) {
     const UnitSpec& s = spec_of(UnitKind::Bomber);
-    const UnitSpec& mortar = spec_of(UnitKind::MortarBike);
+    const WeaponSpec& mortar = weapon_spec(WeaponId::Mortar);
     EXPECT_EQ(s.hp, 75);
     EXPECT_EQ(s.max_speed.raw, 26214) << "twice the tank's 13107: the fastest vehicle";
     EXPECT_EQ(s.range().raw, 14 << 16);
-    EXPECT_EQ(s.damage, 16);
-    EXPECT_EQ(s.cooldown, 45);
-    EXPECT_EQ(s.splash_radius.raw, 3 * Fixed::kOne / 2) << "1.5 tiles";
-    EXPECT_EQ(s.cost, 75);
+    EXPECT_EQ(s.gun().damage, 16);
+    EXPECT_EQ(s.gun().cooldown, 45);
+    EXPECT_EQ(s.gun().splash_radius.raw, 3 * Fixed::kOne / 2) << "1.5 tiles";
+    EXPECT_EQ(s.cost(), 75);
     EXPECT_EQ(s.build_ticks, 1500);
     // The bomb IS the existing lobbed shell: no ballistics of its own.
-    EXPECT_EQ(s.gravity.raw, mortar.gravity.raw);
-    EXPECT_EQ(s.arc.raw, mortar.arc.raw);
-    EXPECT_EQ(s.bolt_speed.raw, mortar.bolt_speed.raw);
-    EXPECT_GT(s.gravity.raw, 0);
+    EXPECT_EQ(s.gun().gravity.raw, mortar.gravity.raw);
+    EXPECT_EQ(s.gun().arc.raw, mortar.arc.raw);
+    EXPECT_EQ(s.gun().bolt_speed.raw, mortar.bolt_speed.raw);
+    EXPECT_GT(s.gun().gravity.raw, 0);
 }
 
 TEST(SpecFactoryKinds, TheFourOldKindsNowCarryTheirPrices) {
-    EXPECT_EQ(spec_of(UnitKind::MortarBike).cost, 45);
+    EXPECT_EQ(spec_of(UnitKind::MortarBike).cost(), 45);
     EXPECT_EQ(spec_of(UnitKind::MortarBike).build_ticks, 900);
-    EXPECT_EQ(spec_of(UnitKind::Scout).cost, 50) << "Harri's human list; it was 45";
+    EXPECT_EQ(spec_of(UnitKind::Scout).cost(), 50) << "Harri's human list; it was 45";
     EXPECT_EQ(spec_of(UnitKind::Scout).build_ticks, 900) << "unchanged by the price";
-    EXPECT_EQ(spec_of(UnitKind::Tank).cost, 55) << "Harri's cost; it was 40";
+    EXPECT_EQ(spec_of(UnitKind::Tank).cost(), 55) << "Harri's cost; it was 40";
     EXPECT_EQ(spec_of(UnitKind::Tank).build_ticks, 900) << "the one exception to 20 ticks a scrap";
-    EXPECT_EQ(spec_of(UnitKind::RocketTank).cost, 65);
+    EXPECT_EQ(spec_of(UnitKind::RocketTank).cost(), 65);
     EXPECT_EQ(spec_of(UnitKind::RocketTank).build_ticks, 1300);
 }
 
@@ -235,13 +235,13 @@ TEST(SpecFactoryKinds, TheMissileScoutIsTheScoutsHullCarryingTheRocketTanksRocke
     EXPECT_EQ(s.hp, scout.hp);
     EXPECT_EQ(s.max_speed.raw, scout.max_speed.raw);
     EXPECT_EQ(s.range().raw, rocket.range().raw);
-    EXPECT_EQ(s.damage, rocket.damage);
-    EXPECT_EQ(s.cooldown, rocket.cooldown);
-    EXPECT_EQ(s.bolt_speed.raw, rocket.bolt_speed.raw);
+    EXPECT_EQ(s.gun().damage, rocket.gun().damage);
+    EXPECT_EQ(s.gun().cooldown, rocket.gun().cooldown);
+    EXPECT_EQ(s.gun().bolt_speed.raw, rocket.gun().bolt_speed.raw);
     EXPECT_GT(s.range().raw, 0) << "armed";
-    EXPECT_EQ(s.cost, 45);
+    EXPECT_EQ(s.cost(), 45);
     EXPECT_EQ(s.build_ticks, 900) << "20 ticks a scrap";
-    EXPECT_NE(s.cost, scout.cost) << "two vehicles, two prices";
+    EXPECT_NE(s.cost(), scout.cost()) << "two vehicles, two prices";
     EXPECT_TRUE(is_drivable(UnitKind::MslScout));
     EXPECT_FALSE(is_tank(UnitKind::MslScout));
 }
@@ -277,14 +277,14 @@ TEST(SpecFactoryKinds, EveryNewKindIsDrivableAndNotATank) {
 TEST(SpecScavenger, ItHasTwiceTheTanksHullAndTakesFiftyScoutShotsToKill) {
     EXPECT_EQ(spec_of(UnitKind::Scavenger).hp, 2 * kTankHp)
         << "heavy armour: twice the tank's hull (G104); it was the tank's, and 60 before";
-    const int scout_damage = spec_of(UnitKind::Scout).damage;
+    const int scout_damage = spec_of(UnitKind::Scout).gun().damage;
     ASSERT_EQ(scout_damage, 4);
     // Ceiling division: the shots it takes to bring 200 hp to zero or below.
     const int shots = (spec_of(UnitKind::Scavenger).hp + scout_damage - 1) / scout_damage;
     EXPECT_EQ(shots, 50) << "it was 25 at 100 hp, 15 at 60";
     // Everything else about it is as it was.
     EXPECT_EQ(spec_of(UnitKind::Scavenger).range().raw, 0) << "still unarmed";
-    EXPECT_EQ(spec_of(UnitKind::Scavenger).cost, 20);
+    EXPECT_EQ(spec_of(UnitKind::Scavenger).cost(), 20);
     EXPECT_EQ(spec_of(UnitKind::Scavenger).build_ticks, 300);
 }
 

@@ -277,10 +277,10 @@ TEST(ShiftBatch, ShiftTabOnTheBuilderMidBatchCancelsTheRestAndWhatIsBuiltStays) 
     Rig rig = make_rig(UnitKind::Factory, true, kBank);
     // Let the haulers bank enough for the first tank, then queue four.
     for (int tick = 0;
-         tick < 20000 && rig.sim.ore(Side::Player) < sim::spec_of(UnitKind::Tank).cost; ++tick) {
+         tick < 20000 && rig.sim.ore(Side::Player) < sim::spec_of(UnitKind::Tank).cost(); ++tick) {
         rig.sim.step();
     }
-    ASSERT_GE(rig.sim.ore(Side::Player), sim::spec_of(UnitKind::Tank).cost);
+    ASSERT_GE(rig.sim.ore(Side::Player), sim::spec_of(UnitKind::Tank).cost());
     const int before = player_tanks(rig.sim);
     frame(rig, {down(input::kKeyLShift, true), down(kRow3, true), down(kRow3, true),
                 down(kRow3, true), down(kRow3, true), up(input::kKeyLShift, false)});
@@ -358,7 +358,7 @@ TEST(ShiftBatch, ShiftTabCancelsTheSelectedBuilderAndNotAnotherOne) {
 
 TEST(CancelBuild, EmptiesTheQueueAndGivesBackWhatTheCurrentEntryPaid) {
     Rig rig = make_rig(UnitKind::Factory, true, kBank);
-    const std::uint16_t cost = sim::spec_of(UnitKind::Tank).cost;
+    const std::uint16_t cost = sim::spec_of(UnitKind::Tank).cost();
     for (int tick = 0; tick < 20000 && rig.sim.ore(Side::Player) < cost; ++tick) {
         rig.sim.step();
     }

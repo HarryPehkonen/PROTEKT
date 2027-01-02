@@ -3,7 +3,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string_view>
 
 #include "protekt/sim/fixed.hpp"
 #include "protekt/sim/projectile.hpp"
@@ -16,19 +18,27 @@ namespace protekt::sim {
 /// because it's a rocket tank. Other vehicles that use rockets also get the same range."). A kind's
 /// row names its weapon and nothing else about reach; `UnitSpec::range()` reads the weapon, so two
 /// kinds carrying one weapon cannot disagree.
+///
+/// G199: AND SO DOES EVERYTHING ELSE ABOUT THE SHOT -- damage, reload, ballistics, price: a row of
+/// `kWeaponSpecs`. A hull lists what it may carry (`UnitSpec::mounts`), and one unit may carry
+/// another of them than its kind's own (`Unit::weapon`, read through `weapon_of`).
 enum class WeaponId : std::uint8_t {
     None,      ///< unarmed: range zero is what makes a kind unarmed everywhere in the sim
-    TankGun,   ///< the tank's cannon: tank, hover tank, assault tank
+    TankGun,   ///< the tank's cannon: tank, hover tank
     TurretGun, ///< the turret's cannon: the turret, deployed or not
-    Minigun,   ///< the light gun: scout, APC
+    Minigun,   ///< the light gun: scout
     Mortar,    ///< the lobbed shell: the mortar bike, the bomber's bomb
     Rocket,    ///< the rocket: the rocket tank, the missile scout, and a rocket carried by any hull
     Shotgun,   ///< the carried shotgun
     WalkerGun, ///< the Walker's heavy cannon: the longest reach of any vehicle (APPENDED: no id
                ///< moved)
     TowerGun,  ///< the Gun Tower's cannon (round 18, K5; APPENDED: no id moved)
+    // G199: the damage and the reload are the WEAPON's, so two hulls that fire one gun differently
+    // carry two MARKS of it: one name, one range, a row each (APPENDED: no id moved).
+    TankGunHeavy, ///< the assault tank's tankgun: half again the damage of the tank's
+    MinigunApc,   ///< the APC's minigun: the scout's, with a longer reload
 };
-inline constexpr std::size_t kWeaponCount = 9;
+inline constexpr std::size_t kWeaponCount = 11;
 
 /// THE RANGES, each authored once and nowhere else. Tiles, raw Q16.16.
 inline constexpr std::int32_t kMortarRangeRaw = 14 << 16;
@@ -99,93 +109,6 @@ inline constexpr std::array<KickSpec, kKickCount> kKickSpecs{{
 [[nodiscard]] constexpr const KickSpec& kick_spec(Kick kick) noexcept {
     return kKickSpecs.at(static_cast<std::size_t>(kick));
 }
-
-/// One weapon's reach, and how it kicks. Indexed by the value of `WeaponId`.
-///
-/// WHICH WEAPON KICKS HOW (PROVISIONAL: Harri gave the rule, these are the proposal). HEAVY is the
-/// WALKER'S GUN alone: "a very powerful and far-reaching weapon" (2026-11-10), the heaviest cannon
-/// any vehicle carries, on a hull that is slow enough for a shove back to matter and big enough for
-/// it to be seen. Everything else is LIGHT, each for a reason of its own:
-///   * the tank's gun, the minigun and the shotgun: the common guns, on hulls whose shove back
-///   would
-///     read as a stutter, not a blow -- and the tank's gun is in nearly every recorded battle;
-///   * the rocket: a rocket is recoilless -- the motor pushes the rocket, not the launcher;
-///   * the mortar: its bike shoots and scoots (`scoots`), and a shove back would only fight the
-///     relocation it makes after every shot; the bomber's bomb falls, it is not fired;
-///   * the turret's gun and the Gun Tower's: a mounted turret is planted (`planted`) and a tower is
-///     a building -- neither hull can move, so light is the honest name for what they do.
-struct WeaponSpec {
-    const char* name{};
-    Fixed range{}; ///< tiles; zero means unarmed
-    Kick kick{};   ///< how a shot kicks the hull that fires it (`kKickSpecs`)
-};
-inline constexpr std::array<WeaponSpec, kWeaponCount> kWeaponSpecs{{
-    {"none", Fixed::zero(), Kick::Light},
-    {"tankgun", Fixed::from_raw(kTankRangeRaw), Kick::Light},
-    {"turretgun", Fixed::from_raw(kTurretRangeRaw), Kick::Light},
-    {"minigun", Fixed::from_raw(kMinigunRangeRaw), Kick::Light},
-    {"mortar", Fixed::from_raw(kMortarRangeRaw), Kick::Light},
-    {"rocket", Fixed::from_raw(kRocketRangeRaw), Kick::Light},
-    {"shotgun", Fixed::from_raw(kShotgunRangeRaw), Kick::Light},
-    {"walkergun", Fixed::from_raw(kWalkerGunRangeRaw), Kick::Heavy},
-    {"towergun", Fixed::from_raw(kTowerGunRangeRaw), Kick::Light},
-}};
-
-[[nodiscard]] constexpr const WeaponSpec& weapon_spec(WeaponId weapon) noexcept {
-    return kWeaponSpecs.at(static_cast<std::size_t>(weapon));
-}
-
-/// One unit kind's stats, as data. Q16.16 and integers only: this table is read by the tick loop.
-struct UnitSpec {
-    const char* name{};
-    std::uint16_t hp{};
-    Fixed max_speed{}; ///< tiles per tick; zero means it never moves
-    WeaponId weapon{}; ///< what it shoots with; its reach is the WEAPON's (`range()`)
-    std::uint16_t damage{};
-    std::uint16_t cooldown{}; ///< ticks between shots
-    // The weapon block's ballistics. Zero for an unarmed kind.
-    /// Raw tiles per tick. For a flat gun it is the speed in the map plane's direction of aim. For
-    /// the MORTAR it is the MUZZLE speed, along the barrel: the aim's elevation splits it between
-    /// reach across the map and climb (`mortar_climb`), so the horizontal speed is not constant.
-    Fixed bolt_speed{};
-    /// The steepest climb a bolt may be launched at: tiles of rise per tile of run (a slope),
-    /// Q16.16. The launch aims the bolt straight at the aim point; this only caps how steeply it
-    /// may climb. For a flat gun that is `vz` raw <= arc * bolt_speed * kHeightUnitsPerTile, so 2.0
-    /// is a 63 degree ceiling. For the mortar the cap is on the ELEVATION, taken as the aim's slope
-    /// clamped to `arc` before the muzzle speed is split: the shell leaves at most atan(arc) above
-    /// the horizon, so 4.0 is a 76 degree ceiling. (The bolt's `vz` can then never exceed
-    /// bolt_speed * kHeightUnitsPerTile, the whole muzzle speed pointed straight up.)
-    Fixed arc{};
-    /// How far a bolt flies before it fizzles, tiles (see Projectile::max_travel).
-    Fixed max_travel{};
-    /// Tiles around the end of a flight in which every unit takes the bolt's damage; zero is
-    /// single-target.
-    Fixed splash_radius{};
-    /// Height units per tick squared, Q16.16; zero is a straight flight, a mortar's is a lob.
-    Fixed gravity{};
-    /// May a side build this kind in play. False for every kind today; the build menu fills it,
-    /// and the build queue reads it.
-    bool buildable{};
-    /// Scrap cost, in the loads C3 counts.
-    std::uint16_t cost{};
-    /// Ticks spent building.
-    std::uint16_t build_ticks{};
-    /// Pellets in one shot (the shotgun's shape, with `cone_half_tan` and `damage`, which is
-    /// PER PELLET). Zero or one is an ordinary single bolt. At most `kMaxPellets`.
-    std::uint8_t pellets{};
-    /// The cone's half-angle as a TANGENT, Q16.16 (no trigonometry in the sim): the outermost
-    /// pellet leaves at this many tiles of sideways drift per tile flown. `pellet_fan` derives
-    /// every pellet from it, so no pellet can leave the cone.
-    Fixed cone_half_tan{};
-    /// HOW FAST IT TURNS, in tenths of a degree per tick (30 ticks a second). ZERO IS TODAY'S RATE:
-    /// no limit, the hull points wherever it is sent at once. Only the Walker is limited (15 = 1.5
-    /// degrees a tick, 45 a second, a half turn in four seconds): see `steer`, the one place a
-    /// machine's heading is turned. "It moves slowly. That includes turning."
-    std::uint16_t turn_decidegrees{};
-
-    /// How far it shoots, tiles; zero means unarmed. Read from the weapon, never authored here.
-    [[nodiscard]] constexpr Fixed range() const noexcept { return weapon_spec(weapon).range; }
-};
 
 /// Every armed kind today shoots at kProjectileSpeedRaw with a climb ceiling of 2.0.
 inline constexpr std::int32_t kBoltArcRaw = 2 * Fixed::kOne;
@@ -270,29 +193,6 @@ inline constexpr std::uint16_t kShotgunPelletDamage = 3;
 /// Ticks the shotgun reloads for: a shot is seven bolts, so three times the tank's cooldown.
 inline constexpr std::uint16_t kShotgunReloadTicks = kTankCooldownTicks * 3;
 
-/// THE SHOTGUN AS DATA (A): a weapon's spec, not a unit kind's. It is NOT a row in `kUnitSpecs`
-/// and has no `UnitKind`: it belongs to the carried weapon axis, and an order that fires it
-/// (`orders::FireFan`) reads this row. Its `range` is 6 tiles for the AI's engagement test; the
-/// pellets themselves fly `kShotgunTravelRaw` (8) before they fizzle. Hull and speed are the
-/// tank's because the SHOTGUN does not decide them -- the vehicle carrying it does; B moves these
-/// rows into a per-vehicle weapon table.
-inline constexpr UnitSpec kShotgunSpec{"shotgun",
-                                       kTankHp,
-                                       Fixed::from_raw(kTankSpeedRaw),
-                                       WeaponId::Shotgun,
-                                       kShotgunPelletDamage,
-                                       kShotgunReloadTicks,
-                                       Fixed::from_raw(kProjectileSpeedRaw),
-                                       Fixed::from_raw(kBoltArcRaw),
-                                       Fixed::from_raw(kShotgunTravelRaw),
-                                       Fixed::zero(),
-                                       Fixed::zero(),
-                                       false,
-                                       0,
-                                       0,
-                                       kShotgunPellets,
-                                       Fixed::from_raw(kShotgunConeRaw)};
-
 /// THE ROCKET AS A CARRIED WEAPON (B), the second row on the weapon axis after the shotgun: the
 /// numbers a rocket fired from ANY hull uses, read by `orders::FireRocket`. Harri asked for it to
 /// reach further than the gun he is firing it from (2026-10-27: "can the rocket have more reach? I
@@ -309,78 +209,203 @@ inline constexpr std::int32_t kRocketCarriedTravelRaw = 20 << 16;
 inline constexpr std::uint16_t kRocketCarriedDamage = kTankDamage * 3;
 inline constexpr std::uint16_t kRocketCarriedReloadTicks = kTankCooldownTicks * 5;
 
-/// THE ROCKET'S SPEC ROW. Like `kShotgunSpec` it is NOT a row in `kUnitSpecs` and has no
-/// `UnitKind`: it belongs to the carried weapon axis, and an order that fires it
-/// (`orders::FireRocket`) reads this row. Hull and speed are the tank's because the rocket does not
-/// decide them -- the vehicle carrying it does.
-inline constexpr UnitSpec kRocketSpec{"rocket",
-                                      kTankHp,
-                                      Fixed::from_raw(kTankSpeedRaw),
-                                      WeaponId::Rocket,
-                                      kRocketCarriedDamage,
-                                      kRocketCarriedReloadTicks,
-                                      Fixed::from_raw(kProjectileSpeedRaw * 3 / 4),
-                                      Fixed::from_raw(kBoltArcRaw),
-                                      Fixed::from_raw(kRocketCarriedTravelRaw),
-                                      Fixed::zero(),
-                                      Fixed::zero(),
-                                      false,
-                                      0,
-                                      0,
-                                      0,
-                                      Fixed::zero()};
+/// ONE WEAPON: its reach, its shot, its price, and how it kicks. Indexed by the value of
+/// `WeaponId`.
+///
+/// WHICH WEAPON KICKS HOW (PROVISIONAL: Harri gave the rule, these are the proposal). HEAVY is the
+/// WALKER'S GUN alone: "a very powerful and far-reaching weapon" (2026-11-10), the heaviest cannon
+/// any vehicle carries, on a hull that is slow enough for a shove back to matter and big enough for
+/// it to be seen. Everything else is LIGHT, each for a reason of its own:
+///   * the tank's gun, the minigun and the shotgun: the common guns, on hulls whose shove back
+///   would
+///     read as a stutter, not a blow -- and the tank's gun is in nearly every recorded battle;
+///   * the rocket: a rocket is recoilless -- the motor pushes the rocket, not the launcher;
+///   * the mortar: its bike shoots and scoots (`scoots`), and a shove back would only fight the
+///     relocation it makes after every shot; the bomber's bomb falls, it is not fired;
+///   * the turret's gun and the Gun Tower's: a mounted turret is planted (`planted`) and a tower is
+///     a building -- neither hull can move, so light is the honest name for what they do.
+struct WeaponSpec {
+    WeaponId id{};          ///< its own index: a shot fired from a row can say which weapon it was
+    const char* name{};     ///< what a file and the HUD call it; two MARKS of one gun share it
+    Fixed range{};          ///< tiles; zero means unarmed
+    Kick kick{};            ///< how a shot kicks the hull that fires it (`kKickSpecs`)
+    std::uint16_t damage{}; ///< per pellet, when it has `pellets`
+    std::uint16_t cooldown{}; ///< ticks between shots
+    // The ballistics. Zero for no weapon.
+    /// Raw tiles per tick. For a flat gun it is the speed in the map plane's direction of aim. For
+    /// the MORTAR it is the MUZZLE speed, along the barrel: the aim's elevation splits it between
+    /// reach across the map and climb (`mortar_climb`), so the horizontal speed is not constant.
+    Fixed bolt_speed{};
+    /// The steepest climb a bolt may be launched at: tiles of rise per tile of run (a slope),
+    /// Q16.16. The launch aims the bolt straight at the aim point; this only caps how steeply it
+    /// may climb. For a flat gun that is `vz` raw <= arc * bolt_speed * kHeightUnitsPerTile, so 2.0
+    /// is a 63 degree ceiling. For the mortar the cap is on the ELEVATION, taken as the aim's slope
+    /// clamped to `arc` before the muzzle speed is split: the shell leaves at most atan(arc) above
+    /// the horizon, so 4.0 is a 76 degree ceiling. (The bolt's `vz` can then never exceed
+    /// bolt_speed * kHeightUnitsPerTile, the whole muzzle speed pointed straight up.)
+    Fixed arc{};
+    /// How far a bolt flies before it fizzles, tiles (see Projectile::max_travel).
+    Fixed max_travel{};
+    /// Tiles around the end of a flight in which every unit takes the bolt's damage; zero is
+    /// single-target.
+    Fixed splash_radius{};
+    /// Height units per tick squared, Q16.16; zero is a straight flight, a mortar's is a lob.
+    Fixed gravity{};
+    /// Pellets in one shot (the shotgun's shape, with `cone_half_tan` and `damage`, which is
+    /// PER PELLET). Zero or one is an ordinary single bolt. At most `kMaxPellets`.
+    std::uint8_t pellets{};
+    /// The cone's half-angle as a TANGENT, Q16.16 (no trigonometry in the sim): the outermost
+    /// pellet leaves at this many tiles of sideways drift per tile flown. `pellet_fan` derives
+    /// every pellet from it, so no pellet can leave the cone.
+    Fixed cone_half_tan{};
+    /// G199: WHAT IT COSTS, in scrap: a unit is priced by the gun on it (`price_of`). Zero for the
+    /// shotgun, which is carried by the driven craft and never built.
+    std::uint16_t cost{};
+};
+inline constexpr std::array<WeaponSpec, kWeaponCount> kWeaponSpecs{{
+    {WeaponId::None, "none", Fixed::zero(), Kick::Light, 0, 0, Fixed::zero(), Fixed::zero(),
+     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 0},
+    {WeaponId::TankGun, "tankgun", Fixed::from_raw(kTankRangeRaw), Kick::Light, kTankDamage,
+     kTankCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
+     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 55},
+    {WeaponId::TurretGun, "turretgun", Fixed::from_raw(kTurretRangeRaw), Kick::Light, kTurretDamage,
+     kTurretCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
+     kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 40},
+    {WeaponId::Minigun, "minigun", Fixed::from_raw(kMinigunRangeRaw), Kick::Light,
+     (kTankDamage + 1) / 2, kTankCooldownTicks / 3, Fixed::from_raw(kProjectileSpeedRaw),
+     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 50},
+    {WeaponId::Mortar, "mortar", Fixed::from_raw(kMortarRangeRaw), Kick::Light, kTankDamage * 2,
+     kTankCooldownTicks * 3, Fixed::from_raw(kMortarMuzzleSpeedRaw), Fixed::from_raw(kMortarArcRaw),
+     kBoltTravel, Fixed::from_raw(kMortarSplashRaw), Fixed::from_raw(kMortarGravityRaw), 0,
+     Fixed::zero(), 45},
+    {WeaponId::Rocket, "rocket", Fixed::from_raw(kRocketRangeRaw), Kick::Light,
+     kRocketCarriedDamage, kRocketCarriedReloadTicks, Fixed::from_raw(kProjectileSpeedRaw * 3 / 4),
+     Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kRocketCarriedTravelRaw), Fixed::zero(),
+     Fixed::zero(), 0, Fixed::zero(), 45},
+    {WeaponId::Shotgun, "shotgun", Fixed::from_raw(kShotgunRangeRaw), Kick::Light,
+     kShotgunPelletDamage, kShotgunReloadTicks, Fixed::from_raw(kProjectileSpeedRaw),
+     Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kShotgunTravelRaw), Fixed::zero(), Fixed::zero(),
+     kShotgunPellets, Fixed::from_raw(kShotgunConeRaw), 0},
+    {WeaponId::WalkerGun, "walkergun", Fixed::from_raw(kWalkerGunRangeRaw), Kick::Heavy,
+     kTankDamage * 2, kTankCooldownTicks * 2, Fixed::from_raw(kProjectileSpeedRaw),
+     Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kWalkerGunTravelRaw), Fixed::zero(),
+     Fixed::zero(), 0, Fixed::zero(), 100},
+    {WeaponId::TowerGun, "towergun", Fixed::from_raw(kTowerGunRangeRaw), Kick::Light,
+     kTowerGunDamage, kTowerGunCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw),
+     Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kTowerGunTravelRaw), Fixed::zero(),
+     Fixed::zero(), 0, Fixed::zero(), 50},
+    {WeaponId::TankGunHeavy, "tankgun", Fixed::from_raw(kTankRangeRaw), Kick::Light,
+     kTankDamage * 3 / 2, kTankCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw),
+     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 70},
+    {WeaponId::MinigunApc, "minigun", Fixed::from_raw(kMinigunRangeRaw), Kick::Light,
+     kTankDamage / 2, kTankCooldownTicks / 2, Fixed::from_raw(kProjectileSpeedRaw),
+     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 50},
+}};
 
-static_assert(kRocketSpec.max_travel.raw >= kRocketSpec.range().raw,
-              "a carried rocket must fly at least as far as its own range, or it fizzles short");
+/// Each row sits at its own id, and no weapon's bolt fizzles short of the reach it engages at.
+[[nodiscard]] constexpr bool weapon_rows_are_sound() noexcept {
+    for (std::size_t i = 0; i < kWeaponSpecs.size(); ++i) {
+        const WeaponSpec& row = kWeaponSpecs.at(i);
+        if (static_cast<std::size_t>(row.id) != i || row.max_travel.raw < row.range.raw) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(weapon_rows_are_sound(),
+              "a weapon's row is out of its id's place, or its bolt fizzles short of its range");
+
+[[nodiscard]] constexpr const WeaponSpec& weapon_spec(WeaponId weapon) noexcept {
+    return kWeaponSpecs.at(static_cast<std::size_t>(weapon));
+}
+
+/// THE TWO WEAPONS THE DRIVEN CRAFT CARRIES BESIDE ITS HULL'S GUN, by the names the orders that
+/// fire them use (`orders::FireFan`, `orders::FireRocket`): their rows of the one table.
+inline constexpr const WeaponSpec& kShotgunSpec
+    = kWeaponSpecs.at(static_cast<std::size_t>(WeaponId::Shotgun));
+inline constexpr const WeaponSpec& kRocketSpec
+    = kWeaponSpecs.at(static_cast<std::size_t>(WeaponId::Rocket));
+
+/// G199: THE WEAPONS A HULL MAY CARRY, one bit a `WeaponId`.
+using MountMask = std::uint16_t;
+static_assert(kWeaponCount <= 16, "a mount mask has a bit for every weapon");
+
+/// The mask of the weapons named.
+template <typename... Weapons>
+[[nodiscard]] constexpr MountMask mounts_of(Weapons... weapons) noexcept {
+    return static_cast<MountMask>((0U | ... | (1U << static_cast<unsigned>(weapons))));
+}
+
+/// One unit kind's stats, as data. Q16.16 and integers only: this table is read by the tick loop.
+struct UnitSpec {
+    const char* name{};
+    std::uint16_t hp{};
+    Fixed max_speed{}; ///< tiles per tick; zero means it never moves
+    WeaponId weapon{}; ///< the kind's OWN gun: what a unit with no weapon of its own shoots with
+    /// G199: WHAT THE HULL MAY CARRY (`mounts_of`), its own gun always in it; empty for an unarmed
+    /// kind. A weapon that is not here is refused by name where it is written (`may_mount`).
+    MountMask mounts{};
+    /// May a side build this kind in play. False for every kind today; the build menu fills it,
+    /// and the build queue reads it.
+    bool buildable{};
+    /// G199: the scrap the HULL adds to its weapon's price (`WeaponSpec::cost`): the whole price of
+    /// an unarmed kind, and nothing for a hull that is no dearer than its gun.
+    std::uint16_t hull_cost{};
+    /// Ticks spent building. Zero: it is never built, so it has no price either (`cost`).
+    std::uint16_t build_ticks{};
+    /// HOW FAST IT TURNS, in tenths of a degree per tick (30 ticks a second). ZERO IS TODAY'S RATE:
+    /// no limit, the hull points wherever it is sent at once. Only the Walker is limited (15 = 1.5
+    /// degrees a tick, 45 a second, a half turn in four seconds): see `steer`, the one place a
+    /// machine's heading is turned. "It moves slowly. That includes turning."
+    std::uint16_t turn_decidegrees{};
+
+    /// The kind's own gun's row: its damage, its reload and its ballistics.
+    [[nodiscard]] constexpr const WeaponSpec& gun() const noexcept { return weapon_spec(weapon); }
+    /// How far it shoots, tiles; zero means unarmed. Read from the weapon, never authored here.
+    [[nodiscard]] constexpr Fixed range() const noexcept { return gun().range; }
+    /// What the kind costs with its own gun, in the loads C3 counts (`price_of` for another).
+    [[nodiscard]] constexpr std::uint16_t cost() const noexcept {
+        return build_ticks == 0 ? std::uint16_t{0}
+                                : static_cast<std::uint16_t>(hull_cost + gun().cost);
+    }
+};
 
 /// Indexed by the value of `UnitKind`, which stays the index type; the order below is the enum's.
 inline constexpr std::array<UnitSpec, static_cast<std::size_t>(kUnitKindCount)> kUnitSpecs{{
-    {"tank", kTankHp, Fixed::from_raw(kTankSpeedRaw), WeaponId::TankGun, kTankDamage,
-     kTankCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 55, 900, 0, Fixed::zero()},
+    {"tank", kTankHp, Fixed::from_raw(kTankSpeedRaw), WeaponId::TankGun,
+     mounts_of(WeaponId::TankGun), false, 0, 900},
     // The turret is a vehicle until it deploys, so the recycler's row 3 queues THIS kind: cost 40
     // (Harri's recycler list) and the 20 ticks a scrap the other rows use.
-    {"turret", kTurretHp, Fixed::from_raw(kTurretSpeedRaw), WeaponId::TurretGun, kTurretDamage,
-     kTurretCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 40, 800, 0, Fixed::zero()},
+    {"turret", kTurretHp, Fixed::from_raw(kTurretSpeedRaw), WeaponId::TurretGun,
+     mounts_of(WeaponId::TurretGun, WeaponId::Rocket), false, 0, 800},
     // The FACTORY's row carries a price and a build time since K3: it is the panel's row 2,
     // 55 scrap, and a placed one is a site that counts these ticks down (20 a scrap). It is NOT
     // queueable for it (`is_queueable` refuses every placeable kind), so no producer makes one.
-    {"factory", kFactoryHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(), Fixed::zero(),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 55, 1100, 0, Fixed::zero()},
+    {"factory", kFactoryHp, Fixed::zero(), WeaponId::None, 0, false, 55, 1100},
     // The hover tank has the tank's numbers: the look and the controls differ, not the stats.
-    {"hovertank", kTankHp, Fixed::from_raw(kTankSpeedRaw), WeaponId::TankGun, kTankDamage,
-     kTankCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 0, 0, 0, Fixed::zero()},
+    {"hovertank", kTankHp, Fixed::from_raw(kTankSpeedRaw), WeaponId::TankGun,
+     mounts_of(WeaponId::TankGun), false, 0, 0},
     // Harri's ruling (2026-11-03): "quite fast", with "next to no shields", so it has to be fast
     // and nimble not to be hit. Second only to the bomber in speed among the named four.
     {"mortarbike", kTankHp * 2 / 5, Fixed::from_raw(kTankSpeedRaw * 5 / 4), WeaponId::Mortar,
-     kTankDamage * 2, kTankCooldownTicks * 3, Fixed::from_raw(kMortarMuzzleSpeedRaw),
-     Fixed::from_raw(kMortarArcRaw), kBoltTravel, Fixed::from_raw(kMortarSplashRaw),
-     Fixed::from_raw(kMortarGravityRaw), false, 45, 900, 0, Fixed::zero()},
+     mounts_of(WeaponId::Mortar), false, 0, 900},
     // Harri's ruling (2026-11-03): moves "fairly slowly, but not as slowly as walkers" -- 3/4 of
     // the tank's speed, between the mortar bike's 5/4 and the walker's 1/2.
     {"rockettank", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 4), WeaponId::Rocket,
-     kTankDamage * 3, kTankCooldownTicks * 5, Fixed::from_raw(kProjectileSpeedRaw * 3 / 4),
-     Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kRocketCarriedTravelRaw), Fixed::zero(),
-     Fixed::zero(), false, 65, 1300, 0, Fixed::zero()},
+     mounts_of(WeaponId::Rocket), false, 20, 1300},
     // The scavenger (C2): no gun, no range, no damage -- `range` zero is what makes it unarmed
     // everywhere in the sim (fire, targeting, the AI's threat list). It is fast ENOUGH to reach
     // wreckage, not fast enough to outrun what killed it.
-    {"scavenger", kScavengerHp, Fixed::from_raw(kScavengerSpeedRaw), WeaponId::None, 0, 0,
-     Fixed::zero(), Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 20, 300, 0,
-     Fixed::zero()},
+    {"scavenger", kScavengerHp, Fixed::from_raw(kScavengerSpeedRaw), WeaponId::None, 0, false, 20,
+     300},
     // The recycler: unarmed like the scavenger (`range` zero, and the ballistics block with it).
     // Its hp and speed are BORROWED, not designed: the tank's hull (`kRecyclerHp`), so a base does
     // not die too easily, and the hauler's speed, so it can reach a deploy site. Its own numbers
     // are Harri's to set in a balance pass.
-    {"recycler", kRecyclerHp, Fixed::from_raw(kScavengerSpeedRaw), WeaponId::None, 0, 0,
-     Fixed::zero(), Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 0, 0, 0,
-     Fixed::zero()},
+    {"recycler", kRecyclerHp, Fixed::from_raw(kScavengerSpeedRaw), WeaponId::None, 0, false, 0, 0},
     // The deployed recycler (DEPLOY): a building. Speed zero (it never moves), unarmed (no range,
     // damage or cooldown), and the recycler's hull, `kDeployedRecyclerHp`, a default of his.
-    {"deployedrecycler", kDeployedRecyclerHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 0, 0, 0, Fixed::zero()},
+    {"deployedrecycler", kDeployedRecyclerHp, Fixed::zero(), WeaponId::None, 0, false, 0, 0},
     // The scout (VIS): light armour and fast, with the tank's bolt as a minigun -- half the tank's
     // hp, half again its speed (the fastest vehicle here: it has to scout), a 10-tile reach, half
     // the damage rounded up, a third of the cooldown, and the tank's straight single-target bolt.
@@ -388,32 +413,25 @@ inline constexpr std::array<UnitSpec, static_cast<std::size_t>(kUnitKindCount)> 
     // provisional: its own numbers are Harri's to set in a balance pass. Not buildable: the build
     // menu (RB3) is what fills that flag, and its display-only `SCOUT` row does not.
     {"scout", kTankHp / 2, Fixed::from_raw(kTankSpeedRaw * 3 / 2), WeaponId::Minigun,
-     (kTankDamage + 1) / 2, kTankCooldownTicks / 3, Fixed::from_raw(kProjectileSpeedRaw),
-     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 50, 900, 0,
-     Fixed::zero()},
+     mounts_of(WeaponId::Minigun), false, 0, 900},
     // The four kinds Harri's factory menu adds (2026-10-30). EVERY number below is PROVISIONAL,
     // derived from the tank's (hp 100, damage 8, cooldown 15, speed 0.2 tiles/tick, range 12) so
     // the ladder stays readable; costs are from his own menu screenshot, and build times follow one
     // rule, 20 ticks per scrap (the scout's 45 -> 900), as the four rows above do bar the tank's
     // 900. The assault tank: the tank's gun at 3/2 the hull and 3/2 the damage, a straight bolt.
-    {"assaulttank", kTankHp * 3 / 2, Fixed::from_raw(kTankSpeedRaw), WeaponId::TankGun,
-     kTankDamage * 3 / 2, kTankCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw),
-     Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 70, 1400, 0,
-     Fixed::zero()},
+    {"assaulttank", kTankHp * 3 / 2, Fixed::from_raw(kTankSpeedRaw), WeaponId::TankGunHeavy,
+     mounts_of(WeaponId::TankGunHeavy), false, 0, 1400},
     // The walker: twice the tank's hull and damage and twice its cooldown, at half its speed (it
     // walks) and a turn rate to match (15 tenths of a degree a tick); its OWN gun, reaching 20
     // tiles, and a straight bolt.
     {"walker", kTankHp * 2, Fixed::from_raw(kTankSpeedRaw / 2), WeaponId::WalkerGun,
-     kTankDamage * 2, kTankCooldownTicks * 2, Fixed::from_raw(kProjectileSpeedRaw),
-     Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kWalkerGunTravelRaw), Fixed::zero(),
-     Fixed::zero(), false, 100, 2000, 0, Fixed::zero(), 15},
+     mounts_of(WeaponId::WalkerGun), false, 0, 2000, 15},
     // The APC: the tank's hull, 3/2 its speed (the fastest ground vehicle, level with the scout),
     // the scout's 10-tile range. It has no troop-carrying role yet, so it carries a light gun --
     // half the tank's damage and half its cooldown -- rather than being a unit that cannot fight at
     // all. A straight bolt.
-    {"apc", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 2), WeaponId::Minigun, kTankDamage / 2,
-     kTankCooldownTicks / 2, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 50, 1000, 0, Fixed::zero()},
+    {"apc", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 2), WeaponId::MinigunApc,
+     mounts_of(WeaponId::MinigunApc), false, 0, 1000},
     // The bomber: 3/4 the tank's hull and TWICE its speed (Harri, 2026-11-03: "the fastest-moving
     // vehicle in the game", so past the scout's and the APC's 3/2), the mortar's 14-tile range,
     // twice the tank's damage and three times its cooldown. The bomb IS the existing lobbed shell
@@ -423,118 +441,148 @@ inline constexpr std::array<UnitSpec, static_cast<std::size_t>(kUnitKindCount)> 
     // model, whoever lets it go. (The bomber's own flight speed is the `speed` field above and is
     // not this.)
     {"bomber", kTankHp * 3 / 4, Fixed::from_raw(kTankSpeedRaw * 2), WeaponId::Mortar,
-     kTankDamage * 2, kTankCooldownTicks * 3, Fixed::from_raw(kMortarMuzzleSpeedRaw),
-     Fixed::from_raw(kMortarArcRaw), kBoltTravel, Fixed::from_raw(kMortarSplashRaw),
-     Fixed::from_raw(kMortarGravityRaw), false, 75, 1500, 0, Fixed::zero()},
+     mounts_of(WeaponId::Mortar), false, 30, 1500},
     // The missile scout: the scout's own hull and speed carrying the rocket tank's rocket (its
     // range, damage, cooldown and bolt speed, a straight flight). EVERY number here is PROVISIONAL
     // and Harri's to set: he plays it and corrects it. The cost, 45, is his factory menu's; the
     // build time follows the same 20 ticks a scrap as the rows above (45 -> 900).
     {"mslscout", kTankHp / 2, Fixed::from_raw(kTankSpeedRaw * 3 / 2), WeaponId::Rocket,
-     kTankDamage * 3, kTankCooldownTicks * 5, Fixed::from_raw(kProjectileSpeedRaw * 3 / 4),
-     Fixed::from_raw(kBoltArcRaw), Fixed::from_raw(kRocketCarriedTravelRaw), Fixed::zero(),
-     Fixed::zero(), false, 45, 900, 0, Fixed::zero()},
+     mounts_of(WeaponId::Rocket), false, 0, 900},
     // The deployed scavenger: a fixture on a biometal pool. Speed zero, unarmed, and the
     // scavenger's own hull -- deploying neither heals nor wounds it. Not buildable: it is a
     // scavenger that has finished a deploy, never a row.
-    {"deployedscavenger", kScavengerHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 0, 0, 0, Fixed::zero()},
+    {"deployedscavenger", kScavengerHp, Fixed::zero(), WeaponId::None, 0, false, 0, 0},
     // The deployed turret (TURRET-CMD): the turret's gun and hull, fixed to its spot. Speed zero is
     // what makes it immobile everywhere in the sim; every other number is the turret's own, so
     // deploying neither heals, wounds nor re-arms it. Not buildable: it is a turret that has
     // finished a deploy, never a row.
-    {"deployedturret", kTurretHp, Fixed::zero(), WeaponId::TurretGun, kTurretDamage,
-     kTurretCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 0, 0, 0, Fixed::zero()},
+    {"deployedturret", kTurretHp, Fixed::zero(), WeaponId::TurretGun,
+     mounts_of(WeaponId::TurretGun, WeaponId::Rocket), false, 0, 0},
     // The four support vehicles of the human recycler's list. All are unarmed (`range` zero, and
     // the ballistics block with it) and EVERY number is PROVISIONAL and Harri's to set; the costs
     // are his recycler list's (Tug 45, Constructor 40, Service Truck 50, Service Pod 2) and the
     // build time follows the 20 ticks a scrap of the rows above. The tug, constructor and truck
     // have the tank's hull and three quarters of its speed (the scavenger's); the pod, a small
     // craft, has half the hull and the tank's speed.
-    {"tug", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 4), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 45, 900, 0, Fixed::zero()},
-    {"constructor", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 4), WeaponId::None, 0, 0,
-     Fixed::zero(), Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 40, 800, 0,
-     Fixed::zero()},
-    {"servicetruck", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 4), WeaponId::None, 0, 0,
-     Fixed::zero(), Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 50, 1000, 0,
-     Fixed::zero()},
-    {"servicepod", kTankHp / 2, Fixed::from_raw(kTankSpeedRaw), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 2, 40, 0, Fixed::zero()},
+    {"tug", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 4), WeaponId::None, 0, false, 45, 900},
+    {"constructor", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 4), WeaponId::None, 0, false, 40,
+     800},
+    {"servicetruck", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 4), WeaponId::None, 0, false, 50,
+     1000},
+    {"servicepod", kTankHp / 2, Fixed::from_raw(kTankSpeedRaw), WeaponId::None, 0, false, 2, 40},
     // POWER (round 17, J3), the Constructor's first building: unarmed, never moves, the tank's
     // hull as a default. Cost 30 is the owner's (confirmed off his capture, 2026-11-11). Its
     // `build_ticks` is the 20-ticks-a-scrap the other rows use (30 -> 600) and is the length of
     // a building's construction (K2): PROVISIONAL, the owner has given no number. A placed site
     // counts it down while a Constructor is near (`orders::Place`, `build_site_step`). It is not
     // `buildable` and `is_queueable` refuses it, so no producer's queue can make it as a unit.
-    {"power", kPowerHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(), Fixed::zero(),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 30, 600, 0, Fixed::zero()},
+    {"power", kPowerHp, Fixed::zero(), WeaponId::None, 0, false, 30, 600},
     // The seven buildings of K3 (the panel's rows 3 to 9; the Factory's row is above). Every cost
     // is the owner's (docs/BASE.md). The hull is the tank's, a DEFAULT like POWER's, his to set in
     // a balance pass; `build_ticks` is the 20-ticks-a-scrap every row uses, PROVISIONAL until he
     // gives a number. Unarmed, never moving: THEIR FUNCTIONS ARE NOT BUILT.
-    {"relaybunker", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 50, 1000, 0, Fixed::zero()},
-    {"armory", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(), Fixed::zero(),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 60, 1200, 0, Fixed::zero()},
-    {"servicebay", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 50, 1000, 0, Fixed::zero()},
+    {"relaybunker", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 50, 1000},
+    {"armory", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 60, 1200},
+    {"servicebay", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 50, 1000},
     // The GUN TOWER (K5) is the one ARMED building: the turret's fixed gun made heavier (36 damage,
     // 40-tick reload, 18 tiles: PROVISIONAL, see `kTowerGunRangeRaw`), the same straight bolt, and
     // speed zero so it cannot move. The sim's one fire step drives it as it drives every gun.
-    {"guntower", kPlacedBuildingHp, Fixed::zero(), WeaponId::TowerGun, kTowerGunDamage,
-     kTowerGunCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     Fixed::from_raw(kTowerGunTravelRaw), Fixed::zero(), Fixed::zero(), false, 50, 1000, 0,
-     Fixed::zero()},
-    {"trainingcentre", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 70, 1400, 0, Fixed::zero()},
-    {"techcentre", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 80, 1600, 0, Fixed::zero()},
-    {"bomberbay", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 100, 2000, 0, Fixed::zero()},
+    {"guntower", kPlacedBuildingHp, Fixed::zero(), WeaponId::TowerGun,
+     mounts_of(WeaponId::TowerGun), false, 0, 1000},
+    {"trainingcentre", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 70, 1400},
+    {"techcentre", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 80, 1600},
+    {"bomberbay", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 100, 2000},
     // The ALIEN Builder's six (K6), in the panel's order. Costs are the owner's capture; the hull
     // is the same DEFAULT every placed building has and `build_ticks` the 20-ticks-a-scrap,
     // PROVISIONAL. UNARMED but the Gun Spire (N3): THEIR FUNCTIONS ARE NOT BUILT.
-    {"kiln", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(), Fixed::zero(),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 60, 1200, 0, Fixed::zero()},
+    {"kiln", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 60, 1200},
     // THE GUN SPIRE SHOOTS (N3), so there is a gun for its Lung to switch off: the Gun Tower's gun
     // exactly (same damage, reload, range and bolt), PROVISIONAL like the tower's -- the owner has
     // given the alien tower no figures of its own.
-    {"gunspire", kPlacedBuildingHp, Fixed::zero(), WeaponId::TowerGun, kTowerGunDamage,
-     kTowerGunCooldownTicks, Fixed::from_raw(kProjectileSpeedRaw), Fixed::from_raw(kBoltArcRaw),
-     Fixed::from_raw(kTowerGunTravelRaw), Fixed::zero(), Fixed::zero(), false, 75, 1500, 0,
-     Fixed::zero()},
-    {"antenna", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 60, 1200, 0, Fixed::zero()},
-    {"dower", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(), Fixed::zero(),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 50, 1000, 0, Fixed::zero()},
-    {"stronghold", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(),
-     Fixed::zero(), kBoltTravel, Fixed::zero(), Fixed::zero(), false, 70, 1400, 0, Fixed::zero()},
-    {"jammer", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(), Fixed::zero(),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 50, 1000, 0, Fixed::zero()},
+    {"gunspire", kPlacedBuildingHp, Fixed::zero(), WeaponId::TowerGun,
+     mounts_of(WeaponId::TowerGun), false, 25, 1500},
+    {"antenna", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 60, 1200},
+    {"dower", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 50, 1000},
+    {"stronghold", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 70, 1400},
+    {"jammer", kPlacedBuildingHp, Fixed::zero(), WeaponId::None, 0, false, 50, 1000},
     // THE POWER LUNG (N3): a component, not a building. It costs nothing to BUILD (it comes with
     // its structure) and has no build time; restoring a dead one is `kLungRestoreCost` and
     // `kLungRestoreTicks`, not these. Cost and build time zero keep it out of every queue.
-    {"powerlung", kLungHp, Fixed::zero(), WeaponId::None, 0, 0, Fixed::zero(), Fixed::zero(),
-     kBoltTravel, Fixed::zero(), Fixed::zero(), false, 0, 0, 0, Fixed::zero()},
+    {"powerlung", kLungHp, Fixed::zero(), WeaponId::None, 0, false, 0, 0},
 }};
-
-/// No armed kind's bolt may fizzle short of the reach its weapon lets it engage at.
-[[nodiscard]] constexpr bool every_bolt_outflies_its_range() noexcept {
-    for (const UnitSpec& row : kUnitSpecs) {
-        if (row.max_travel.raw < row.range().raw) {
-            return false;
-        }
-    }
-    return true;
-}
-static_assert(every_bolt_outflies_its_range(),
-              "a kind's bolt must fly at least as far as its weapon's range, or it fizzles short");
 
 [[nodiscard]] constexpr const UnitSpec& spec_of(UnitKind kind) noexcept {
     return kUnitSpecs.at(static_cast<std::size_t>(kind));
 }
+
+// --- G199: which gun is on it
+
+/// Whether a `kind` may carry `weapon`. Out of range (an order off the wire) is no.
+[[nodiscard]] constexpr bool may_mount(UnitKind kind, WeaponId weapon) noexcept {
+    return static_cast<std::size_t>(weapon) < kWeaponCount && weapon != WeaponId::None
+           && (spec_of(kind).mounts & mounts_of(weapon)) != 0;
+}
+
+/// Every hull carries its own gun, an unarmed one nothing, and no two weapons of one hull share a
+/// name, so a name says one of them (`mount_named`).
+[[nodiscard]] constexpr bool mounts_are_sound() noexcept {
+    for (std::size_t k = 0; k < kUnitSpecs.size(); ++k) {
+        const auto kind = static_cast<UnitKind>(k);
+        const WeaponId own = spec_of(kind).weapon;
+        if (own == WeaponId::None ? spec_of(kind).mounts != 0 : !may_mount(kind, own)) {
+            return false;
+        }
+        for (const WeaponSpec& one : kWeaponSpecs) {
+            for (const WeaponSpec& other : kWeaponSpecs) {
+                if (one.id < other.id && may_mount(kind, one.id) && may_mount(kind, other.id)
+                    && std::string_view{one.name} == std::string_view{other.name}) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+static_assert(mounts_are_sound(), "a hull's mounts lack its own gun, or name one weapon twice");
+
+/// What a unit of `kind` asked to carry `weapon` holds in `Unit::weapon`: none for the kind's own
+/// gun (so a unit that is written out in full is the unit that is not), and none for one the hull
+/// may not carry -- which the parser and `order_is_valid` have refused before it gets here.
+[[nodiscard]] constexpr WeaponId mount_of(UnitKind kind, WeaponId weapon) noexcept {
+    return may_mount(kind, weapon) && weapon != spec_of(kind).weapon ? weapon : WeaponId::None;
+}
+
+/// THE GUN ON IT: the one a unit of `kind` shoots with when its own `mount` is that.
+[[nodiscard]] constexpr WeaponId weapon_of(UnitKind kind, WeaponId mount) noexcept {
+    return mount == WeaponId::None ? spec_of(kind).weapon : mount;
+}
+[[nodiscard]] constexpr WeaponId weapon_of(const Unit& unit) noexcept {
+    return weapon_of(unit.kind, unit.weapon);
+}
+[[nodiscard]] constexpr const WeaponSpec& gun_of(const Unit& unit) noexcept {
+    return weapon_spec(weapon_of(unit));
+}
+
+/// THE PRICE of a `kind` with `mount` on it (none: its own gun): the weapon's, and what the hull
+/// adds. Zero for a kind that is never built.
+[[nodiscard]] constexpr std::uint16_t price_of(UnitKind kind, WeaponId mount) noexcept {
+    const UnitSpec& hull = spec_of(kind);
+    return hull.build_ticks == 0 ? std::uint16_t{0}
+                                 : static_cast<std::uint16_t>(
+                                       hull.hull_cost + weapon_spec(weapon_of(kind, mount)).cost);
+}
+
+/// The weapon a file calls `name` among those a `kind` may carry, or none of them.
+[[nodiscard]] constexpr std::optional<WeaponId> mount_named(UnitKind kind,
+                                                            std::string_view name) noexcept {
+    for (const WeaponSpec& row : kWeaponSpecs) {
+        if (may_mount(kind, row.id) && name == row.name) {
+            return row.id;
+        }
+    }
+    return std::nullopt;
+}
+
 /// G154, HOW LONG A DRIVEN VEHICLE TAKES FROM REST TO ITS `max_speed`, in ticks (30 a second), on
 /// open ground with the helm held. Harri, 2026-12-24: "It's only when driving a vehicle. All
 /// vehicles! I suppose the heavier, the slower the acceleration ... Mortar bikes should accelerate
@@ -610,10 +658,11 @@ static_assert(every_bolt_outflies_its_range(),
 /// many times as fast as letting go does: the engine and the coast both work against it.
 inline constexpr std::int32_t kHelmBrakeFactor = 2;
 
-/// What recycling a unit of `kind` returns to its side's store: `kRecycleRefundDivisor`-th of its
-/// build cost, never less than `kRecycleOre`.
-[[nodiscard]] constexpr std::uint16_t recycle_refund(UnitKind kind) noexcept {
-    const int half = static_cast<int>(spec_of(kind).cost) / kRecycleRefundDivisor;
+/// What recycling a unit of `kind` (with `mount` on it: none is its own gun) returns to its side's
+/// store: `kRecycleRefundDivisor`-th of its build cost, never less than `kRecycleOre`.
+[[nodiscard]] constexpr std::uint16_t recycle_refund(UnitKind kind,
+                                                     WeaponId mount = WeaponId::None) noexcept {
+    const int half = static_cast<int>(price_of(kind, mount)) / kRecycleRefundDivisor;
     return static_cast<std::uint16_t>(half > kRecycleOre ? half : kRecycleOre);
 }
 
@@ -625,7 +674,7 @@ inline constexpr std::int32_t kHelmBrakeFactor = 2;
 /// that drive out beside it, and a building is placed by a Constructor (`orders::Place`).
 [[nodiscard]] constexpr bool is_queueable(UnitKind kind) noexcept {
     const auto index = static_cast<std::size_t>(kind);
-    return index < kUnitSpecs.size() && kUnitSpecs.at(index).cost != 0
+    return index < kUnitSpecs.size() && kUnitSpecs.at(index).cost() != 0
            && kUnitSpecs.at(index).build_ticks != 0 && !has_footprint(kind) && !is_placeable(kind);
 }
 

@@ -39,6 +39,8 @@ struct Group {
     std::optional<int> flee_on{};
     /// G163: the group's `target`, which outranks its side's. Absent: the side's, else `Nearest`.
     std::optional<TargetChoice> target_choice{};
+    /// G199: the gun on the group's units (`Unit::weapon`); none is the kind's own.
+    WeaponId weapon{};
 };
 
 /// G99/G101: the kinds the game lets the human drive -- the one answer the parser's refusal, the
@@ -181,9 +183,13 @@ struct ScriptEconomy {
 /// G169: A MINIMUM -- one line of `[script.maintain]`: this side keeps `count` units of `kind`, in
 /// whichever form each stands (`asset_kind`), and builds no more of them for this line's sake. THE
 /// ORDER OF THE LINES IS THE PRIORITY: the first one short is built first.
+///
+/// G199: `weapon` is the gun they carry (`turret:rocket = 2`), none the kind's own: a line counts
+/// the units that carry ITS gun and no others, so `turret = 2` beside it is two more.
 struct ScriptMinimum {
     UnitKind kind{};
     int count{};
+    WeaponId weapon{};
 };
 
 /// G84: A HOLD -- units that go to a named point and STAY there. One slot per entry of `units`; a

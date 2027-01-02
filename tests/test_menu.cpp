@@ -428,7 +428,7 @@ TEST(Menu, ABuildRowThatNamesAKindDrawsTheScrapTheSimWillCharge) {
         for (const BuildItem& item : build_items(faction, MenuSubject::Deployment)) {
             if (item.kind.has_value()) {
                 ++with_kind;
-                EXPECT_EQ(item.cost, sim::spec_of(*item.kind).cost) << item.label;
+                EXPECT_EQ(item.cost, sim::spec_of(*item.kind).cost()) << item.label;
                 EXPECT_GT(sim::spec_of(*item.kind).build_ticks, 0) << item.label;
             }
         }
@@ -559,7 +559,8 @@ TEST(Menu, TheFactorysListIsEightRowsInKeyOrderWithTheirOwnLabelsAndCosts) {
                 continue;
             }
             EXPECT_EQ(got.kind.value(), expected.kind) << expected.label;
-            EXPECT_EQ(got.cost, sim::spec_of(expected.kind).cost) << "the row is the queue's price";
+            EXPECT_EQ(got.cost, sim::spec_of(expected.kind).cost())
+                << "the row is the queue's price";
         }
     }
     // The menu draws the state row, TAB, `~`, then the eight build rows.
@@ -619,8 +620,8 @@ TEST(Menu, NoRowPrintsTheOtherFactionsName) {
 
 TEST(Menu, TheMissileScoutAndTheScoutAreDifferentKindsWithDifferentCosts) {
     EXPECT_NE(sim::UnitKind::MslScout, sim::UnitKind::Scout);
-    EXPECT_EQ(sim::spec_of(sim::UnitKind::Scout).cost, 50);
-    EXPECT_EQ(sim::spec_of(sim::UnitKind::MslScout).cost, 45);
+    EXPECT_EQ(sim::spec_of(sim::UnitKind::Scout).cost(), 50);
+    EXPECT_EQ(sim::spec_of(sim::UnitKind::MslScout).cost(), 45);
     const std::span<const BuildItem> factory = build_items(Faction::Human, MenuSubject::Factory);
     const std::span<const BuildItem> recycler
         = build_items(Faction::Human, MenuSubject::Deployment);

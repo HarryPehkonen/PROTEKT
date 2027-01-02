@@ -120,6 +120,10 @@ void describe_unit(std::string& out, const sim::Unit& u) {
     }
     field(out, "batch", u.batch);
     field(out, "repair_frac", u.repair_frac);
+    if (u.weapon != sim::WeaponId::None) { // G199: only a gun that is not its kind's own
+        out += " weapon ";
+        out += sim::weapon_spec(u.weapon).name;
+    }
     field(out, "face_x", u.face_x);
     field(out, "face_y", u.face_y);
     field(out, "heading_x", u.heading_x);
@@ -132,6 +136,10 @@ void describe_unit(std::string& out, const sim::Unit& u) {
         out += sim::to_string(u.queue.entries.at(i).kind);
         out += ':';
         out += std::to_string(u.queue.entries.at(i).batch);
+        if (u.queue.entries.at(i).weapon != sim::WeaponId::None) { // G199
+            out += ':';
+            out += sim::weapon_spec(u.queue.entries.at(i).weapon).name;
+        }
     }
     if (u.queue.waits) { // G190: only while a finished unit has no room
         field(out, "queue_waits", u.queue.tries);

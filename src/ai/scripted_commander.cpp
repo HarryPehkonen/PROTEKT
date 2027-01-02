@@ -1,6 +1,7 @@
 #include "protekt/ai/scripted.hpp"
 #include "protekt/ai/utility.hpp"
 #include "protekt/sim/commander.hpp"
+#include "protekt/sim/observer.hpp"
 #include "protekt/sim/projectile.hpp"
 #include "protekt/sim/sight.hpp"
 #include "protekt/sim/sim.hpp"
@@ -74,7 +75,8 @@ const sim::UnitView* first_in_reach(const sim::Observation& observation, const s
     if (nearest == nullptr || sim::chosen_first(unit.target_choice, nearest->kind)) {
         return nearest;
     }
-    const std::int64_t range = sim::spec_of(unit.kind).range().raw;
+    const std::int64_t range
+        = sim::weapon_spec(sim::weapon_of(unit.kind, unit.weapon)).range.raw; // G199: its own gun
     const sim::UnitView* best = nullptr;
     std::int64_t best_d2 = 0;
     for (std::size_t i = 0; i < observation.enemy.size(); ++i) {
@@ -831,7 +833,8 @@ void ScriptedCommander::trace_reload(const sim::Script& script, sim::Tick tick,
         trace_at(tick) << "maintain: ";
         for (std::size_t i = 0; i < maintain_.size(); ++i) {
             const sim::ScriptMinimum& line = maintain_.at(i);
-            *trace_ << (i == 0 ? "" : ", ") << sim::spec_of(line.kind).name << ' ' << line.count;
+            *trace_ << (i == 0 ? "" : ", ") << sim::mounted_name(line.kind, line.weapon) << ' '
+                    << line.count;
         }
         *trace_ << '\n';
     }
@@ -931,11 +934,20 @@ void ScriptedCommander::think_economy(const sim::Observation& observation,
 
 namespace {
 
-std::size_t slot_of(sim::UnitKind kind) { return static_cast<std::size_t>(sim::asset_kind(kind)); }
+/// G199: a stock is counted by kind, in either form, and by the gun on it.
+std::size_t slot_of(sim::UnitKind kind, sim::WeaponId weapon) {
+    return static_cast<std::size_t>(sim::asset_kind(kind)) * sim::kWeaponCount
+           + static_cast<std::size_t>(weapon);
+}
+std::size_t slot_of(const sim::ScriptMinimum& line) { return slot_of(line.kind, line.weapon); }
+
+/// What one unit of a minimum costs: its weapon's price on its hull (G199).
+int price_of(const sim::ScriptMinimum& line) { return sim::price_of(line.kind, line.weapon); }
 
 /// G169: whether the store, as it stands, could ever hold the price of `kind`.
-bool store_holds(const sim::Observation& observation, sim::UnitKind kind) {
-    return sim::spec_of(kind).cost <= observation.capacity;
+bool store_holds(const sim::Observation& observation, sim::UnitKind kind,
+                 sim::WeaponId weapon = sim::WeaponId::None) {
+    return sim::price_of(kind, weapon) <= observation.capacity;
 }
 
 } // namespace
@@ -946,9 +958,9 @@ ScriptedCommander::Stock ScriptedCommander::stock_of(const sim::Observation& obs
         if (unit.hp == 0) {
             continue;
         }
-        ++stock.living.at(slot_of(unit.kind));
+        ++stock.living.at(slot_of(unit.kind, unit.weapon));
         for (std::size_t i = 0; i < unit.queued && i < unit.queue.size(); ++i) {
-            const std::size_t slot = slot_of(unit.queue.at(i));
+            const std::size_t slot = slot_of(unit.queue.at(i), unit.queue_weapons.at(i));
             ++stock.queued.at(slot);
             // An entry pays on the tick it starts, and only the front one starts.
             stock.unpaid.at(slot) += i == 0 && unit.queue_started ? 0 : 1;
@@ -961,15 +973,15 @@ ScriptedCommander::Ask ScriptedCommander::ask_minimums(const sim::Observation& o
                                                        const Stock& stock) const {
     int promised = 0; // the scrap the lines so far have been promised and have not taken
     for (const sim::ScriptMinimum& line : maintain_) {
-        if (!store_holds(observation, line.kind)) {
+        if (!store_holds(observation, line.kind, line.weapon)) {
             continue; // waiting would be for ever
         }
-        const std::size_t slot = slot_of(line.kind);
+        const std::size_t slot = slot_of(line);
         const bool waits = promised > observation.ore;
         if (stock.living.at(slot) + stock.queued.at(slot) < line.count) {
-            return waits ? Ask{Ask::What::Wait, line.kind} : Ask{Ask::What::Build, line.kind};
+            return Ask{waits ? Ask::What::Wait : Ask::What::Build, line};
         }
-        promised += stock.unpaid.at(slot) * static_cast<int>(sim::spec_of(line.kind).cost);
+        promised += stock.unpaid.at(slot) * price_of(line);
     }
     return Ask{promised > observation.ore ? Ask::What::Wait : Ask::What::Kept, {}};
 }
@@ -978,18 +990,18 @@ void ScriptedCommander::note_minimums(const sim::Observation& observation, const
                                       bool producer) {
     minimum_why_ = MinimumWhy::Kept;
     for (const sim::ScriptMinimum& line : maintain_) {
-        const std::size_t slot = slot_of(line.kind);
+        const std::size_t slot = slot_of(line);
         if (stock.living.at(slot) >= line.count) {
             continue;
         }
-        if (!store_holds(observation, line.kind)) {
+        if (!store_holds(observation, line.kind, line.weapon)) {
             minimum_why_ = MinimumWhy::KeptButPassed;
             continue;
         }
         minimum_ = line;
         minimum_living_ = stock.living.at(slot);
-        const bool unpaid = stock.unpaid.at(slot) == stock.queued.at(slot)
-                            && sim::spec_of(line.kind).cost > observation.ore;
+        const bool unpaid
+            = stock.unpaid.at(slot) == stock.queued.at(slot) && price_of(line) > observation.ore;
         minimum_why_ = build_capped_                ? MinimumWhy::Capped
                        : !producer                  ? MinimumWhy::NoProducer
                        : stock.queued.at(slot) == 0 ? MinimumWhy::Producer
@@ -1031,9 +1043,10 @@ void ScriptedCommander::think_build(const sim::Observation& observation,
             if (const Ask ask = ask_minimums(observation, stock); ask.what != Ask::What::Kept) {
                 build_withheld_ = true;
                 if (ask.what == Ask::What::Build) {
-                    out.push_back(sim::Order{unit.id, sim::orders::Build{ask.kind, 0}});
-                    ++stock.queued.at(slot_of(ask.kind)); // so the next producer does not fill it
-                    ++stock.unpaid.at(slot_of(ask.kind));
+                    out.push_back(
+                        sim::Order{unit.id, sim::orders::Build{ask.line.kind, 0, ask.line.weapon}});
+                    ++stock.queued.at(slot_of(ask.line)); // so the next producer does not fill it
+                    ++stock.unpaid.at(slot_of(ask.line));
                 }
                 continue;
             }
@@ -1642,7 +1655,7 @@ sim::UnitId ScriptedCommander::think_scout(const sim::Observation& observation,
             || sim::posture_governs(own.kind, own.posture)) { // G124: its stance is its errand
             continue;
         }
-        if (pick == nullptr || sim::spec_of(own.kind).cost < sim::spec_of(pick->kind).cost) {
+        if (pick == nullptr || sim::spec_of(own.kind).cost() < sim::spec_of(pick->kind).cost()) {
             pick = &own; // strict: ties keep the lowest id
         }
     }
@@ -2144,20 +2157,24 @@ void ScriptedCommander::trace_maintain(const sim::Observation& observation) {
         return;
     }
     const auto say = [&](const std::string& text) { trace_at(observation.tick) << text << '\n'; };
-    std::erase_if(told_passed_, [&](sim::UnitKind kind) { return store_holds(observation, kind); });
+    std::erase_if(told_passed_, [&](std::size_t slot) {
+        return std::any_of(maintain_.begin(), maintain_.end(), [&](const sim::ScriptMinimum& line) {
+            return slot_of(line) == slot && store_holds(observation, line.kind, line.weapon);
+        });
+    });
     for (const sim::ScriptMinimum& line : maintain_) {
-        if (!store_holds(observation, line.kind)
-            && std::find(told_passed_.begin(), told_passed_.end(), line.kind)
+        if (!store_holds(observation, line.kind, line.weapon)
+            && std::find(told_passed_.begin(), told_passed_.end(), slot_of(line))
                    == told_passed_.end()) {
-            told_passed_.push_back(line.kind);
-            say("maintain: " + std::string(sim::spec_of(line.kind).name) + " passed over: it costs "
-                + std::to_string(sim::spec_of(line.kind).cost) + " and the store holds "
+            told_passed_.push_back(slot_of(line));
+            say("maintain: " + sim::mounted_name(line.kind, line.weapon) + " passed over: it costs "
+                + std::to_string(price_of(line)) + " and the store holds "
                 + std::to_string(observation.capacity));
         }
     }
-    const sim::UnitSpec& spec = sim::spec_of(minimum_.kind);
-    std::string text = "maintain: " + std::string(spec.name) + ' ' + std::to_string(minimum_living_)
-                       + " of " + std::to_string(minimum_.count) + ", ";
+    std::string text = "maintain: " + sim::mounted_name(minimum_.kind, minimum_.weapon) + ' '
+                       + std::to_string(minimum_living_) + " of " + std::to_string(minimum_.count)
+                       + ", ";
     switch (minimum_why_) {
     case MinimumWhy::Kept:
         text = "maintain: all kept";
@@ -2172,7 +2189,7 @@ void ScriptedCommander::trace_maintain(const sim::Observation& observation) {
         text += "waiting: no producer stands";
         break;
     case MinimumWhy::Scrap:
-        text += "waiting for scrap (" + std::to_string(spec.cost) + ")";
+        text += "waiting for scrap (" + std::to_string(price_of(minimum_)) + ")";
         break;
     case MinimumWhy::Building:
         text += "building";
@@ -2256,7 +2273,7 @@ ScriptedCommander::Plan ScriptedCommander::plan(const sim::Observation& observat
     const Stock stock = stock_of(observation);
     for (const sim::ScriptMinimum& line : maintain_) {
         result.maintain.push_back(
-            PlanMinimum{line.kind, stock.living.at(slot_of(line.kind)), line.count});
+            PlanMinimum{line.kind, stock.living.at(slot_of(line)), line.count, line.weapon});
     }
     result.reserve = static_cast<std::size_t>(std::count_if(
         observation.own.begin(), observation.own.end(), [&](const sim::UnitView& unit) {

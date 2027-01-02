@@ -85,6 +85,9 @@ struct BattleLog {
 /// and the `ordered` verbs move/guard/patrol/attack/focus/firetowards/strafe/stop/follow/firelob
 /// (the names of `to_string(OrderKind)`; note `focus`, where the replay file says `focusfire`).
 [[nodiscard]] const char* to_string(UnitKind kind) noexcept;
+/// G199: `turret`, or `turret:rocket` for one whose gun (`mount`) is not its kind's own: the way a
+/// `[script.maintain]` line names it.
+[[nodiscard]] std::string mounted_name(UnitKind kind, WeaponId mount);
 [[nodiscard]] const char* to_string(Side side) noexcept;
 [[nodiscard]] const char* to_string(Stance stance) noexcept;
 [[nodiscard]] const char* to_string(OrderKind kind) noexcept;

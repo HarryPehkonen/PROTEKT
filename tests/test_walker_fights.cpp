@@ -50,8 +50,8 @@ double velocity_degrees(const Unit& unit) {
 TEST(WalkerFights, ArmourDamageReloadAndSpeedAreUnchanged) {
     const UnitSpec& s = spec_of(UnitKind::Walker);
     EXPECT_EQ(s.hp, 200);
-    EXPECT_EQ(s.damage, 16);
-    EXPECT_EQ(s.cooldown, 30);
+    EXPECT_EQ(s.gun().damage, 16);
+    EXPECT_EQ(s.gun().cooldown, 30);
     EXPECT_EQ(s.max_speed.raw, 6553);
 }
 
@@ -110,7 +110,8 @@ TEST(WalkerFights, TheRangesInTilesAreTankTwelveMortarFourteenRocketEighteenWalk
 
 TEST(WalkerFights, TheWalkersBoltFliesAsFarAsItsReach) {
     const UnitSpec& s = spec_of(UnitKind::Walker);
-    EXPECT_GE(s.max_travel.raw, s.range().raw) << "or the bolt fizzles short of its own range";
+    EXPECT_GE(s.gun().max_travel.raw, s.range().raw)
+        << "or the bolt fizzles short of its own range";
 }
 
 TEST(WalkerFights, OnlyTheWalkerTurnsAtALimitedRateEveryOtherKindTurnsAtOnce) {

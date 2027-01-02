@@ -89,7 +89,7 @@ TEST(RecyclerList, EachKindIsQueueableAtHarrisPriceAndTwentyTicksAScrap) {
                                        {UnitKind::ServicePod, 2, 40}}};
     for (const Price& price : prices) {
         const sim::UnitSpec& spec = sim::spec_of(price.kind);
-        EXPECT_EQ(spec.cost, price.cost) << spec.name;
+        EXPECT_EQ(spec.cost(), price.cost) << spec.name;
         EXPECT_EQ(spec.build_ticks, price.ticks) << spec.name;
         EXPECT_TRUE(sim::is_queueable(price.kind)) << spec.name;
     }
@@ -102,7 +102,7 @@ TEST(RecyclerList, TheFourSupportKindsAreUnarmedMobileAndDrivable) {
         EXPECT_GT(spec.hp, 0) << spec.name;
         EXPECT_GT(spec.max_speed.raw, 0) << spec.name << " must be able to move";
         EXPECT_EQ(spec.range().raw, 0) << spec.name << " is unarmed";
-        EXPECT_EQ(spec.damage, 0) << spec.name;
+        EXPECT_EQ(spec.gun().damage, 0) << spec.name;
         EXPECT_TRUE(sim::is_drivable(kind)) << spec.name;
         EXPECT_FALSE(sim::is_tank(kind)) << spec.name;
         // The service truck owns a menu of its own (AC: `3 Repair`), and so does the Constructor

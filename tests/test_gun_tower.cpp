@@ -177,7 +177,7 @@ TEST(GunTower, DoesNotMove) {
 }
 
 TEST(GunTower, ReloadsOnTheSpecsCooldownToTheTick) {
-    EXPECT_EQ(sim::spec_of(UnitKind::GunTower).cooldown, kTowerReloadTicks);
+    EXPECT_EQ(sim::spec_of(UnitKind::GunTower).gun().cooldown, kTowerReloadTicks);
     const Block b = open_block();
     sim::Sim s = make(
         b, {{Side::Player, UnitKind::GunTower, 2, 3}, {Side::Enemy, UnitKind::Factory, 8, 3}});
@@ -218,7 +218,7 @@ TEST(GunTower, IsABuildingAConstructorRaisesAndNoProducerQueues) {
     EXPECT_TRUE(sim::is_placeable(UnitKind::GunTower));
     EXPECT_FALSE(sim::spec_of(UnitKind::GunTower).buildable);
     EXPECT_EQ(sim::spec_of(UnitKind::GunTower).max_speed.raw, 0);
-    EXPECT_EQ(static_cast<int>(sim::spec_of(UnitKind::GunTower).cost), 50);
+    EXPECT_EQ(static_cast<int>(sim::spec_of(UnitKind::GunTower).cost()), 50);
 
     const Block b = open_block();
     sim::Sim s = make(

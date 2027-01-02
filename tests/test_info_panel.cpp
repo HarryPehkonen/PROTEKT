@@ -362,7 +362,7 @@ TEST(InfoPanelFacts, EveryKindFitsTheFontAndTheTablesAndSaysNoZero) {
             EXPECT_EQ(says("DAMAGE "), armed) << spec.name;
             EXPECT_EQ(says("RELOAD "), armed) << spec.name;
             EXPECT_EQ(says("TOP SPEED "), spec.max_speed.raw > 0) << spec.name;
-            EXPECT_EQ(says("COST "), spec.cost > 0) << spec.name;
+            EXPECT_EQ(says("COST "), spec.cost() > 0) << spec.name;
             for (const std::string& line : lines) {
                 EXPECT_EQ(line.find(" 0 "), std::string::npos) << spec.name << ": " << line;
                 for (const char c : line) {

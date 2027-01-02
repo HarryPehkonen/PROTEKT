@@ -140,7 +140,7 @@ TEST(Power, TheKindIsAppendedWithItsSpecRowAndItsFootprint) {
     EXPECT_EQ(static_cast<int>(UnitKind::ServicePod), 20) << "no earlier value moved";
     const sim::UnitSpec& row = sim::spec_of(UnitKind::Power);
     EXPECT_STREQ(row.name, "power");
-    EXPECT_EQ(row.cost, 30);
+    EXPECT_EQ(row.cost(), 30);
     EXPECT_EQ(row.build_ticks, 600) << "20 ticks a scrap: carried for the build-time slice";
     EXPECT_EQ(row.max_speed.raw, 0) << "a building never moves";
     EXPECT_EQ(row.range().raw, 0) << "and never fires";
@@ -446,7 +446,7 @@ TEST(PowerPanel, EveryHumanRowCarriesAKindSinceK3AndPowerIsStillTheFirst) {
     ASSERT_EQ(items.size(), 9U);
     ASSERT_TRUE(items[0].kind.has_value());
     EXPECT_EQ(items[0].kind.value_or(UnitKind::Tank), UnitKind::Power);
-    EXPECT_EQ(items[0].cost, sim::spec_of(UnitKind::Power).cost)
+    EXPECT_EQ(items[0].cost, sim::spec_of(UnitKind::Power).cost())
         << "the price drawn is the price charged";
     for (std::size_t i = 1; i < items.size(); ++i) {
         EXPECT_TRUE(items[i].kind.has_value()) << items[i].label;

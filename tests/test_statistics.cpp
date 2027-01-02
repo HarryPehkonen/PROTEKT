@@ -243,7 +243,7 @@ TEST(Statistics, ScrapCollectedIsTheSimsOwnTallyPerSideAndIsNotSpent) {
         ASSERT_GE(sim.ore(side), 12);
         EXPECT_EQ(sim.collected(side), sim.ore(side)) << "every load banked was collected";
         EXPECT_EQ(sim.collected(other), 0U);
-        const auto cost = static_cast<std::uint16_t>(sim::spec_of(UnitKind::Scavenger).cost);
+        const auto cost = static_cast<std::uint16_t>(sim::spec_of(UnitKind::Scavenger).cost());
         for (int i = 0; i < 20000 && sim.ore(side) < cost; ++i) {
             sim.step();
         }

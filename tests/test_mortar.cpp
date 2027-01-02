@@ -77,13 +77,13 @@ TEST(MortarBike, SpecRowIsPinnedToExactIntegers) {
     EXPECT_EQ(s.hp, 40) << "next to no shields (Harri, 2026-11-03)";
     EXPECT_EQ(s.max_speed.raw, 16383) << "fast: 5/4 of the tank's 13107";
     EXPECT_EQ(s.range().raw, 14 * kTile);
-    EXPECT_EQ(s.damage, 16);
-    EXPECT_EQ(s.cooldown, 45);
-    EXPECT_EQ(s.bolt_speed.raw, 45977); // the MUZZLE speed: sqrt(14 tiles * gravity)
-    EXPECT_EQ(s.arc.raw, 4 * kTile);
-    EXPECT_EQ(s.max_travel.raw, 16 * kTile);
-    EXPECT_EQ(s.splash_radius.raw, 98304); // 1.5 tiles
-    EXPECT_EQ(s.gravity.raw, 147456);      // 2.25 height units per tick squared
+    EXPECT_EQ(s.gun().damage, 16);
+    EXPECT_EQ(s.gun().cooldown, 45);
+    EXPECT_EQ(s.gun().bolt_speed.raw, 45977); // the MUZZLE speed: sqrt(14 tiles * gravity)
+    EXPECT_EQ(s.gun().arc.raw, 4 * kTile);
+    EXPECT_EQ(s.gun().max_travel.raw, 16 * kTile);
+    EXPECT_EQ(s.gun().splash_radius.raw, 98304); // 1.5 tiles
+    EXPECT_EQ(s.gun().gravity.raw, 147456);      // 2.25 height units per tick squared
     EXPECT_FALSE(s.buildable);
 }
 
@@ -99,13 +99,13 @@ TEST(RocketTank, SpecRowIsPinnedToExactIntegers) {
     EXPECT_EQ(s.hp, 100);
     EXPECT_EQ(s.max_speed.raw, 9830) << "fairly slow: 3/4 of the tank's 13107";
     EXPECT_EQ(s.range().raw, 18 * kTile) << "the ROCKET's reach, not the hull's";
-    EXPECT_EQ(s.damage, 24);
-    EXPECT_EQ(s.cooldown, 75);
-    EXPECT_EQ(s.bolt_speed.raw, 26214);
-    EXPECT_EQ(s.arc.raw, 2 * kTile);
-    EXPECT_EQ(s.max_travel.raw, 20 * kTile) << "the rocket flies as far as it reaches";
-    EXPECT_EQ(s.splash_radius.raw, 0);
-    EXPECT_EQ(s.gravity.raw, 0);
+    EXPECT_EQ(s.gun().damage, 24);
+    EXPECT_EQ(s.gun().cooldown, 75);
+    EXPECT_EQ(s.gun().bolt_speed.raw, 26214);
+    EXPECT_EQ(s.gun().arc.raw, 2 * kTile);
+    EXPECT_EQ(s.gun().max_travel.raw, 20 * kTile) << "the rocket flies as far as it reaches";
+    EXPECT_EQ(s.gun().splash_radius.raw, 0);
+    EXPECT_EQ(s.gun().gravity.raw, 0);
     EXPECT_FALSE(s.buildable);
 }
 
@@ -113,9 +113,9 @@ TEST(Mortar, ExistingKindsKeepTheOldRangeAndNoSplashOrGravity) {
     for (const UnitKind kind :
          {UnitKind::Tank, UnitKind::Turret, UnitKind::Factory, UnitKind::HoverTank}) {
         const UnitSpec& s = spec_of(kind);
-        EXPECT_EQ(s.max_travel.raw, 16 * kTile) << s.name;
-        EXPECT_EQ(s.splash_radius.raw, 0) << s.name;
-        EXPECT_EQ(s.gravity.raw, 0) << s.name;
+        EXPECT_EQ(s.gun().max_travel.raw, 16 * kTile) << s.name;
+        EXPECT_EQ(s.gun().splash_radius.raw, 0) << s.name;
+        EXPECT_EQ(s.gun().gravity.raw, 0) << s.name;
     }
 }
 
@@ -246,7 +246,7 @@ TEST(Mortar, TheAiTakesTheHighArcWhereTheCapCanReachItAndTheLowOneWhereItCannot)
     // 10 tiles: the high arc, steeper than 45 degrees (slope 1.0) by a long way, to clear cover.
     EXPECT_GT(ai_lob_slope(at, 10), 2.0);
     EXPECT_LE(ai_lob_slope(at, 10),
-              static_cast<double>(spec_of(UnitKind::MortarBike).arc.raw) / Fixed::kOne);
+              static_cast<double>(spec_of(UnitKind::MortarBike).gun().arc.raw) / Fixed::kOne);
     // 4 tiles: nearer than the 76 degree cap can throw, where the high arc is out of bounds and
     // every elevation up to the cap would overshoot, so it takes the low arc, flat.
     EXPECT_LT(ai_lob_slope(at, 4), 0.2);

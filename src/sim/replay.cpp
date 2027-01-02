@@ -167,7 +167,10 @@ OrderPayload payload_from(OrderKind kind, const OrderFields& f) {
         return orders::TakeControl{};
     case OrderKind::Build:
         return orders::Build{static_cast<UnitKind>(f.positions.at(0).floor_int()),
-                             static_cast<std::uint32_t>(f.positions.at(1).floor_int())};
+                             static_cast<std::uint32_t>(f.positions.at(1).floor_int()),
+                             // G199: out of range is carried as a gun no hull carries.
+                             static_cast<WeaponId>(std::clamp(f.positions.at(2).floor_int(), 0,
+                                                              static_cast<int>(UINT8_MAX)))};
     case OrderKind::Undeploy:
         return orders::Undeploy{};
     case OrderKind::Defend:
@@ -313,7 +316,10 @@ bool parse_command_line(const std::array<std::string_view, kMaxTokens>& tok, std
         reason = "unknown verb";
         return false;
     }
-    const OrderFields shape = fields_of(blank_payload(verb->kind));
+    OrderFields shape = fields_of(blank_payload(verb->kind));
+    if (verb->kind == OrderKind::Build && count == 3U + shape.position_count + 1U) {
+        ++shape.position_count; // G199: the gun, which a build of the kind's own leaves out
+    }
     const std::size_t expected = 3 + shape.position_count + (shape.has_target ? 1U : 0U);
     if (count != expected) {
         reason = "wrong number of arguments";

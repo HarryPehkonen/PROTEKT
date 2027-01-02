@@ -123,7 +123,7 @@ constexpr std::array kDeploymentRows{
 /// queue charges.
 [[nodiscard]] constexpr BuildItem kinded(std::string_view key, std::string_view label,
                                          sim::UnitKind kind) {
-    return BuildItem{key, label, sim::spec_of(kind).cost, kind};
+    return BuildItem{key, label, sim::spec_of(kind).cost(), kind};
 }
 
 /// The HUMAN recycler's build list, in key order: Harri's own list, verbatim. Every row names a

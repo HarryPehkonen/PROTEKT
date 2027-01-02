@@ -34,6 +34,8 @@ inline constexpr std::array<std::optional<audio::SoundKind>, sim::kWeaponCount> 
     audio::SoundKind::YourShot, // shotgun
     audio::SoundKind::YourShot, // walkergun
     audio::SoundKind::YourShot, // towergun
+    audio::SoundKind::YourShot, // tankgun, the assault tank's
+    audio::SoundKind::YourShot, // minigun, the APC's
 }};
 
 [[nodiscard]] constexpr std::optional<audio::SoundKind> fire_sound(sim::WeaponId weapon) noexcept {

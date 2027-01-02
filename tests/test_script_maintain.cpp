@@ -90,7 +90,7 @@ struct Base {
     /// The sim's own rule: one bank, producers in id order, the front entry pays when it starts.
     void pay() {
         for (UnitView& u : seen.own) {
-            const auto cost = spec_of(u.queue.at(0)).cost;
+            const auto cost = spec_of(u.queue.at(0)).cost();
             if (u.queued != 0 && !u.queue_started && seen.ore >= cost) {
                 seen.ore = static_cast<std::uint16_t>(seen.ore - cost);
                 u.queue_started = true;

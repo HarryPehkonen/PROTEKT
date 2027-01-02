@@ -746,6 +746,7 @@ void take_group(Spawn& spawn, const Group& group, const SideStart& start) noexce
     }
     spawn.posture_written = group.posture.has_value();
     spawn.target_choice = group.target_choice.value_or(target_choice_of(start));
+    spawn.weapon = group.weapon; // G199
 }
 
 } // namespace
