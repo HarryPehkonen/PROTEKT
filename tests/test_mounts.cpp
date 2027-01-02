@@ -399,7 +399,7 @@ TEST(Mounts, ATurretKeepsItsGunThroughItsDeployAndBackAndDefendsFromTheGunsOwnRe
 
 TEST(Mounts, EveryPriceIsTheWeaponsAndNoBuildsPriceMoved) {
     // What each weapon costs, and what every kind cost before the price was the weapon's.
-    const auto weapon_cost = std::to_array<int>({0, 55, 40, 50, 45, 45, 0, 100, 50, 70, 50});
+    const auto weapon_cost = std::to_array<int>({0, 55, 40, 50, 45, 45, 0, 100, 50, 70, 50, 45});
     ASSERT_EQ(weapon_cost.size(), sim::kWeaponCount);
     for (std::size_t w = 0; w < weapon_cost.size(); ++w) {
         EXPECT_EQ(sim::kWeaponSpecs.at(w).cost, weapon_cost.at(w)) << sim::kWeaponSpecs.at(w).name;
@@ -422,14 +422,16 @@ TEST(Mounts, EveryPriceIsTheWeaponsAndNoBuildsPriceMoved) {
     EXPECT_EQ(sim::recycle_refund(UnitKind::Turret, WeaponId::Rocket), 22) << "half of it";
 }
 
-TEST(Mounts, AHullCarriesItsOwnGunAndOnlyATurretHasAChoice) {
+TEST(Mounts, AHullCarriesItsOwnGunAndOnlyATurretAndABikeHaveAChoice) {
     for (int k = 0; k < sim::kUnitKindCount; ++k) {
         const auto kind = static_cast<UnitKind>(k);
         int carries = 0;
         for (const sim::WeaponSpec& weapon : sim::kWeaponSpecs) {
             carries += sim::may_mount(kind, weapon.id) ? 1 : 0;
         }
-        const int want = !sim::is_armed(kind) ? 0 : (sim::is_turret(kind) ? 2 : 1);
+        // G200: the bike carries its mortar or a bouncer.
+        const bool chooses = sim::is_turret(kind) || kind == UnitKind::MortarBike;
+        const int want = !sim::is_armed(kind) ? 0 : (chooses ? 2 : 1);
         EXPECT_EQ(carries, want) << sim::spec_of(kind).name;
         EXPECT_EQ(sim::may_mount(kind, sim::spec_of(kind).weapon), sim::is_armed(kind));
     }

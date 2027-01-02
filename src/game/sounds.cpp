@@ -82,7 +82,7 @@ bool lost_hit_points(const sim::BattleEvent& event, std::span<const Health> befo
 } // namespace
 
 std::optional<Voice> impact_voice(const Listener& listener, std::int32_t tile_x,
-                                  std::int32_t tile_y) noexcept {
+                                  std::int32_t tile_y, audio::SoundKind kind) noexcept {
     const float dx = static_cast<float>(tile_x) + 0.5F - (listener.x / kMetresPerTile);
     const float dz = static_cast<float>(tile_y) + 0.5F - (listener.z / kMetresPerTile);
     const float tiles = std::sqrt((dx * dx) + (dz * dz));
@@ -92,8 +92,7 @@ std::optional<Voice> impact_voice(const Listener& listener, std::int32_t tile_x,
     const float right
         = tiles > 1e-4F ? ((dx * -std::cos(listener.yaw)) + (dz * std::sin(listener.yaw))) / tiles
                         : 0.0F;
-    return Voice{SoundKind::Explosion, gain_at(tiles, kExplosionEarshotTiles),
-                 std::clamp(right, -1.0F, 1.0F)};
+    return Voice{kind, gain_at(tiles, kExplosionEarshotTiles), std::clamp(right, -1.0F, 1.0F)};
 }
 
 std::vector<Voice> sounds_for(std::span<const sim::BattleEvent> events, const Listener& listener,

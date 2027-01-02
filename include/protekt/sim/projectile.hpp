@@ -87,7 +87,8 @@ struct Projectile {
     Fixed miss_x{};
     Fixed miss_y{};
     /// The bouncer's state (M3). All zero for a contact shell, and hashed only when `round` is not
-    /// Contact. `damage` is a bouncer's pulse damage at the centre.
+    /// Contact. `damage` is a bouncer's pulse damage at the centre. G200: a Skip shell (the bouncer
+    /// weapon's) uses `bounces` and `flown` and never rests.
     Round round{Round::Contact};
     std::uint32_t bounces{}; ///< contacts it has bounced off
     bool resting{};          ///< it has come to rest and spins, pulsing
@@ -117,6 +118,9 @@ struct Landing {
     std::int32_t tile_y{};
     bool hit{}; ///< it burst on a unit rather than on bare ground
     bool lob{}; ///< it had gravity (a mortar shell), not a straight bolt
+    /// G200: it touched down and WENT ON, a bouncer's: a contact and not an end. `lob` and `hit`
+    /// are then false, so whoever asks for shells that burst does not get this one.
+    bool bounced{};
 };
 
 /// floor(sqrt(n)) for n >= 0, by the bitwise method: no floating point, no loop-count surprises.
@@ -176,8 +180,9 @@ void retarget_aim(Unit& shooter, UnitId target) noexcept;
 /// the ground, asked here and nowhere else: a flat gun's straight line must clear the ground
 /// between; a LOB's ARC (the shell's own launch, stepped as the flight steps it) must clear it
 /// until the shell is within a tile of the aim -- so a mortar lobs over a ridge it clears and
-/// declines one whose arc comes down in the hill. Shooting down at a target below is no block: the
-/// ground has to RISE into the path to stop it.
+/// declines one whose arc comes down in the hill. A BOUNCER (G200) also has one when its shell gets
+/// there on the bounce, which is flown to find out. Shooting down at a target below is no block:
+/// the ground has to RISE into the path to stop it.
 [[nodiscard]] bool has_line(const Unit& shooter, const Unit& target, std::uint64_t seed) noexcept;
 
 /// `has_line` as if `shooter` stood at (`from_x`, `from_y`): the question a unit asks of a spot it
@@ -190,9 +195,9 @@ void retarget_aim(Unit& shooter, UnitId target) noexcept;
 /// the muzzle at (`from_x`, `from_y`) to the aim point (`has_line_from`'s), and nearer than that
 /// point -- so a flat bolt would strike it first. Pure geometry, integers only, one pass over
 /// `units` and one square root: no flight is flown (compare `shot_hurts_friend`, which flies a
-/// whole probe). False for a lobbing gun (its shell goes over) and for a target on the shooter's
-/// own side (a deliberate shot). Height is not asked: any friend's body counts, which is the
-/// cautious answer.
+/// whole probe). False for a lobbing gun (its shell goes over; not a bouncer's, which is thrown low
+/// and skims) and for a target on the shooter's own side (a deliberate shot). Height is not asked:
+/// any friend's body counts, which is the cautious answer.
 [[nodiscard]] bool friend_in_lane(const Unit& shooter, Fixed from_x, Fixed from_y,
                                   const Unit& target, std::span<const Unit> units) noexcept;
 
@@ -256,6 +261,9 @@ struct MortarSplit {
 /// Both `launch_lob` and the landing mirror (`mortar_landing_tiles`) call it, so the mirror cannot
 /// disagree with the shot.
 [[nodiscard]] MortarSplit mortar_climb(std::int64_t run, std::int64_t rise) noexcept;
+/// The same split for any lobbing weapon's row: its own muzzle speed and its own `arc`.
+[[nodiscard]] MortarSplit lob_climb(const WeaponSpec& weapon, std::int64_t run,
+                                    std::int64_t rise) noexcept;
 
 /// The mortar shell `shooter` lobs along (`dir_x`, `dir_y`) with `dir_z` of climb per unit of
 /// horizontal run (the same world-space direction as `launch_towards`; it need not be normalised):
@@ -289,8 +297,15 @@ struct MortarSplit {
 /// bolt to expire -- unless the shooter is dead or has since moved on to another target, in which
 /// case the lesson is dropped. A bolt that expires un-passed (its target died, say) still reports
 /// at the end if it has not already; a bolt that lands, or stops at the ground before it has
-/// passed, corrects nothing at all. `units` is mutated (hit points, death); each landing is
-/// appended to `impacts`. `seed` is the world's: it says where the ground is.
+/// passed, corrects nothing at all.
+///
+/// A SKIP SHELL (G200, the bouncer weapon's) that meets the ground goes on instead: its fall is
+/// turned up and damped by the row's `up_keep`, its speed across the map by `along_keep`, and the
+/// contact is reported as a `Landing` with `bounced` set. It bursts like any shell on the first
+/// hull it meets, and where it stops: the contact after its last bounce, one too slow to be a
+/// bounce, or the end of its `max_travel` after it has bounced. `units` is mutated (hit points,
+/// death); each landing is appended to `impacts`. `seed` is the world's: it says where the ground
+/// is.
 void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>& units,
                          std::vector<Impact>& impacts, std::uint64_t seed) noexcept;
 

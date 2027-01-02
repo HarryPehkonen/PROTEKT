@@ -204,7 +204,9 @@ Derived and exact values behind the table:
   4.0 and a 1.5 tile splash that hurts every living unit in radius, either side.
 - [SHIPPED fd58977] The bouncer is a *round*, not a unit: it leaves the barrel with the mortar's
   ballistics, bounces up to 3 times, rests 90 ticks spinning, and pulses shrapnel every 15 ticks
-  (12 damage at the centre, falling linearly to zero at 3 tiles).
+  (12 damage at the centre, falling linearly to zero at 3 tiles). Since G200 there is ALSO a bouncer
+  weapon (`WeaponId::Bouncer`), a gun the mortar bike may carry, whose shell bursts on a hull or where
+  it stops (`Round::Skip`); the round is unchanged.
 - [SHIPPED a79e7bf] A turret is mounted after 90 ticks (3 s) of unbroken stillness. A mounted turret
   told to move spends 90 ticks unmounting first (`720b7fd`). Harri 2026-10-17 set the mount time at
   3 seconds; the unmount time is the same figure (section 14).

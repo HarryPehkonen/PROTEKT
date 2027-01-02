@@ -17,7 +17,9 @@ namespace protekt::sim {
 
 /// Which round a lob fires: a Contact shell bursts where it lands (the mortar's), a Bounce shell
 /// bounces, comes to rest and pulses shrapnel (the bouncer's, `kBouncer`). A round, not a unit.
-enum class Round : std::uint8_t { Contact = 0, Bounce = 1 };
+/// G200: a Skip shell is the bouncer WEAPON's (`WeaponSpec::bounce`): it bounces too, but it bursts
+/// on the first hull it meets, or where it stops. No order carries a Skip: a gun fires it.
+enum class Round : std::uint8_t { Contact = 0, Bounce = 1, Skip = 2 };
 
 inline constexpr int kMapTiles = 256; ///< the playable world is [0, kMapTiles) tiles square
 static_assert(kMapTiles == kRouteTiles, "a tile coordinate in a Route is one byte");

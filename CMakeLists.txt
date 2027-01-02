@@ -410,6 +410,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
         tests/test_mortar_bike.cpp
         tests/test_bouncer.cpp
         tests/test_bouncer_rest_marks.cpp
+        tests/test_bouncer_weapon.cpp
         tests/test_shotgun.cpp
         tests/test_rocket_weapon.cpp
         tests/test_mounts.cpp

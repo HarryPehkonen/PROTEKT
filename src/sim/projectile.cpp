@@ -353,13 +353,17 @@ void retarget_aim(Unit& shooter, UnitId target) noexcept {
 
 namespace {
 
+/// 45 degrees, as a slope: the elevation that throws a lob farthest.
+constexpr std::int64_t kHalfwayUp = Fixed::kOne;
+
 /// How high a lob leaving at `slope` (rise per run, Q16.16) is above its muzzle when it has flown
 /// `dist` across the map, in height units (Q16.16). The shell crosses the map at its split's speed
 /// across plus `along`, the gun's own drive towards the aim point, and steps with the climb it has
 /// and then loses `gravity`, so after t ticks it has risen t*climb - g*t*(t-1)/2.
-std::int64_t lob_rise_at(std::int64_t slope, std::int64_t dist, std::int64_t along,
-                         std::int64_t gravity) noexcept {
-    const MortarSplit split = mortar_climb(Fixed::kOne, slope);
+std::int64_t lob_rise_at(const WeaponSpec& weapon, std::int64_t slope, std::int64_t dist,
+                         std::int64_t along) noexcept {
+    const std::int64_t gravity = weapon.gravity.raw;
+    const MortarSplit split = lob_climb(weapon, Fixed::kOne, slope);
     const std::int64_t closing = std::max<std::int64_t>(1, split.across + along);
     const std::int64_t t = std::clamp<std::int64_t>(dist * Fixed::kOne / closing, Fixed::kOne,
                                                     std::int64_t{256} * Fixed::kOne);
@@ -367,11 +371,12 @@ std::int64_t lob_rise_at(std::int64_t slope, std::int64_t dist, std::int64_t alo
            - (gravity * t / Fixed::kOne) * (t - Fixed::kOne) / (std::int64_t{2} * Fixed::kOne);
 }
 
-/// The elevation (a slope, Q16.16) at which the mortar's one muzzle speed carries a lob `rise`
+/// The elevation (a slope, Q16.16) at which the weapon's one muzzle speed carries a lob `rise`
 /// height units up or down over `dist` tiles of map: the HIGH arc, the steepest shot that gets
 /// there, so the shell clears whatever stands between the gun and the target. Two elevations reach
 /// a point, one either side of 45 degrees (the rise at `dist` grows with the slope up to the peak
-/// and then falls), and the search is bounded above by the spec's `arc`, about 76 degrees.
+/// and then falls), and the search is bounded above by `cap`: the spec's `arc`, about 76 degrees.
+/// (A `cap` of 45 degrees leaves only the LOW arc, which is how a bouncer is thrown.)
 /// The boundaries read like this:
 ///  - past the reach of the muzzle speed (the rise at 45 degrees falls short) it gets 45 degrees,
 ///    the farthest it throws, not a steeper shot that falls shorter;
@@ -380,19 +385,18 @@ std::int64_t lob_rise_at(std::int64_t slope, std::int64_t dist, std::int64_t alo
 ///    to it overshoots, so it takes the LOW arc, the steepest one that really comes down there;
 ///  - when the shot at the cap falls short of the aim point, a bisection between 45 degrees and
 ///    the cap finds the steepest slope that still reaches it.
-std::int64_t lob_slope_to(std::int64_t dist, std::int64_t rise, std::int64_t along,
-                          std::int64_t gravity) noexcept {
-    const std::int64_t cap = weapon_spec(WeaponId::Mortar).arc.raw;
-    const std::int64_t farthest = Fixed::kOne; // 45 degrees
-    if (lob_rise_at(farthest, dist, along, gravity) < rise) {
+std::int64_t lob_slope_to(const WeaponSpec& weapon, std::int64_t cap, std::int64_t dist,
+                          std::int64_t rise, std::int64_t along) noexcept {
+    const std::int64_t farthest = kHalfwayUp;
+    if (lob_rise_at(weapon, farthest, dist, along) < rise) {
         return farthest;
     }
-    if (lob_rise_at(cap, dist, along, gravity) < rise) {
+    if (lob_rise_at(weapon, cap, dist, along) < rise) {
         std::int64_t reaches = farthest;
         std::int64_t falls_short = cap;
         while (falls_short - reaches > 1) {
             const std::int64_t mid = reaches + (falls_short - reaches) / 2;
-            if (lob_rise_at(mid, dist, along, gravity) < rise) {
+            if (lob_rise_at(weapon, mid, dist, along) < rise) {
                 falls_short = mid;
             } else {
                 reaches = mid;
@@ -402,12 +406,12 @@ std::int64_t lob_slope_to(std::int64_t dist, std::int64_t rise, std::int64_t alo
     }
     std::int64_t low = -cap;
     std::int64_t high = farthest;
-    if (lob_rise_at(low, dist, along, gravity) >= rise) {
+    if (lob_rise_at(weapon, low, dist, along) >= rise) {
         return low;
     }
     while (high - low > 1) {
         const std::int64_t mid = low + (high - low) / 2;
-        if (lob_rise_at(mid, dist, along, gravity) < rise) {
+        if (lob_rise_at(weapon, mid, dist, along) < rise) {
             low = mid;
         } else {
             high = mid;
@@ -416,10 +420,14 @@ std::int64_t lob_slope_to(std::int64_t dist, std::int64_t rise, std::int64_t alo
     return high;
 }
 
-} // namespace
+/// The round a weapon's shell is: one that bounces if its row says so.
+Round round_of(const WeaponSpec& weapon) noexcept {
+    return weapon.bounce.count > 0 ? Round::Skip : Round::Contact;
+}
 
-Projectile launch(const Unit& shooter, const Unit& target, std::uint16_t damage,
-                  std::uint64_t seed) noexcept {
+/// `launch`, with a lob's elevation held to `cap` (a slope); a flat gun does not read it.
+Projectile launch_under(const Unit& shooter, const Unit& target, std::uint16_t damage,
+                        std::uint64_t seed, std::int64_t cap) noexcept {
     const WeaponSpec& weapon = gun_of(shooter);
     const bool lob = weapon.gravity.raw > 0;
     // Aim at where the target IS, plus what this gun has learned about how far to lead it.
@@ -438,9 +446,9 @@ Projectile launch(const Unit& shooter, const Unit& target, std::uint16_t damage,
     // `launch_lob` uses), so its speed across is whatever the elevation that reaches the aim point
     // leaves it; a lob aimed at nothing flies level.
     std::int64_t bolt_speed = weapon.bolt_speed.raw;
-    std::int64_t lob_climb = 0;
+    std::int64_t climb = 0;
     if (lob) {
-        MortarSplit split = mortar_climb(Fixed::kOne, 0);
+        MortarSplit split = lob_climb(weapon, Fixed::kOne, 0);
         if (dist > 0) {
             // The aim point's height: the ground there plus the middle of the body, since a lob
             // goes OVER the ground between and does not need the straight line the flat guns look
@@ -460,12 +468,11 @@ Projectile launch(const Unit& shooter, const Unit& target, std::uint16_t damage,
             const std::int64_t along = (static_cast<std::int64_t>(shooter.vx.raw) * dx
                                         + static_cast<std::int64_t>(shooter.vy.raw) * dy)
                                        / dist;
-            const std::int64_t slope
-                = lob_slope_to(dist, aim_z - bolt.z.raw, along, weapon.gravity.raw);
-            split = mortar_climb(Fixed::kOne, slope);
+            const std::int64_t slope = lob_slope_to(weapon, cap, dist, aim_z - bolt.z.raw, along);
+            split = lob_climb(weapon, Fixed::kOne, slope);
         }
         bolt_speed = split.across;
-        lob_climb = split.climb;
+        climb = split.climb;
     }
     // An aim point exactly on the gun has no direction to aim in; due east is as good as any and
     // keeps the answer defined.
@@ -482,7 +489,7 @@ Projectile launch(const Unit& shooter, const Unit& target, std::uint16_t damage,
     bolt.max_travel = weapon.max_travel;
 
     if (lob) {
-        bolt.vz = Fixed::from_raw(static_cast<std::int32_t>(lob_climb));
+        bolt.vz = Fixed::from_raw(static_cast<std::int32_t>(climb));
     } else if (dist > 0) {
         // The vertical aim is exact: the aim POINT is on the ground it is over, and a body stands
         // on it. With no estimate that is the target where it really stands; with one, it is where
@@ -514,7 +521,52 @@ Projectile launch(const Unit& shooter, const Unit& target, std::uint16_t damage,
     bolt.aimed_at = target.id;
     bolt.damage = damage;
     bolt.learns = true;
+    bolt.round = round_of(weapon);
     return bolt;
+}
+
+/// G200: does this Skip shell, in its own real flight, bounces and all, strike a body like
+/// `target`'s standing at the point it is aimed at? Nobody else is in its way: who is, is
+/// `shot_hurts_friend`'s question, asked when it fires.
+bool skips_into(const Projectile& shell, const Unit& target, std::int64_t point_x,
+                std::int64_t point_y, std::uint64_t seed) noexcept {
+    std::vector<Unit> body{target};
+    body.front().x = Fixed::from_raw(static_cast<std::int32_t>(point_x));
+    body.front().y = Fixed::from_raw(static_cast<std::int32_t>(point_y));
+    std::vector<Projectile> flight{shell};
+    flight.front().learns = false; // a probe teaches nobody
+    std::vector<Impact> impacts;
+    constexpr int kMaxTicks = 256; // as arc_clears_ground
+    for (int tick = 0; tick < kMaxTicks && !flight.empty(); ++tick) {
+        advance_projectiles(flight, body, impacts, seed);
+    }
+    return !impacts.empty();
+}
+
+/// Does a lob's shell get to the point it was aimed at? Its arc clears the ground between; or, for
+/// one that bounces, it gets there on the bounce.
+bool lob_arrives(const Projectile& shell, const Unit& target, std::int64_t point_x,
+                 std::int64_t point_y, std::uint64_t seed) noexcept {
+    return arc_clears_ground(shell, point_x, point_y, seed)
+           || (shell.round == Round::Skip && skips_into(shell, target, point_x, point_y, seed));
+}
+
+} // namespace
+
+Projectile launch(const Unit& shooter, const Unit& target, std::uint16_t damage,
+                  std::uint64_t seed) noexcept {
+    const WeaponSpec& weapon = gun_of(shooter);
+    if (weapon.bounce.count > 0) {
+        // G200: A BOUNCER IS THROWN LOW, so that what it misses it skims past at hull height. Only
+        // where the ground stops that shot (and it does not bounce over) is it lobbed like a
+        // mortar's.
+        const Projectile low = launch_under(shooter, target, damage, seed, kHalfwayUp);
+        if (lob_arrives(low, target, static_cast<std::int64_t>(target.x.raw) + shooter.aim_x.raw,
+                        static_cast<std::int64_t>(target.y.raw) + shooter.aim_y.raw, seed)) {
+            return low;
+        }
+    }
+    return launch_under(shooter, target, damage, seed, weapon.arc.raw);
 }
 
 bool can_see(std::uint64_t seed, Fixed from_x, Fixed from_y, Fixed at_x, Fixed at_y,
@@ -539,7 +591,7 @@ bool has_line_from(const Unit& shooter, Fixed from_x, Fixed from_y, const Unit& 
         Unit gun = shooter;
         gun.x = from_x;
         gun.y = from_y;
-        return arc_clears_ground(launch(gun, target, 0, seed), point_x, point_y, seed);
+        return lob_arrives(launch(gun, target, 0, seed), target, point_x, point_y, seed);
     }
     return can_see(seed, from_x, from_y, Fixed::from_raw(static_cast<std::int32_t>(point_x)),
                    Fixed::from_raw(static_cast<std::int32_t>(point_y)), target.kind);
@@ -548,8 +600,10 @@ bool has_line_from(const Unit& shooter, Fixed from_x, Fixed from_y, const Unit& 
 bool friend_in_lane(const Unit& shooter, Fixed from_x, Fixed from_y, const Unit& target,
                     std::span<const Unit> units) noexcept {
     // A lob flies over the friends under its arc; a deliberate shot at a friend is not second-
-    // guessed (the same two exemptions `shot_hurts_friend` makes).
-    if (gun_of(shooter).gravity.raw > 0 || target.side == shooter.side) {
+    // guessed (the same two exemptions `shot_hurts_friend` makes). A bouncer is thrown low (G200):
+    // it skims, so the friends in front of it are in its way.
+    const WeaponSpec& weapon = gun_of(shooter);
+    if ((weapon.gravity.raw > 0 && weapon.bounce.count == 0) || target.side == shooter.side) {
         return false;
     }
     // The segment the flat bolt flies: from the muzzle to the aim point `has_line_from` uses.
@@ -634,6 +688,7 @@ Projectile launch_towards(const Unit& shooter, Fixed dir_x, Fixed dir_y, Fixed d
     bolt.side = shooter.side;
     bolt.aimed_at = aimed_at; // intent only: the velocity above never looked at it
     bolt.damage = damage;
+    bolt.round = round_of(spec);
     return bolt;
 }
 
@@ -673,18 +728,21 @@ void fan_out(const Projectile& bolt, std::uint8_t pellets, Fixed cone_half_tan,
 }
 
 MortarSplit mortar_climb(std::int64_t run, std::int64_t rise) noexcept {
-    const WeaponSpec& mortar = weapon_spec(WeaponId::Mortar);
-    const std::int64_t muzzle = mortar.bolt_speed.raw;
+    return lob_climb(weapon_spec(WeaponId::Mortar), run, rise);
+}
+
+MortarSplit lob_climb(const WeaponSpec& weapon, std::int64_t run, std::int64_t rise) noexcept {
+    const std::int64_t muzzle = weapon.bolt_speed.raw;
     // The aim as a slope, clamped to the cap BEFORE the elevation is taken. Straight up or down is
     // the cap itself, over a run of one tile.
     std::int64_t flat = run;
     std::int64_t lean = rise;
     if (run > 0) {
-        const std::int64_t steepest = static_cast<std::int64_t>(mortar.arc.raw) * run / Fixed::kOne;
+        const std::int64_t steepest = static_cast<std::int64_t>(weapon.arc.raw) * run / Fixed::kOne;
         lean = std::clamp(rise, -steepest, steepest);
     } else {
         flat = Fixed::kOne;
-        lean = rise < 0 ? -static_cast<std::int64_t>(mortar.arc.raw) : mortar.arc.raw;
+        lean = rise < 0 ? -static_cast<std::int64_t>(weapon.arc.raw) : weapon.arc.raw;
     }
     const std::int64_t hypotenuse = isqrt(flat * flat + lean * lean);
     return MortarSplit{muzzle * flat / hypotenuse,
@@ -768,6 +826,15 @@ void pulse(const Projectile& shell, std::vector<Unit>& units,
     }
 }
 
+/// The numbers a shell bounces by: the weapon's row for a Skip shell (G200), `kBouncer`'s for the
+/// carried round.
+BounceSpec bounce_of(const Projectile& shell) noexcept {
+    return shell.round == Round::Skip
+               ? weapon_spec(WeaponId::Bouncer).bounce
+               : BounceSpec{kBouncer.max_bounces, kBouncer.restitution, kBouncer.horizontal_keep,
+                            kBouncer.min_bounce_vz};
+}
+
 /// What a bouncer's contact does with its vertical speed: the rebound it would have (fall speed
 /// times the spec's restitution), and whether that is a bounce at all -- not past the cap, not
 /// below the threshold.
@@ -778,15 +845,17 @@ struct Rebound {
 
 Rebound rebound_of(const Projectile& shell) noexcept {
     const std::int64_t fall = std::abs(static_cast<std::int64_t>(shell.vz.raw));
-    const std::int64_t up = fall * kBouncer.restitution.raw / Fixed::kOne;
-    return Rebound{up, shell.bounces < kBouncer.max_bounces && up >= kBouncer.min_bounce_vz.raw};
+    const BounceSpec row = bounce_of(shell);
+    const std::int64_t up = fall * row.up_keep.raw / Fixed::kOne;
+    return Rebound{up, shell.bounces < row.count && up >= row.least_up.raw};
 }
 
 void damp_horizontal(Projectile& shell) noexcept {
-    shell.vx = Fixed::from_raw(static_cast<std::int32_t>(
-        static_cast<std::int64_t>(shell.vx.raw) * kBouncer.horizontal_keep.raw / Fixed::kOne));
-    shell.vy = Fixed::from_raw(static_cast<std::int32_t>(
-        static_cast<std::int64_t>(shell.vy.raw) * kBouncer.horizontal_keep.raw / Fixed::kOne));
+    const Fixed keep = bounce_of(shell).along_keep;
+    shell.vx = Fixed::from_raw(static_cast<std::int32_t>(static_cast<std::int64_t>(shell.vx.raw)
+                                                         * keep.raw / Fixed::kOne));
+    shell.vy = Fixed::from_raw(static_cast<std::int32_t>(static_cast<std::int64_t>(shell.vy.raw)
+                                                         * keep.raw / Fixed::kOne));
 }
 
 } // namespace
@@ -868,7 +937,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
         // flight across the map: a bounced shell whose step would spend the rest of it flies only
         // that far and comes to rest there.
         bool spent = false;
-        if (bolt.round == Round::Bounce) {
+        if (bolt.round != Round::Contact) {
             const std::int64_t reach = isqrt(step_x * step_x + step_y * step_y);
             const std::int64_t room = bolt.max_travel.raw - bolt.flown;
             if (bolt.bounces > 0 && reach > room) {
@@ -1076,6 +1145,12 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
             learn_from(bolt, units); // it has told the shooter all it can; not again at the end
             bolt.learns = false;
         }
+        if (bolt.round == Round::Skip && (spent || (grounded && !rebound_of(bolt).bounces))) {
+            // G200: no travel, no bounce or no speed left: it bursts where it stops.
+            splash(bolt, from_x + step_x, from_y + step_y, nullptr, units, impacts);
+            land(bolt, from_x + step_x, from_y + step_y, false);
+            continue;
+        }
         if (spent) {
             // The cap is spent: it drops to the ground where it is and spins.
             bolt.x = Fixed::from_raw(static_cast<std::int32_t>(from_x + step_x));
@@ -1090,7 +1165,7 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
             projectiles[kept++] = bolt;
             continue;
         }
-        if (grounded && bolt.round == Round::Bounce) {
+        if (grounded && bolt.round != Round::Contact) {
             const Rebound rebound = rebound_of(bolt);
             bolt.x = Fixed::from_raw(static_cast<std::int32_t>(from_x + step_x));
             bolt.y = Fixed::from_raw(static_cast<std::int32_t>(from_y + step_y));
@@ -1100,6 +1175,10 @@ void advance_projectiles(std::vector<Projectile>& projectiles, std::vector<Unit>
                 damp_horizontal(bolt);
                 bolt.vz = Fixed::from_raw(static_cast<std::int32_t>(rebound.vz));
                 ++bolt.bounces;
+                if (bolt.round == Round::Skip) {
+                    landings.push_back(Landing{bolt.shooter, bolt.x.raw >> 16, bolt.y.raw >> 16,
+                                               false, false, true});
+                }
             } else {
                 bolt.vx = Fixed::zero();
                 bolt.vy = Fixed::zero();

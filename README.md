@@ -452,7 +452,8 @@ ROCKETS, not because it's a rocket tank. Other vehicles that use rockets also ge
 a kind's row names the weapon it mounts, and its reach is read from the weapon's, so two kinds
 carrying one weapon cannot disagree. The reaches: tank gun 12 (tank, hover tank, assault tank,
 walker), minigun 10 (scout, APC), mortar 14 (mortar bike, bomber), turret gun 16 (turret, deployed
-turret), **rocket 18** (rocket tank, missile scout, and a rocket fired from any hull), shotgun 6.
+turret), **rocket 18** (rocket tank, missile scout, and a rocket fired from any hull), shotgun 6,
+bouncer 12 (a mortar bike that carries one, G200).
 The rocket tank and the missile scout therefore reach 18 tiles, not 15, and their rockets fly 20.
 
 **The mortar bike shoots and scoots** (2026-11-03, Harri: "...they go to a spot, fire their mortar, and
@@ -775,8 +776,8 @@ side's `target` is also its wave units' and what its factory makes. The scripted
 target for every unit it sends, names it by the unit's own `target`. There is no menu row for it.
 
 **A UNIT MAY CARRY ANOTHER GUN THAN ITS KIND'S (G199).** The reach, damage, reload and ballistics are the WEAPON's, the
-hull and the speed the kind's, and a hull lists what it may carry. Today one hull has a choice: **a turret carries its
-turret gun or a rocket**; every other armed kind carries its own gun. A battery of two and two:
+hull and the speed the kind's, and a hull lists what it may carry. Two hulls have a choice: **a turret carries its
+turret gun or a rocket**, and **a mortar bike its mortar or a bouncer** (below); every other armed kind carries its own gun. A battery of two and two:
 
 ```toml
 [[human.group]]          # two with the turret gun: 12 damage, 16 tiles, 40 scrap each in a factory
@@ -798,6 +799,28 @@ weapon = "rocket"
 - **`i`** on a turret names its gun, and `WILL RAISE ROCKET` on one of yours that is on its way to deploy. Ordering a
   deploy says it too: `deploying the turretgun and the rocket.`
 - A turret keeps its gun when it goes up and comes down. The factory's menu has no row for a rocket turret yet.
+
+**THE BOUNCER IS A WEAPON (G200, Harri: "Mortar bikes could have mortars OR bouncers").** Write `weapon = "bouncer"` on a
+`mortar_bike`, or `mortar_bike:bouncer = 2` in `[script.maintain]`. Its green shell hits the ground and carries on, up to
+three times, with a knock at each bounce; each keeps 7/10 of its climb and 3/4 of its run. It bursts on the first hull it
+meets, friend or foe, and where it stops. On flat ground (every number is one to argue with, `kBouncerGun*` in `spec.hpp`):
+
+| | bouncer | mortar |
+|---|---|---|
+| reach of the gun | 12 tiles (24 m) | 14 tiles (28 m) |
+| damage, splash | 12 within 1 tile | 16 within 1.5 tiles |
+| reload, price | 45 ticks, 45 scrap | 45 ticks, 45 scrap |
+| a level barrel: first touch, then stops at | 4.0, then 13.1 tiles | 4.4 tiles, and it bursts there |
+| 45 degrees: first touch, then stops at | 13.0, then 26.9 tiles | 15.0 tiles, and it bursts there |
+| fired at a hull 10 tiles off | 17 ticks, 3.7 m high | 38 ticks, 13.8 m high |
+| the first bounce of that shot, if it misses | 2.0 m high | none |
+
+- A bike firing on its own throws it LOW, so a miss skims on past at hull height; where the ground is in the way and it
+  would not bounce over, it lobs it high, like a mortar.
+- Driving the bike, the GUN is the bouncer. To bounce one OVER a crest, drop it steeply (about 70 degrees up) on the near
+  side. `T` has no dot for it, as it has none for the bike's mortar fired as the GUN.
+- It is NOT the `BOUNCER` the right button brings up on any craft: that one glances off hulls, comes to rest, spins and
+  pulses. It is unchanged. The factory's menu has no row for a bouncer bike yet.
 
 **SETTING A STANCE IN PLAY (G126).** Select any unit of yours that can drive (a tank, a
 scavenger, a truck, a Constructor, an undeployed recycler; not a turret, G187) and its menu has **`8 Stance`**, its right

@@ -719,7 +719,8 @@ hold, so two factories never both fill one gap. One that is lost is built again.
   a total over 100.
 - **Another gun (G199)**: `turret:rocket = 2` keeps two turrets that carry a ROCKET, at the rocket's price (45, where the
   turret gun's is 40). It is a line of its own, counted apart: beside `turret = 2` it makes four turrets, and a rocket
-  turret is never one of the `turret = 2`. Only a turret has a choice today (`turretgun`, its own, or `rocket`);
+  turret is never one of the `turret = 2`. Two kinds have a choice today: a turret (`turretgun`, its own, or
+  `rocket`) and, since G200, a mortar bike (`mortar`, its own, or `bouncer`: `mortar_bike:bouncer = 2`);
   any other is refused by name and line: `'turret' cannot carry 'mortar': it may carry turretgun (its own) or rocket`.
   The trace and the situation report (`maintain turret:rocket have 1 want 2`) name the line as written. To START with them,
   write `weapon = "rocket"` in a `[[human.group]]` or `[[alien.group]]`; a shared `[[group]]` does not take it.

@@ -3097,6 +3097,9 @@ void build_defense_turret(std::vector<SceneVertex>& out, std::uint64_t seed, con
 /// a bright cyan for the viewer's side, a bright orange-yellow for the other.
 constexpr Vec3 kOwnBoltColour{0.30F, 1.0F, 1.0F};
 constexpr Vec3 kHostileBoltColour{1.0F, 0.85F, 0.10F};
+/// G200: the bouncer weapon's shell, whoever fired it: a bright green no tracer has. Its trail
+/// keeps the side's hue above, so whose it is can still be read.
+constexpr Vec3 kBouncerShellColour{0.45F, 1.0F, 0.15F};
 /// A tracer's half-width (not a tank-sized cube). Its height is the bolt's own: the sim says how
 /// high it is, and it is drawn there, not at some height re-derived from the ground it is over.
 constexpr float kBoltHalfWidthMetres = 0.12F;
@@ -3171,7 +3174,8 @@ void append_projectiles(std::vector<SceneVertex>& out, const SceneOptions& optio
             emit_resting_bouncer(out, bolt, x, centre, z, colour);
             continue;
         }
-        emit_bolt_box(out, x, centre, z, kBoltHalfWidthMetres, colour);
+        emit_bolt_box(out, x, centre, z, kBoltHalfWidthMetres,
+                      bolt.round == sim::Round::Skip ? kBouncerShellColour : colour);
         if (bolt.gravity.raw <= 0) {
             continue;
         }

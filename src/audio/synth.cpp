@@ -31,6 +31,8 @@ Spec spec_of(SoundKind kind) noexcept {
         return Spec{0.18F, 0.35F, 0x1B873593U};
     case SoundKind::BouncerBang:
         return Spec{0.35F, 0.8F, 0x3C6EF372U};
+    case SoundKind::Bounce:
+        return Spec{0.16F, 0.7F, 0x510E527FU};
     }
     return Spec{0.25F, 0.8F, 1U};
 }
@@ -199,6 +201,26 @@ void radar_blip(std::vector<float>& out, int rate) noexcept {
     }
 }
 
+/// G200, a shell bouncing: a hollow knock whose pitch springs UP, where every gun's and the thud of
+/// a hit sag -- which is how the ear tells something leaving the ground from something landing on
+/// it -- with a tick of grit on the attack.
+void bounce(std::vector<float>& out, int rate, Noise& noise) noexcept {
+    const float knock_decay = decay_factor(0.045F, rate);
+    const float grit_decay = decay_factor(0.005F, rate);
+    const float spring = decay_factor(0.06F, rate);
+    float knock = 1.0F;
+    float grit = 1.0F;
+    float below = 1.0F; // how far the pitch still is from the top it springs to
+    float phase = 0.0F;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        phase = advance(phase, 420.0F - (270.0F * below), rate);
+        out[i] = attack(i, rate) * ((knock * sine_turns(phase)) + (0.4F * grit * noise.next()));
+        knock *= knock_decay;
+        grit *= grit_decay;
+        below *= spring;
+    }
+}
+
 } // namespace
 
 float sine_turns(float turns) noexcept {
@@ -245,6 +267,9 @@ std::vector<float> synthesise(SoundKind kind, int sample_rate) noexcept {
         break;
     case SoundKind::BouncerBang:
         bang(samples, sample_rate, noise);
+        break;
+    case SoundKind::Bounce:
+        bounce(samples, sample_rate, noise);
         break;
     }
     finish(samples, spec.target_peak, sample_rate);

@@ -55,7 +55,8 @@ inline constexpr float kExplosionEarshotTiles = 90.0F;
 /// It is the WORLD's voice, mixed with the rest -- never the player's own lane, which belongs to
 /// his own shot alone.
 [[nodiscard]] std::optional<audio::Voice>
-impact_voice(const Listener& listener, std::int32_t tile_x, std::int32_t tile_y) noexcept;
+impact_voice(const Listener& listener, std::int32_t tile_x, std::int32_t tile_y,
+             audio::SoundKind kind = audio::SoundKind::Explosion) noexcept;
 
 /// The radar's sweep: one soft ping, dead centre -- it is your own instrument, with no place in
 /// the world to come from. Made on the tick the radar sweeps (`radar_sweeping`), by the pipeline.

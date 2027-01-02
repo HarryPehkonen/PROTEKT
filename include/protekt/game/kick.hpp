@@ -25,17 +25,18 @@ namespace protekt::game {
 /// are a later slice's. This table is where each weapon will get its own -- and the coupling it
 /// feeds is in place now.
 inline constexpr std::array<std::optional<audio::SoundKind>, sim::kWeaponCount> kFireSounds{{
-    std::nullopt,               // none
-    audio::SoundKind::YourShot, // tankgun
-    audio::SoundKind::YourShot, // turretgun
-    audio::SoundKind::YourShot, // minigun
-    audio::SoundKind::YourShot, // mortar
-    audio::SoundKind::YourShot, // rocket
-    audio::SoundKind::YourShot, // shotgun
-    audio::SoundKind::YourShot, // walkergun
-    audio::SoundKind::YourShot, // towergun
-    audio::SoundKind::YourShot, // tankgun, the assault tank's
-    audio::SoundKind::YourShot, // minigun, the APC's
+    std::nullopt,                  // none
+    audio::SoundKind::YourShot,    // tankgun
+    audio::SoundKind::YourShot,    // turretgun
+    audio::SoundKind::YourShot,    // minigun
+    audio::SoundKind::YourShot,    // mortar
+    audio::SoundKind::YourShot,    // rocket
+    audio::SoundKind::YourShot,    // shotgun
+    audio::SoundKind::YourShot,    // walkergun
+    audio::SoundKind::YourShot,    // towergun
+    audio::SoundKind::YourShot,    // tankgun, the assault tank's
+    audio::SoundKind::YourShot,    // minigun, the APC's
+    audio::SoundKind::BouncerBang, // bouncer
 }};
 
 [[nodiscard]] constexpr std::optional<audio::SoundKind> fire_sound(sim::WeaponId weapon) noexcept {

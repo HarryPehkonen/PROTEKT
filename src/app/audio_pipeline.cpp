@@ -108,6 +108,9 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
         }
         std::vector<sim::Landing> bangs; ///< G69: every lob that came down, to be heard below
         for (const sim::Landing& landing : sim.landings()) {
+            if (landing.bounced) { // G200: a contact, not an end: heard, and lights nothing
+                bangs.push_back(landing);
+            }
             if (landing.lob) {
                 result.blasts.push_back(AdvanceResult::Touchdown{sim.tick(), landing});
                 bangs.push_back(landing);
@@ -133,8 +136,9 @@ AdvanceResult AudioPipeline::advance(sim::Sim& sim, std::uint32_t steps, const A
             voices.push_back(game::radar_blip_voice());
         }
         for (const sim::Landing& landing : bangs) {
-            if (const std::optional<audio::Voice> bang
-                = game::impact_voice(frame.listener, landing.tile_x, landing.tile_y)) {
+            if (const std::optional<audio::Voice> bang = game::impact_voice(
+                    frame.listener, landing.tile_x, landing.tile_y,
+                    landing.bounced ? audio::SoundKind::Bounce : audio::SoundKind::Explosion)) {
                 voices.push_back(*bang);
             }
         }

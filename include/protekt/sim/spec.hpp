@@ -37,8 +37,10 @@ enum class WeaponId : std::uint8_t {
     // carry two MARKS of it: one name, one range, a row each (APPENDED: no id moved).
     TankGunHeavy, ///< the assault tank's tankgun: half again the damage of the tank's
     MinigunApc,   ///< the APC's minigun: the scout's, with a longer reload
+    Bouncer,      ///< G200: a shell that skips along the ground and bursts on the hull it meets: a
+                  ///< gun the mortar bike may carry (APPENDED: no id moved)
 };
-inline constexpr std::size_t kWeaponCount = 11;
+inline constexpr std::size_t kWeaponCount = 12;
 
 /// THE RANGES, each authored once and nowhere else. Tiles, raw Q16.16.
 inline constexpr std::int32_t kMortarRangeRaw = 14 << 16;
@@ -171,6 +173,32 @@ inline constexpr BouncerSpec kBouncer{Fixed::from_raw(Fixed::kOne / 2),
                                       Fixed::from_raw(3 * Fixed::kOne),
                                       12};
 
+/// G200, HOW A WEAPON'S SHELL BOUNCES: a column of `kWeaponSpecs`, all zero for a shell that does
+/// not. NOT `kBouncer` above, which is the driven craft's carried ROUND: that one glances off
+/// hulls, comes to rest and pulses; this one is a gun's shell, and it bursts on the first hull it
+/// meets.
+struct BounceSpec {
+    std::uint32_t count{}; ///< how many times it may bounce; the contact after the last stops it
+    Fixed up_keep{};       ///< fraction of the vertical speed each bounce keeps, turned upward
+    Fixed along_keep{};    ///< fraction of the speed across the map each bounce keeps
+    Fixed least_up{};      ///< a rebound slower than this (height units a tick) is a roll: it stops
+};
+/// THE BOUNCER (G200; Harri, 2027-01-01: "Mortar bikes could have mortars OR bouncers"). EVERY
+/// number is PROVISIONAL and his to set. Against the mortar: two tiles less reach (12 against 14),
+/// three quarters of the damage in two thirds of the splash, the same reload, price and gravity,
+/// and a muzzle speed found the way the mortar's is (45 degrees peaks at the range). What it gets
+/// for that is the bounce: three of them, each keeping 7/10 of the fall and 3/4 of the run, so each
+/// peak is about half the last one and each hop about half as long.
+inline constexpr std::int32_t kBouncerGunRangeRaw = 12 << 16;
+inline constexpr std::int32_t kBouncerGunSpeedRaw = static_cast<std::int32_t>(constexpr_isqrt(
+    static_cast<std::int64_t>(kBouncerGunRangeRaw >> 16) * kMortarGravityRaw * Fixed::kOne / 64));
+/// All its hops together, tiles: room for the throw that carries farthest, 45 degrees, and its
+/// three bounces off level ground (about 26), so there it is the count that stops it and not this.
+inline constexpr std::int32_t kBouncerGunTravelRaw = 28 << 16;
+inline constexpr BounceSpec kBouncerGunBounce{3, Fixed::from_raw(Fixed::kOne * 7 / 10),
+                                              Fixed::from_raw(Fixed::kOne * 3 / 4),
+                                              Fixed::from_raw(3 * Fixed::kOne)};
+
 /// The rocket TANK (`UnitKind::RocketTank`): the tank's hp and speed, the ROCKET's range, three
 /// times the damage, five times the cooldown, three quarters of the bolt speed, a straight flight,
 /// no splash.
@@ -261,6 +289,8 @@ struct WeaponSpec {
     /// G199: WHAT IT COSTS, in scrap: a unit is priced by the gun on it (`price_of`). Zero for the
     /// shotgun, which is carried by the driven craft and never built.
     std::uint16_t cost{};
+    /// G200: how its shell bounces; none for every weapon but the bouncer.
+    BounceSpec bounce{};
 };
 inline constexpr std::array<WeaponSpec, kWeaponCount> kWeaponSpecs{{
     {WeaponId::None, "none", Fixed::zero(), Kick::Light, 0, 0, Fixed::zero(), Fixed::zero(),
@@ -300,6 +330,11 @@ inline constexpr std::array<WeaponSpec, kWeaponCount> kWeaponSpecs{{
     {WeaponId::MinigunApc, "minigun", Fixed::from_raw(kMinigunRangeRaw), Kick::Light,
      kTankDamage / 2, kTankCooldownTicks / 2, Fixed::from_raw(kProjectileSpeedRaw),
      Fixed::from_raw(kBoltArcRaw), kBoltTravel, Fixed::zero(), Fixed::zero(), 0, Fixed::zero(), 50},
+    {WeaponId::Bouncer, "bouncer", Fixed::from_raw(kBouncerGunRangeRaw), Kick::Light,
+     kTankDamage * 3 / 2, kTankCooldownTicks * 3, Fixed::from_raw(kBouncerGunSpeedRaw),
+     Fixed::from_raw(kMortarArcRaw), Fixed::from_raw(kBouncerGunTravelRaw),
+     Fixed::from_raw(Fixed::kOne), Fixed::from_raw(kMortarGravityRaw), 0, Fixed::zero(), 45,
+     kBouncerGunBounce},
 }};
 
 /// Each row sits at its own id, and no weapon's bolt fizzles short of the reach it engages at.
@@ -314,6 +349,20 @@ inline constexpr std::array<WeaponSpec, kWeaponCount> kWeaponSpecs{{
 }
 static_assert(weapon_rows_are_sound(),
               "a weapon's row is out of its id's place, or its bolt fizzles short of its range");
+
+/// G200: a shell in the air says THAT it skips (`Round::Skip`), not whose it is, so one row has the
+/// numbers; a second bouncing weapon has to put its id on the shell first. And what bounces falls.
+[[nodiscard]] constexpr bool only_the_bouncer_bounces() noexcept {
+    for (const WeaponSpec& row : kWeaponSpecs) {
+        if ((row.bounce.count > 0) != (row.id == WeaponId::Bouncer)
+            || (row.bounce.count > 0 && row.gravity.raw <= 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(only_the_bouncer_bounces(),
+              "a weapon bounces that a shell in the air cannot name, or that never comes down");
 
 [[nodiscard]] constexpr const WeaponSpec& weapon_spec(WeaponId weapon) noexcept {
     return kWeaponSpecs.at(static_cast<std::size_t>(weapon));
@@ -388,7 +437,7 @@ inline constexpr std::array<UnitSpec, static_cast<std::size_t>(kUnitKindCount)> 
     // Harri's ruling (2026-11-03): "quite fast", with "next to no shields", so it has to be fast
     // and nimble not to be hit. Second only to the bomber in speed among the named four.
     {"mortarbike", kTankHp * 2 / 5, Fixed::from_raw(kTankSpeedRaw * 5 / 4), WeaponId::Mortar,
-     mounts_of(WeaponId::Mortar), false, 0, 900},
+     mounts_of(WeaponId::Mortar, WeaponId::Bouncer), false, 0, 900},
     // Harri's ruling (2026-11-03): moves "fairly slowly, but not as slowly as walkers" -- 3/4 of
     // the tank's speed, between the mortar bike's 5/4 and the walker's 1/2.
     {"rockettank", kTankHp, Fixed::from_raw(kTankSpeedRaw * 3 / 4), WeaponId::Rocket,
